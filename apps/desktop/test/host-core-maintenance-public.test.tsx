@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { AgentMuxPreloadApi, SshHostConfig } from '../src/shared/contracts'
 
+vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 const bridge = vi.hoisted(() => ({ root: '', api: null as AgentMuxPreloadApi | null, handlers: new Map<string, (...values: unknown[]) => unknown>(),
   invoke: vi.fn(), checks: [] as unknown[] }))
 vi.mock('electron', () => ({
@@ -37,7 +38,7 @@ import '../src/preload/index'
 import ctxmuxContract from '../../../packages/core/src/ctxmux-artifact-contract.json'
 const PROTOCOL_VERSION = ctxmuxContract.protocol
 import { AgentMuxMemoryAgentSessionStore, AgentMuxApplicationAccessOwner, RemoteCoreUpgradeManager, SshExecutionHost } from '@agentmux/core'
-import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, OWNER_GONE, STAGE_CORE, START_CORE, SELECT_CORE_RELEASE } from '../../../packages/core/src/remote-core-upgrade-programs'
+import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, READ_UPGRADE_AUTHORITY, OWNER_GONE, STAGE_CORE, START_CORE, SELECT_CORE_RELEASE } from '../../../packages/core/src/remote-core-upgrade-programs'
 import { CTXMUX_VERSION } from '../../../packages/core/src/ctxmux-run-adapter'
 import { PROBE_CORE_INSTALL } from '../../../packages/core/src/remote-core-install-programs'
 import { HostCorePanel } from '../src/renderer/src/components/settings/HostCorePanel'
@@ -95,6 +96,8 @@ async function fixture(unbound = false) {
         nativeRuns: [originalRun], nativeRuntime: { daemonInstanceId: native.instanceId, runtimeId: launch.nativeRuntimeId,
           protocolGeneration: PROTOCOL_VERSION, runtimeIdPersistence: 'state_dir', buildId: native.buildIdentity, platform: 'linux', arch: 'x86_64',
           capabilities: { 'native.start': 1, 'native.recoverable_input': 1, 'native.recoverable_stop': 1, 'services.persistent_state': 1, 'services.planned_exec_upgrade_continuity': 1 } } }
+    } else if (program === READ_UPGRADE_AUTHORITY) {
+      output = { runtimeId: owner.runtimeId, signer: '1'.repeat(64), creation: '2'.repeat(64), messages: '3'.repeat(64), devices: '4'.repeat(64), relay: null }
     } else if (program === STAGE_CORE) { effects.push('stage-candidate'); output = { releaseDirectory: '/controlled/state/core-releases/' + digest, remoteCommand: '/controlled/state/core-releases/' + digest + '/launcher/amux', digest } }
     else if (program === OWNER_GONE) output = { gone: true }
     else if (program === START_CORE) {
@@ -141,6 +144,7 @@ it('one explicit Core-only action crosses real Renderer/Preload/trusted IPC/Main
   const operation = f.calls.mock.calls[0]![2]
   expect(operation).toBeTruthy()
   expect(f.effects).toEqual(['stage-candidate', 'stop-original-core', 'start-new-core', 'select-current'])
+  expect(f.programs.filter(program => program === READ_UPGRADE_AUTHORITY)).toHaveLength(2)
   expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'hosts:upgrade')).toHaveLength(1)
   expect(dom.container.querySelector('[aria-label="Review upgrade"]')).toBeNull()
   expect(await api.hosts.upgradeInspect(f.host, operation)).toMatchObject({ status: 'completed', operationId: operation, expected: Reflect.get(bridge.checks[0] as object, 'expected') })

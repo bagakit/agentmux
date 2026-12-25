@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ctxmuxOwnerReceiptPath } from '../src/runtime-paths.js'
 import { CTXMUX_VERSION } from '../src/ctxmux-run-adapter.js'
 import { RemoteCoreUpgradeManager, remoteCoreUpgradeTargetDigest, type RemoteCoreUpgradeHost } from '../src/remote-core-upgrade.js'
-import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, OWNER_GONE, STAGE_CORE, START_CORE, SELECT_CORE_RELEASE, REPLACE_NATIVE } from '../src/remote-core-upgrade-programs.js'
+import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, READ_UPGRADE_AUTHORITY, OWNER_GONE, STAGE_CORE, START_CORE, SELECT_CORE_RELEASE, REPLACE_NATIVE } from '../src/remote-core-upgrade-programs.js'
 import { parseRemoteCoreUpgradeCheck } from '../src/remote-core-upgrade-codec.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -18,11 +18,13 @@ import type { AgentMuxAgentSession } from '../src/types.js'
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true }))) })
 const digest = 'a'.repeat(64), nativeDigest = 'b'.repeat(64)
+const originalAuthority = { runtimeId: 'runtime', signer: '1'.repeat(64), creation: '2'.repeat(64), messages: '3'.repeat(64), devices: '4'.repeat(64), relay: '5'.repeat(64) }
 const host: RemoteCoreUpgradeHost = { kind: 'ssh', id: 'original', label: 'Original', hostname: 'host.invalid', runtimeId: 'runtime', remoteCommand: fixturePath('original/bin/core-public'), remoteSocketPath: fixturePath("scope/runtime/control.sock") }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'core-upgrade-')); directories.push(root)
   const archivePath = join(root, 'archive.tar.gz'); await writeFile(archivePath, 'offline-candidate')
   const effects: string[] = []
+  const authority = vi.fn((): unknown => originalAuthority)
   const native = { instanceId: 'native-original', processId: 202, buildIdentity: `ctxmuxd/${CTXMUX_VERSION}`, protocolVersion: PROTOCOL_VERSION }
   let owner = { runtimeId: 'runtime', ownerInstanceId: 'original', protocolVersion: 2 as const, processId: 101, ctxmux: native, availability: 'connected' as const }
   let launch = { node: fixturePath("original/bin/node"), cli: fixturePath("original/core/dist/headless-runtime-cli.js"), cwd: fixturePath("original/work"), processId: 101, startTicks: '1234',
@@ -76,6 +78,11 @@ async function fixture() {
       output = { ...physical(), ...(p.receipt ? { nativeStartTicks: physicalDrift ? 'changed' : launch.nativeStartTicks, ownerReceipt: { status: receiptStatus, path: p.receipt.path } } : {}) }
     }
     else if (args[1] === READ_CORE_MAINTENANCE) { expect(_command).toBe(launch.node); expect(p.launch).toEqual(p.shutdown ? launch : physical()); output = await maintenance(p) }
+    else if (args[1] === READ_UPGRADE_AUTHORITY) {
+      expect(_command).toBe(launch.node)
+      expect(p).toEqual({ stateDirectory: launch.stateDirectory, storePath: launch.storePath, env: launch.env, digest })
+      output = authority()
+    }
     else if (args[1] === OWNER_GONE) output = { gone: true }
     else if (args[1] === STAGE_CORE) {
       effects.push('stage-offline-candidate'); expect(p.stateDirectory).toBe(fixturePath("scope/state")); expect(p.node).toBe(fixturePath("original/bin/node"))
@@ -125,10 +132,11 @@ async function fixture() {
     archiveDigest: createHash('sha256').update(await readFile(archivePath)).digest('hex'), files: [] }),
     executionHost: () => ({ id: 'original', kind: 'ssh' as const, label: 'Original', run, dispose: async () => {} }) }
   const manager = new RemoteCoreUpgradeManager(options)
-  return { root, manager, options, effects, native, run, maintenance, sessions, compatibility,
+  return { root, manager, options, effects, native, run, maintenance, sessions, compatibility, authority,
     setReceiptStatus: (status: string) => { receiptStatus = status }, setPhysicalDrift: () => { physicalDrift = true },
     setOwnerProtocol: (version: number) => { owner = { ...owner, protocolVersion: version as 2 } },
     setCurrentDigest: (value: string) => { launch = { ...launch, deploymentDigest: value } },
+    setStore: (storePath: string) => { launch = { ...launch, storePath } },
     setStageCommand: (command: string) => { stageCommand = command },
     setShutdownUnknown: () => { shutdownUnknown = true }, setStartUnknown: () => { startUnknown = true }, setSelectUnknown: (value = true) => { selectUnknown = value }, setChangedWhileStaging: () => { changedWhileStaging = true },
     setChangedTerminal: () => { changedTerminal = true }, setNaturalExit: () => { naturalExit = true },
@@ -155,6 +163,69 @@ it('performs one fenced Core update and preserves the original namespace, Sessio
   const again = await f.manager.upgrade(host, check.expected!, 'once')
   expect(again).toEqual(receipt); expect(f.effects).toHaveLength(4)
   expect((await f.manager.inspect({ ...host, remoteCommand: receipt.remoteCommand! }, 'once'))?.status).toBe('completed')
+})
+
+describe('SSH upgrade authority', () => {
+  it('saves the pre-upgrade authority before shutdown and reads it again only on the replacement', async () => {
+    const f = await fixture(), check = await f.manager.check(host)
+    const read = f.maintenance.getMockImplementation()!
+    f.maintenance.mockImplementation(async (...args) => {
+      if (args[0].shutdown) {
+        const operation = JSON.parse(await readFile(join(f.root, 'operations', 'ordered.json'), 'utf8'))
+        expect(operation.authority).toEqual(originalAuthority)
+        expect(f.authority).toHaveBeenCalledTimes(1)
+      }
+      return read(...args)
+    })
+    const observations: string[][] = []
+    f.authority.mockImplementation(() => { observations.push([...f.effects]); return originalAuthority })
+    expect(await f.manager.upgrade(host, check.expected!, 'ordered')).toMatchObject({ status: 'completed' })
+    expect(observations).toEqual([['stage-offline-candidate'], ['stage-offline-candidate', 'stop-original-core', 'start-new-core']])
+  })
+
+  it.each([
+    { ...originalAuthority, runtimeId: null },
+    { ...originalAuthority, runtimeId: 'another' },
+    { ...originalAuthority, creation: 'malformed' },
+    { ...originalAuthority, extra: 'unexpected' }
+  ])('refuses an unconfirmed authority before stopping the original owner (%#)', async observation => {
+    const f = await fixture(), check = await f.manager.check(host)
+    f.authority.mockReturnValue(observation)
+    const receipt = await f.manager.upgrade(host, check.expected!, 'preflight')
+    expect(receipt).toMatchObject({ status: 'failed', stage: 'staged' })
+    expect(f.effects).toEqual(['stage-offline-candidate'])
+    expect(JSON.parse(await readFile(join(f.root, 'operations', 'preflight.json'), 'utf8'))).not.toHaveProperty('authority')
+  })
+
+  it.each(['signer', 'creation', 'messages', 'devices', 'relay'])('withholds selection while %s differs, even after reconnect', async field => {
+    const f = await fixture(), check = await f.manager.check(host)
+    f.authority.mockReturnValueOnce(originalAuthority).mockReturnValue({ ...originalAuthority, [field]: 'f'.repeat(64) })
+    const receipt = await f.manager.upgrade(host, check.expected!, 'preserve')
+    expect(receipt).toMatchObject({ status: 'unknown', stage: 'verifying' })
+    expect(receipt).not.toHaveProperty('authority')
+    expect(receipt.detail).toContain(field)
+    const reader = new RemoteCoreUpgradeManager(f.options)
+    expect(await reader.inspect(host, 'preserve')).toMatchObject({ status: 'unknown' })
+    expect(f.authority).toHaveBeenCalledTimes(3)
+    expect(f.effects).toEqual(['stage-offline-candidate', 'stop-original-core', 'start-new-core'])
+    f.authority.mockReturnValue(originalAuthority)
+    expect(await reader.inspect(host, 'preserve')).toMatchObject({ status: 'completed' })
+    expect(f.effects).toEqual(['stage-offline-candidate', 'stop-original-core', 'start-new-core', 'select-current-release'])
+  })
+
+  it.each(['missing-baseline', 'different-store'])('never invents a pre-stop observation after a lost start reply (%s)', async shape => {
+    const f = await fixture(), check = await f.manager.check(host)
+    f.setStartUnknown()
+    expect(await f.manager.upgrade(host, check.expected!, 'disconnect')).toMatchObject({ status: 'unknown' })
+    const path = join(f.root, 'operations', 'disconnect.json'), record = JSON.parse(await readFile(path, 'utf8'))
+    expect(record.authority).toEqual(originalAuthority)
+    if (shape === 'missing-baseline') {
+      delete record.authority
+      await writeFile(path, JSON.stringify(record))
+    } else f.setStore(fixturePath('scope/state/another-store.json'))
+    expect(await new RemoteCoreUpgradeManager(f.options).inspect(host, 'disconnect')).toMatchObject({ status: 'unknown' })
+    expect(f.effects).toEqual(['stage-offline-candidate', 'stop-original-core', 'start-new-core'])
+  })
 })
 
 it.each(['native-pending', 'wrong-store'])('refuses only this unqualified remote update (%s) without stopping its owner or Runs', async shape => {
@@ -611,6 +682,14 @@ it('keeps an upgrade unknown when the new Core no longer reports an original Ses
 
 describe('reviewed Native replacement', () => {
   async function older() { const f = await fixture(); f.native.protocolVersion = PROTOCOL_VERSION - 3; return f }
+
+  it('requires the original authority after a reviewed Native replacement', async () => {
+    const f = await older(), check = await f.manager.check(host)
+    f.authority.mockReturnValueOnce(originalAuthority).mockReturnValue({ ...originalAuthority, messages: '9'.repeat(64) })
+    expect(await f.manager.upgrade(host, check.expected!, 'replace-guard')).toMatchObject({ status: 'unknown', stage: 'verifying' })
+    expect(await new RemoteCoreUpgradeManager(f.options).inspect(host, 'replace-guard')).toMatchObject({ status: 'unknown' })
+    expect(f.effects).toEqual(['stage-offline-candidate', 'stop-original-core', 'replace-native', 'start-new-core'])
+  })
 
   it('reviews what ends, replaces the Native on the same state and keeps the durable Runtime and Sessions', async () => {
     const f = await older(), check = await f.manager.check(host)
