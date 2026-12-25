@@ -5,7 +5,12 @@ const { writeFile, readFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const [temp, ui, out, mode] = process.argv.slice(2)
 
-app.setPath('userData', join(temp,'profile'))
+for (const path of ['home', 'appData', 'userData', 'sessionData']) {
+  const dir = join(temp, path)
+  require('node:fs').mkdirSync(dir, {recursive: true})
+  app.setPath(path, dir)
+  assert.equal(app.getPath(path), dir)
+}
 app.on('window-all-closed',()=>{})
 app.whenReady().then(async () => {
   const { FileDiagramRenderer, exportScreenshotPng, writeScreenshotFile } = require(join(temp,'native.cjs'))
@@ -16,8 +21,9 @@ app.whenReady().then(async () => {
   const run = expression => win.webContents.executeJavaScript(expression,true)
   const delay = ms => new Promise(resolve=>setTimeout(resolve,ms))
   const wait = async (expr, why) => { const start=Date.now(); while (!await run(expr)) {assert.ok(Date.now()-start < 22000,why); await delay(35)} }
-  const click = async selector => {
-    const pos = await run(`(() => {const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)}})()`)
+  const center = (selector, index = 0) => run(`(() => {const e=document.querySelectorAll(${JSON.stringify(selector)})[${index}];e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)}})()`)
+  const click = async (selector, index = 0) => {
+    const pos = await center(selector, index)
     win.webContents.sendInputEvent({type:'mouseDown',...pos,button:'left',clickCount:1})
     win.webContents.sendInputEvent({type:'mouseUp',...pos,button:'left',clickCount:1})
   }
@@ -30,6 +36,11 @@ app.whenReady().then(async () => {
     return exportScreenshotPng(image,{capturedAt},{chooseFile:async()=>outputMode==='cancel'?null:join(out,subject+'.png'),writeFile:async(p,b)=>{await writeScreenshotFile(p,b);saves++},resize:()=>{throw Error('unexpected resize')}})
   })
   ipcMain.handle('block-png:copy',(_event,image)=>{copied=image})
+  const writes = []
+  ipcMain.handle('block-png:text', (_event, text) => {
+    writes.push(text)
+    if (writes.length === 1) throw Error('Private clipboard busy')
+  })
   try {
     await win.loadFile(join(ui,'index.html'))
     console.log('Private renderer loaded')
@@ -37,7 +48,55 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
     await wait('!!window.pngScene && !!document.querySelector(".md-table")','actual Conversation renderer mounted')
     assert.ok(await run(`!!document.querySelector('[aria-label="Export table as PNG"]')`),'Original Conversation table must offer Export as PNG')
-      const capture = async(name) => {await delay(70);await writeFile(join(out,name+'.png'),(await win.webContents.capturePage()).toPNG())}
+      const capture = async(name) => {if (mode !== 'current') return; await delay(70);await writeFile(join(out,name+'.png'),(await win.webContents.capturePage()).toPNG())}
+      const copy = '[aria-label="Copy table"]'
+      const copyState = `document.querySelector('${copy}').dataset.copyState`
+      await run('pngScene.show("comparison")')
+      await wait('document.querySelectorAll(".md-table").length === 2', 'Two tables in the same reply')
+      assert.equal(await run(`document.querySelectorAll('${copy}').length`), 2, 'Each table offers its own copy action')
+      await run('pngScene.updateThemeSelection({appAppearance:"dark"})')
+      assert.ok(await run('[...document.querySelectorAll(".md-table-scroll")].every(e=>e.scrollWidth<=e.clientWidth+1)'), 'Both examples fit the wide reading column')
+      await capture('comparison-dark')
+      if (mode === 'current') {
+        const row = '.md-table tbody tr:nth-child(3)'
+        const rowColor = `getComputedStyle(document.querySelector('${row}')).backgroundColor`
+        const before = await run(rowColor)
+        win.webContents.sendInputEvent({type:'mouseMove', ...await center(row + ' code')})
+        await wait(`${rowColor} !== ${JSON.stringify(before)}`, 'Hover over an inline value highlights its row')
+        await capture('row-hover')
+      }
+      await click(copy)
+      await wait(`${copyState} === "failed"`, 'failed clipboard receipt must allow retry')
+      assert.ok(await run(`document.querySelector('${copy} [role=status]').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
+      await capture('copy-failed')
+      await click(copy)
+      await wait(`${copyState} === "copied"`, 'successful clipboard receipt')
+      const expected = '操作\t应发送\t实际发送\tmacOS\n按上键\t03 00\t03\t丢弃\n松开按键\t00 00\t00\t丢弃\n同时按两个键\t03 0B\t03 0B\t正常接收\n语音键\t独立协议\t正常\t正常接收'
+      assert.deepEqual(writes, [expected, expected], 'Copy includes only the chosen table and preserves every cell')
+      await capture('copy-confirmed')
+      await click(copy, 1)
+      await wait(`document.querySelectorAll('${copy}')[1].dataset.copyState === 'copied'`, 'Second table is independent')
+      assert.equal(writes[2], '方案\t可行性\n官方 OTA 升级\t可以检查，需要配对 Chromecast with Google TV\n降级到已知正常的 26.2\t未找到可靠的固件包和降级工具\n直接通过 Mac 刷写\t未找到成熟方案\n软件兼容\t值得继续，上游已有成功案例')
+      await wait(`[...document.querySelectorAll('${copy}')].every(b=>b.dataset.copyState === 'idle')`, 'Both actions return to Copy')
+      await run('pngScene.updateThemeSelection({appAppearance:"light"})')
+      await capture('comparison-light')
+      win.setContentSize(390, 720)
+      const scroller = 'document.querySelector(".md-table-scroll")'
+      await wait(`${scroller}.hasAttribute('data-scroll-end')`, 'Narrow table should have its own keyboard scrolling')
+      await capture('narrow-light')
+      await run(`pngScene.updateThemeSelection({appAppearance:"dark"}); ${scroller}.scrollLeft = ${scroller}.scrollWidth;
+        document.querySelector('${copy}').focus()`)
+      await wait(`${scroller}.hasAttribute('data-scroll-start') && !${scroller}.hasAttribute('data-scroll-end')`, 'Scrolled to last column')
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+      await wait('document.activeElement.dataset.copyState === "copied"', 'Keyboard copy retains focus')
+      assert.equal(writes[3], expected, 'Hidden columns remain in the copied data')
+      assert.ok(await run(`${scroller}.scrollLeft > 0 && document.body.scrollWidth <= innerWidth`))
+      assert.equal(await run('pngScene.painted.length'), 0, 'Copying the table never renders a PNG')
+      await capture('narrow-dark')
+      report.tableCopy = { attempts: writes.length, retry: true, keyboard: true, scrolled: true }
+      win.setContentSize(1080, 760)
+      await run('pngScene.updateThemeSelection({appAppearance:"light"})')
       const findButton = `[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Copy PNG')`
       const readings = {table:'Complete',code:'printTheme',diagram:null,wide:'最后一列',long:'final_line_75'}
       for (subject of [...Object.keys(readings),'table']) {
@@ -62,6 +121,7 @@ app.whenReady().then(async () => {
           await run(`[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Retry preview').click()`)
         }
         await wait(`!!(${findButton}) && !(${findButton}).disabled`,'the actual image editor must display a decoded PNG')
+        assert.equal(await run('pngScene.painted.filter(p => p.text === "AMUX").length'), 1, 'One AMUX signature per exported block')
         if(subject==='table' && !unrelated) await capture('preview-table')
         if (readings[subject]) {
           const painted = await run('pngScene.painted.map(p=>p.text).join("")')

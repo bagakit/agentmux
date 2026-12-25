@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { ConversationMessage } from '../../../../../packages/client-ui/src/components/ConversationMessage'
-import { mountThemeRuntime } from '../../../../../packages/client-ui/src/theme/runtime'
+import { mountThemeRuntime, updateThemeSelection } from '../../../../../packages/client-ui/src/theme/runtime'
 import '../../../src/renderer/src/styles/index.css'
 import './scene.css'
 
@@ -36,9 +36,23 @@ const diagram = [
   '  class A,D stage;', '  class B check;', '  class C output;', '```'
 ].join('\n')
 const samples: Record<string,string> = { table, code, diagram,
+  comparison: [
+    '| 操作 | 应发送 | 实际发送 | macOS |',
+    '| --- | --- | --- | --- |',
+    '| 按上键 | `03 00` | `03` | 丢弃 |',
+    '| 松开按键 | `00 00` | `00` | 丢弃 |',
+    '| 同时按两个键 | `03 0B` | `03 0B` | 正常接收 |',
+    '| 语音键 | 独立协议 | 正常 | 正常接收 |',
+    '', '单键操作只发送了一个字节，两个键同时按下时发送完整。', '',
+    '| 方案 | 可行性 |', '| --- | --- |',
+    '| 官方 OTA 升级 | 可以检查，需要配对 Chromecast with Google TV |',
+    '| 降级到已知正常的 26.2 | 未找到可靠的固件包和降级工具 |',
+    '| 直接通过 Mac 刷写 | 未找到成熟方案 |',
+    '| 软件兼容 | 值得继续，上游已有成功案例 |'
+  ].join('\n'),
   wide: '| Left | Center | Right | Last field |\n| :--- | :---: | ---: | :--- |\n| Start | A cell with enough descriptive text to wrap and still preserve its final symbol Ω | 19,284 | 最后一列 |',
   long: ['```text', ...Array.from({length:75}, (_,i) => i === 74 ? 'final_line_75' : i === 3 ? 'extended_line_' + 'abcdefghijklmnop'.repeat(13) + '_right_edge' : 'line_' + (i+1)), '```'].join('\n') }
-const heading = {table:'Publication schedule', code:'Print palette', diagram:'Review flow'} as Record<string,string>
+const heading = {table:'Publication schedule', comparison:'遥控器按键测试', code:'Print palette', diagram:'Review flow'} as Record<string,string>
 const root = createRoot(document.getElementById('root')!)
 mountThemeRuntime(window, { appAppearance: 'light' })
 const painted: {text:string;x:number;y:number}[] = [], fillText = CanvasRenderingContext2D.prototype.fillText
@@ -53,5 +67,5 @@ function show(kind: string, unrelated = 0) {
       speaker={{role:'agent', id:'reader-session'}} content={'Other message ' + i + '\n\n| Item | Result |\n| --- | --- |\n| Other | Ready |'} />)}
   </main></DesktopClientUiProvider>)
 }
-Object.assign(window, { pngScene:{ show, painted } })
+Object.assign(window, { pngScene:{ show, painted, updateThemeSelection } })
 show('table')

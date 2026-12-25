@@ -25,21 +25,33 @@ try {
       if (path === join(root,'apps/desktop/src/renderer/src/lib/api')) return join(fixture,'api.ts')
 
     }}],build:{outDir:app, emptyOutDir:true,minify:false,rollupOptions:{input:{app:join(fixture,'index.html'),engine:join(fixture,'engine.html')}}}})
-  const env = {...process.env}; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL
+  const env = { PATH: process.env.PATH, LANG: process.env.LANG, HOME: temp, TMPDIR: temp }
   function probe(mode) {
     const result = spawnSync(desktopRequire('electron'), [join(fixture,'main.cjs'),temp,app,evidence,mode],{env,encoding:'utf8',timeout:150000})
     if (result.error) throw result.error
     return result
   }
-  const assets = join(app,'assets'), entry = (await readdir(assets)).find(file => /^app-.*\.js$/.test(file))
-  const path = join(assets,entry), original = await readFile(path,'utf8'), handoff = 'previewMarkdownPng: setPng'
-  assert.equal(original.split(handoff).length,2,'one compiled Desktop PNG handoff')
-  await writeFile(path,original.replace(handoff,'previewMarkdownPng: undefined'))
-  const old = probe('old-path')
-  assert.equal(old.status,1,old.stderr)
-  assert.match(old.stderr,/Original Conversation table must offer Export as PNG/)
-  await writeFile(path,original)
+  const assets = join(app,'assets')
+  const scripts = (await readdir(assets)).filter(file => file.endsWith('.js'))
+  async function rejectMutation(needle, replacement, failure) {
+    const matches = []
+    for (const file of scripts) {
+      const path = join(assets, file), original = await readFile(path, 'utf8')
+      if (original.includes(needle)) matches.push({path, original})
+    }
+    assert.equal(matches.length, 1, 'one compiled mutation target: ' + needle)
+    const [{path, original}] = matches
+    await writeFile(path, original.replace(needle, replacement))
+    const result = probe('mutation')
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, failure)
+    console.log('Rejected:', failure.source)
+    await writeFile(path, original)
+  }
+  await rejectMutation('previewMarkdownPng: setPng', 'previewMarkdownPng: undefined', /Original Conversation table must offer Export as PNG/)
+  await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)
+  await rejectMutation('fillText("AMUX",', 'fillText("",', /One AMUX signature per exported block/)
   const current = probe('current')
   assert.equal(current.status,0,current.stderr)
-  console.log('Old Desktop path failed the shared block-entry assertion. Restored candidate:',current.stdout.trim())
+  console.log('Restored candidate:',current.stdout.trim())
 } finally { await rm(temp,{recursive:true,force:true}) }

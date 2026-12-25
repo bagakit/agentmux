@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMarkdown, ConversationFormattedText } from '../src/components/AgentMarkdown.js'
+import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 
 let host: HTMLDivElement, root: Root, resizes: (() => void)[], disconnects: ReturnType<typeof vi.fn>[]
 beforeEach(() => {
@@ -25,6 +26,30 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const content = '| Name | Link | Detail |\n| --- | --- | --- |\n| Original | [Open](https://example.com/original) | Complete original cell |'
 const open = vi.fn()
 async function render(visible = true) { await act(async () => root.render(<AgentMarkdown content={content} visible={visible} openHttpLink={open} />)) }
+
+it('copies only cell text, protects field boundaries and ignores a late receipt for the previous table', async () => {
+  let finish!: (ok: boolean) => void
+  const copyText = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve }))
+  const platform: ClientUiPlatform = { copyText, previewMarkdownPng: vi.fn(), overlayContainer: () => document.body,
+    bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null,
+    renderProjectLabel: () => null, renderIcon: () => null }
+  const show = (value: string, readOnly = false) => act(async () => root.render(<ClientUiProvider platform={platform}>
+    <AgentMarkdown content={value} exportBlocks readOnly={readOnly} openHttpLink={open} />
+  </ClientUiProvider>))
+  const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="Copy table"]')
+  await show('| Label | Value | Empty |\n| --- | --- | --- |\n| **[Link](https://example.com)** | a\tb"c | |')
+  await act(async () => { copy()!.click(); copy()!.click() })
+  expect(copyText).toHaveBeenCalledExactlyOnceWith('Label\tValue\tEmpty\nLink\t"a\tb""c"\t', expect.any(Function))
+  expect(copy()?.getAttribute('aria-busy')).toBe('true')
+  expect(platform.previewMarkdownPng).not.toHaveBeenCalled()
+  await show(content)
+  await act(async () => finish(true))
+  expect(copy()?.dataset.copyState).toBe('idle')
+  await show(content, true)
+  expect(copy()).toBeNull()
+  expect(host.querySelector('[aria-label="Export table as PNG"]')).toBeNull()
+})
+
 it('adds native access only to an overflowing original table and retains every cell and link', async () => {
   await render()
   const scroller = host.querySelector<HTMLDivElement>('.md-table-scroll')!, table = scroller.querySelector('table')!
