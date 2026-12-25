@@ -46,20 +46,23 @@ function materials(prompt: string, { materialStart, materialLength, pageCount }:
   return { question, sources: pages.map(material => ({ material })) }
 }
 
-export async function restoreSurveyInput(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | null | undefined) {
+export async function restoreSurveyInput(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | null | undefined, signal?: AbortSignal) {
   if (hot === null) return // Ambiguous original operation.
   const { target, operationId, runId, agentName, label, citations } = record
   let entry = hot
   if (!entry) {
     const page = await readWorkbenchInputArchive({ ownerKey: target.presentationSessionId, operationId, limit: 2 })
+    signal?.throwIfAborted()
     if (page.entries.length > 1 || page.nextCursor !== null) return
     entry = page.entries[0]?.entry
   }
   if (entry && (!originalSurveyRow(record, entry) || entry.inputImages?.length)) return
   // A missing row can be recovered only from the original Core admission, never a later conversation message.
   const receipt = !entry && runId ? await inspectSurveyInput(target, operationId, runId) : undefined
+  signal?.throwIfAborted()
   const prompt = entry?.text ?? receipt?.admission?.admission?.intent?.message?.userContent
   if (!prompt || await promptHash(prompt) !== record.promptHash) return
+  signal?.throwIfAborted()
   const review = materials(prompt, record)
   if (!review) return
   const submission: SurveyDeriveReceiptInput = { ...review, target, agentName, label, citations, prompt,
@@ -81,11 +84,11 @@ export function useSurveyDeriveRestore(item: SurveyDeriveRecord): RestoreResult 
   const [attempt, retry] = useState(0)
   const [checked, setChecked] = useState<{ record: SurveyDeriveRecord; hot: typeof hot; attempt: number; result: RestoreResult }>()
   useEffect(() => {
-    let current = true
-    void restoreSurveyInput(record, hot).catch(() => undefined).then(submission => {
-      if (current) setChecked({ record, hot, attempt, result: submission ? { state: 'ready', submission } : { state: 'unavailable' } })
+    const controller = new AbortController()
+    void restoreSurveyInput(record, hot, controller.signal).catch(() => undefined).then(submission => {
+      if (!controller.signal.aborted) setChecked({ record, hot, attempt, result: submission ? { state: 'ready', submission } : { state: 'unavailable' } })
     })
-    return () => { current = false }
+    return () => controller.abort()
   }, [record, hot, attempt])
   const result = checked?.record === record && checked.hot === hot && checked.attempt === attempt ? checked.result : undefined
   return { state: result?.state ?? 'loading', submission: result?.submission, retry: () => retry(n => n + 1) }

@@ -17,20 +17,20 @@ type Delivery = {
   recipient?: QueryRecipient
 }
 
-function originalAgent(state: AppState, target: ExistingAgentTarget) {
+export function originalSurveyAgent(state: AppState, target: ExistingAgentTarget) {
   if (matchesDeriveRuntime(state, target)) return selectedAgentSession(state.sessions, target)
 }
 
 /** The original conversation is still useful without a delivery receipt. */
 export function openSurveyDeriveConversation({ target }: Pick<SurveyDeriveReceiptInput, 'target'>) {
-  if (!originalAgent(useAppStore.getState(), target)) return false
+  if (!originalSurveyAgent(useAppStore.getState(), target)) return false
   const { sessionId, hostId } = target
   requestAgentConversationFloatingOpen(sessionId, hostId)
   return true
 }
 
 export function useSurveyDeriveConversation(target: ExistingAgentTarget) {
-  const canOpen = useAppStore(state => !!originalAgent(state, target))
+  const canOpen = useAppStore(state => !!originalSurveyAgent(state, target))
   return { canOpen, open: () => openSurveyDeriveConversation({ target }) }
 }
 
@@ -43,7 +43,7 @@ export function surveyQueuedInput(state: AppState, target: ExistingAgentTarget, 
 }
 
 export function inspectSurveyInput(target: ExistingAgentTarget, operationId: string, runId: string) {
-  const session = originalAgent(useAppStore.getState(), target)
+  const session = originalSurveyAgent(useAppStore.getState(), target)
   if (!session) return
   return api.sessions.inspectInput(session.control, { kind: 'prompt', agentSessionId: target.sessionId,
     expectedRun: { runId }, submissionId: operationId })

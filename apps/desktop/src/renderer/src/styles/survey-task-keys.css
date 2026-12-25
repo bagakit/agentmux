@@ -1,4 +1,14 @@
-.survey-task-view-bar { flex-wrap: wrap; }
+.survey-task-view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.survey-task-view-bar .survey-icon-button[aria-expanded="true"] { color: var(--text); background: var(--wash-2); }
+.survey-task-help {
+  display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-2); align-items: center;
+  background: var(--wash-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius);
+  font-size: var(--fs-meta); color: var(--text-2); line-height: 1.45;
+  max-height: 34vh; overflow: auto; overscroll-behavior: contain;
+}
+.survey-task-help strong { grid-column: 1 / -1; color: var(--text); }
+.survey-task-help strong:not(:first-child) { margin-top: var(--sp-2); }
+.survey-task-help kbd { justify-self: end; color: var(--text); font: inherit; font-weight: 500; }
 .survey-task-view-bar .survey-task-key-trigger {
   display: inline-flex; width: auto; margin-inline-start: auto; padding-inline: var(--sp-2);
   gap: var(--sp-1); font: inherit; font-size: var(--fs-meta);

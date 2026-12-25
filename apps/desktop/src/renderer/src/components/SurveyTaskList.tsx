@@ -60,6 +60,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLElement>(null)
   const hint = useId()
+  const [composing, compose] = useState(false)
   const restoreFocus = useRef(work.current?.focus === 'row')
   const { edits } = useContext(TaskNameState)!
   const { batch: { selected, pending, confirming }, select } = batches
@@ -86,8 +87,8 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
     }
     return { quick, candidates }
   }, [scoped, phrase, fullText])
-  const { results, searching, retry } = useSurveyTaskSearch(candidates, phrase)
-  const incomplete = results && (results.missingInputs > 0 || results.missingReplies > 0)
+  const { results, searching, retry, stop } = useSurveyTaskSearch(candidates, composing ? '' : phrase)
+  const incomplete = !searching && results && (results.checked < candidates.length || results.missingInputs > 0 || results.missingReplies > 0)
   const matches = scoped.filter(({ task }) => quick.has(task.id) || results?.hits.has(task.id))
   const eligible = new Set(matches.flatMap(({ task, saved, manageable }) =>
     saved && manageable && edits.get(task.id)?.scope !== task.scope ? [saved] : []))
@@ -109,6 +110,10 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
     remember(undefined)
     if (list.current) list.current.scrollTop = 0
     change({ ...filters, ...patch })
+  }
+  function toggleText() {
+    update({ fullText: !fullText })
+    search.current?.focus()
   }
   function view(next: boolean) {
     update({ ...defaults, archived: next, fullText })
@@ -132,15 +137,16 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
         <SearchInput ref={search} aria-label="Search tasks" aria-describedby={hint}
           placeholder={fullText ? 'Search task content' : 'Name, action, Agent or ID'}
           autoComplete="off" clearLabel="Clear task search" value={query}
+          onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
           onValueChange={value => update({ query: value })}
           onKeyDown={event => {
-            if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
+            if (composing || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
             if (event.key === 'Escape' && query && !selected.size) { event.preventDefault(); event.stopPropagation(); update({ query: '' }) }
             if (event.key === 'Enter' && !searching && !incomplete && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list') }
           }} />
         <button type="button" className="survey-tab-view" aria-label="Search full text" aria-pressed={fullText}
           title="Include original requests, submitted pages and available replies"
-          onClick={() => { update({ fullText: !fullText }); search.current?.focus() }}>Full text</button>
+          onClick={toggleText}>Full text</button>
         <small id={hint}>{fullText ? 'Requests, submitted pages and available replies.' :
           'Also searches requests in this window.'}</small>
       </div>
@@ -166,17 +172,20 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
     <SurveyTaskBatch state={batches} available={eligible} archived={archived} view={view} />
     {hidden && <div role="status" className="survey-task-feedback">Renamed. This task no longer matches the filters.</div>}
     {work.history.failed && <div className="survey-task-feedback" role="alert">Saved tasks could not be read. <button type="button" className="survey-tab-view" onClick={work.history.retry}>Retry</button></div>}
-    {searching && <div className="survey-task-feedback" role="status">Searching original tasks…</div>}
+    {searching && <div className="survey-task-feedback" role="status">Searching · {results?.checked ?? 0} / {candidates.length}
+      <button type="button" className="survey-tab-view" onClick={() => { stop(); search.current?.focus() }}>Stop</button>
+    </div>}
     {incomplete && <div className="survey-task-feedback" role="status">
-      Search incomplete. {results.missingInputs > 0 && <>Unavailable requests · {results.missingInputs}. </>}
+      Search incomplete. {results.checked < candidates.length && <>{candidates.length - results.checked} unchecked. </>}
+      {results.missingInputs > 0 && <>Unavailable requests · {results.missingInputs}. </>}
       {results.missingReplies > 0 && <>Unverified replies · {results.missingReplies}. </>}
-      <button type="button" className="survey-tab-view" onClick={retry}>Retry search</button>
+      <button type="button" className="survey-tab-view" onClick={() => { retry(); search.current?.focus() }}>Retry search</button>
     </div>}
     <section ref={list} className="survey-task-list" aria-label="Derive task history" aria-busy={searching}>
-      {!searching && !matches.length && <div className="survey-task-empty">{filtering ? <>
+      {!searching && !composing && !matches.length && <div className="survey-task-empty">{filtering ? <>
         <strong>{incomplete ? 'No matches in verified content' : 'No matching tasks'}</strong>
         {!fullText && phrase && scoped.some(row => !row.task.draft) &&
-          <button type="button" className="survey-tab-view" onClick={() => update({ fullText: true })}>Search full text instead</button>}
+          <button type="button" className="survey-tab-view survey-task-expand" onClick={toggleText}>Search full text instead</button>}
         <button className="survey-tab-view" type="button" onClick={clear}>Clear filters and search</button>
       </> : !work.history.failed && (archived ? 'No archived tasks.' : archivedCount ? 'All tasks are archived.' : 'No tasks in this environment.')}</div>}
       {matches.map(({ task, identity, item, count, status, operationId, saved }) => {
@@ -203,7 +212,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
               <strong title={name}>{name}</strong>
               <TaskIdentity label={identity} />
             </span>
-            {hit && <span className="survey-task-hit">
+            {hit && <span className="survey-task-hit" title="Open task with Enter">
               <b>{hit.field}</b> {hit.before}<mark>{hit.match}</mark>{hit.after}
             </span>}
             {identity && question && <span className="survey-task-question" title={question}>{question}</span>}
