@@ -17,6 +17,7 @@ import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyH
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation, readReplySources } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
+import { observeInputTrace } from './fixtures/terminal-product-response/input-trace.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
@@ -62,6 +63,7 @@ const receipt = {
     keyFrames: 'Existing Renderer rAF callbacks observed via CDP. Count bounds cover the period after xterm draw through matching callback across clock uncertainty. Max gap uses only pairs fully inside it. No OS presentation or compositor timestamp.',
     pty: 'Child monotonic ms from stdin data to stdout.write. Each burst bounds Main minus child clock using dispatch and SDK echo. Write-to-SDK includes the write call and Main scheduling. onData observes xterm emission. IPC delivery remains unmeasured.',
     terminal: 'Renderer monotonic clock; xterm data, parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
+    inputTrace: 'Completed Renderer, Main and Host durations for one original user sequence. Nested stages overlap. hostCallOutsideRecorderMs includes RPC, scheduling and work outside the Host input recorder. Missing or omitted evidence is not zero.',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     ...(screenRequired && { windowServer: 'macOS displayTime of first observed matching marker, in ms since private Main dispatch. Offset bounds include clock round trips. Not panel scan-out.' }),
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', screenRequired ? 'Physical panel scan-out' : 'OS presentation timestamp'] },
@@ -251,6 +253,16 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
   } finally {
     await renderer.evaluate('hiddenProtocolProbe.dispose()')
   }
+}
+
+// Close the load generators first. Waiting for a metrics frame must not
+// extend a background reader's progress interval or create another key.
+async function traceBurst() {
+  const measurement = receipt.runs.at(-1)
+  measurement.inputTrace = await observeInputTrace(control, measurement, {
+    mainPid: desktop.pid, daemonInstanceId: receipt.runtime.daemonInstanceId,
+    previousKeys: receipt.runs.slice(0, -1).reduce((sum, run) => sum + run.requested, 0)
+  })
 }
 
 async function runCase(label, keys, foreground, sdk, { background, reader } = {}) {
@@ -462,6 +474,7 @@ try {
   })})`)
   phase = 'idle'
   await runCase('idle', bursts[0], foreground, sdk)
+  await traceBurst()
   phase = 'background-pty'
   await withBackgroundOutput(background, sdk, async original => {
     const originalChat = chat && await sdk.status(receipt.chat.runId)
@@ -470,6 +483,7 @@ try {
         ...(chat && { chat: { original: { id: originalChat.id, pid: originalChat.pid }, release: chat.release, readDeltas: chat.readDeltas } }) }
     })
   })
+  await traceBurst()
   let visits
   if (chat) {
     await waitFor('original loopback chat settled', () => chat.observed.completed)
@@ -515,6 +529,7 @@ try {
     receipt.historyFailure = error.stack
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
+  if (!historyFailure) await traceBurst()
   await renderer.evaluate('productTerminalProbe.dispose()')
   phase = 'active-terminal-reading'
   receipt.activeReading = {}
