@@ -34,7 +34,6 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   const f = await createSpaceSessionsFixture(cleanup), sid = 'mounted-original'
   const session = await f.b.put(sid, 1, 'hidden-run')
   const admission = await f.admit('local', f.reference.runtimeId, sid, 'source-creation')
-  await f.b.spatial.settleAgentOpen(admission.requestId, session, { workspaceId: 'original-b-project', phase: 'attached' })
   const target = { hostId: 'original-B', reference: f.reference, zoneId: admission.address.zoneId!, workspaceId: admission.address.workspaceId! }
   const source = spaceMountTransport(cleanup, [{ id: target.hostId, carrier: {
     forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc)
@@ -71,9 +70,16 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
     if (args[3] === '--host=local') return { routeHostId: 'local', owner: { state: 'available', value: { runtimeId: 'viewer' } } }
     throw Error('No other route or Session reader was authorized')
   }
+  // The Session exists, but the original Region has not received its Run yet.
+  const pending = await reportBindings(read, { details: true })
+  expect(pending).toHaveProperty('regions.0', expect.objectContaining({ sourceReceipt: 'position', outcome: 'unknown' }))
+  calls.length = 0
+  await f.b.spatial.settleAgentOpen(admission.requestId, session, { workspaceId: 'original-b-project', phase: 'attached' })
+  await vi.waitFor(() => expect(observeSourceTabProjections(useAppStore.getState()).mountedRunMatches).toHaveLength(1))
   const report = await reportBindings(read, { details: true })
   expect(report.counts).toMatchObject({ mountedSession: 1, remoteSession: 0, unknown: 0 })
   expect(report).toHaveProperty('regions.0.outcome', 'mountedSession')
+  expect(report).toHaveProperty('regions.0.sourceReceipt', 'mountedRun')
   expect(report).not.toHaveProperty('regions.0.state')
   expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts ls', 'space state'])
   const payload = (await rpc.call('app.inspect', {})).observation
@@ -124,7 +130,9 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   expect(reads).toEqual([memberKey])
   expect(sessions).toHaveBeenCalledOnce()
   await dom.render(null)
-  expect((await reportBindings(read)).counts).toMatchObject({ mountedSession: 0, unknown: 1 })
+  const released = await reportBindings(read, { details: true })
+  expect(released.counts).toMatchObject({ mountedSession: 0, unknown: 1 })
+  expect(released).toHaveProperty('regions.0.sourceReceipt', 'position')
   expect(Object.values(useAppStore.getState().mountedSpaceSessions[key]!.lastConfirmed)).toHaveLength(1)
   expect(f.b.inventory).not.toHaveBeenCalled()
 })

@@ -225,6 +225,22 @@ describe('binding diagnostics follow-up', () => {
     const tab = receipt(id, remote.runtimeId)
     return { ...tab, source: { ...tab.source, ownerInstanceId: 'owner' } }
   }
+  it('keeps independent Desktop receipts visible during a configured Host outage', async () => {
+    const tabs = ['opening', 'seen', 'matched'].map(id => projection(id, remote.runtimeId))
+    const sourceTabProjections = ['seen', 'matched'].map(id => {
+      const original = observedRemote(id)
+      return { ...original, source: { ...original.source, revision: 0 } }
+    })
+    const desktop = { mountedRunMatches: [tabs[0]!, tabs[2]!].map(tab => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId })) }
+    const { query, calls } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections, desktop } } } })
+    const report = await reportBindings(query, { details: true })
+    expect(report.counts).toMatchObject({ connectionFailure: 3, mountedSession: 0 })
+    expect(report).not.toHaveProperty('regions.0.sourceReceipt')
+    expect(report).toHaveProperty('regions.1.sourceReceipt', 'position')
+    expect(report).toHaveProperty('regions.2.sourceReceipt', 'mountedRun')
+    expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts inspect --host=remote', 'settings hosts ls', 'space state'])
+  })
+
   it('uses only current mounted receipts on unconfigured routes, without opening a reader or publishing Run details', async () => {
     const ids = Array.from({ length: 256 }, (_, i) => 'member-' + i)
     const tabs = ids.map(id => projection(id, remote.runtimeId))
@@ -234,19 +250,23 @@ describe('binding diagnostics follow-up', () => {
     })
     const matches = tabs.map(tab => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId }))
     const first = receipts[0]!, pos = matches[0]!
-    for (const [patch, positions, matched] of [
-      [[first], [pos], true], [[first, first], [pos], false], [[], [pos], false],
-      [[first], [], false], [[first], [pos, pos], false],
-      [[first], [{ ...pos, tabId: 'different' }], false], [[first], [{ ...pos, regionId: 'different' }], false],
-      [[{ ...first, source: { ...first.source, ownerInstanceId: '' } }], [pos], false],
-      [[{ ...first, source: { ...first.source, revision: -1 } }], [pos], false],
-      [[{ ...first, regions: [{ ...first.regions[0], sourceRegionId: 'wrong' }] }], [pos], false]
+    for (const [patch, positions, receipt] of [
+      [[first], [pos], 'mountedRun'], [[first, first], [pos], undefined], [[], [pos], undefined],
+      [[first], [], 'position'], [[first], [pos, pos], 'position'],
+      [[first], [{ ...pos, tabId: 'different' }], 'position'], [[first], [{ ...pos, regionId: 'different' }], 'position'],
+      [[{ ...first, source: { ...first.source, ownerInstanceId: '' } }], [pos], undefined],
+      [[{ ...first, source: { ...first.source, revision: -1 } }], [pos], undefined],
+      [[{ ...first, regions: [{ ...first.regions[0], sourceRegionId: 'wrong' }] }], [pos], undefined]
     ] as const) {
       const sourceTabProjections = [...patch, ...receipts.slice(1)]
       const desktop = { mountedRunMatches: [...positions, ...matches.slice(1)] }
       const { query, calls } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections, desktop } } }, 'settings hosts ls': { hosts: [] } })
       const result = await reportBindings(query, { details: true })
+      const matched = receipt === 'mountedRun'
       expect(result.counts).toMatchObject({ mountedSession: matched ? 256 : 255, unknown: matched ? 0 : 1 })
+      expect(result).toHaveProperty('regions.1.sourceReceipt', 'mountedRun')
+      if (receipt) expect(result).toHaveProperty('regions.0.sourceReceipt', receipt)
+      else expect(result).not.toHaveProperty('regions.0.sourceReceipt')
       expect(result).not.toHaveProperty('regions.1.state')
       expect(result).not.toHaveProperty('regions.1.hostId')
       expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts ls', 'space state'])
