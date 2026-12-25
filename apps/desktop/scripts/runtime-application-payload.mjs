@@ -1,3 +1,4 @@
+import { hostStartupFiles } from '../../host/scripts/host-startup.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -90,6 +91,13 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
     })
   } finally { await rm(optionalCache, { recursive: true, force: true }) }
   await copyDependencies(roots)
+  // Dependency-only consumers also inspect this plan before Main is built.
+  // Never manufacture an entry in an incomplete build.
+  const entry = join(desktop, 'out/main/agentmux-host.js')
+  const built = await lstat(entry).catch(error => { if (error.code !== 'ENOENT') throw error })
+  if (built?.isFile()) generated.push(...await hostStartupFiles({
+    entry, target: 'out/main/agentmux-host.js', copies, coreDist: join(core, 'dist'), coreTarget: join(coreTarget, 'dist')
+  }))
   const avatar = await inspectStaticAvatarRuntime(repositoryRoot)
   copy(avatar.manifest.source, avatar.manifest.target); copy(avatar.icons.source, avatar.icons.target, true)
   links.push({ target: avatar.entry, link: avatar.link })
@@ -122,6 +130,14 @@ export async function copyRuntimeFiles(copies, appResources) {
   }
 }
 
+export async function writeGeneratedRuntimeFiles(generated, appResources) {
+  for (const item of generated) {
+    const destination = join(appResources, item.target)
+    await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, item.contents)
+    if (item.mode !== undefined) await chmod(destination, item.mode)
+  }
+}
+
 export async function copyRuntimePayload(payload, appResources, source) {
   await materializeRuntimePayload(payload, appResources)
   await writeRuntimeProvenance(payload, appResources, source)
@@ -133,11 +149,7 @@ export async function materializeRuntimePayload(payload, appResources) {
   const avatar = payload.avatar, avatarDestination = join(appResources, avatar.destination)
   await mkdir(dirname(avatarDestination), { recursive: true })
   await materializePackageClosure(avatar.closure, avatarDestination, avatar.publication)
-  for (const item of payload.generated) {
-    const destination = join(appResources, item.target)
-    await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, item.contents)
-    if (item.mode !== undefined) await chmod(destination, item.mode)
-  }
+  await writeGeneratedRuntimeFiles(payload.generated, appResources)
   for (const item of payload.links) {
     const destination = join(appResources, item.target)
     await mkdir(dirname(destination), { recursive: true }); await symlink(item.link, destination)
