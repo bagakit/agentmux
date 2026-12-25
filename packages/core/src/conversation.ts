@@ -469,7 +469,8 @@ export function conversationPromptReply(records: readonly AgentConversationRecor
   const host = session[0]?.sourceHostId
   if (session.some(record => record.sourceHostId !== host)) return { state: 'ambiguous' } as const
   const groups = session.map(record => ({ records: record.records ?? [], context: record.event?.inputAdoption }))
-  const facts = conversationInputAdoptionEdges(groups.flatMap(group => group.records), mergeConversationInputAdoptionContexts(groups))
+  const originals = groups.flatMap(group => group.records)
+  const facts = conversationInputAdoptionEdges(originals, mergeConversationInputAdoptionContexts(groups))
   const identity = host && conversationInputIdentity(host, key)
   const witness = identity ? facts.byKey.get(identity)?.[0] : undefined
   if (identity && (facts.ambiguous.has(identity) || facts.unconfirmedKeys.has(identity) || witness?.contentDiffers)) {
@@ -477,7 +478,16 @@ export function conversationPromptReply(records: readonly AgentConversationRecor
   }
   const terminal = result && 'nativeTurnId' in result && result.promptSubmissionId === agentPromptInputId(key) &&
     result.run.runId === key.expectedRun.runId ? result : undefined
-  const turn = witness?.turnId ?? terminal?.nativeTurnId
+  // A text-message witness identifies an adopted record, not a turn. Use the turn
+  // only on that exact native original, including when grouped under a capture.
+  let adoptedTurn: string | undefined
+  if (witness?.textMessage) {
+    const id = conversationRecordId(witness.record)
+    const input = originals.find(record => record.id === id && record.revision === witness.recordRevision)
+    if (input?.original.kind === 'native' && input.original.item.kind === 'user-message' &&
+        conversationInputKey(input) === identity) adoptedTurn = input.original.item.turnId
+  }
+  const turn = witness?.turnId ?? adoptedTurn ?? terminal?.nativeTurnId
   if (!turn) return { state: 'unknown' } as const
   const anchor = witness?.record.source
   const sourceId = anchor?.kind === 'native' ? nativeInputSourceId(anchor) : terminal?.sourceId
@@ -492,7 +502,15 @@ export function conversationPromptReply(records: readonly AgentConversationRecor
   const other = facts.witnesses.some(fact => fact.turnId === turn && fact.record.hostId === host &&
     fact.record.agentSessionId === key.agentSessionId && fact.record.source.kind === 'native' &&
     nativeInputSourceId(fact.record.source) === sourceId && conversationInputWitnessKey(fact) !== identity)
-  if (other || sameTurn.filter(record => record.kind === 'user-message').length > 1 ||
+  // A coalesced user message can be headed by the captured input. Count its
+  // native original too, or two different inputs could claim the same reply.
+  const inputs = new Set<string>()
+  for (const record of originals) {
+    if (record.original.kind === 'native' && record.original.item.kind === 'user-message' &&
+        record.original.item.turnId === turn && record.reference?.source.kind === 'native' &&
+        nativeInputSourceId(record.reference.source) === sourceId) inputs.add(record.id)
+  }
+  if (other || inputs.size > 1 || sameTurn.filter(record => record.kind === 'user-message').length > 1 ||
       sameTurn.some(record => record.event?.inputAdoption?.unconfirmed || record.event?.diagnostics?.some(d =>
         d.code === 'CONVERSATION_INPUT_ADOPTION_AMBIGUOUS' || d.code === 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED'))) {
     return { state: 'ambiguous' } as const
