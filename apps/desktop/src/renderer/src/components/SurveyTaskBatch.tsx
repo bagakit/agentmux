@@ -76,7 +76,7 @@ export function SurveyTaskBatch({ state, available, archived, view }: {
   </div> : null
   const items = [...selected]
   if (!items.every(record => available.has(record))) return <div className="survey-task-feedback" role="alert">
-    Tasks changed. Review the list and select again. <button type="button" className="survey-tab-view" onClick={cancel}>Clear selection</button>
+    Tasks changed. Review the list and select again. <button type="button" className="survey-tab-view" onClick={() => select(new Set())}>Clear selection</button>
   </div>
   const pinned = items.filter(record => record.organization === 'pinned').length
   const all = selected.size === available.size
