@@ -1,3 +1,4 @@
+import { readPublication, rewriteCancelledImage } from './publication-cancelled-image.js'
 import { connectionApplicationScope } from '@agentmux/core/connections'
 import { sourceReviewItems, recoveryRecordClosed } from './publication-source-review.js'
 import type { ConnectionSourceReview, ConnectionSourceReviewAction } from '@agentmux/core/connections'
@@ -236,7 +237,7 @@ export function publicationSpeechFragments(text: string, target: PublicationTarg
 type RepresentationPart = { text: string; part?: ConversationContentRef; image?: PublicationImage; file?: PublicationFile; segments?: Array<{ text: string; image?: PublicationImage }> }
 type ContentPayload = Exclude<PublicationPayload, FailurePublicationPayload | PermissionPublicationPayload | QuestionPublicationPayload | BindingLifecyclePayload | QueryFeedbackPayload>
 type RepresentationPayload = FailurePublicationPayload | Extract<PublicationPayload, { kind: 'speech' }> | { kind: 'sequence'; parts: ContentPayload[] }
-type MaterializedPlan = PublicationContentPlan & { resourceParts?: RepresentationPart[] }
+type MaterializedPlan = PublicationContentPlan & { resourceParts?: RepresentationPart[]; rows?: RepresentationRow[] }
 function representation(parts: readonly RepresentationPart[], phase?: 'progress' | 'final', relay?: ConnectionDelivery['relay'], separator = '\n\n', inputSubmission?: import('@agentmux/core').AgentInputSubmissionObservation): RepresentationPayload {
   parts = parts.flatMap<RepresentationPart>(part => part.segments ? part.segments.map(segment => ({ ...segment, ...(part.part ? { part: part.part } : {}) })) : [part])
   const fields = { ...(phase ? { phase } : {}), ...(relay ? { relay } : {}) }
@@ -457,8 +458,13 @@ export class PublicationStore {
       throw new AgentMuxError('Publication storage could not confirm the original page. Inspect its retained frontier and operations.', 'PUBLICATION_STORAGE_UNCONFIRMED')
     }
   }
+  /** Explicit offline maintenance only. All readers must understand shared-v1.
+   * Expand every shared image before starting an older reader. */
+  rewriteCancelledImage(operationId: string, format: 'shared-v1' | 'inline'): boolean {
+    return this.transaction(() => rewriteCancelledImage(this.database, operationId, format))
+  }
   private read(row: Record<string, unknown> | undefined): PublicationOperation | null {
-    return row ? { ...JSON.parse(row.operation_json as string), state: row.state as PublicationState } : null
+    return row ? readPublication(this.database, row.operation_json as string, row.state as PublicationState) : null
   }
   inspect(operationId: string): PublicationOperation | null {
     return this.read(this.database.prepare('SELECT operation_json, state FROM connector_publication_operation WHERE operation_id=?').get(operationId))
@@ -1024,7 +1030,7 @@ export class PublicationStore {
     }
     const rows = this.representationRows(boundary, projectionId, records)
     const sources = rows.flatMap(row => row.value.kind === 'representation' && row.value.text && row.value.relay ? [row.value.relay] : [])
-    return { ...plan, ...(rows.some(row => row.value.kind === 'representation' && (row.value.image || row.value.file || row.value.segments)) ? { resourceParts: rows.map(row => row.value) } : {}), text: rows.map(row => row.value.text).filter(Boolean).join('\n\n'), ...(sources.length ? { relay: { sender: 'application', sources } } : {}) }
+    return { ...plan, rows, ...(rows.some(row => row.value.kind === 'representation' && (row.value.image || row.value.file || row.value.segments)) ? { resourceParts: rows.map(row => row.value) } : {}), text: rows.map(row => row.value.text).filter(Boolean).join('\n\n'), ...(sources.length ? { relay: { sender: 'application', sources } } : {}) }
   }
   coverage(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, limit = 30, after?: string): ConnectionDeliveryCoverage {
     const pending = "json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved'"
@@ -1224,12 +1230,16 @@ export class PublicationStore {
         // representation link in the original decision owner without rewriting
         // historical operations, prepared bytes or platform receipts.
         if (!mappingConflict) this.saveDecision(boundary, 'event-' + digest(unit.event.id), unit.event.revision, { kind: 'event-representation', event: { id: unit.event.id, revision: unit.event.revision }, records: references, ...(plan.gaps.some(gap => gap.part) ? { sourceProofs: admissionProofs(unit) } : {}), projectionId })
-        // Resolve only decisions superseded by these accepted original versions.
+        // A pending-content gap is superseded only when its replacement can actually queue.
+        const pendingResolutions: number[] = []
         const relatedGaps = unit.records.flatMap(record => this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.gap.part.record')=?").all(...scopeKey(boundary), encode(record.reference)))
         for (const row of relatedGaps) {
           const d = JSON.parse(String(row.decision_json))
           if (plan.gaps.some(gap => same(gap.part, d.gap.part) && same(gap.event, d.gap.event) && (gap.reason === d.gap.reason || gap.reason === 'resource-unavailable' && d.gap.reason === 'version-unavailable'))) continue
-          if (d.kind === 'gap' && !d.inputAlias && d.gap.part && !ambiguous.has(conversationRecordId(d.gap.part.record)) && unit.records.some(r => r.id === conversationRecordId(d.gap.part.record))) this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...d, state: 'resolved' }), Number(row.rowid))
+          if (d.kind === 'gap' && !d.inputAlias && d.gap.part && !ambiguous.has(conversationRecordId(d.gap.part.record)) && unit.records.some(r => r.id === conversationRecordId(d.gap.part.record))) {
+            if (d.gap.reason === 'version-unavailable' || d.gap.code === 'PUBLICATION_PENDING_CONTENT_UNCONFIRMED') pendingResolutions.push(Number(row.rowid))
+            else this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...d, state: 'resolved' }), Number(row.rowid))
+          }
         }
         this.saveDecision(boundary, 'scope-' + digest(unit.event.id), unit.event.revision, { kind: 'scope', event: { id: unit.event.id, revision: unit.event.revision }, excluded: plan.excluded })
         for (const gap of plan.gaps) {
@@ -1255,8 +1265,9 @@ export class PublicationStore {
         // An input's transport-only observation has no new public body or receipt.
         // Keep its original captured representation instead of dropping that receipt.
         const inputWireOnly = !plan.pieces.length && unit.records.length > 0 && unit.records.every(record => isCompleteConversationRecord(record) && record.original.kind === 'native' && record.original.item.kind === 'user-message' && conversationNativeInputWitness(record)?.key !== undefined)
-        if (!inputWireOnly) this.queueRepresentation(boundary, projectionId, unit, materialized, options.fragmentBytes ?? 4096, undefined, undefined,
+        const admitted = !inputWireOnly && this.queueRepresentation(boundary, projectionId, unit, materialized, options.fragmentBytes ?? 4096, undefined, undefined,
           plan.pieces.map(piece => options.questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined), options.fragmentText, options.speakers?.get(unit.event.id), undefined, options.replyMetadata, recovering, undefined, options.replyAddress)
+        if (admitted) for (const ordinal of pendingResolutions) this.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.state','resolved') WHERE rowid=?").run(ordinal)
         // A turn result supplements ordinary content. Its own fragment cannot replace
         // or withdraw a public answer that shares the accepted original event.
         if (plan.failure || this.latestProjection(projectionId + '-failure')) this.queueRepresentation(boundary, projectionId + '-failure', unit,
@@ -1265,7 +1276,7 @@ export class PublicationStore {
         // Explicit Core coalescence moves only representation intent. Original
         // platform mappings retire through their normal ordered effects; an
         // unknown predecessor remains inspect-only and keeps its request bytes.
-        for (const original of coalesced) {
+        if (admitted) for (const original of coalesced) {
           this.queueRepresentation(boundary, original, unit, { text: '', pieces: [], gaps: [], origins: [], excluded: [], complete: true }, options.fragmentBytes ?? 4096)
           this.queueRepresentation(boundary, original + '-failure', unit, { text: '', pieces: [], gaps: [], origins: [], excluded: [], complete: true }, options.fragmentBytes ?? 4096)
         }
@@ -1388,8 +1399,11 @@ export class PublicationStore {
     return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation
       WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal)
         AND state NOT IN ('cancelled','superseded') ORDER BY fragment_ordinal`)
-      .all(projectionId).map(row => this.read(row)!).filter(operation => operation.effect === 'upsert' &&
-        (operation.state !== 'not-applied' || operation.uploads?.at(-1)?.state !== 'unknown' || this.currentMedia(operation)))
+      .all(projectionId).map(row => this.read(row)!).filter(operation => this.currentUpsert(operation))
+  }
+  private currentUpsert(operation: PublicationOperation): boolean {
+    return operation.effect === 'upsert' && operation.state !== 'cancelled' && operation.state !== 'superseded' &&
+      (operation.state !== 'not-applied' || operation.uploads?.at(-1)?.state !== 'unknown' || this.currentMedia(operation))
   }
   private frozenUpserts(operation: PublicationOperation): PublicationOperation[] {
     const frozen = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
@@ -1442,10 +1456,11 @@ export class PublicationStore {
     this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
       .run(operationId, projectionId, revision, operation.fragment.ordinal, ...scopeKey(boundary), encode(operation), operation.state)
   }
-  private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs'], replyAddress?: true): void {
+  /** False keeps the original qualification gap open. Existing valid coverage includes unchanged fragments. */
+  private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs'], replyAddress?: true): boolean {
     const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal').all(projectionId).map(row => this.read(row)!)
     // An unresolved part never withdraws a prior complete platform representation.
-    if (!plan.failure && !plan.text && !plan.resourceParts?.some(part => part.image || part.file) && !plan.complete) return
+    if (!plan.failure && !plan.text && !plan.resourceParts?.some(part => part.image || part.file) && !plan.complete) return false
     const payload = plan.failure ?? representation(plan.resourceParts ?? [{ text: plan.text }], plan.phase, plan.relay, '\n\n', plan.inputSubmission)
     if (!question && !originalMessage && !plan.failure && (metadataEnabled || this.replyProjection(boundary, projectionId))) {
       const metadata = this.projectReplyMetadata(boundary, projectionId, unit, plan, latest.length > 0, recovering)
@@ -1473,16 +1488,19 @@ export class PublicationStore {
       same(withoutMetadata(operation.payload), withoutMetadata(parts[index]!))) && latest.some((operation, index) => !same(operation.payload, parts[index]))
     const frozenOriginal = latest.every(operation => !['cancelled', 'superseded'].includes(operation.state)) && latest.some(operation =>
       ['unknown', 'dispatching'].includes(operation.state) || operation.state === 'pending' && (operation.prepared !== undefined || operation.attempt !== undefined))
-    if (metadataOnly && frozenOriginal) return
-    if (parts.length && latest.length && latest.every(o => o.sourceRevision === revision && o.state !== 'cancelled' && o.state !== 'superseded')) return
+    if (metadataOnly && frozenOriginal) return true
+    if (parts.length && latest.length && latest.every(o => o.sourceRevision === revision && o.state !== 'cancelled' && o.state !== 'superseded')) return true
     // A form status update has its own original receipt; unchanged media must not be sent again.
-    if (question && payload.kind === 'sequence' && parts.length === latest.length && latest.every((operation, index) => operation.effect === 'upsert' && !['cancelled', 'superseded'].includes(operation.state) && same(operation.payload, parts[index]))) return
+    if (question && payload.kind === 'sequence' && parts.length === latest.length && latest.every((operation, index) => operation.effect === 'upsert' && !['cancelled', 'superseded'].includes(operation.state) && same(operation.payload, parts[index]))) return true
     const sourceProofs = admissionProofs(unit, originalProofs)
     const target = { connectionId: boundary.connectionId, application: boundary.application, externalConversationId: boundary.externalConversationId }
     const mediaSource: MediaSource = { bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
       reference: unit.event.reference!, target, sourceRecords: [...references], sourceProofs, ...(event ? { event } : {}),
       ...(replyQueryIngressId ? { replyQueryIngressId } : {}) }
     const previous = new Map(latest.map(o => [o.fragment.ordinal, o])), count = Math.max(parts.length, ...latest.map(o => o.fragment.ordinal + 1))
+    // Stage this version so a still-unqualified recovery does not persist another
+    // operation, cancel its neighbours or report a new wake to the reader.
+    const updates: PublicationOperation[] = [], inserts: PublicationOperation[] = []
     let unchangedMedia = 0
     if (parts.every(part => part.kind === 'image' || part.kind === 'file')) {
       for (const part of parts) {
@@ -1514,9 +1532,9 @@ export class PublicationStore {
       if ((prior?.state === 'pending' || prior?.state === 'not-applied') && prior.operationId !== predecessor?.operationId) {
         const upload = prior.uploads?.at(-1)
         if (!body && prior.effect === 'upsert' && prior.attempt === undefined && !prior.prepared && upload?.state === 'dispatching') {
-          this.write({ ...prior, state: 'not-applied', reason: 'effect-unconfirmed', uploads: [...prior.uploads!.slice(0, -1), { state: 'unknown' }] })
+          updates.push({ ...prior, state: 'not-applied', reason: 'effect-unconfirmed', uploads: [...prior.uploads!.slice(0, -1), { state: 'unknown' }] })
         } else if (body || prior.state !== 'not-applied' || upload?.state !== 'unknown') {
-          this.write({ ...prior, state: body ? 'superseded' : 'cancelled', ...(!body ? { reason: 'original-speech-withdrawn' as const } : {}) })
+          updates.push({ ...prior, state: body ? 'superseded' : 'cancelled', ...(!body ? { reason: 'original-speech-withdrawn' as const } : {}) })
         }
       }
       if (!body && (!predecessor || predecessor.effect === 'withdraw')) continue
@@ -1537,7 +1555,7 @@ export class PublicationStore {
           bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
           reference: unit.event.reference!, target, ...(effect === 'upsert' && retainedUploads ? { uploads: retainedUploads } : {}),
           payload, ...(plan.relay ? { relay: plan.relay } : {}), effect, fragment: { ordinal, count: parts.length }, state: 'pending', ...(parent ? { predecessorOperationId: parent.operationId } : {}) }
-        this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)').run(operationId, projectionId, revision, ordinal, ...scopeKey(boundary), encode(operation), 'pending')
+        inserts.push(operation)
         if (!parent && address?.mentionUserId && groupReply) selected = operationId
         return operation
       }
@@ -1547,10 +1565,24 @@ export class PublicationStore {
         identity = predecessor.operationId
       }
       queue(body ? 'upsert' : 'withdraw', body ?? { kind: 'speech', text: '' }, predecessor)
-
     }
+    const candidate = inserts.find(operation => operation.effect === 'upsert')
+    if (candidate && !originalMessage && !plan.failure && latest.some(operation =>
+        operation.state === 'cancelled' && operation.sourceRevision === revision)) {
+      const rows = plan.rows ?? this.representationRows(boundary, projectionId, references)
+      // A legacy contribution is never published as a newly witnessed part.
+      // Other old parts retain their original read/qualification path in the Host.
+      for (const changed of [...updates, ...inserts]) previous.set(changed.fragment.ordinal, changed)
+      const projected = [...previous.values()].filter(operation => this.currentUpsert(operation)).sort((a, b) => a.fragment.ordinal - b.fragment.ordinal)
+      if (rows.some(row => row.value.kind === 'legacy-representation') ||
+          !this.matchesRepresentation(boundary, candidate, rows, projected)) return false
+    }
+    for (const update of updates) this.write(update)
+    for (const operation of inserts) this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
+      .run(operation.operationId, projectionId, revision, operation.fragment.ordinal, ...scopeKey(boundary), encode(operation), 'pending')
     if (groupReply && !groupReply.deliveryOperationId && !groupReply.missed) this.saveDecision(boundary, 'group-reply-' + digest(groupReply.ingressId), 'current',
       selected ? { ...groupReply, deliveryOperationId: selected } : { ...groupReply, missed: true })
+    return true
   }
   /** Journal originals reuse this Outbox; a repeated notification cannot acquire a second representation. */
   private projectOriginalMessages(boundary: PublicationBoundary, unit: ConversationUnit, values: readonly PublicationA2A[], frontier: ConversationCheckpoint, fragmentBytes: number, fragmentText?: PublicationPageOptions['fragmentText'], sourceEvent: ConnectionDelivery['event'] | null = { id: unit.event.id, revision: unit.event.revision }): void {
@@ -1616,22 +1648,26 @@ export class PublicationStore {
       const { projectionId, records, sourceProofs } = JSON.parse(String(represented.decision_json)) as { projectionId: string; records: ConversationItemRef[]; sourceProofs?: PublicationOperation['sourceProofs'] }
       const before = this.latestProjection(projectionId)?.operationId
       const question = plan.pieces.map(piece => questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined)
-      this.queueRepresentation(boundary, projectionId, unit, this.materialize(boundary, projectionId, unit, plan, [], undefined, records), fragmentBytes, event, records, question, fragmentText, speaker, undefined, metadataEnabled, typeof JSON.parse(String(row.decision_json)).nativeRecoveryId === 'string', sourceProofs)
+      if (!this.queueRepresentation(boundary, projectionId, unit, this.materialize(boundary, projectionId, unit, plan, [], undefined, records), fragmentBytes, event, records, question, fragmentText, speaker, undefined, metadataEnabled, typeof JSON.parse(String(row.decision_json)).nativeRecoveryId === 'string', sourceProofs)) return false
       this.saveOrigins(boundary, plan.origins)
       let recovered = false
       for (const piece of plan.pieces) {
         if (plan.gaps.some(missing => missing.part && publicationPartKey(missing.part) === publicationPartKey(piece.part))) continue
         const id = 'gap-' + digest([...scopeKey(boundary), event, piece.part, 'resource-unavailable'])
-        const pending = this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.state')='unresolved'")
-          .get(...scopeKey(boundary), id)
-        if (pending) {
-          this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...JSON.parse(String(pending.decision_json)), state: 'resolved' }), Number(pending.rowid))
-          recovered = true
-        }
+        // One Host read covers one exact original. Resolve its resource and
+        // qualification gaps together, otherwise the latter blocks retainedResource
+        // and every new source page reopens the former ahead of it.
+        const closed = this.database.prepare(`UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.state','resolved')
+          WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND json_extract(decision_json,'$.kind')='gap'
+            AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.gap.part')=?
+            AND (record_id=? OR (json_extract(decision_json,'$.gap.reason')='version-unavailable'
+              AND json_type(decision_json,'$.gap.anchor')='object' AND json_extract(decision_json,'$.gap.event')=?))`)
+          .run(...scopeKey(boundary), encode(piece.part), id, encode(event))
+        recovered ||= closed.changes > 0
       }
       if (!plan.gaps.some(missing => missing.part && publicationPartKey(missing.part) === publicationPartKey(gap.part!))) {
-        this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...JSON.parse(String(row.decision_json)), state: 'resolved' }), Number(row.rowid))
-        recovered = true
+        const closed = this.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.state','resolved') WHERE rowid=? AND json_extract(decision_json,'$.state')='unresolved'").run(Number(row.rowid))
+        recovered ||= closed.changes > 0
       }
       return recovered || before !== this.latestProjection(projectionId)?.operationId
     })
@@ -1744,7 +1780,64 @@ export class PublicationStore {
     if (!rows.length) records.push(...(operation.sourceRecords ?? [operation.reference]).filter((reference): reference is ConversationItemRef => reference.source.kind === 'native' || reference.source.kind === 'captured'))
     return [...new Map(records.map(record => [conversationRecordId(record), record])).values()]
   }
-  /** New qualification must account for the exact frozen bytes, not bless another version's payload. */
+  /** The same whole-version test applies before restoring a cancelled body and before dispatch. */
+  private matchesRepresentation(boundary: PublicationBoundary, operation: PublicationOperation, rows: RepresentationRow[], latest: PublicationOperation[]): boolean {
+    const content = operation.payload as ContentPayload
+    const latestSpeech = latest.find(value => value.payload.kind === 'speech')?.payload
+    const payload = representation(rows.map(row => row.value), content.phase, content.relay, '\n\n', latestSpeech?.kind === 'speech' ? latestSpeech.inputSubmission : undefined)
+    const assemble = (operations: PublicationOperation[], currentMedia = false) => {
+      // Media has no input observation. Each whole version uses its own speech
+      // metadata, including absence, even when an unchanged image spans versions.
+      const speeches = operations.flatMap(value => value.payload.kind === 'speech' ? [value.payload] : [])
+      const inputSubmission = speeches[0]?.inputSubmission
+      if (speeches.some(value => !same(value.inputSubmission, inputSubmission))) return
+      const metadata = speeches.at(-1)?.replyMetadata
+      if (speeches.slice(0, -1).some(value => value.replyMetadata !== undefined)) return
+      if (metadata) {
+        const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? LIMIT 1")
+          .get(...scopeKey(boundary), 'reply-snapshot-' + digest([operation.projectionId, metadata]))
+        if (!row) return
+        const snapshot = JSON.parse(String(row.decision_json)) as { metadata: ReplyPublicationMetadata }
+        if (!same(snapshot.metadata, metadata)) return
+      }
+      const questions = operations.filter(value => value.payload.kind === 'question')
+      if (questions.length > 1 || questions.length && operations.at(-1) !== questions[0]) return
+      // Original part qualification is separate. Compare the current observation
+      // with identical retained media without rewriting that image's original effect.
+      const currentPart = (media: ImagePublicationPayload | FilePublicationPayload) => currentMedia && payload.kind === 'sequence'
+        ? payload.parts.find((part): part is ImagePublicationPayload | FilePublicationPayload => sameMediaEffect(part, media))?.part ?? media.part : media.part
+      const body = representation(operations.filter(value => value.payload.kind !== 'question').map(value => value.payload.kind === 'image' ? { text: '', part: currentPart(value.payload), image: value.payload.image }
+        : value.payload.kind === 'file' ? { text: '', part: currentPart(value.payload), file: value.payload.file }
+        : { text: value.payload.kind === 'speech' ? value.payload.text : '' }), content.phase, content.relay, '', inputSubmission)
+      withReplyMetadata(body, metadata)
+      return { body, whole: questions.length ? questionRepresentation(body, questions[0]!.payload as QuestionPublicationPayload) : body }
+    }
+    const retained = assemble(latest, true)
+    if (retained) withReplyMetadata(payload, latest.flatMap(value => value.payload.kind === 'speech' && value.payload.replyMetadata ? [value.payload.replyMetadata] : []).at(-1))
+    const current = latest.some(value => value.operationId === operation.operationId && same(value.payload, operation.payload))
+    const question = current && operation.payload.kind === 'question' && operation.payload.text === questionText(payload) &&
+      digest(operation.payload) === operation.sourceRevision
+    const matches = current && retained && same(payload, retained.body) &&
+      latest.every(value => ['speech', 'image', 'file', 'question'].includes(value.payload.kind))
+    // A neighbor may change while a started original fragment remains exact. Verify both
+    // the current accepted representation and its original immutable frozen cohort.
+    if (matches) {
+      if (latest.length === operation.fragment.count && digest(retained.whole) === operation.sourceRevision) return true
+      if (operation.fragment.count < latest.length && operation.fragment.ordinal < operation.fragment.count &&
+        latest.every(value => value.payload.kind === 'image' || value.payload.kind === 'file')) {
+        const prefix = latest.slice(0, operation.fragment.count)
+        if (prefix.every((value, index) => value.fragment.ordinal === index && sameMediaSource(value, operation)) &&
+          digest({ kind: 'sequence', parts: prefix.map(value => value.payload) }) === operation.sourceRevision) return true
+      }
+    }
+    if (matches || question) {
+      const frozen = this.frozenUpserts(operation)
+      if (question && frozen.length === 1 && same(frozen[0]!.payload, operation.payload)) return true
+      const prior = matches && frozen.length === operation.fragment.count && assemble(frozen)
+      if (prior && digest(prior.whole) === operation.sourceRevision) return true
+    }
+    return false
+  }
   qualifyPending(boundary: PublicationBoundary, operation: PublicationOperation,
     originals: ReadonlyMap<string, { unit: ConversationUnit; frontier: ConversationCheckpoint; resolved: ReadonlyMap<string, ResolvedPublicationPart> }>, frontier: ConversationCheckpoint): 'qualified' | 'cancelled' | 'unavailable' {
     return this.transaction(() => {
@@ -1757,7 +1850,6 @@ export class PublicationStore {
         return row && same(JSON.parse(String(row.decision_json)).payload, operation.payload) ? 'qualified' : 'unavailable'
       }
       if (!['speech', 'image', 'file', 'question'].includes(operation.payload.kind)) return 'unavailable'
-      const content = operation.payload as ContentPayload
       const rows = this.representationRows(boundary, operation.projectionId, operation.sourceRecords)
       const failures: Array<{ reason: 'outside-conversation-scope' | 'private-content' | 'public-content-unconfirmed' | 'version-unavailable'; part?: ConversationContentRef; record?: ConversationItemRef; frontier?: ConversationCheckpoint }> = []
       if (!rows.length) failures.push({ reason: 'public-content-unconfirmed' })
@@ -1789,62 +1881,8 @@ export class PublicationStore {
         this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...retained, part, purpose: 'conversation', ...(record.original.kind === 'native' ? { contentEligibility: 'public' } : {}) }), row.ordinal)
         qualified.push({ part, frontier: original.frontier })
       }
-      // Verify the original whole payload and its exact stored fragments as well as each qualified slot.
       if (!failures.length) {
-        const latest = this.currentUpserts(operation.projectionId)
-        const latestSpeech = latest.find(value => value.payload.kind === 'speech')?.payload
-        const payload = representation(rows.map(row => row.value), content.phase, content.relay, '\n\n', latestSpeech?.kind === 'speech' ? latestSpeech.inputSubmission : undefined)
-        const assemble = (operations: PublicationOperation[], currentMedia = false) => {
-          // Media has no input observation. Each whole version uses its own speech
-          // metadata, including absence, even when an unchanged image spans versions.
-          const speeches = operations.flatMap(value => value.payload.kind === 'speech' ? [value.payload] : [])
-          const inputSubmission = speeches[0]?.inputSubmission
-          if (speeches.some(value => !same(value.inputSubmission, inputSubmission))) return
-          const metadata = speeches.at(-1)?.replyMetadata
-          if (speeches.slice(0, -1).some(value => value.replyMetadata !== undefined)) return
-          if (metadata) {
-            const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? LIMIT 1")
-              .get(...scopeKey(boundary), 'reply-snapshot-' + digest([operation.projectionId, metadata]))
-            if (!row) return
-            const snapshot = JSON.parse(String(row.decision_json)) as { metadata: ReplyPublicationMetadata }
-            if (!same(snapshot.metadata, metadata)) return
-          }
-          const questions = operations.filter(value => value.payload.kind === 'question')
-          if (questions.length > 1 || questions.length && operations.at(-1) !== questions[0]) return
-          // Qualification above still owns every accepted part. Compare its current observation
-          // with identical retained media without rewriting that image's original effect.
-          const currentPart = (media: ImagePublicationPayload | FilePublicationPayload) => currentMedia && payload.kind === 'sequence'
-            ? payload.parts.find((part): part is ImagePublicationPayload | FilePublicationPayload => sameMediaEffect(part, media))?.part ?? media.part : media.part
-          const body = representation(operations.filter(value => value.payload.kind !== 'question').map(value => value.payload.kind === 'image' ? { text: '', part: currentPart(value.payload), image: value.payload.image }
-            : value.payload.kind === 'file' ? { text: '', part: currentPart(value.payload), file: value.payload.file }
-            : { text: value.payload.kind === 'speech' ? value.payload.text : '' }), content.phase, content.relay, '', inputSubmission)
-          withReplyMetadata(body, metadata)
-          return { body, whole: questions.length ? questionRepresentation(body, questions[0]!.payload as QuestionPublicationPayload) : body }
-        }
-        const retained = assemble(latest, true)
-        if (retained) withReplyMetadata(payload, latest.flatMap(value => value.payload.kind === 'speech' && value.payload.replyMetadata ? [value.payload.replyMetadata] : []).at(-1))
-        const current = latest.some(value => value.operationId === operation.operationId && same(value.payload, operation.payload))
-        const question = current && operation.payload.kind === 'question' && operation.payload.text === questionText(payload) &&
-          digest(operation.payload) === operation.sourceRevision
-        const matches = current && retained && same(payload, retained.body) &&
-          latest.every(value => ['speech', 'image', 'file', 'question'].includes(value.payload.kind))
-        // A neighbor may change while a started original fragment remains exact. Verify both
-        // the current accepted representation and its original immutable frozen cohort.
-        if (matches) {
-          if (latest.length === operation.fragment.count && digest(retained.whole) === operation.sourceRevision) return 'qualified'
-          if (operation.fragment.count < latest.length && operation.fragment.ordinal < operation.fragment.count &&
-            latest.every(value => value.payload.kind === 'image' || value.payload.kind === 'file')) {
-            const prefix = latest.slice(0, operation.fragment.count)
-            if (prefix.every((value, index) => value.fragment.ordinal === index && sameMediaSource(value, operation)) &&
-              digest({ kind: 'sequence', parts: prefix.map(value => value.payload) }) === operation.sourceRevision) return 'qualified'
-          }
-        }
-        if (matches || question) {
-          const frozen = this.frozenUpserts(operation)
-          if (question && frozen.length === 1 && same(frozen[0]!.payload, operation.payload)) return 'qualified'
-          const prior = matches && frozen.length === operation.fragment.count && assemble(frozen)
-          if (prior && digest(prior.whole) === operation.sourceRevision) return 'qualified'
-        }
+        if (this.matchesRepresentation(boundary, operation, rows, this.currentUpserts(operation.projectionId))) return 'qualified'
         failures.push({ reason: 'version-unavailable' })
       }
       // An already attempted request retains its prepared bytes and original receipt. It is never requalified into another effect.

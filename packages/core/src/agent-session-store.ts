@@ -7,7 +7,9 @@ import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { prepareColdSegment, publishColdSegment, warmColdFrames, collectColdSegments, removeUnusedColdSegments,
   forgetColdSegments, registerColdSegment } from './captured-cold-segments.js'
 import { assertInlineSnapshot, checkInlineBatch, deleteCapturedVersionBatch, inlineRecoverySegments, inlineSnapshotRevision, type InlineCursor } from './session-tier-recovery.js'
+import { archiveSessionSource, archiveSource } from './session-archive-source.js'
 import { parseAgentSessionTierInput, type AgentSessionTierInput, type AgentSessionTierResult } from './agent-session-record.js'
+import { reclaimSessionPages } from './session-page-reclamation.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
@@ -3910,6 +3912,22 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     finally { await release() }
   }
 
+  /** Release each short read before compression so the original rollback-journal writer can progress. */
+  async [archiveSessionSource](id: string) {
+    const db = await readCurrentSessionDatabase(this.path, { readOnly: true })
+    if (!db) throw new AgentMuxError('The original committed Session database is unavailable.', 'AGENT_SESSION_STORE_UNAVAILABLE')
+    try {
+      const version = db.prepare('PRAGMA data_version')
+      const cut = version.get()!.data_version
+      const active = this.sessionMetadata(db, id), retired = this.retiredSession(db, id)
+      if (retired?.recordDeletion) deletedAgentSessionRecord(id)
+      if ((active ?? retired)?.agentSessionId !== id)
+        throw new AgentMuxError('The exact original Session is unavailable.', 'UNKNOWN_AGENT_SESSION')
+      const source = archiveSource(db, id, active, retired, promptAdmissionRecords(active), promptRecordId)
+      return { ...source, unchanged: () => cut === version.get()!.data_version, close: () => db.close() }
+    } catch (error) { db.close(); throw error }
+  }
+
   /** Take a fresh cut of the original database, using SQLite online backup when cloning is unavailable. */
   async captureRecovery(directory: string): Promise<{ revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }> {
     await this.tail
@@ -4566,13 +4584,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         if (!published.frames) {
           removeUnusedColdSegments(this.db, [segment])
           forgetColdSegments(this.db, [segment])
-        } else if (this.db.prepare('PRAGMA auto_vacuum').get()?.auto_vacuum === 2) {
-          // Only this explicit handover pays for truncation. Never vacuum an
-          // unbounded backlog or change the mode of an existing database.
-          const pageSize = Number(this.db.prepare('PRAGMA page_size').get()!.page_size)
-          const pages = Math.min(256, Math.floor(published.reusableBytes / pageSize))
-          if (pages > 0) this.db.exec(`PRAGMA incremental_vacuum(${pages})`)
-        }
+        } else reclaimSessionPages(this.db, published.reusableBytes)
         Object.assign(result, published)
         this.dirty = true
       }, signal, id)

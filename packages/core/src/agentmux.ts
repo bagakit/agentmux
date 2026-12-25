@@ -294,11 +294,20 @@ async function main(): Promise<number> {
   if (invocation.sourceHost !== undefined && (playbook || method === 'mesh.code.read' || method === 'goal.plan.verify' || method === 'system.metrics.profile.analyze' || method === 'system.endpoint' && !invocation.params.inspect)) {
     throw new AgentMuxError('--source-host selects a Source business service. This local/static command uses its original default or explicit endpoint.', 'INVALID_CLI_ARGUMENT')
   }
-  if (method === 'storage.session.compact') {
+  if (method === 'storage.session.compact' || method === 'storage.session.archive.create' || method === 'storage.session.archive.read') {
     assertAgentToolContextAvailable()
     if (invocation.sourceHost !== undefined || invocation.endpoint !== undefined || process.env.AGENTMUX_RPC_ENDPOINT ||
         agentMuxRpcEnvironmentCredentials())
       throw new AgentMuxError('Use the original local user shell without an Agent or endpoint selector.', 'CONTROL_PERMISSION_DENIED')
+    if (method !== 'storage.session.compact') {
+      const { createSessionArchive, readSessionArchive } = await import('./session-archive.js')
+      const { directory, session, output, file, after, limit, indexSha256 } = invocation.params
+      const result = method === 'storage.session.archive.create'
+        ? await createSessionArchive(String(directory), String(session), String(output))
+        : await readSessionArchive(String(file), after as number | undefined, limit as number | undefined, indexSha256 as string | undefined)
+      write({ ok: true, operation: method, result })
+      return 0
+    }
     const { compactSessionDatabase } = await import('./session-compaction.js')
     const result = await compactSessionDatabase(String(invocation.params.directory), invocation.params.apply === true)
     write({ ok: true, operation: method, result })

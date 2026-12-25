@@ -182,7 +182,7 @@ export async function snapshotRecoveryFile(source: string, destination: string):
   }
 }
 
-function recoveryReserve(): bigint {
+export function recoveryReserve(): bigint {
   return automaticCapture.getStore() ? backgroundWriteReserveBytes : 64n * 1024n * 1024n
 }
 

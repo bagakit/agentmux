@@ -9,7 +9,8 @@ import { type DirectoryWriteParent, directoryRenameAt, directoryUnlinkAt, openDi
 import { AgentMuxError } from './errors.js'
 import { darwinPrivateBytes } from './native-file-clone.js'
 import { verifyCompactedSession } from './session-compaction-check.js'
-import { dataGeneration, requireRecoverySpace, stamp } from './storage-snapshot.js'
+import { dataGeneration, recoveryReserve, requireRecoverySpace, stamp } from './storage-snapshot.js'
+import { reclaimSessionPages, sessionReclamationPages } from './session-page-reclamation.js'
 import { syncDatabasePath } from './sqlite-commit-confirmation.js'
 
 const flags = constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -60,7 +61,40 @@ function inventory(db: DatabaseSync, file: string) {
     FROM pragma_page_size,pragma_page_count,pragma_freelist_count,pragma_auto_vacuum`).get()!
   return { allocatedBytes: Number(info.blocks * 512n), fileBytes: Number(info.size),
     freePageBytes: Number(pages.freelist_count) * Number(pages.page_size),
-    incremental: pages.auto_vacuum === 2 }
+    pageSize: Number(pages.page_size), incremental: pages.auto_vacuum === 2 }
+}
+
+type Inventory = ReturnType<typeof inventory>
+
+function stagingBytes(before: Inventory) {
+  return before.incremental
+    ? sessionReclamationPages(before.pageSize, before.freePageBytes) * before.pageSize
+    : before.fileBytes
+}
+
+// Inspection never builds a candidate, walks dbstat or assumes the owner
+// has exited. A changing file cannot supply a stable private allocation.
+function inspectSpace(directory: string, held: FileHandle, file: string, source: BigIntStats, before: Inventory) {
+  if (before.incremental && !before.freePageBytes) return { status: 'no-free-pages' as const }
+  let availableBytes: number, requiredAvailableBytes: number
+  try {
+    availableBytes = available(directory)
+    requiredAvailableBytes = stagingBytes(before) + Number(recoveryReserve())
+  } catch { return { status: 'unconfirmed' as const } }
+  const space = { availableBytes, requiredAvailableBytes, shortfallBytes: Math.max(0, requiredAvailableBytes - availableBytes) }
+  if (space.shortfallBytes) return { ...space, status: 'insufficient-space' as const }
+  try {
+    const generation = dataGeneration(held)
+    const exclusive = darwinPrivateBytes(held)
+    if (generation !== undefined && dataGeneration(held) === generation && stamp(privateFile(file)) === stamp(source) &&
+        exclusive !== undefined && exclusive <= source.blocks * 512n) {
+      const privateBytes = Number(exclusive)
+      const shared = !privateBytes || before.incremental && privateBytes !== before.allocatedBytes
+      return { ...space, status: shared ? 'shared' as const : 'offline-check-required' as const,
+        privateBytes, sharedBytes: before.allocatedBytes - privateBytes }
+    }
+  } catch { /* Losing the optional allocation probe does not invalidate the earlier SQLite observation. */ }
+  return { ...space, status: 'unconfirmed' as const }
 }
 
 // dbstat aggregates visit a whole B-tree before yielding their first row.
@@ -164,11 +198,13 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
     const info = await lstat(directory, { bigint: true })
     if (!info.isDirectory() || info.uid !== BigInt(process.getuid!()) || (info.mode & 0o077n)) unavailable()
     if (!apply) {
-      const { selected } = await openOriginal(resources, directory, logical)
+      const { selected, held } = await openOriginal(resources, directory, logical)
       const db = await readCurrentSessionDatabase(logical, { readOnly: true })
       if (!db) unavailable()
-      try { return { status: 'inspected', ...inventory(db, selected.physical) } }
-      finally { db.close() }
+      let before: Inventory
+      try { before = inventory(db, selected.physical) } finally { db.close() }
+      return { status: 'inspected', ...before,
+        preflight: inspectSpace(directory, held, selected.physical, selected.source, before) }
     }
     const parent = resources.adopt(await openDirectoryWriteParent(directory, {
       dev: String(info.dev), ino: String(info.ino), realpath: directory
@@ -194,21 +230,56 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
       if ((await original(directory, logical)).version !== selected.version) busy()
       owner(); writer()
       unchanged(held, physical, stamp(source), generation)
-      return { status: 'already-incremental', before }
+      if (!before.freePageBytes) return { status: 'already-incremental', before }
     }
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') busy()
     // Extent accounting alone can take tens of seconds on a fragmented
     // APFS volume. Check space before that work and again before writing.
-    await requireRecoverySpace(directory, source.size)
+    await requireRecoverySpace(directory, BigInt(stagingBytes(before)))
     const exclusive = darwinPrivateBytes(held)
     if (exclusive === undefined || exclusive > source.blocks * 512n) unavailable()
     const privateBytes = Number(exclusive)
+    // Both offline paths fence the original incarnation after all slow
+    // accounting. No raw descriptor may close while SQLite holds this lock.
+    const fenceOriginal = async () => {
+      const fence = await readCurrentSessionDatabase(logical)
+      if (!fence) unavailable()
+      resources.adopt(fence, connection => { if (connection.isOpen) connection.close() })
+      fence.exec('PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE')
+      if ((await original(directory, logical)).version !== selected.version) busy()
+      owner(); writer()
+      noJournals(logical, physical)
+      assertIdle(physical)
+      unchanged(held, physical, stamp(source), generation)
+      if (darwinPrivateBytes(held) !== exclusive) busy()
+      return fence
+    }
+    if (before.incremental) {
+      // Relocating live pages can split a clone, even if the file shrinks.
+      if (privateBytes !== before.allocatedBytes) return { status: 'shared', before, privateBytes }
+      db.close()
+      const initial = available(directory)
+      const fence = await fenceOriginal()
+      await requireRecoverySpace(directory, BigInt(stagingBytes(before)))
+      reclaimSessionPages(fence, before.freePageBytes)
+      try { fence.exec('COMMIT') } catch (error) {
+        if (!fence.isTransaction) published = true
+        throw error
+      }
+      published = true
+      await held.sync()
+      await syncDirectoryWriteParent(parent)
+      const after = inventory(fence, physical)
+      return { status: 'reclaimed', before, after, privateBytes,
+        allocationReductionBytes: privateBytes - after.allocatedBytes,
+        initialAvailableBytes: initial, volumeAvailableDeltaBytes: available(directory) - initial }
+    }
     if (exclusive < source.size - BigInt(before.freePageBytes)) {
       const payloadLowerBoundBytes = retainedPayload(db, privateBytes)
       if (payloadLowerBoundBytes >= privateBytes) return { status: 'shared', before, privateBytes, payloadLowerBoundBytes }
     }
     const initial = available(directory)
-    await requireRecoverySpace(directory, source.size)
+    await requireRecoverySpace(directory, BigInt(stagingBytes(before)))
     const { target, pending } = await reserveScratch(directory, id)
     resources.use(target)
     resources.defer(() => { if (!published) discardScratch(parent, id, basename(pending)) })
@@ -234,20 +305,10 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
     }
     candidate.close()
     db.close()
-    // EXCLUSIVE fences independent SQLite writers through the atomic rename.
-    // All raw FDs stay open through the fence so close(2) cannot drop its locks.
-    const fence = await readCurrentSessionDatabase(logical)
-    if (!fence) unavailable()
-    resources.adopt(fence, connection => { if (connection.isOpen) connection.close() })
-    fence.exec('BEGIN EXCLUSIVE')
-    if ((await original(directory, logical)).version !== selected.version) busy()
-    owner(); writer()
-    noJournals(logical, physical, pending)
-    assertIdle(physical)
+    const fence = await fenceOriginal()
+    noJournals(pending)
     assertIdle(pending)
-    unchanged(held, physical, stamp(source), generation)
     unchanged(target, pending, stamp(finished), copyGeneration)
-    if (darwinPrivateBytes(held) !== exclusive) busy()
     directoryRenameAt(parent, basename(pending), basename(physical))
     published = true
     await syncDirectoryWriteParent(parent)
@@ -257,7 +318,7 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
       allocationReductionBytes: Number(exclusive - finished.blocks * 512n),
       initialAvailableBytes: initial, stagedAvailableBytes, volumeAvailableDeltaBytes: available(directory) - initial }
   } catch (error) {
-    if (published) throw new AgentMuxError('Session file replacement may have completed. Inspect the original path before retrying.',
+    if (published) throw new AgentMuxError('Session compaction may have completed. Keep the owner offline and inspect the original path before retrying.',
       'AGENT_SESSION_STORE_DURABILITY_UNCONFIRMED')
     if (error instanceof AgentMuxError) throw error
     const { code, errcode } = (error ?? {}) as { code?: string; errcode?: number }

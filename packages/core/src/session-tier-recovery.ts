@@ -1,12 +1,11 @@
 import { setImmediate } from 'node:timers/promises'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { lstat } from 'node:fs/promises'
 import { readCurrentSessionDatabase } from './agent-session-database.js'
-import { coldDirectory, coldLocatorDigest, coldUnavailable, isColdFrame, locatorBytes } from './captured-cold-file.js'
+import { coldLocatorDigest, coldUnavailable, isColdFrame, locatorBytes } from './captured-cold-file.js'
 import { warmColdFrames } from './captured-cold-segments.js'
 import { AgentMuxError } from './errors.js'
-import { absent, requireRecoverySpace, syncFile } from './storage-snapshot.js'
+import { requireRecoverySpace, syncFile } from './storage-snapshot.js'
 
 // A missing directory entry cannot prove a self-contained record. SQLite can
 // filter by stored BLOB length without reading overflow pages. Only locator-sized
@@ -56,19 +55,22 @@ export function inlineSnapshotRevision(sha256: string) { return 'inline:' + sha2
 // No live writer or live read transaction is held during this verification.
 export async function assertInlineSnapshot(db: DatabaseSync) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_record_versions'").get()) return
-  // The composite Session key puts no constraints on SQLite's signed rowid.
-  const boundary = db.prepare('SELECT rowid FROM captured_record_versions WHERE rowid>=? ORDER BY rowid LIMIT 1 OFFSET 2047')
-  boundary.setReadBigInts(true)
-  const candidates = db.prepare(locatorCandidates + ' AND rowid BETWEEN ? AND ?')
-  const last = (1n << 63n) - 1n
+  // One forward pass on the private copy. LIMIT bounds input *before* the
+  // length test, including when a large snapshot has no external details.
+  // Only locator-sized BLOBs cross the JS boundary. Do not read payloads
+  // into a temporary table just to find each batch's last signed rowid.
+  const batch = db.prepare(`SELECT max(id) AS last, group_concat(candidate) AS candidates FROM (
+    SELECT rowid AS id, CASE WHEN octet_length(item_json)=? AND typeof(item_json)='blob'
+      THEN hex(item_json) END AS candidate FROM captured_record_versions
+      WHERE rowid>=? ORDER BY rowid LIMIT 2048)`)
+  batch.setReadBigInts(true)
   let lower = -(1n << 63n)
   for (;;) {
-    const end = boundary.get(lower)
-    const upper = end ? end.rowid as bigint : last
-    for (const row of candidates.iterate(locatorBytes, lower, upper))
-      if (row.item_json instanceof Uint8Array && isColdFrame(row.item_json)) coldUnavailable()
-    if (upper === last) return
-    lower = upper + 1n
+    const row = batch.get(locatorBytes, lower) as { last: bigint | null; candidates: string | null }
+    if (row.candidates) for (const candidate of row.candidates.split(','))
+      if (isColdFrame(Buffer.from(candidate, 'hex'))) coldUnavailable()
+    if (row.last === null || row.last === (1n << 63n) - 1n) return
+    lower = row.last + 1n
     await setImmediate()
   }
 }
@@ -83,12 +85,8 @@ export async function inlineRecoverySegments(file: string, sourcePath: string, i
     if (!db || db.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
       throw new AgentMuxError('The staged Session database changed before recovery capture.', 'RECOVERY_SOURCE_CHANGED')
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_cold_segments'").get()) {
-      // Only capture can observe the original directory. An offline import
-      // may have lost both its segment registry and the original directory.
-      if (purpose === 'capture') {
-        try { await lstat(coldDirectory(sourcePath)) }
-        catch (error) { if (absent(error)) return; throw error }
-      }
+      // A lost registry and directory can leave committed locators behind.
+      // Only an actual new snapshot pays for this check, never revision reuse.
       return await assertInlineSnapshot(db)
     }
     const next = db.prepare('SELECT session_id, epoch, first_sequence FROM captured_cold_segments ORDER BY session_id, epoch, first_sequence LIMIT 1')
