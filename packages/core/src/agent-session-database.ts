@@ -2,7 +2,7 @@ import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
 import type { SessionRuntimeAddress } from './runtime-address.js'
 import { startupObservationHistorySchema } from './agent-session-recovery/startup-observation-history.js'
-import { lstatSync, readlinkSync } from 'node:fs'
+import { lstatSync, readlinkSync, readFileSync, readdirSync } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -186,10 +186,16 @@ async function marker(path: string): Promise<string | null> {
     }
   }
   const current = await read(`${path}.sqlite-identity`)
-  if (current !== null && !/^[A-Za-z0-9_-]+$/u.test(current)) throw new Error('The original Session incarnation is unreadable.')
   let original: string | null
+  try { original = await read(`${path}.sqlite-identity.original`) }
+  catch (error) { return resolveMarker(current, null, error) }
+  return resolveMarker(current, original)
+}
+
+function resolveMarker(current: string | null, original: string | null, recoveryError?: unknown): string | null {
+  if (current !== null && !/^[A-Za-z0-9_-]+$/u.test(current)) throw new Error('The original Session incarnation is unreadable.')
   try {
-    original = await read(`${path}.sqlite-identity.original`)
+    if (recoveryError) throw recoveryError
     if (original !== null && !/^[A-Za-z0-9_-]+$/u.test(original)) throw new Error('The recovery incarnation is unreadable.')
   } catch (error) {
     if (current === null) throw error
@@ -205,9 +211,14 @@ async function assertNewDatabaseNamespace(path: string): Promise<void> {
   let names: string[]
   try { names = await readdir(dirname(path)) }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+  const alias = canonicalSessionFile(path) !== undefined && names.includes(sqliteFileName) && await sessionDatabaseFile(path) !== path
+  checkUnusedNamespace(path, names, alias)
+}
+
+function checkUnusedNamespace(path: string, names: string[], alias: boolean): void {
   const prefix = basename(path) + '.original-'
   if (names.includes(basename(path) + '.sqlite-identity.original') ||
-      canonicalSessionFile(path) !== undefined && names.includes(sqliteFileName) && await sessionDatabaseFile(path) === path ||
+      canonicalSessionFile(path) !== undefined && names.includes(sqliteFileName) && !alias ||
       names.some(name => name.startsWith(prefix) && /^[a-f0-9]{64}$/u.test(name.slice(prefix.length)))) throw new Error(
     'This used Session namespace lost its database and acknowledgement. Its original archive was retained; inspect or restore the original owner instead of initializing an empty catalog.')
 }
@@ -229,6 +240,32 @@ function validate(db: DatabaseSync, acknowledged: string | null): string {
     throw new Error('The acknowledged Session database identity changed. Restore its original file; no facts have been re-imported.')
   }
   return incarnation
+}
+
+// Last resort when an external authorization wait invalidated a checked
+// binding twice. Do not let another asynchronous operation separate this
+// observation from native dispatch, or hold a read transaction across a wait.
+export function observeSessionDatabaseNow<T>(path: string, sqlite: typeof import('node:sqlite'),
+  read: (db: DatabaseSync) => T, pristine: () => T): T {
+  function optional<V>(action: () => V): V | null {
+    try { return action() }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+  }
+  const current = optional(() => readFileSync(path + '.sqlite-identity', 'utf8'))
+  let original: string | null = null, recoveryError: unknown
+  try { original = optional(() => readFileSync(path + '.sqlite-identity.original', 'utf8')) }
+  catch (error) { recoveryError = error }
+  const acknowledged = resolveMarker(current, original, recoveryError)
+  if (acknowledged === null && !optional(() => lstatSync(path))) {
+    checkUnusedNamespace(path, optional(() => readdirSync(dirname(path))) ?? [], false)
+    return pristine()
+  }
+  const db = new sqlite.DatabaseSync(path, { readOnly: true })
+  try {
+    db.exec('PRAGMA busy_timeout = 0')
+    validate(db, acknowledged)
+    return read(db)
+  } finally { db.close() }
 }
 
 function closeAfterFailure(db: DatabaseSync, failure: unknown): never {

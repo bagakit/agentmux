@@ -1,3 +1,4 @@
+import { currentRunBinding, terminalInputRevision, terminalStoreRevision } from './terminal-input-revision.js'
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
 import { activityLookup, retainTaskEvidence, retiredActivity, type StoredActivityCommit } from './session-directory-time.js'
@@ -63,7 +64,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
-import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
+import { observeSessionDatabaseNow, openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
 } from './agent-session-database.js'
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
@@ -2392,8 +2393,12 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   private retiredRunIds = new Set<string>()
 
   async hasAgentRun(value: AgentMuxRunRef): Promise<boolean> {
-    const run = runRef(value)
-    return this.sessionRunIds.has(run.runId) || this.retiredRunIds.has(run.runId)
+    const { runId } = runRef(value)
+    return this.sessionRunIds.has(runId) || this.retiredRunIds.has(runId)
+  }
+  [currentRunBinding](runId: string): boolean | undefined {
+    if (this.hasAgentRun !== AgentMuxMemoryAgentSessionStore.prototype.hasAgentRun) return
+    return this.sessionRunIds.has(runId) || this.retiredRunIds.has(runId)
   }
   async readAgentRunOwner(value: AgentMuxRunRef): Promise<AgentRunOwner | null> {
     const { runId } = runRef(value), id = this.sessionRunIds.get(runId)
@@ -3385,6 +3390,9 @@ export function defaultAgentMuxAgentSessionStorePath(): string {
 }
 
 const requireNative = createRequire(import.meta.url)
+function hasRunBinding(db: DatabaseSync, id: string): boolean {
+  return !!db.prepare('SELECT 1 FROM run_bindings WHERE run_id=?').get(id)
+}
 
 function sessionStorageFailure(error: unknown, stage: string, cleanup: unknown[] = [], preserveError = false): Error {
   // Keep business and durability receipts intact: their identity controls Run retention.
@@ -3741,11 +3749,28 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return pending
   }
 
+  [currentRunBinding](id: string): boolean | undefined {
+    if (this.hasAgentRun !== AgentMuxFileAgentSessionStore.prototype.hasAgentRun) return
+    if (this.runBindingWrites.has(id)) throw new AgentMuxError(
+      'The original Run has a pending binding. Retry after it settles.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+    if (this.database) return hasRunBinding(this.database, id)
+    try {
+      return observeSessionDatabaseNow(this.path, requireNative('node:sqlite'), db => hasRunBinding(db, id), () => false)
+    } catch (error) { throw sessionStorageFailure(error, 'read') }
+  }
+
+  // Uncommitted bindings (including removals) must never certify a channel.
+  [terminalInputRevision](runId: string, previous?: string): string | undefined {
+    if (this.hasAgentRun !== AgentMuxFileAgentSessionStore.prototype.hasAgentRun ||
+        this.runBindingWrites.has(runId) || this.database) return
+    return terminalStoreRevision(this.path, previous)
+  }
+
   async hasAgentRun(value: AgentMuxRunRef): Promise<boolean> {
     const id = runRef(value).runId
     // An admitted binding is not absent because its SQL write is still queued.
     await Promise.all(this.runBindingWrites.get(id) ?? [])
-    return await this.withReadDatabase(db => !!db.prepare('SELECT 1 FROM run_bindings WHERE run_id=?').get(id), () => {
+    return await this.withReadDatabase(db => hasRunBinding(db, id), () => {
       throw new AgentMuxError('Original Run ownership is unconfirmed. Keep the Run and inspect its original Store.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
     }, undefined, this.database ? false : 'observation', () => false)
   }

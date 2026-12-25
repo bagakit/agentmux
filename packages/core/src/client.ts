@@ -1,3 +1,4 @@
+import { currentRunBinding, terminalInputRevision } from './terminal-input-revision.js'
 import { parseAgentDerivation, type AgentMuxAgentDerivation } from './agent-child-relation.js'
 import type { AgentCapturedTimelineRead } from './types.js'
 import { capturedSystemContextId } from './conversation.js'
@@ -253,7 +254,7 @@ import { readRecordedFile, readRecordedImage, readRecordedMarkdownImage } from '
 import { nativeContentSnapshotBacking, nativeContentSnapshotBacked, isNativeContentReference, nativeContentNeedsRevalidation, readNativeContentResource, revalidateNativeContentReference } from './native-history-content.js'
 import { readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type NativeUsagePage } from './session-history-reader.js'
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
-import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, sessionHistoryMetadata, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
+import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, sessionHistoryMetadata, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
 import { agentLifecycleOperationIdentity, assertMetadataIdentity, nativeCreationOwners } from "./agent-session-identity.js";
 import {
@@ -1666,6 +1667,7 @@ export class AgentMuxClient {
   private readonly pendingLifecycleBindings = new Map<string, AgentHookBinding>()
   private reopensDisposed = false
   private readonly agentInputLanes = new Map<string, AgentInputLane>()
+  private readonly rawTerminalChecks = new WeakMap<CtxmuxAdapterInputChannel, { runId: string; revision: string }>()
   private readonly rawInputAdmissions = new Map<string, Promise<void>>()
   private readonly launchHookReads = new Map<string, { signal: AbortSignal; result: Promise<AgentProviderHookActivation> }>()
   private readonly providerReads = new Set<AbortController>()
@@ -6640,16 +6642,17 @@ export class AgentMuxClient {
     return await this.kernel.observePreparedStartRetirement(prepared.createOperationId, runtime)
   }
 
+  private assertNoRegisteredAgent(ref: AgentMuxRunRef, stored = false): void {
+    if (stored || this.registry.findByRun(ref) || this.registry.isRetiredRun(ref))
+      throw new AgentMuxError('This Run belongs to an Agent Session. Use its original semantic owner.', 'RUN_KIND_MISMATCH')
+  }
+
   private async assertRawTerminal(run: AgentMuxRunRef, diagnostic?: InputPerformanceHandle): Promise<void> {
     const ref = runRef(run.runId)
-    let owned = !!this.registry.findByRun(ref) || this.registry.isRetiredRun(ref)
-    if (!owned) {
-      const start = diagnostic ? performance.now() : 0
-      try { owned = await this.store.hasAgentRun(ref) }
-      finally { diagnostic?.localPhase('target-resolution', performance.now() - start) }
-    }
-    if (owned || this.registry.findByRun(ref) || this.registry.isRetiredRun(ref))
-      throw new AgentMuxError('This Run belongs to an Agent Session. Use its original semantic owner.', 'RUN_KIND_MISMATCH')
+    this.assertNoRegisteredAgent(ref)
+    const start = diagnostic ? performance.now() : 0
+    try { this.assertNoRegisteredAgent(ref, await this.store.hasAgentRun(ref)) }
+    finally { diagnostic?.localPhase('target-resolution', performance.now() - start) }
   }
 
   private async runObservationSession(run: AgentMuxRunRef): Promise<AgentMuxStoredAgentSession | undefined> {
@@ -14632,9 +14635,47 @@ export class AgentMuxClient {
       await diagnostic.measure('input-order', () => observePromptInput(call.signal, () => previous))
       const owner = channel ?? await diagnostic.measure('current-run', () => observePromptInput(call.signal, () => this.kernel.openInput(runId)))
       await diagnostic.measure('input-capacity', () => owner.waitWritable(Buffer.byteLength(data), call.signal))
-      if (!assertAgentBinding) await this.assertRawTerminal(runRef(runId), diagnostic)
-      await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))
-      assertAgentBinding?.()
+      const terminal = assertAgentBinding ? undefined : runRef(runId)
+      const store = terminal && this.store instanceof AgentMuxFileAgentSessionStore ? this.store : undefined
+      const checked = terminal && this.rawTerminalChecks.get(owner)
+      let proof = checked?.runId === runId ? checked.revision : undefined
+      const started = performance.now()
+      let authorityMs = 0
+      const authorize = async () => {
+        const start = performance.now()
+        try { await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call)) }
+        finally { authorityMs += performance.now() - start }
+      }
+      const lookup = async () => {
+        const before = store?.[terminalInputRevision](runId)
+        await this.assertRawTerminal(runRef(runId))
+        return before && before === store?.[terminalInputRevision](runId) ? before : undefined
+      }
+      try {
+        if (terminal && !proof) proof = await lookup()
+        await authorize()
+        assertAgentBinding?.()
+        if (terminal) {
+          if (proof && proof !== store?.[terminalInputRevision](runId, proof)) {
+            this.rawTerminalChecks.delete(owner)
+            proof = await lookup()
+            await authorize()
+            if (proof && proof !== store?.[terminalInputRevision](runId, proof)) proof = undefined
+          }
+          // Never loop behind unrelated writers. With no stable version
+          // after external authority, check the binding at dispatch itself.
+          if (!proof && call.author) {
+            const builtin = store ?? (this.store instanceof AgentMuxMemoryAgentSessionStore ? this.store : undefined)
+            const bound = builtin?.[currentRunBinding](runId)
+            if (bound === undefined) await this.assertRawTerminal(terminal)
+            else this.assertNoRegisteredAgent(terminal, bound)
+          }
+          this.assertNoRegisteredAgent(terminal)
+          if (proof && checked?.revision !== proof) this.rawTerminalChecks.set(owner, { runId, revision: proof })
+        }
+      } finally {
+        if (terminal) diagnostic.localPhase('target-resolution', performance.now() - started - authorityMs)
+      }
       diagnostic.executionOwner(this.kernel.identity().daemonInstanceId)
       call.check()
       const completion = owner.input(data)
