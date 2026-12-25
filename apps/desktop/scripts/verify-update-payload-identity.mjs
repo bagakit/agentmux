@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { prepareCandidate } from './fixtures/update-payload-identity/candidate.mjs'
-import { copyDirectoryContents, inspectRuntimeApplicationPayload, copyRuntimeFiles } from './runtime-application-payload.mjs'
+import { copyDirectoryContents, inspectRuntimeApplicationPayload, copyRuntimeFiles, writeGeneratedRuntimeFiles } from './runtime-application-payload.mjs'
 import { hashElectronArtifact, inspectElectronApplication } from './electron-application.mjs'
 import { updateRoute } from '../src/shared/update-policy.ts'
 
@@ -19,6 +19,7 @@ const temporary = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-update-p
 const snapshots = join(temporary, 'snapshots'), application = join(temporary, 'AgentMux.app'), appResources = join(application, 'Contents/Resources/app')
 const portablePublicationTest = 'apps/host/test/portable-host-materializer.node-test.mjs'
 const sourcePaths = ['apps/desktop/package.json', 'apps/desktop/electron.vite.config.ts', 'apps/host/src/index.ts',
+  'apps/host/scripts/host-startup.mjs', 'apps/host/scripts/host-startup-loader.mjs',
   'packages/git/src/project-identity.ts', 'packages/git/tsconfig.build.json', 'packages/git/tsconfig.json', 'tsconfig.base.json',
   'apps/desktop/scripts/local-update-route.mjs', 'apps/desktop/scripts/update-local.mjs', 'apps/desktop/scripts/update-renderer.mjs', 'apps/desktop/src/shared/update-policy.ts',
   'apps/desktop/test/package-staging-copy.test.ts', 'apps/desktop/test/browser-package-declarations.test.ts',
@@ -158,7 +159,7 @@ try {
   assert.ok(payload.copies.length > 100 && payload.generated.length > 0 && payload.avatar.publication.packages.length > 0)
   receipt.copy = { copies: payload.copies.length, generated: payload.generated.length, publications: payload.avatar.publication.report,
     wrapper: sha(await readFile(join(appResources, 'out/bin/amux'))), identity: JSON.parse(await readFile(join(appResources, 'package-identity.json'), 'utf8')) }
-  for (const item of payload.generated) assert.equal(await readFile(join(appResources, item.target), 'utf8'), item.contents)
+  for (const item of payload.generated) assert.deepEqual(await readFile(join(appResources, item.target)), Buffer.from(item.contents))
   await node('copied-demand-entry', `import assert from 'node:assert/strict';import {fileURLToPath} from 'node:url';
 const entry=fileURLToPath(import.meta.resolve('@agentmux/demand'));
 assert.ok(entry.startsWith(${JSON.stringify(join(appResources, 'node_modules/@agentmux/demand/dist') + '/')}));
@@ -172,6 +173,11 @@ await import('@agentmux/demand');`, appResources)
   await consumeHost('copied-original-host', hostNeedle)
   await restore(mainOutput, join(snapshots, 'main-changed'))
   await copyRuntimeFiles(payload.copies.filter(item => item.target === 'out'), appResources)
+  const changedHost = (await inspectRuntimeApplicationPayload(candidate)).generated.filter(item => item.target.startsWith('out/main/'))
+  await writeGeneratedRuntimeFiles(changedHost, appResources)
+  assert.equal(sha(await readFile(join(appResources, 'out/main/host-program.mjs'))), receipt.mainChanged.compiled)
+  assert.deepEqual(await readFile(join(appResources, 'out/main/agentmux-host.js')), Buffer.from(
+    changedHost.find(item => item.target === 'out/main/agentmux-host.js').contents))
   await consumeHost('copied-changed-host', hostNeedle + ' Private compiled payload probe.')
   async function consumeGit(label, expected) {
     const result = await node(label, `import assert from 'node:assert/strict';const m=await import('@agentmux/git');const value=m.normalizeGitProjectRemote('https://GitHub.com/example/repo.git');assert.equal(value,${JSON.stringify(expected)});console.log(JSON.stringify({value,resolution:import.meta.resolve('@agentmux/git')}))`, appResources)
@@ -183,7 +189,7 @@ await import('@agentmux/demand');`, appResources)
   receipt.gitCopiedChanged = await consumeGit('copied-changed-git', 'github.com/example/repo-payload-probe')
   for (const kind of ['host', 'git', 'renderer', 'foreign', 'current']) receipt.cases.push({ kind, result: await scenario(kind) })
   const mutants = [
-    { name: 'omit-main-host', file: 'runtime-application-payload.mjs', from: "clone(join(desktop, 'out'), 'out');", to: '', kind: 'host' },
+    { name: 'omit-main-host', file: 'runtime-application-payload.mjs', from: "if (!excluded(item.target)) leaves.set(item.target,", to: "if (item.target !== 'out/main/host-program.mjs' && !excluded(item.target)) leaves.set(item.target,", kind: 'host' },
     { name: 'omit-workspace', file: 'runtime-application-payload.mjs', from: "['@agentmux/git', '@agentmux/capsule'", to: "['@agentmux/capsule'", kind: 'git' },
     { name: 'include-renderer', file: 'runtime-application-payload.mjs', from: "path === 'out/renderer' || path.startsWith('out/renderer/') ||", to: '', kind: 'renderer' },
     { name: 'include-foreign-native', file: 'update-identity.mjs', from: "[join(runtimeRelative, `${process.platform}-${process.arch}`)]", to: '[runtimeRelative]', kind: 'foreign' }

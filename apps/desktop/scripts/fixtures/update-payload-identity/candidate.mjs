@@ -16,7 +16,7 @@ export async function prepareCandidate(repository, candidate) {
   }
   for (const path of ['package.json', 'tsconfig.base.json', 'THIRD_PARTY_NOTICES.md', 'scripts/package-dependencies.mjs', 'scripts/package-artifact-publisher.mjs',
     'apps/desktop/scripts', 'apps/desktop/package.json', 'apps/desktop/electron.vite.config.ts',
-    'apps/desktop/src/shared', 'apps/desktop/browser-extension', 'apps/host/src', 'apps/host/package.json',
+    'apps/desktop/src/shared', 'apps/desktop/browser-extension', 'apps/host/src', 'apps/host/package.json', 'apps/host/scripts/host-startup.mjs', 'apps/host/scripts/host-startup-loader.mjs',
     'packages/git/src', 'packages/git/package.json', 'packages/git/tsconfig.json', 'packages/git/tsconfig.build.json',
     'packages/core/package.json', 'packages/core/bin', 'packages/core/src', 'packages/core/scripts', 'packages/core/guides',
     'packages/core/native', 'packages/core/tsconfig.json', 'packages/core/tsconfig.build.json',
