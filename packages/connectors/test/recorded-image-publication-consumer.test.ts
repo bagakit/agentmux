@@ -158,6 +158,69 @@ it.each(['native', 'markdown'] as const)('held original %s resource observations
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 20_000)
 
+it('reversed image reads in one batch preserve exactly two operations in source order', async () => {
+  const f = await fixture(), host = f.services.publication!, read = f.port.resource.bind(f.port)
+  const recordId = 'reversed-image-reads', returned: number[] = [], inspect = vi.spyOn(f.port, 'inspect')
+  const second = imageBlock(), secondBytes = recordedRaster(2).bytes
+  second.source.data = secondBytes.toString('base64')
+  let firstReady!: () => void, releaseFirst!: () => void
+  const ready = new Promise<void>(done => { firstReady = done })
+  const held = new Promise<void>(done => { releaseFirst = done })
+  closes.push(() => { firstReady(); releaseFirst() })
+  vi.spyOn(f.port, 'resource').mockImplementation(async (...args) => {
+    const result = await read(...args)
+    if (args[1].recordId !== recordId) return result
+    // Both originals have been read before either result reaches the Host.
+    if (args[1].partIndex === 0) { firstReady(); await held }
+    else { await ready; setImmediate(() => setImmediate(releaseFirst)) }
+    returned.push(args[1].partIndex)
+    return result
+  })
+  await append(f, native(recordId, [imageBlock(), second]))
+  host.refresh()
+  await vi.waitFor(() => {
+    expect(host.store.coverage(f.binding).gaps).toEqual([])
+    expect(contentOperations(host.store, f.binding).filter(op => op.state === 'confirmed').length).toBeGreaterThanOrEqual(2)
+  }, { timeout: 8_000 })
+  expect(returned).toEqual([1, 0])
+  expect(inspect.mock.calls.filter(([request]) => request.anchor?.record.source.recordId === recordId && !request.cursor)).toHaveLength(1)
+  const history = contentOperations(host.store, f.binding)
+  expect(history).toMatchObject([0, 1].map(partIndex => ({
+    state: 'confirmed', fragment: { ordinal: partIndex },
+    payload: { kind: 'image', part: { record: { source: { recordId } }, selector: { kind: 'native-part', partIndex } } },
+  })))
+  expect(new Set(history.map(op => op.operationId)).size).toBe(2)
+  expect(f.remote.uploads).toEqual([png, secondBytes])
+  expect(imageWrites(f).map(call => call.method)).toEqual(['POST', 'POST'])
+}, 20_000)
+
+it('one unavailable original preserves both image targets and leaves another record independent', async () => {
+  const f = await fixture(), host = f.services.publication!, inspect = f.port.inspect.bind(f.port)
+  const missingId = 'missing-image-pair'
+  vi.spyOn(f.port, 'inspect').mockImplementation(async (request, signal) => {
+    const anchor = request.anchor
+    if (anchor?.record.source.recordId !== missingId) return inspect(request, signal)
+    // Get a real empty version window, then bind the simulated miss to this request.
+    const page = await inspect({ ...request, anchor: { ...anchor, revision: '0'.repeat(64) } }, signal)
+    return { ...page, window: { ...page.window, anchor } }
+  })
+  await append(f, native(missingId, [imageBlock(), imageBlock()]))
+  await append(f, native('independent-image', [imageBlock()]))
+  host.refresh()
+  await vi.waitFor(() => {
+    const gaps = host.store.recoverableGaps(f.binding).map(({ gap }) => gap)
+    expect(gaps).toMatchObject([0, 1].map(partIndex => ({
+      reason: 'version-unavailable', code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE',
+      part: { record: { source: { recordId: missingId } }, selector: { kind: 'native-part', partIndex } },
+    })))
+    expect(contentOperations(host.store, f.binding)).toMatchObject([
+      { state: 'confirmed', payload: { kind: 'image', part: { record: { source: { recordId: 'independent-image' } } } } },
+    ])
+  }, { timeout: 8_000 })
+  expect(imageWrites(f)).toHaveLength(1)
+  expect(f.remote.uploads).toEqual([png])
+}, 20_000)
+
 it.each(['confirmed', 'unknown'] as const)('a held native part preserves another ready part and its %s receipt in the same record', async outcome => {
   const f = await fixture(), read = f.port.resource.bind(f.port)
   let release!: () => void, entered = false
