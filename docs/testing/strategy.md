@@ -295,7 +295,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 | Agent 用量采集 | 对声明 usage 能力的 Provider，Hook 只在原收尾事件读一次自家 transcript 尾部，不新增轮询。核对 `agent-usage-transcript.test.ts`、`agent-usage-capability.test.ts` 与 catalog 到 Hook 的 `agent-usage-env-injection.test.ts`。 |
 | Agent 用量显示 | 按[状态栏](../design/behavior/settings-and-observation.md#状态栏)核对 `agent-usage-display.test.ts` 和 `agent-roster.test.ts`。区分已有用量、已声明但尚无样本、无上报能力。缺值不补 0，真实零值按原报告显示，用量只落在所属 Agent 的名册行。 |
 | Agent exact-Run control | Native package consumer 在 provider-native Resume 后用旧 Run 调用 resize/stop，证明 `STALE_AGENT_SESSION` 发生前没有改变 rebound Run 的 runId、grid 或运行态；合法 exact Run resize 仍成功 |
-| Desktop input response | 用[装机输入与可读帧](#装机输入与可读帧)分开验收后台实际进展、原输入回显、页面正文与编辑就绪。帧回调没有操作系统呈现时间戳。 |
+| Desktop input response | 用[装机输入与可读帧](#装机输入与可读帧)分开验收后台实际进展、原输入回显、页面正文与编辑就绪。前台可另录匹配标记的 WindowServer 显示时刻。 |
 | 隐藏终端协议与续读 | 在历史选区隐藏原 Region。让同一 PTY 依次发出由 Renderer 和 Native 负责的查询，按原输出区间、Native 应答账本和已应用输入核对每条恰好回复一次。分列逻辑批次、xterm 实际写入和字节、解析、绘制与回复。隐藏时零绘制，Native 负责的查询允许延后呈现。切回核对原 Run、进程、读位与选区，再用滚轮读到两条原回复并核对键入回显。另验实例释放后的冷接回。 |
 
 ### 工作面与文件
@@ -343,7 +343,11 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 2. **首开与重访。** 在持续 PTY 输出下，首轮点击 Space Tab、Focus 卡片前不预读回复。流式服务写完不证明原回复已可读。首轮结束后通过原 Host 的 `agent.history` 分别核对采集记录与原生记录，单列查询耗时及缺测，再反序重访 Focus、Space。重访用已核对的原回复身份验证可见内容。两轮保持同一 Session、Run、进程、Region 和未提交草稿。
 3. **区分预览和正文。** 分别记录首个可见回复片段、折叠预览、正文和编辑器可用的帧。若首轮 Focus 或重访先出现预览，正文在按下鼠标前自行可读时计入导航耗时。仍需展开时，另测在原控件点击到正文可读，标明重访前的展开操作，导航到正文的时间保留缺测。鼠标按下后未命中原按钮，后到的正文或诊断用的键盘展开都不能抵销这次失败。
 4. **区分输入和绘制。** 可信按键到输入事件和到草稿更新帧分别记录。导航点击到首键更新含脚本操作时间，跨包对照保持入口顺序。对同一准确 App、隔离 profile 和原 Run，终端分别记录真实 Chromium 键入到 PTY 回显、xterm 解析和对应行绘制回调、首次匹配像素的被动采集回调。[回显探针测试](../../apps/desktop/scripts/verify-terminal-product-response.node-test.mjs)随快速验证运行。向上阅读时，只有绘制范围包含回显在当前视口中的行，才记为绘制。历史重绘和解析成功都不能代替可见回显。跨进程时钟给出区间，缺测保留。报告各场成功分母、回显及采集回调 p50/p95/p99、后台实际进展、Renderer 忙时与慢帧。
-5. **核对连续性。** 核对已应用输入与连续原字节，以及滚轮到达原历史读位后后台 PTY 仍推进、切回原 Run 保留读位。各场按原失败阶段报告。导航超时在清理前保留该次已观察到的点击、可编辑、正文、按键和草稿帧时点，未观察到的阶段留空。单独报告失败次数，不能把部分时点当成完整打开。帧时点均无操作系统呈现时间戳。
+5. **核对连续性。** 核对已应用输入与连续原字节，以及滚轮到达原历史读位后后台 PTY 仍推进、切回原 Run 保留读位。各场按原失败阶段报告。导航超时在清理前保留该次已观察到的点击、可编辑、正文、按键和草稿帧时点，未观察到的阶段留空。单独报告失败次数，不能把部分时点当成完整打开。绘制与像素回调都不能代替系统显示时刻。
+
+**追查回显等待。** 同一键在 Renderer 的 xterm 数据事件、[原 PTY 子进程](../../apps/desktop/scripts/fixtures/terminal-product-response/pty.mjs)收字节和调用写入、Main 的 SDK 收齐原始回显处分别计时。按 Run、进程和原字节顺序匹配。同场每个读入时刻不早于派发，每个调用写入时刻不晚于 SDK 收齐。取各键给出的时钟偏移交集，空集不归因。写调用本身可能与传输重叠。跨钟区间跨过零时无法判定先后。
+
+**核对系统显示时间。** 在已解锁且具备录屏权限和 Swift 编译器的 Mac 上运行 `node apps/desktop/scripts/verify-terminal-product-response.mjs --foreground --screen APP_BUNDLE RECEIPT_JSON`。每组只读[原窗口标记区域](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.swift)，不保存像素。以 ScreenCaptureKit 完整帧的 `displayTime` 和[采样前后时钟夹测](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)给出派发到首次观测到匹配帧的 `windowServerMsBound`，分场列出上下界的分位数。核对前一有效帧间隔与跳过数。标记仍留在历史时，漏采可能使测量偏晚。该时间不代表面板发光时刻。缺帧、窗口变化、时钟冲突或失焦不能报前台通过。原探针逐键等回显和像素回调，不能外推连续打字吞吐量。
 
 **归因像素采集长尾。** 逐键对照[对应行绘制与首个非空采集回调](../../apps/desktop/scripts/fixtures/terminal-product-response/observers.mjs)。若第一帧就匹配，先查绘制后等帧的时间。若多帧才匹配，再查旧帧和匹配检查的开销。对齐[跨进程时钟和帧间隔](../../apps/desktop/scripts/fixtures/terminal-product-response/response-window.mjs)后，可在独立实例另录 Chromium `gpu.capture`，沿同一订阅检查 `FpsRateLimited`、`Capture` 的触发来源与起止时间。只有采集回调晚，无法判定用户看到的画面停顿了同样久。改变键间隔的对照单列，保留原负载的结果。
 
