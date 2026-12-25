@@ -21,14 +21,14 @@ const source = { adapterId: 'archive', accountId: 'local-user', channelId: 'one'
 const settings = { source, enabled: true, retention: 'full' as const }
 const event = (id: string, at = 2500): ContextSignal => ({ id, at, senderId: 'author', kind: 'text', text: 'original ' + id })
 const page = (cursor: string, events: ContextSignal[], more = false) => ({ events,cursor,more })
-function fixture() {
+function fixture(capabilities: UserContextChannel['capabilities'] = ['account','history','range']) {
   const root = mkdtempSync(join(tmpdir(),'human-'))
   cleanup.push(() => rmSync(root,{ recursive: true, force: true }))
   const path = join(root,'context.sqlite')
   const authorize = vi.fn(async (): Promise<string> => { throw new Error('Unexpected Mote') })
   const collect = vi.fn<UserContextChannel['collect']>()
   const channel: UserContextChannel = {
-    adapterId: source.adapterId, account: async () => source.accountId, collect, capabilities: ['account','history','range'],
+    adapterId: source.adapterId, account: async () => source.accountId, collect, capabilities,
     openWindow: (_source,cursor,range) => range ? 'frozen' : cursor === null ? 'start' : 'reopen'
   }
   function open(native = false) {
@@ -1006,4 +1006,53 @@ it.each(['styled','detailed'] as const)('only projects the latest small message 
   expect(project).toHaveBeenCalledTimes(1)
   expect(project.mock.calls[0]?.[0].id).toBe('current0')
   expect(project.mock.calls[0]?.[1]).toBe('styled')
+})
+
+it('exposes the committed automatic page to the requesting CLI only, even after a Host restart', async () => {
+  const f = fixture(['history', 'on-demand', 'scheduled-history'])
+  f.collect.mockResolvedValue(page('private-cursor', [event('first')]))
+  vi.useFakeTimers()
+  const before = new ContextMux({ path: f.path, channels: [f.channel], profile: vi.fn(), authorize: f.authorize })
+  let at: number
+  try {
+    await before.call('context.source', { ...settings, continuous: true }, person)
+    await vi.advanceTimersByTimeAsync(1000)
+    at = Date.now()
+  } finally {
+    before.close()
+    vi.useRealTimers()
+  }
+  const cli = await startCli(f.root, f.open())
+  const original = (await cli('sources', { source })).sources[0]
+  expect(original).not.toHaveProperty('checkStatus')
+  expect((await cli('sources', { source, includeCheckStatus: true })).sources).toEqual([{
+    ...original, checkStatus: { lastSuccessAt: at, nextAt: at + 60_000, received: 1, written: 1, more: false }
+  }])
+  expect(f.collect).toHaveBeenCalledOnce()
+})
+
+it('reads progress in one bounded batch for both one source and a full page without starting a check', async () => {
+  vi.useFakeTimers()
+  const f = fixture(['history', 'on-demand', 'scheduled-history'])
+  const owner = f.open()
+  try {
+    for (let i = 0; i < 51; ++i) {
+      await owner.call('context.source', { ...settings, source: { ...source, channelId: String(i) }, continuous: true }, person)
+    }
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    for (const count of [1, 50]) {
+      const input = count === 1 ? { source: { ...source, channelId: '30' } } : {}
+      prepare.mockClear()
+      const basic = await owner.call('context.sources', input, person)
+      const baseline = prepare.mock.calls.length
+      prepare.mockClear()
+      const progress = await owner.call('context.sources', { ...input, includeCheckStatus: true }, person)
+      expect(prepare.mock.calls.length - baseline).toBeLessThanOrEqual(1)
+      expect(progress.sources).toHaveLength(count)
+      expect(progress.sources).toEqual(basic.sources.map(row => ({ ...row, checkStatus: {} })))
+      expect(progress.next).toEqual(basic.next)
+    }
+    expect(f.collect).not.toHaveBeenCalled()
+    prepare.mockRestore()
+  } finally { vi.useRealTimers() }
 })

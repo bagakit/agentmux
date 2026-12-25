@@ -407,7 +407,7 @@ it('releases a busy slot, retries the same cursor after timeout and never lets i
   expect((await owner.call('context.sources', { source: delayed }, person)).sources[0]?.issue).toBeNull()
 })
 
-it('never drains a backfill on a timer and respects a retry deadline across restart without dropping the incremental cursor', async () => {
+it('continues the regular cursor beside a manual date range and honors a retry deadline across restart', async () => {
   vi.useFakeTimers()
   const adapter = {
     ...channel(['history', 'on-demand', 'scheduled-history', 'range']),
@@ -421,13 +421,14 @@ it('never drains a backfill on a timer and respects a retry deadline across rest
   adapter.collect.mockResolvedValueOnce({ cursor: 'dated', more: true, events: [] })
   const pending = await owner.call('context.collect', { source, range }, person)
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(adapter.collect).toHaveBeenCalledTimes(2)
-  expect((await owner.call('context.sources', { source }, person)).sources[0]).toMatchObject({
-    range, more: true, revision: pending.revision, collectedAt: pending.collectedAt
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['window','window','next'])
+  expect((await owner.call('context.sources', { source, includeCheckStatus: true }, person)).sources[0]).toMatchObject({
+    range, more: true, revision: pending.revision, collectedAt: pending.collectedAt,
+    checkStatus: { lastSuccessAt: Date.now(), received: 1, written: 0, more: false }
   })
   adapter.collect.mockResolvedValueOnce({ cursor: 'finished', more: false, events: [] })
   const done = await owner.call('context.collect', { source, expectedRevision: pending.revision }, person)
-  expect(adapter.collect.mock.calls[2]?.[1]).toBe('dated')
+  expect(adapter.collect.mock.calls[3]?.[1]).toBe('dated')
   const retryAt = Date.now() + 150_000
   adapter.collect.mockRejectedValueOnce(Object.assign(new Error('wait'), { retryAt }))
   await vi.advanceTimersByTimeAsync(60_000)
@@ -436,9 +437,9 @@ it('never drains a backfill on a timer and respects a retry deadline across rest
   expect(failed.issue).toContain(new Date(retryAt).toISOString())
   f.reopen()
   await vi.advanceTimersByTimeAsync(89_999)
-  expect(adapter.collect).toHaveBeenCalledTimes(4)
+  expect(adapter.collect).toHaveBeenCalledTimes(5)
   await vi.advanceTimersByTimeAsync(1)
-  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['window', 'window', 'dated', 'next', 'next'])
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['window', 'window', 'next', 'dated', 'next', 'next'])
   expect((await f.host.owner.call('context.sources', { source }, person)).sources[0]?.issue).toBeNull()
 })
 
@@ -501,4 +502,159 @@ it('does not promise all-history without both the connector capability and a cur
   await owner.call('context.source',settings,person)
   expect(await owner.call('context.source',input,person)).toMatchObject({existing:true})
   expect(adapter.collect).not.toHaveBeenCalled()
+})
+
+it('reports only live attempts and committed counts while a frozen manual page stays resumable', async () => {
+  vi.useFakeTimers()
+  const slow = Promise.withResolvers<Awaited<ReturnType<UserContextChannel['collect']>>>()
+  const adapter = {
+    ...channel(['history', 'on-demand', 'scheduled-history', 'range']),
+    openWindow: (_source: typeof source, _cursor: string | null, range?: { from: number; to: number }) => range ? 'manual-window' : 'recent-window',
+    openLiveWindow: vi.fn(() => 'recent-window')
+  }
+  const f = fixture(false, undefined, undefined, [adapter])
+  const automatic = { ...settings, continuous: true }
+  const read = async () => (await f.host.owner.call('context.sources', { source, includeCheckStatus: true }, person)).sources[0]!
+  const registered = await f.host.owner.call('context.source', automatic, person)
+  expect(registered).not.toHaveProperty('checkStatus')
+  expect((await f.host.owner.call('context.sources', {}, person)).sources[0]).not.toHaveProperty('checkStatus')
+  const range = { from: 1, to: 20 }
+  adapter.collect.mockResolvedValueOnce({ cursor: 'date-page', more: true, events: [] })
+    .mockImplementationOnce(() => slow.promise)
+  const pending = await f.host.owner.call('context.collect', { source, range }, person)
+  const refreshed = vi.fn()
+  const dispose = f.host.owner.watch(refreshed, vi.fn(), new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(1_000)
+  const startedAt = Date.now()
+  expect(refreshed).toHaveBeenCalledWith({ kind: 'collection', source })
+  expect(adapter.collect.mock.calls[1]?.[1]).toBe('recent-window')
+  expect((await read()).checkStatus).toEqual({ startedAt })
+  await vi.advanceTimersByTimeAsync(400)
+  const lastSuccessAt = Date.now()
+  slow.resolve({ cursor: 'latest-2', more: true, events: [{ ...note, at: startedAt }] })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await read()).toMatchObject({ revision: pending.revision, range, more: true, collectedAt: pending.collectedAt,
+    checkStatus: { lastSuccessAt, nextAt: lastSuccessAt + 1000, more: true, received: 1, written: 1 } })
+  expect((await read()).checkStatus).not.toHaveProperty('startedAt')
+  dispose()
+  f.reopen()
+  adapter.collect.mockRejectedValueOnce(new Error('unavailable'))
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect.mock.calls[2]?.[1]).toBe('latest-2')
+  expect(await read()).toMatchObject({ revision: pending.revision, range, issue: null,
+    checkStatus: { issue: expect.any(String), lastSuccessAt, nextAt: Date.now() + 60_000, more: true, received: 1, written: 1 } })
+  f.reopen()
+  adapter.collect.mockResolvedValueOnce({ cursor: 'latest-3', more: false, events: [] })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect.mock.calls[3]?.[1]).toBe('latest-2')
+  expect((await read()).checkStatus).toEqual({ lastSuccessAt: Date.now(), nextAt: Date.now() + 60_000,
+    more: false, received: 0, written: 0 })
+  await f.host.owner.call('context.collect', { source, expectedRevision: pending.revision }, person)
+  expect(adapter.collect.mock.calls[4]?.[1]).toBe('date-page')
+  expect((await read()).coverage).toBe('unknown')
+  await f.host.owner.call('context.source', { ...automatic, continuous: false }, person)
+  expect(await read()).not.toHaveProperty('checkStatus')
+  await f.host.owner.call('context.source', automatic, person)
+  expect((await read()).checkStatus).not.toHaveProperty('lastSuccessAt')
+})
+
+it('gives both the full import and the recent cursor time to advance, even after a failed history page', async () => {
+  vi.useFakeTimers()
+  const adapter = {
+    ...channel(['history','all-history','on-demand','scheduled-history']),
+    openLiveWindow: vi.fn((_source, from: number) => from ? 'latest' : 'full')
+  }
+  let history = 0
+  let latest = 0
+  adapter.collect.mockImplementation(async (_source, cursor) => {
+    if (cursor?.startsWith('latest')) return { cursor: 'latest-' + (++latest), more: true, events: [note] }
+    if (!history++) throw new Error('temporarily unavailable')
+    return { cursor: 'full-' + history, more: true, events: [] }
+  })
+  const f = fixture(false, undefined, undefined, [adapter])
+  await f.host.owner.call('context.source', { ...settings, continuous: true, createOnly: true, initialHistory: 'all' }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect.mock.calls[0]?.[1]).toBe('full')
+  const originalStart = Date.now()
+  const stalled = (await f.host.owner.call('context.sources', { source }, person)).sources[0]!
+  expect(stalled.issue).toBeTruthy()
+  f.reopen()
+  vi.setSystemTime(Date.now() + 3_600_000)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(adapter.openLiveWindow).toHaveBeenLastCalledWith(source, originalStart)
+  expect(adapter.collect.mock.calls[1]?.[1]).toBe('latest')
+  expect((await f.host.owner.call('context.sources', { source }, person)).sources[0]).toMatchObject({
+    revision: stalled.revision, issue: stalled.issue
+  })
+  expect((await f.host.owner.call('context.history', { source }, person)).events).toMatchObject([{ id: note.id }])
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual([
+    'full','latest','full','latest-1','full-2','latest-2','full-3'
+  ])
+  expect((await f.host.owner.call('context.history', { source }, person)).events).toHaveLength(1)
+})
+
+it('lets an in-flight manual continuation and an automatic read commit independently', async () => {
+  vi.useFakeTimers()
+  const manualPage = Promise.withResolvers<Awaited<ReturnType<UserContextChannel['collect']>>>()
+  const recentPage = Promise.withResolvers<Awaited<ReturnType<UserContextChannel['collect']>>>()
+  const adapter = {
+    ...channel(['history', 'on-demand', 'scheduled-history', 'range']),
+    openWindow: (_s: typeof source, _cursor: string | null, range?: { from: number; to: number }) => range ? 'old' : 'recent'
+  }
+  const f = fixture(false, undefined, undefined, [adapter])
+  const { owner } = f.host
+  await owner.call('context.source', { ...settings, continuous: true }, person)
+  adapter.collect.mockResolvedValueOnce({ cursor: 'old-2', more: true, events: [] })
+    .mockImplementationOnce(() => manualPage.promise).mockImplementationOnce(() => recentPage.promise)
+  const range = { from: 1, to: 20 }
+  const first = await owner.call('context.collect', { source, range }, person)
+  const manualRead = owner.call('context.collect', { source, expectedRevision: first.revision }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['old', 'old-2', 'recent'])
+  manualPage.resolve({ cursor: 'old-end', more: false, events: [note] })
+  const done = await manualRead
+  recentPage.resolve({ cursor: 'newer', more: false, events: [{ ...note, at: 100, id: 'new' }] })
+  await vi.advanceTimersByTimeAsync(0)
+  const actual = (await owner.call('context.sources', { source, includeCheckStatus:true }, person)).sources[0]!
+  expect(actual).toMatchObject({ revision: done.revision, range, more: false, issue: null,
+    checkStatus: { received: 1, written: 1, lastSuccessAt: Date.now() } })
+  expect((await owner.call('context.history', { source }, person)).events.map(row => row.id).sort()).toEqual(['item', 'new'])
+})
+
+it('does not advance a recent cursor when quota admission fails, and commits it after storage recovers', async () => {
+  vi.useFakeTimers()
+  const adapter = {
+    ...channel(['history', 'on-demand', 'scheduled-history', 'range']),
+    openWindow: (_s: typeof source, _cursor: string | null, range?: { from: number; to: number }) => range ? 'old' : 'recent'
+  }
+  const f = fixture(false, undefined, 1, [adapter])
+  await f.host.owner.call('context.source', { ...settings, continuous: true }, person)
+  adapter.collect.mockResolvedValueOnce({ cursor: 'old-2', more: true, events: [] })
+  const pending = await f.host.owner.call('context.collect', { source, range: { from: 1, to: 20 } }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  const observe = async () => (await f.host.owner.call('context.sources', { source, includeCheckStatus: true }, person)).sources[0]!
+  const failed = await observe()
+  expect(failed).toMatchObject({ revision: pending.revision, issue: null, checkStatus: { issue: expect.stringMatching(/quota/i) } })
+  expect(failed.checkStatus).not.toHaveProperty('written')
+  expect((await f.host.owner.call('context.history', { source }, person)).events).toHaveLength(0)
+  f.reopen(1024 * 1024 * 1024)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['old', 'recent', 'recent'])
+  expect(await observe()).toMatchObject({ revision: pending.revision, checkStatus: { received: 1, written: 1 } })
+})
+
+it('retains the original page when a connector cannot construct the independent window', async () => {
+  vi.useFakeTimers()
+  const adapter = {
+    ...channel(['history', 'on-demand', 'scheduled-history']),
+    openLiveWindow() { throw new Error('recent window unavailable') }
+  }
+  const f = fixture(false, undefined, undefined, [adapter])
+  adapter.collect.mockResolvedValueOnce({ cursor: 'consume', more: true, events: [] })
+    .mockRejectedValueOnce(new Error('unavailable'))
+  await f.host.owner.call('context.source', { ...settings, continuous: true }, person)
+  await vi.advanceTimersByTimeAsync(62_000)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual([null, 'consume', 'consume'])
+  expect((await f.host.owner.call('context.history', { source }, person)).events).toMatchObject([{ id: note.id }])
 })

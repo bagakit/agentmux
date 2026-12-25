@@ -175,3 +175,111 @@ it('bounds the preview cache independently of history size and retires derived p
     expect(db.prepare('SELECT count(*) AS n FROM personal_image_previews').get()?.n).toBe(0)
   } finally { db.close() }
 })
+
+const tinyPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+function scheduledImages(resource: NonNullable<UserContextChannel['resource']>) {
+  const channel: UserContextChannel = {
+    adapterId: source.adapterId, capabilities: ['history', 'scheduled-history', 'on-demand'],
+    account: async () => source.accountId,
+    collect: async () => ({ cursor: 'end', more: false, events: [
+      { id: 'id', at: 18, kind: 'post', senderId: 'person', text: 'post', resources: ['photo', 'movie', 'file'] }
+    ] }),
+    messageParts: () => [
+      { kind: 'image', resourceId: 'photo' }, { kind: 'image', resourceId: 'photo' },
+      { kind: 'video', resourceId: 'movie' }, { kind: 'file', resourceId: 'file' }
+    ], resource
+  }
+  return new ContextMux({ path: ':memory:', channels: [channel], authorize: vi.fn(), profile: vi.fn() })
+}
+
+it('prepares the saved image preview without opening the timeline and leaves original downloads explicit', async () => {
+  vi.useFakeTimers()
+  const resource = vi.fn(async () => tinyPhoto)
+  const owner = scheduledImages(resource)
+  try {
+    const policy = { source, enabled: true, retention: 'full', continuous: true } as const
+    await owner.call('context.source', policy, user)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(resource).toHaveBeenCalledTimes(1)
+    expect(resource).toHaveBeenCalledWith(source, expect.objectContaining({ id: 'id' }), 'photo', expect.any(Function), expect.any(AbortSignal))
+    const request = { source, sequence: 1, resourceId: 'photo', purpose: 'preview' } as const
+    resource.mockRejectedValue(new Error('offline'))
+    expect(await owner.call('context.resource', request, user)).toMatchObject({ base64: tinyPhoto.toString('base64') })
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(resource).toHaveBeenCalledTimes(1)
+    await expect(owner.call('context.resource', { source, sequence: 1, resourceId: 'photo' }, user)).rejects.toThrow('offline')
+    await owner.call('context.source', { ...policy, retention: 'metadata' }, user)
+    await expect(owner.call('context.resource', request, user)).rejects.toThrow()
+    expect(resource).toHaveBeenCalledTimes(2)
+  } finally { owner.close(); vi.useRealTimers() }
+})
+
+it('keeps automatic pages available when preview work is pending and discards late results on opt-out', async () => {
+  vi.useFakeTimers()
+  const held = Promise.withResolvers<Buffer>()
+  const resource = vi.fn(async () => held.promise)
+  const owner = scheduledImages(resource)
+  try {
+    const policy = { source, enabled: true, retention: 'full', continuous: true } as const
+    await owner.call('context.source', policy, user)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(resource).toHaveBeenCalledOnce()
+    const row = (await owner.call('context.sources', { source, includeCheckStatus: true }, user)).sources[0]!
+    expect(row.checkStatus).toMatchObject({ received: 1, written: 1 })
+    await owner.call('context.source', { ...policy, continuous: false }, user)
+    held.resolve(tinyPhoto)
+    await vi.advanceTimersByTimeAsync(1)
+    resource.mockRejectedValue(new Error('offline'))
+    await expect(owner.call('context.resource', { source, sequence: 1, resourceId: 'photo', purpose: 'preview' }, user))
+      .rejects.toThrow('offline')
+    expect(resource).toHaveBeenCalledTimes(2)
+  } finally { owner.close(); vi.useRealTimers() }
+})
+
+it('never prefetches resources for details-only checks', async () => {
+  vi.useFakeTimers()
+  const resource = vi.fn(async () => tinyPhoto)
+  const owner = scheduledImages(resource)
+  try {
+    await owner.call('context.source', { source, enabled: true, continuous: true, retention: 'metadata' }, user)
+    await vi.advanceTimersByTimeAsync(1200)
+    const result = await owner.call('context.sources', { source, includeCheckStatus: true }, user)
+    expect(result.sources[0]?.checkStatus).toMatchObject({ received: 1, written: 1 })
+    expect(resource).not.toHaveBeenCalled()
+  } finally { owner.close(); vi.useRealTimers() }
+})
+
+it('limits queued preview references across pages, de-duplicates active work and keeps one download in flight', async () => {
+  const db = new DatabaseSync(':memory:')
+  const stop = new AbortController()
+  const hold = Promise.withResolvers<void>()
+  try {
+    db.exec(`CREATE TABLE personal_signals(source TEXT,seq INTEGER,native TEXT,data TEXT);
+      CREATE TABLE signals(source TEXT,seq INTEGER,native TEXT,data TEXT);`)
+    const cache = new PersonalImagePreviews(db)
+    const all = Array.from({ length: 104 }, (_, i) => ({
+      id: String(i), at: 10, kind: 'post' as const, text: '', senderId: 'author', resources: ['file']
+    }))
+    const insert = db.prepare('INSERT INTO personal_signals VALUES (?,?,?,?)')
+    for (const event of all) insert.run(sourceKey(source), Number(event.id) + 1, event.id, JSON.stringify(event))
+    const downloads: number[] = []
+    let active = 0, peak = 0
+    const warm = async ({sequence}: {sequence: number}) => {
+      downloads.push(sequence)
+      peak = Math.max(peak, ++active)
+      try { await hold.promise } finally { active-- }
+    }
+    cache.enqueue(source, all.slice(0, 50), 1, stop.signal, warm)
+    cache.enqueue(source, all.slice(50, 100), 1, stop.signal, warm)
+    cache.enqueue(source, [all[0]!, ...all.slice(98)], 1, stop.signal, warm)
+    expect(downloads).toEqual([1])
+    hold.resolve()
+    await nextTurn()
+    expect(peak).toBe(1)
+    expect(downloads).toEqual([1, ...Array.from({length: 96}, (_, i) => 9 + i)])
+  } finally {
+    stop.abort()
+    hold.resolve()
+    db.close()
+  }
+})
