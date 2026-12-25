@@ -58,6 +58,13 @@ contain private paths. Keep them out of inventory requests and responses.
   The Host reads original rules, rechecks authority and revisions, and
   commits the outcome with the original mutation. The API and CLI guide
   ships with Core under `amux automation --skill`.
+- Use the current `automation.list` title for display and search. For an
+  untitled manual rule the Host uses the public execution Agent name,
+  task type and a per-target number, for example `发布助手的LOOP任务-01`.
+  Older untitled Agent-created calendar entries use their civil schedule.
+  Without a verified name the public timing rule remains readable.
+  Explicit titles and subscriptions take precedence. Defaults preserve the
+  original creation payload and do not require a database rewrite.
 - For rows with `rename` in `actions`, call `automation.rename` with the
   original `ref`, `basis`, current `title` as `expectedTitle`, a new public
   `title` and a unique `operationId`. Use `normalizeAutomationTitle` for
