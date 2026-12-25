@@ -52,7 +52,7 @@ try {
     await writeFile(join(attempt, name + '.log'), result.output)
     const parsed = JSON.parse(await readFile(report, 'utf8'))
     const cases = parsed.testResults.flatMap(file => file.assertionResults).filter(test => !['pending', 'skipped', 'todo'].includes(test.status))
-    assert.equal(cases.length, 25, 'Exact nonempty default-consumer and original identity-fence inventory')
+    assert.equal(cases.length, 30, 'Exact nonempty default-consumer and original identity-fence inventory')
     const names = cases.map(test => test.fullName).sort()
     inventory ??= names
     assert.deepEqual(names, inventory, 'Same original actual consumer and refusal cases in every variant')

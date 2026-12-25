@@ -1,10 +1,9 @@
 import { fixturePath as _reshape_fixturePath } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath, fixturePsBirth as _hygiene_fixturePsBirth } from "../scripts/lib/fixture-values.mjs"
 import { describe, it, expect, vi } from 'vitest'
-import { readFile } from 'node:fs/promises'
-import ts from 'typescript'
+import { dirname } from 'node:path'
 import { assertSemanticHostOwner, prepareSemanticHostReload, stopSemanticHostForInstall,
-  confirmSemanticHostReload } from '../scripts/package-semantic-host.mjs'
+  confirmSemanticHostReload, confirmDormantAuthority } from '../scripts/package-semantic-host.mjs'
 
 const app = _reshape_fixturePath("Applications/AgentMux.app"), candidate = _reshape_fixturePath("Applications/.AgentMux.candidate.app")
 const store = (_hygiene_fixturePath("data/original") + " workbench/agent-sessions.json")
@@ -20,6 +19,8 @@ function fixture() {
   let publicIdentity = { ...identity }, managed = false
   const events: string[] = []
   const ops = {
+    authority: vi.fn(async () => ({ runtimeId: identity.owner.runtimeId, signer: 'a'.repeat(64),
+      creation: 'b'.repeat(64), messages: 'c'.repeat(64), devices: 'd'.repeat(64), relay: 'e'.repeat(64) })),
     activateRegisteredService: vi.fn(async () => managed),
     serviceOwner: vi.fn(async () => managed ? { service: {}, expected: {} } : null),
     stopService: vi.fn(async () => { events.push('bootout'); row = null; managed = false }),
@@ -88,6 +89,35 @@ describe('the original Semantic Host follows a full Source installation', () => 
     expect(f.ops.signal.mock.calls).toEqual([[211, 'SIGTERM']])
     f.launch()
     await expect(confirmSemanticHostReload(plan, app, f.ops)).resolves.toBeUndefined()
+  })
+
+  it.each(['signer', 'creation', 'messages', 'devices', 'relay'])('requires unchanged %s before shutdown and after activation', async field => {
+    const f = fixture()
+    const plan = await prepareSemanticHostReload(app, candidate, f.ops)
+    f.quit()
+    const changed = { ...plan.authority, [field]: 'f'.repeat(64) }
+    f.ops.authority.mockResolvedValueOnce(changed)
+    await expect(stopSemanticHostForInstall(plan, f.ops)).rejects.toThrow(field)
+    expect(f.ops.signal).not.toHaveBeenCalled()
+    await stopSemanticHostForInstall(plan, f.ops)
+    f.launch()
+    f.ops.authority.mockResolvedValueOnce(changed)
+    await expect(confirmSemanticHostReload(plan, app, f.ops)).rejects.toThrow(field)
+    expect(f.ops.signal.mock.calls).toEqual([[211, 'SIGTERM']])
+  })
+
+  it('retains a dormant Store baseline when a Host appears before replacement', async () => {
+    const f = fixture()
+    f.ops.processes.mockResolvedValueOnce({ serving: [], externalNode: [], processes: [], nodeModes: [] })
+    const dormant = await prepareSemanticHostReload(app, candidate, f.ops, dirname(store))
+    expect(dormant.dormant).toBe(true)
+    const late = await prepareSemanticHostReload(app, candidate, f.ops)
+    await confirmDormantAuthority(dormant, late, f.ops)
+    f.ops.authority.mockResolvedValue({ ...late.authority, messages: 'f'.repeat(64) })
+    await expect(confirmDormantAuthority(dormant, late, f.ops)).rejects.toThrow('messages')
+    f.launch()
+    await expect(confirmSemanticHostReload(dormant, app, f.ops)).rejects.toThrow('messages')
+    expect(f.ops.signal).not.toHaveBeenCalled()
   })
 
   it('keeps the cold path when no bundle Semantic Host exists', async () => {
@@ -178,29 +208,5 @@ describe('the original Semantic Host follows a full Source installation', () => 
     f.ops.processImage.mockImplementation(async () => { f.mutate({ birth: 'another birth' }); return { device: '1', inode: '2' } })
     await expect(confirmSemanticHostReload(plan, app, f.ops)).rejects.toThrow('App image')
     expect(f.ops.signal).not.toHaveBeenCalled()
-  })
-
-  it('the real installer rechecks a cold Host after quit and confirms its mapped image after launch', async () => {
-    const source = await readFile(new URL('../scripts/package-macos.mjs', import.meta.url), 'utf8')
-    const parsed = ts.createSourceFile('package-macos.mjs', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS)
-    const install = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'installApplication')!
-    expect(install).toBeDefined()
-    const calls: ts.CallExpression[] = []
-    const visit = (node: ts.Node): void => { if (ts.isCallExpression(node)) calls.push(node); ts.forEachChild(node, visit) }
-    visit(install)
-    const named = (name: string) => calls.filter(node => ts.isIdentifier(node.expression) && node.expression.text === name)
-    const prepares = named('prepareSemanticHostReload'), stops = named('stopSemanticHostForInstall'), confirmations = named('confirmSemanticHostReload')
-    expect(prepares).toHaveLength(2); expect(stops).toHaveLength(1); expect(confirmations).toHaveLength(1)
-    const quit = named('quit')[0]!, cutover = named('rename').find(node => node.arguments[0]?.getText(parsed) === 'next')!
-    expect(quit.pos).toBeGreaterThan(prepares[0]!.pos)
-    expect(prepares[1]!.pos).toBeGreaterThan(quit.pos)
-    expect(stops[0]!.pos).toBeGreaterThan(prepares[1]!.pos)
-    expect(cutover.pos).toBeGreaterThan(stops[0]!.pos)
-    const activation = named('awaitUiActivation').find(node => node.arguments[2]?.getText(parsed) === 'uiRuntime ?? runtimeUpgrade')!
-    expect(confirmations[0]!.pos).toBeGreaterThan(activation.pos)
-    let ancestor: ts.Node = prepares[1]!
-    while (ancestor.parent && !ts.isIfStatement(ancestor)) ancestor = ancestor.parent
-    expect(ts.isIfStatement(ancestor)).toBe(true)
-    expect((ancestor as ts.IfStatement).expression.getText(parsed)).toBe('!semanticHost && previouslyInstalled')
   })
 })

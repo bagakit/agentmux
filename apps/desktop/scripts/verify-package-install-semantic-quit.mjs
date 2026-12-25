@@ -73,8 +73,8 @@ try {
 `
   const sourceQualification = '  const originalSource = await ops.source(currentApp), candidateSource = await ops.source(candidateApp)'
   assert.equal(source[products[1]].split(sourceQualification).length - 1, 1)
-  const prepareGuard = 'if (previouslyInstalled) {\n      semanticHost = await prepareSemanticHostReload(currentPath, next)'
-  const lateGuard = 'if (!semanticHost && previouslyInstalled) {\n        semanticHost = await prepareSemanticHostReload(currentPath, next)'
+  const prepareGuard = 'if (previouslyInstalled) {\n        semanticHost = await prepareSemanticHostReload(currentPath, next, undefined, profile, runtimeDirectory)'
+  const lateGuard = 'if (!semanticHost && previouslyInstalled) {\n          semanticHost = await prepareSemanticHostReload(currentPath, next, undefined, profile, runtimeDirectory)'
   assert.equal(source[products[0]].split(prepareGuard).length - 1, 1)
   assert.equal(source[products[0]].split(lateGuard).length - 1, 1)
   const uiPrepareFailures = [uiSuccessCase, unconfirmedUiCase, unrelatedAncestryCase, ...uiChangedCases, ...uiSameSourceChildCases]

@@ -1,5 +1,7 @@
 const { fixturePath: _reshape_fixturePath } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath, fixturePsBirth: _hygiene_fixturePsBirth, fixtureTime: _hygiene_fixtureTime } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
+import { AgentMuxCreationAuthority, AgentMuxFileAgentSessionStore, inspectUpgradeAuthority } from '@agentmux/core'
+import { renameSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { access, appendFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,6 +27,8 @@ type Scope = {
   beforeSemanticStop?: () => void
   completeActivation?: boolean
   afterLaunch?: () => void
+  afterHostStop?: () => void
+  loginProfile?: string
 }
 const boundary = vi.hoisted(() => ({ scope: undefined as Scope | undefined }))
 const roots: string[] = []
@@ -71,7 +75,8 @@ vi.mock('node:child_process', async importOriginal => {
     }
     if (command === '/bin/launchctl') {
       if (args[0] === 'getenv') {
-        expect(['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'HOME']).toContain(args[1])
+        expect(['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'AGENTMUX_DESKTOP_USER_DATA', 'HOME']).toContain(args[1])
+        if (args[1] === 'AGENTMUX_DESKTOP_USER_DATA') return { stdout: f.loginProfile ?? '', stderr: '' }
         return { stdout: '', stderr: '' }
       }
       const responses: Record<string, string> = {
@@ -157,6 +162,8 @@ vi.mock('node:fs/promises', async importOriginal => {
       throw new Error('OWNED_CUTOVER_BOUNDARY')
     }
     if (f?.completeActivation && from === f.stage && to === f.app) return await actual.rename(from, to)
+    if (dirname(from) === dirname(to) && roots.some(root => dirname(to) === join(root, 'peer') ||
+      dirname(to).startsWith(join(root, 'home', 'Library') + '/'))) return actual.rename(from, to)
     throw new Error('Unowned directory cutover refused')
   } }
 })
@@ -217,7 +224,13 @@ afterEach(async () => {
 async function fixture({ host = true, worker = false, sameSource = false } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-semantic-gui-quit-'))); roots.push(root)
   const home = join(root, 'home'), app = join(home, 'Applications/AgentMux.app'), candidate = join(root, 'candidate.app')
-  const store = join(root, 'original Store/agent-sessions.json'), uid = process.getuid!()
+  const profile = join(home, 'Library', 'Application Support', 'dev.agentmux.desktop')
+  const store = join(profile, 'agent-sessions.json'), uid = process.getuid!()
+  const authority = new AgentMuxCreationAuthority({ stateDirectory: profile, runtimeId: 'original-runtime' })
+  const signer = await authority.identity()
+  await new AgentMuxFileAgentSessionStore(store).initializeRuntimeAddress(async () => ({
+    runtimeId: signer.runtimeId, signerPublicKey: signer.publicKey
+  }))
   const birth = _hygiene_fixturePsBirth(24022800000), executable = `${app}/Contents/MacOS/AgentMux`
   const f: Scope = { root, home, app, candidate, store,
     gui: { uid, pid: 201, ppid: 1, birth, command: executable },
@@ -248,7 +261,7 @@ async function fixture({ host = true, worker = false, sameSource = false } = {})
   vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
     expect(pid, 'Only the original semantic owner may receive a shutdown signal').toBe(211)
     expect(signal).toBe('SIGTERM'); expect(f.gui).toBeNull(); expect(f.host?.ppid).toBe(1)
-    f.signals.push([pid, String(signal)]); f.events.push('semantic-host-shutdown'); f.host = null
+    f.signals.push([pid, String(signal)]); f.events.push('semantic-host-shutdown'); f.host = null; f.afterHostStop?.()
     if (f.worker?.ppid === 211 && !f.retainNamespaceWorker) f.worker = null
     return true
   })
@@ -264,6 +277,82 @@ async function install(f: Scope, intent = 'full') {
       transaction: (error as { transaction?: unknown }).transaction,
       native: (error as { transaction?: { native?: { status: string } } }).transaction?.native }))
 }
+
+it('reports a stopped background Host without replacing the App after authorization loss', async () => {
+  const f = await fixture()
+  f.gui = null
+  f.host!.ppid = 1
+  const file = join(dirname(f.store), 'agent-creation-identity.json')
+  f.afterHostStop = () => {
+    renameSync(file, file + '.held')
+    renameSync(file + '.original', file + '.original.held')
+  }
+  const outcome = await install(f, 'ui-only')
+  expect(outcome.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'confirm-stopped-host-authority' },
+    reason: expect.stringContaining('background Host stopped') } })
+  expect(f.signals).toEqual([[211, 'SIGTERM']])
+  expect(f.cutover).toBe(false)
+})
+
+it('rejects a relative login profile before touching the original Host', async () => {
+  const f = await fixture()
+  f.loginProfile = 'relative'
+  const outcome = await install(f, 'ui-only')
+  expect(outcome.error).toContain('directory must be absolute')
+  expect(f.signals).toEqual([])
+  expect(f.cutover).toBe(false)
+})
+
+it.each([true, false])('rechecks the original profile even when the old bundle is absent (custom: %s)', async custom => {
+  const f = await fixture({ host: false })
+  f.gui = null
+  await rm(f.app, { recursive: true })
+  const file = join(dirname(f.store), 'agent-creation-identity.json')
+  await writeFile(file, 'unreadable')
+  if (custom) {
+    f.loginProfile = join(f.root, 'login-profile')
+    renameSync(dirname(f.store), f.loginProfile)
+  }
+  const outcome = await install(f, 'ui-only')
+  expect(outcome.error).toContain('authorization is unconfirmed')
+  expect(f.events).not.toContain('candidate-launched')
+})
+
+it.each(['full', 'ui-only'])('keeps a late Host and stops a %s cutover when its original grant changes', async intent => {
+  const f = await fixture()
+  const original = f.host!
+  f.host = null
+  const directory = dirname(f.store)
+  const target = new AgentMuxCreationAuthority({ stateDirectory: directory, runtimeId: 'original-runtime' })
+  const source = await new AgentMuxCreationAuthority({ stateDirectory: join(f.root, 'peer'), runtimeId: 'peer' }).identity()
+  await target.trust({ sourceRuntimeId: source.runtimeId, publicKey: source.publicKey,
+    targetRuntimeId: target.runtimeId, targetKeyFingerprint: (await target.identity()).fingerprint }, { kind: 'user', id: 'test' })
+  f.afterGuiQuit = () => {
+    f.host = { ...original, ppid: 1 }
+    renameSync(join(directory, 'agent-creation-trusted-sources'), join(f.root, 'retained'))
+  }
+  const outcome = await install(f, intent)
+  expect(outcome.error).toContain('authorization changed (creation)')
+  expect(f.cutover).toBe(false)
+  expect(f.signals).toEqual([])
+})
+
+it.each([true, false])('cannot certify an activation that lost message trust (original Host present: %s)', async host => {
+  const f = await fixture({ host })
+  f.completeActivation = true
+  const directory = dirname(f.store)
+  const target = new AgentMuxCreationAuthority({ stateDirectory: directory, runtimeId: 'original-runtime' })
+  const source = await new AgentMuxCreationAuthority({ stateDirectory: join(f.root, 'peer'), runtimeId: 'peer' }).identity()
+  await target.trustMessageSource({ sourceRuntimeId: source.runtimeId, publicKey: source.publicKey,
+    targetRuntimeId: target.runtimeId, targetKeyFingerprint: (await target.identity()).fingerprint }, { kind: 'user', id: 'test' })
+  f.afterLaunch = () => renameSync(join(directory, 'agent-message-trusted-sources'), join(f.root, 'retained'))
+  const outcome = await install(f, 'ui-only')
+  expect(f.events).toContain('candidate-launched')
+  expect(outcome.error).toContain('authorization changed (messages)')
+  expect(outcome.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'confirm-semantic-host-reload' } } })
+  expect(f.host?.pid).toBe(311)
+  expect(await target.listTrustedMessageSources()).toEqual([])
+})
 
 it('keeps both owners live on reader refusal, then publishes the qualified stage before launch', async () => {
   const f = await fixture()
@@ -607,11 +696,12 @@ it('unknown mode on a Host child retains that original worker and blocks cutover
 it('the semantic shutdown waits for original children without signalling a lingering child', async () => {
   const f = await fixture({ worker: true }); f.worker!.ppid = 211; f.retainNamespaceWorker = true
   f.gui = null; f.host!.ppid = 1
-  const plan = { currentApp: f.app, originalSource: 'a'.repeat(40), owner: { ...f.host! },
+  const authority = () => inspectUpgradeAuthority({ stateDirectory: dirname(f.store), storePath: f.store })
+  const plan = { authority: await authority(), currentApp: f.app, originalSource: 'a'.repeat(40), owner: { ...f.host! },
     identity: { hostProcessId: 211, storePath: f.store,
       owner: { runtimeId: 'original-runtime', ownerInstanceId: 'original-owner' } } }
   const ops = {
-    source: async () => 'a'.repeat(40), bootstrap: async () => plan.identity,
+    authority, source: async () => 'a'.repeat(40), bootstrap: async () => plan.identity,
     serviceOwner: async () => null,
     processRow: async (pid: number) => [f.host, f.worker].find(row => row?.pid === pid) ?? null,
     processes: async () => { const rows = [f.host, f.worker].filter((row): row is Row => !!row); return {

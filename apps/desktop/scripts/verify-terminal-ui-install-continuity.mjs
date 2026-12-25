@@ -290,7 +290,7 @@ try {
     phase='actual-cold-ui-only-transaction'
     let coldQuitCalls=0
     let coldResult, coldError
-    try {coldResult=await installApplication(candidate,{intent:'ui-only',homeDirectory:home,launch,
+    try {coldResult=await installApplication(candidate,{intent:'ui-only',homeDirectory:home,runtimeEnvironment:fixtureEnvironment,launch,
       quit:async()=>{coldQuitCalls++;throw new Error('Cold installation must not request outgoing quit')}})}
     catch(error){
       coldError=error;receipt.coldUnexpectedFailure={message:error.message,transaction:error.transaction,nativeSignals,
@@ -317,7 +317,7 @@ try {
     assert.equal(nativeSignals,0);reportInstallTransaction(coldResult)
     if(!coldOnly){
     phase='actual-ui-only-transaction';let result, installError
-    try { result=await installApplication(candidate,{intent:'ui-only',homeDirectory:home,quit,launch}) }
+    try { result=await installApplication(candidate,{intent:'ui-only',homeDirectory:home,runtimeEnvironment:fixtureEnvironment,quit,launch}) }
     catch(error){installError=error;receipt.unexpectedInstallFailure={message:error.message,transaction:error.transaction};receipt.nativeSignals=nativeSignals}
     phase='actual-ui-only-transaction'
     assert.equal(installError,undefined,'An actual UI-only transaction must not enter Native preparation')
@@ -334,7 +334,7 @@ try {
     await writeFile(failedMain,(await readFile(failedMain,'utf8'))+"\napp.whenReady().then(() => app.quit())\n");receipt.activationFault={kind:'private-source-early-ordinary-quit',sha256:hash(await readFile(failedMain))}
     await exec('/usr/bin/codesign',['--force','--deep','--sign','-',failedCandidate],{timeout:30000,maxBuffer:1024*1024})
     phase='actual-candidate-activation-failure';let rejected
-    try { await installApplication(failedCandidate,{intent:'ui-only',homeDirectory:home,quit,launch}) }
+    try { await installApplication(failedCandidate,{intent:'ui-only',homeDirectory:home,runtimeEnvironment:fixtureEnvironment,quit,launch}) }
     catch(error){rejected=error;receipt.negative={message:error.message,transaction:error.transaction}}
     assert.ok(rejected);assert.equal(rejected.transaction?.ui.status,'restored');assert.equal(rejected.transaction?.native.status,'deferred');assert.equal(nativeSignals,0)
     reportInstallTransaction(rejected.transaction)
@@ -352,7 +352,7 @@ try {
     receipt.unrestoredFault={kind:'private-source-empty-user-data',sha256:hash(await readFile(unrestoredMain))}
     await exec('/usr/bin/codesign',['--force','--deep','--sign','-',unrestoredCandidate],{timeout:30000,maxBuffer:1024*1024})
     phase='actual-live-unrestored-candidate';let unrestoredError, unrestoredResult
-    try {unrestoredResult=await installApplication(unrestoredCandidate,{intent:'ui-only',homeDirectory:home,quit,launch})}
+    try {unrestoredResult=await installApplication(unrestoredCandidate,{intent:'ui-only',homeDirectory:home,runtimeEnvironment:fixtureEnvironment,quit,launch})}
     catch(error){unrestoredError=error;receipt.unrestored={message:error.message,transaction:error.transaction}}
     const emptyObservation=await observeUiClient(destination)
     receipt.unrestoredObservation=projectObservation(emptyObservation);receipt.unrestoredUnexpectedResult=unrestoredResult??null
