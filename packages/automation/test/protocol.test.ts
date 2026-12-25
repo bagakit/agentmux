@@ -1,3 +1,4 @@
+import { fixtureClock } from '../../../test/fixture-values.mjs'
 import { expect, it } from 'vitest'
 import {
   automationRuleKey, isAutomationAttention, isAutomationMethod, parseAutomationParams, parseAutomationResult,
@@ -17,8 +18,9 @@ const page: Page = { asOf: 0, rows: [row], coverage: [
 ] }
 const list = (value: unknown, input: Query = query) => parseAutomationResult('automation.list', value, input)
 
-it('recognizes only the four inventory operations and rejects malformed requests without coercing them', () => {
-  for (const method of ['automation.list', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
+it('recognizes inventory operations and rejects malformed requests without coercing them', () => {
+  for (const method of ['automation.list', 'automation.rename', 'automation.naming.preview', 'automation.naming.apply',
+    'automation.naming.undo', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
     expect(isAutomationMethod(method)).toBe(true)
   for (const other of ['automation.hooks', 'automation.batch', 'constructor', '__proto__', null, ['automation.list']])
     expect(isAutomationMethod(other)).toBe(false)
@@ -259,4 +261,61 @@ it('represents a preparation issue separately from the last occurrence', () => {
   expect(list(input, { ...query, view: 'attention' })).toEqual(input)
   expect(() => list(input, { ...query, view: 'latest' })).toThrow()
   expect(() => list({ ...page, rows: [{ ...unticked, issue: 'private details' }] })).toThrow()
+})
+
+it('binds ordered naming suggestions to each exact rule, basis and current title', () => {
+  const selection = Array.from({ length: 100 }, (_, i) => ({
+    ref: { hostId, kind: 'schedule' as const, scheduleId: String(i) }, basis: 'v1', expectedTitle: 'Daily',
+  }))
+  const first = selection[0]!, next = selection[1]!
+  const preview = (items: unknown[]) => parseAutomationParams('automation.naming.preview', { items })
+  expect(preview(selection).items).toEqual(selection)
+  for (const items of [[], [first, first], [...selection, first], [first, { ...next, ref: { ...next.ref, hostId: 'other' } }],
+    [{ ...first, prompt: 'private' }], [{ ...first, basis: '' }]]) expect(() => preview(items)).toThrow()
+  const ready = { ...first, status: 'ready', reason: 'target-time', suggestedTitle: `发布检查 · 每天 ${fixtureClock(10, 0)}` }
+  const reversible = { ...next, status: 'undoable', appliedOperationId: 'op1', defaultTitle: '发布助手的 LOOP 任务-01' }
+  const check = (items: unknown[], host = hostId) => parseAutomationResult('automation.naming.preview',
+    { items }, preview([first, next]), host)
+  expect(check([ready, reversible]).items).toEqual([ready, reversible])
+  expect(() => check([ready, reversible], 'other')).toThrow()
+  for (const rows of [[ready], [reversible, ready], [ready, { ...reversible, appliedOperationId: '' }],
+    [ready, { ...reversible, expectedTitle: 'changed' }], [{ ...ready, basis: 'v2' }, reversible],
+    [{ ...ready, suggestedTitle: 'a\nb' }, reversible], [{ ...ready, prompt: 'private' }, reversible]])
+    expect(() => check(rows)).toThrow()
+})
+
+it('binds each write to its own operation, including retries that remove only the selected override', () => {
+  const target = { ref: event, basis: 'v2', expectedTitle: 'Watch', operationId: 'op' }
+  const write = { ...target, title: '  检查回复  ' }
+  const apply = (items: unknown[]) => parseAutomationParams('automation.naming.apply', { items })
+  expect(apply([write]).items[0]?.title).toBe('检查回复')
+  expect(() => apply([write, { ...write, ref: { ...event, event: 'reply' } }])).toThrow()
+  for (const title of ['', 'two\nlines', '🪐'.repeat(81)]) expect(() => apply([{ ...write, title }])).toThrow()
+  const undo = (items: unknown[]) => parseAutomationParams('automation.naming.undo', { items })
+  const selected = { ...target, appliedOperationId: 'before', defaultTitle: 'Daily' }
+  expect(() => undo([target])).toThrow()
+  expect(() => undo([{ ...selected, title: 'override' }])).toThrow()
+  for (const method of ['automation.naming.apply', 'automation.naming.undo'] as const) {
+    const input = method === 'automation.naming.apply' ? apply([write]) : undo([selected])
+    const check = (item: unknown) => parseAutomationResult(method, { items: [item] }, input, hostId)
+    const receipt = { ...target, status: 'confirmed' }
+    expect(check(receipt).items).toEqual([receipt])
+    for (const patch of [{ operationId: 'other' }, { expectedTitle: 'y' }, { status: 'ok' }, { reason: 'private' }])
+      expect(() => check({ ...receipt, ...patch })).toThrow()
+  }
+})
+
+it('accepts a saved check pause only for requested paused progress, independent of a first tick', () => {
+  const input = { ...query, includeCheckPause: true as const }
+  const paused: Row = { ...row, ref: { kind: 'progress', hostId, agentId: 'a', loopId: '1' },
+    target: { kind: 'agent', id: 'a', label: 'Editor' }, origin: 'manual', state: 'paused', last: undefined }
+  for (const checkPause of ['input-unconfirmed', 'persistence-unconfirmed', 'source-changed', 'execution-ended'] as const) {
+    const projected = { ...paused, checkPause }
+    expect(list({ ...page, rows: [projected] }, { ...input, view: 'attention' }).rows).toEqual([projected])
+    expect(() => list({ ...page, rows: [projected] })).toThrow()
+    for (const invalid of [{ ...projected, state: 'active' }, { ...row, state: 'paused', checkPause }])
+      expect(() => list({ ...page, rows: [invalid] }, input)).toThrow()
+  }
+  for (const checkPause of ['goal-wait', 'manual', 'source-disabled'] as const)
+    expect(isAutomationAttention({ ...paused, checkPause })).toBe(false)
 })

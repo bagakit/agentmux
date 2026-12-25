@@ -62,10 +62,32 @@ it('carries a compiled CLI selection through Unix to the original Host rule and 
   const original = await inspect('selected')
   const title = '检查发布风险'
   const rename = { ref, basis, expectedTitle: page.rows[0]!.title, title, operationId: 'rename-one' }
+  expect(page.rows[0]!.actions).toContain('naming')
+  const target = { ref, basis, expectedTitle: rename.expectedTitle }
+  const suggestions = await cli('automation.naming.preview', { items: [target] })
+  expect(suggestions.items).toMatchObject([{ ...target, status: 'ready', reason: 'needs-purpose' }])
+  expect(JSON.stringify(suggestions)).not.toContain('private body')
+  const write = { items: [{ ...target, title, operationId: 'name-1' }] }
+  const named = await cli('automation.naming.apply', write)
+  expect(named.items).toMatchObject([{ ...target, operationId: 'name-1', status: 'confirmed' }])
+  expect(await cli('automation.naming.apply', write)).toEqual(named)
+  const saved = { ...target, expectedTitle: title }
+  const undoable = await cli('automation.naming.preview', { items: [saved] })
+  expect(undoable.items).toEqual([{ ...saved, status: 'undoable', appliedOperationId: 'name-1', defaultTitle: target.expectedTitle }])
+  const undo = { items: [{ ...saved, appliedOperationId: 'name-1', defaultTitle: target.expectedTitle, operationId: 'undo-1' }] }
+  const result = await cli('automation.naming.undo', undo)
+  expect(result.items).toMatchObject([{ ...saved, operationId: 'undo-1', status: 'confirmed' }])
+  expect((await cli('automation.list', query)).rows).toEqual(page.rows)
+  expect(await inspect('selected')).toEqual(original)
   expect(page.rows[0]!.actions).toContain('rename')
   expect(await cli('automation.rename', rename)).toEqual({ ref, basis, title, operationId: 'rename-one' })
   expect((await cli('automation.list', { ...calendar, query: title })).rows).toEqual([{ ...projected.rows[0], title }])
   expect(await inspect('selected')).toEqual(original)
+  // Retrying a confirmed undo must not clear an intervening manual save of the exact same text.
+  expect(await cli('automation.naming.undo', undo)).toEqual(result)
+  expect((await cli('automation.naming.apply', { items: [{ ...write.items[0]!, operationId: 'stale-name' }] }, 1))
+    .items[0]?.status).not.toBe('confirmed')
+  expect((await cli('automation.list', query)).rows[0]?.title).toBe(title)
   // A public label change leaves a previously reviewed pause on the same revision.
   const receipt = await cli('automation.batch.apply', apply)
   expect(receipt).toEqual({ hostId: 'local', batchId, items: [{ itemId, operationId, status: 'confirmed' }] })

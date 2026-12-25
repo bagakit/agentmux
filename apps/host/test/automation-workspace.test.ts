@@ -1051,3 +1051,43 @@ it('renames a recording with no timing records and fences a retired grant', asyn
   expect(c.collect).not.toHaveBeenCalled()
   expect(c.send).not.toHaveBeenCalled()
 })
+
+it('projects saved progress pauses before the first check only when requested, including across pages', async () => {
+  const records = (['manual', 'input-unconfirmed', 'goal-wait', 'source-changed', 'execution-ended',
+    'source-disabled', 'persistence-unconfirmed'] as const).map(reason => {
+    const loop = arrangement(reason, { status: 'paused', pause: { reason } })
+    delete loop.everyMs
+    return loop
+  })
+  const f = await open([...records, arrangement('normal-schedule', { status: 'paused', pause: { reason: 'manual' } })])
+  expect((await f.list()).rows.every(row => !row.checkPause)).toBe(true)
+  const list = { ...all, includeCheckPause: true } as const
+  const page = await f.service.call('automation.list', list, user)
+  expect(page.rows.map(row => row.checkPause)).toEqual([...records.map(loop => loop.pause!.reason), undefined])
+  const query = { ...list, view: 'attention', limit: 2 } as const
+  const first = await f.service.call('automation.list', query, user)
+  expect(first.nextCursor).toBeTruthy()
+  const second = await f.service.call('automation.list', { ...query, cursor: first.nextCursor }, user)
+  expect([...first.rows, ...second.rows].map(row => row.checkPause)).toEqual([
+    'input-unconfirmed', 'source-changed', 'execution-ended', 'persistence-unconfirmed',
+  ])
+  expect(first.rows[0]?.last).toBeUndefined()
+  expect(f.probes).toEqual([])
+})
+
+it('surfaces an unresolved first Goal input without a tick or a pause reason and respects later confirmation', async () => {
+  const loops = (['unknown', 'prepared', 'confirmed'] as const).map(state => {
+    const goal = arrangement(state, { status: 'paused', taskSource: { kind: 'goal', goalId: 'goal-' + state, alignmentRevision: 1 },
+      initialDelivery: { operationId: 'create-' + state, prompt: 'private goal', state, startedAt: 1,
+        condition: { expectedRun: { runId: 'run' }, afterSubmissionId: null } } })
+    delete goal.everyMs
+    return goal
+  })
+  const f = await open(loops)
+  expect((await f.list()).rows.some(row => row.inputUnconfirmed)).toBe(false)
+  const page = await f.service.call('automation.list', { ...all, view: 'attention', includeCheckPause: true }, user)
+  expect(page.rows).toMatchObject([{ goalId: 'goal-unknown', inputUnconfirmed: true }])
+  expect(page.rows[0]?.last).toBeUndefined()
+  expect(JSON.stringify(page)).not.toContain('private goal')
+  expect(f.probes).toEqual([])
+})

@@ -297,9 +297,30 @@ it('keeps a missing window visible even if the fallback directory is empty', asy
   expect(text()).not.toContain('No schedules in this period')
 })
 
-it('does not retry a rejected owner as an unscoped calendar read', async () => {
-  const read = await open(() => { throw Object.assign(new Error('Denied'), { code: 'CONTROL_PERMISSION_DENIED' }) })
-  expect(read).toHaveBeenCalledOnce()
+it('retains the calendar and original cursor scope on a Host without check pause details', async () => {
+  const inputs: Query[] = []
+  await open((_host, input) => {
+    inputs.push(input)
+    if (input.includeCheckPause) throw Object.assign(new Error('Older Host'), { code: 'INVALID_CONTROL_REQUEST' })
+    return input.cursor ? page([schedule('two', 'Second', from + 4 * hour)])
+      : page([schedule('one', 'First', from + 3 * hour)], 'next')
+  })
+  expect(text()).toContain('First')
+  await dom.click('.aw-calendar-more button')
+  expect(inputs.map(input => input.includeCheckPause)).toEqual([true, undefined, undefined])
+  expect(inputs[0]?.window).toEqual({ from, to: from + 168 * hour })
+  expect(inputs[1]).toEqual({ ...inputs[0], includeCheckPause: undefined })
+  expect(inputs[2]).toEqual({ ...inputs[1], cursor: 'next' })
+  expect(text()).toContain('Second')
+  expect(text('.team-calendar__legend')).toContain('2 planned')
+})
+
+it.each([false, true])('stops at a denied owner even after an older Host response (%s)', async older => {
+  const read = await open((_, input) => {
+    if (older && input.includeCheckPause) throw Object.assign(new Error('Older Host'), { code: 'INVALID_CONTROL_REQUEST' })
+    throw Object.assign(new Error('Denied'), { code: 'CONTROL_PERMISSION_DENIED' })
+  })
+  expect(read).toHaveBeenCalledTimes(older ? 2 : 1)
   expect(text('.aw-coverage')).toContain('1 unavailable')
 })
 
@@ -403,6 +424,72 @@ it('reviews unresolved checks once across purposes without mixing calendar or pa
   expect(read).toHaveBeenCalledOnce()
 })
 
+it('shows an unconfirmed initial Goal input and an unconfirmed save independently of deliberate pauses', async () => {
+  const check = (checkPause: 'persistence-unconfirmed' | 'manual'): Row => ({
+    title: checkPause, target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: checkPause },
+    state: 'paused', checkPause, basis: '1', actions: ['inspect'], ruleLabel: '30 min', origin: 'manual' })
+  const goal: Row = { title: 'Initial Goal', target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'initial' },
+    state: 'paused', basis: '1', actions: ['inspect'], ruleLabel: '30 min', origin: 'goal',
+    goalId: 'review', inputUnconfirmed: true }
+  const read = await open(() => page([check('manual'), check('persistence-unconfirmed'), goal]))
+  await dom.click('.aw-tabs [data-view=checks]')
+  expect(text('.aw-results')).toMatch(/Review first 2.*Save unconfirmed.*Initial input unconfirmed.*Continuous progress 1.*Paused manually/)
+  await dom.click('.aw-rule[title^="persistence-unconfirmed"]')
+  expect(text('.aw-detail')).toContain('verify what the original Host saved')
+  expect(text('.aw-detail')).toContain('No record')
+  await dom.click('.aw-detail-back button')
+  await dom.click('.aw-tabs [data-view=attention]')
+  expect(text('.aw-results')).toContain('Save unconfirmed')
+  expect(text('.aw-results')).not.toContain('Paused manually')
+  await dom.click('.aw-rule[title^="Initial Goal"]')
+  expect(text('.aw-detail')).toContain('Open the original Goal to verify the first input')
+  expect(text('.aw-detail')).toContain('No record')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('uses the owning Host clock for a due check and refreshes without starting work or treating a receipt as progress', async () => {
+  withPeer(true)
+  const due = from + hour / 2
+  const loop: Row = { title: 'Monitor', target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'advance' },
+    state: 'active', basis: '1', actions: ['inspect'], ruleLabel: '30 min', nextEligibleAt: due, origin: 'manual' }
+  let refreshed = false
+  const read = await open(host => host === 'local' ? page([{ ...loop, title: 'Later' }])
+    : { ...page([{ ...loop, nextEligibleAt: refreshed ? due + hour : due,
+      last: { at: from, kind: 'submitted' } }]), asOf: due })
+  await dom.click('.aw-tabs [data-view=checks]')
+  expect(text('.aw-rule[title^="Later"]')).toContain('No record')
+  expect(text('.aw-rule[title^="Later"]')).not.toContain('Check due')
+  expect(text('.aw-rule[title^="Monitor"]')).toMatch(/Check due.*Submitted/)
+  expect(text('.aw-results')).not.toContain('Review first')
+  await dom.click('.aw-rule[title^="Monitor"]')
+  expect(text('.aw-detail')).toContain('Refresh to see whether a new check was recorded')
+  expect(text('.aw-detail')).not.toMatch(/stalled|succeeded|overdue/i)
+  expect(read).toHaveBeenCalledTimes(2)
+  refreshed = true
+  await dom.click('.aw-check-actions button')
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(text('.aw-detail')).not.toContain('Check due')
+  expect(text('.aw-detail')).toContain('Submitted')
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('does not advance an earlier check when only the next page is read later', async () => {
+  const loop: Row = { title: 'Earlier', target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'first' },
+    state: 'active', basis: '1', actions: ['inspect'], ruleLabel: '30 min', nextEligibleAt: from + hour, origin: 'manual' }
+  const read = await open((_, query) => query.cursor ? { ...page([schedule('tail', 'Later', from + hour)]), asOf: from + 2 * hour }
+    : page([loop], 'tail'))
+  await dom.click('.aw-tabs [data-view=checks]')
+  expect(text('.aw-rule')).not.toContain('Check due')
+  await dom.click('.aw-results > button.agent-button')
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(text('.aw-rule')).toContain('Earlier')
+  expect(text('.aw-rule')).not.toContain('Check due')
+})
+
 it('keeps supervision discoverable across calendar periods, without forecasting checks or triggering an action', async () => {
   const progress: Row = { title: 'Draft review', target: { kind: 'agent', id: 'team', label: 'Editorial' },
     ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'advance' },
@@ -428,7 +515,7 @@ it('keeps supervision discoverable across calendar periods, without forecasting 
   expect(text('.aw-results')).not.toContain('Ordinary reminder')
   await dom.click('.aw-tabs button:first-child')
   await dom.click('.team-calendar__open-checks')
-  expect(text('.aw-results')).toContain('Next check from now')
+  expect(text('.aw-results')).toContain('Next check')
   expect(text('.aw-results')).toMatch(new RegExp(`Continuous progress.*${fixtureClock(3, 0)}`))
   expect(read).toHaveBeenCalledOnce()
 })

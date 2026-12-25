@@ -27,7 +27,8 @@ const user = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' +
 
 it('exposes each management method once with local-user authority and inspection guidance', () => {
   const methods = Object.keys(AUTOMATION_METHODS)
-  expect(methods).toEqual(['automation.list', 'automation.rename', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
+  expect(methods).toEqual(['automation.list', 'automation.rename', 'automation.naming.preview', 'automation.naming.apply',
+    'automation.naming.undo', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
   for (const method of methods) {
     expect(AGENTMUX_CLI_COMMANDS.filter(c => c.method === method)).toHaveLength(1)
     const help = agentMuxCommandHelp(method, 'full')
@@ -39,6 +40,8 @@ it('exposes each management method once with local-user authority and inspection
   expect(agentMuxModuleSkill('automation')).toContain('forecastBlocked')
   expect(agentMuxCliGroupHelp('automation.batch')).toContain('automation batch inspect')
   expect(agentMuxModuleSkill('automation')).toContain('Null leaves')
+  expect(agentMuxCliGroupHelp('automation.naming')).toContain('automation naming preview')
+  expect(agentMuxModuleSkill('automation')).toContain('automation naming undo')
 })
 
 it('rejects untrusted callers and revoked authority before invoking a Host capability', async ({ onTestFinished }) => {
@@ -55,6 +58,11 @@ it('rejects untrusted callers and revoked authority before invoking a Host capab
     await expect(rpc.call('automation.list', query, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.list', { ...query, window: { from: 0, to: 1 } }, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.rename', rename, actor)).rejects.toMatchObject({ code })
+    const target = { ref: rule.ref, basis: rule.basis, expectedTitle: rule.title }
+    await expect(rpc.call('automation.naming.preview', { items: [target] }, actor)).rejects.toMatchObject({ code })
+    await expect(rpc.call('automation.naming.apply', { items: [rename] }, actor)).rejects.toMatchObject({ code })
+    await expect(rpc.call('automation.naming.undo', { items: [{ ...target, defaultTitle: 'original',
+      appliedOperationId: 'applied', operationId: 'undo' }] }, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.batch.apply', apply, actor)).rejects.toMatchObject({ code })
   }
   await expect(rpc.call('automation.rename', rename, { ...user, assertCurrent() { throw new Error('revoked') } })).rejects.toThrow('revoked')
