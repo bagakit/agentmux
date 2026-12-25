@@ -64,6 +64,8 @@ describe('compiled schedule discovery and invocation', () => {
     expect(guide.stdout).toContain('amux schedule list --self')
     expect(guide.stdout).toContain('--display-title')
     expect(guide.stdout).toContain('displayTitle')
+    expect(guide.stdout).toContain('action and subject')
+    expect(guide.stdout).toContain('Never derive a title from the private prompt')
     expect(guide.stdout).toContain('amux schedule --help')
     expect(guide.stdout).toContain('recorded-publications')
     expect(guide.stdout).toContain('threadId')

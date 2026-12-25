@@ -138,6 +138,20 @@ it('keeps the original schedule when cancellation follows its commit', async () 
   expect(f.deliver).not.toHaveBeenCalled()
 })
 
+it('keeps the catalog title until renamed, without editing the subscription definition', async () => {
+  const f = await scheduleCreation()
+  const definition = (await f.service.call('schedule.catalog', {}, user)).definitions.find(entry => entry.management !== 'mote-heartbeat')!
+  const { schedule } = await f.service.call('schedule.subscribe', { operationId: 'subscribe', definition: definition.reference,
+    target: f.target, timing: { everyMs: 60_000 } }, user)
+  const [row] = (await f.list()).rows
+  expect(row).toMatchObject({ title: definition.title, origin: 'subscription' })
+  await f.service.call('automation.rename', { ref: row!.ref, basis: row!.basis, expectedTitle: row!.title,
+    title: 'Personal review', operationId: 'rename' }, user)
+  expect((await f.list()).rows[0]?.title).toBe('Personal review')
+  expect(await f.store.load()).toEqual([schedule])
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
 it.each(['agent', 'mote'])('keeps the explicit public %s title across reload, without exposing the instruction or accepting renamed retries', async route => {
   const f = await scheduleCreation()
   const prompt = 'Private first line\nPrivate instructions'
@@ -152,6 +166,9 @@ it.each(['agent', 'mote'])('keeps the explicit public %s title across reload, wi
   const page = await reopened.service.call('automation.list', { ...all, query: '每日复盘' }, user)
   expect(page.rows.map(row => row.title)).toEqual([title])
   expect(JSON.stringify(page)).not.toContain('Private')
+  const { ref, basis } = page.rows[0]!
+  await reopened.service.call('automation.rename', { ref, basis, operationId: 'rename', expectedTitle: title, title: '回顾' }, user)
+  expect((await reopened.list()).rows[0]).toMatchObject({ title: '回顾', basis, ref })
   expect((await reopened.service.call('schedule.create', { ...create, displayTitle: title }, user)).schedule).toEqual(schedule)
   for (const retry of [create, { ...create, displayTitle: 'Other title' }])
     await expect(reopened.service.call('schedule.create', retry, user)).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })

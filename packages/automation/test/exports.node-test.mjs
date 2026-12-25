@@ -43,6 +43,18 @@ test('a built ESM consumer can parse a page, confirm an exact subset and queue i
   assert.equal(runtime.busy(target), false)
 })
 
+test('renames on the owning connection with a public title independent of the private message', () => {
+  const { ref, title: expectedTitle, basis } = catalog(1).next().value.row
+  const title = '🪐'.repeat(80)
+  const input = api.parseAutomationParams('automation.rename', {
+    ref, basis, expectedTitle, title: ' ' + title, operationId: 'rename'
+  })
+  const result = { ref, basis, title, operationId: 'rename' }
+  assert.equal(api.normalizeAutomationTitle(input.title), title)
+  assert.deepEqual(api.parseAutomationResult('automation.rename', result, input, 'local'), result)
+  assert.throws(() => api.parseAutomationResult('automation.rename', result, input, 'other'))
+})
+
 test('retains a page and a bounded set of previews under sequential load', t => {
   const query = { scope: { kind: 'authorized' }, view: 'upcoming', limit: 100 }
   let id = 0

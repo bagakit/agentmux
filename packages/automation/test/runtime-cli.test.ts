@@ -59,6 +59,14 @@ it('carries a compiled CLI selection through Unix to the original Host rule and 
   expect(await cli('automation.batch.inspect', { batchId }, 1)).toBeNull()
   const inspect = async (scheduleId: string) => (await client.call('schedule.inspect', { scheduleId })).schedule
   expect(await inspect('selected')).toMatchObject({ revision: 1, status: 'active' })
+  const original = await inspect('selected')
+  const title = '检查发布风险'
+  const rename = { ref, basis, expectedTitle: page.rows[0]!.title, title, operationId: 'rename-one' }
+  expect(page.rows[0]!.actions).toContain('rename')
+  expect(await cli('automation.rename', rename)).toEqual({ ref, basis, title, operationId: 'rename-one' })
+  expect((await cli('automation.list', { ...calendar, query: title })).rows).toEqual([{ ...projected.rows[0], title }])
+  expect(await inspect('selected')).toEqual(original)
+  // A public label change leaves a previously reviewed pause on the same revision.
   const receipt = await cli('automation.batch.apply', apply)
   expect(receipt).toEqual({ hostId: 'local', batchId, items: [{ itemId, operationId, status: 'confirmed' }] })
   expect(await cli('automation.batch.inspect', { batchId })).toEqual(receipt)

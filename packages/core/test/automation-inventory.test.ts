@@ -17,6 +17,7 @@ const rule: Row = {
   title: 'Check reported results', ruleLabel: 'Daily', origin: 'manual', basis: 'rev1',
   state: 'active', actions: ['pause'], nextEligibleAt: 120_000,
 }
+const rename = { ref: rule.ref, basis: rule.basis, expectedTitle: rule.title, title: '检查发布风险', operationId: 'rename-1' }
 const item = { itemId: 'i1', ref: rule.ref, basis: rule.basis }
 const preview: BatchPreview = { batchId: 'b1', action: 'pause', items: [item] }
 const apply: BatchApply = { batchId: 'b1', planId: 'p1', items: [{ itemId: 'i1', operationId: 'op1' }] }
@@ -26,7 +27,7 @@ const user = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' +
 
 it('exposes each management method once with local-user authority and inspection guidance', () => {
   const methods = Object.keys(AUTOMATION_METHODS)
-  expect(methods).toEqual(['automation.list', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
+  expect(methods).toEqual(['automation.list', 'automation.rename', 'automation.batch.preview', 'automation.batch.apply', 'automation.batch.inspect'])
   for (const method of methods) {
     expect(AGENTMUX_CLI_COMMANDS.filter(c => c.method === method)).toHaveLength(1)
     const help = agentMuxCommandHelp(method, 'full')
@@ -53,11 +54,27 @@ it('rejects untrusted callers and revoked authority before invoking a Host capab
     const code = actor.routeDelegation ? 'HOST_ROUTE_AUTHORITY_INVALID' : 'CONTROL_PERMISSION_DENIED'
     await expect(rpc.call('automation.list', query, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.list', { ...query, window: { from: 0, to: 1 } }, actor)).rejects.toMatchObject({ code })
+    await expect(rpc.call('automation.rename', rename, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.batch.apply', apply, actor)).rejects.toMatchObject({ code })
   }
+  await expect(rpc.call('automation.rename', rename, { ...user, assertCurrent() { throw new Error('revoked') } })).rejects.toThrow('revoked')
   await expect(rpc.call('automation.batch.apply', apply, { ...user, assertCurrent() { throw new Error('revoked') } })).rejects.toThrow('revoked')
   await expect(rpc.call('automation.list', { ...query, user: 'local' } as Query, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
   expect(call).not.toHaveBeenCalled()
+})
+
+it('binds public rename receipts to one original rule, title, revision and intent', () => {
+  const parse = (input: unknown) => parseAutomationParams('automation.rename', input)
+  expect(parse({ ...rename, title: '  检查发布风险  ' })).toEqual(rename)
+  for (const title of ['', ' ', 'two\nlines', '\u0000', '\uD800', '🪐'.repeat(81)])
+    expect(() => parse({ ...rename, title })).toThrow()
+  for (const edits of [{ prompt: 'private' }, { expectedTitle: undefined }, { basis: '' }, { operationId: '' }])
+    expect(() => parse({ ...rename, ...edits })).toThrow()
+  const { expectedTitle, ...receipt } = rename
+  expect(parseRpcNativeResult('automation.rename', receipt, rename)).toEqual(receipt)
+  for (const edits of [{ ref: { ...rule.ref, scheduleId: 'other' } }, { basis: 'rev2' },
+    { operationId: 'other' }, { expectedTitle }, { title: 'other' }, { prompt: 'private' }])
+    expect(() => parseRpcNativeResult('automation.rename', { ...receipt, ...edits }, rename)).toThrow()
 })
 
 it('validates a complete original selection and opaque identities without normalizing authority', () => {

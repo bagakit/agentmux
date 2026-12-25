@@ -1,9 +1,9 @@
-import { fixtureClock } from '../../../test/fixture-values.mjs'
+import { fixtureEpoch, fixtureDay, fixtureClock } from '../../../test/fixture-values.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { scopeKey } from '../src/automation-hook-journal.js'
 import { fixture, identity, person, ref, source, target } from './helpers/context-heartbeat.js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { BatchPlan, BatchPreview, Row } from '@agentmux/automation'
@@ -49,7 +49,7 @@ it('changes the original schedule and progress only once and retains older recei
   const f = await open([arrangement('first'), progress])
   const { rows } = await f.list()
   expect(rows.map(row => row.ref.kind)).toEqual(['schedule', 'progress'])
-  expect(rows.map(row => row.title)).toEqual(['Schedule 1', 'Continuous progress 2'])
+  expect(rows.map(row => row.title)).toEqual(['Every 1 min', 'Continuous progress · every 1 min'])
   expect(JSON.stringify(rows)).not.toMatch(/Reminder|private body/u)
   const plan = await f.preview('pause-both', rows)
   expect(plan.items.map(item => item.eligibility)).toEqual(['ready', 'ready'])
@@ -153,7 +153,8 @@ it('surfaces Goal, recording and event rules through their original owners witho
     initialDelivery: { operationId: 'create-goal', prompt: 'private goal', state: 'confirmed', startedAt: 1,
       condition: { expectedRun: { runId: 'run' }, afterSubmissionId: null } } })
   delete goal.everyMs
-  const f = await open([goal], undefined, c.host.readSharing)
+  const sharing = vi.fn(c.host.readSharing)
+  const f = await open([goal], undefined, sharing)
   const page = await f.list()
   expect(page.rows.map(row => row.ref.kind)).toEqual(['progress', 'recording', 'event'])
   expect(page.rows[0]).toMatchObject({ origin: 'goal', goalId: 'goal-1' })
@@ -162,6 +163,13 @@ it('surfaces Goal, recording and event rules through their original owners witho
   const plan = await f.preview('protected', page.rows)
   expect(plan.items.map(item => item.eligibility)).toEqual(['managed','denied','denied'])
   expect(JSON.stringify(page)).not.toContain('private')
+  const requests = page.rows.map((row, i) => rename(row, ['Review', 'Archive', 'Escalation'][i]!, 'name-' + i))
+  sharing.mockClear()
+  for (const request of requests) await f.service.call('automation.rename', request, user)
+  expect(sharing.mock.calls).toEqual([['', ref.subscriptionId], ['', ref.subscriptionId]])
+  expect((await f.list()).rows).toEqual(page.rows.map((row, i) => ({ ...row, title: requests[i]!.title })))
+  const search = await f.service.call('automation.list', { ...all, query: 'escalation' }, user)
+  expect(search.rows).toMatchObject([{ ref: page.rows[2]!.ref, title: 'Escalation', ruleLabel: 'group' }])
   expect(c.collect).not.toHaveBeenCalled()
   expect(c.send).not.toHaveBeenCalled()
 })
@@ -313,6 +321,7 @@ it('keeps the inventory and confirmed calendar rows when one timezone becomes un
 
 it.each([4, 1024])('projects only the returned calendar page among %i schedules and binds its window', async count => {
   const f = await open(Array.from({ length: count }, (_, i) => arrangement('row-' + i, { nextCheckAt: 60_000 + count - i })))
+  const metadata = vi.spyOn(f.store, 'readReceipt')
   const project = vi.spyOn(core, 'projectScheduleOccurrences')
   const read = vi.spyOn(f.progress.timingSource()!, 'get')
   const window = { from: 0, to: 50 * 86_400_000 }
@@ -329,6 +338,7 @@ it.each([4, 1024])('projects only the returned calendar page among %i schedules 
   const upcoming = await f.service.call('automation.list', { ...input, view: 'upcoming' }, user)
   const projected = project.mock.calls.flatMap(([records]) => records.map(record => record.loopId))
   expect(projected).toEqual(['row-0', 'row-1', 'row-2', 'row-3', 'row-' + (count - 1), 'row-' + (count - 2)])
+  expect(metadata).toHaveBeenCalledOnce()
   expect(read).not.toHaveBeenCalled()
   for (const row of [...first.rows, ...next.rows, ...upcoming.rows]) {
     expect(row.occurrences).toHaveLength(2)
@@ -355,7 +365,8 @@ it('pages the original owner with bounded reads and binds the continuation to it
   expect(visits).toEqual(18)
   expect(second.rows[0]?.ref).toMatchObject({ scheduleId: 'row-8' })
   expect(JSON.stringify(page)).not.toContain('🕙')
-  expect(new Set(page.rows.map(row => row.title)).size).toBe(8)
+  expect(page.rows.map(row => row.ref)).toEqual(records.slice(0, 8).map(({ loopId }) =>
+    ({ kind: 'schedule', hostId: 'local', scheduleId: loopId })))
   await expect(f.service.call('automation.list', { ...all, limit: 8, cursor: page.nextCursor!, query: 'changed' }, user))
     .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
   const upcomingStart = performance.now()
@@ -445,6 +456,7 @@ it('keeps weekdays distinct without using prompts as display titles', async () =
   const f = await open([weekly(1),weekly(5)])
   const page = await f.list()
   expect(page.rows.map(row => row.ruleLabel)).toEqual([`weekly Mon ${fixtureClock(9, 0)} UTC`,`weekly Fri ${fixtureClock(9, 0)} UTC`])
+  expect(page.rows.map(row => row.title)).toEqual([`Weekly · Mon ${fixtureClock(9, 0)}`,`Weekly · Fri ${fixtureClock(9, 0)}`])
   expect(JSON.stringify(page)).not.toContain('private first line')
 })
 
@@ -709,4 +721,137 @@ it('seeks one head per schedule for sparse and absent recordings, even across re
     expect(await read('recording')).toEqual({ rows: [], queries: [] })
     expect(c.send).not.toHaveBeenCalled()
   } finally { db.close() }
+})
+
+function rename({ ref, basis, title: expectedTitle }: Row, title: string, operationId: string) {
+  return { ref, basis, expectedTitle, title, operationId }
+}
+
+it('renames only the selected schedule through races, durable retries and a pre-existing batch', async () => {
+  const original = [arrangement('one'), arrangement('two')]
+  const f = await open(original)
+  const [one, two] = (await f.list()).rows
+  expect(one!.actions).toContain('rename')
+  expect(one!.title).toBe(two!.title)
+  const plan = await f.preview('original', [one!])
+  const request = rename(one!, '  Release review  ', 'change-one')
+  const edit = () => f.service.call('automation.rename', request, user)
+  const [receipt, retry] = await Promise.all([edit(), edit()])
+  expect(receipt).toEqual({ ref: one!.ref, basis: one!.basis, title: 'Release review', operationId: request.operationId })
+  expect(retry).toEqual(receipt)
+  const first = { ...one!, title: receipt.title }
+  expect((await f.list()).rows).toEqual([first, two])
+  await expect(f.service.call('automation.rename', { ...request, title: 'changed' }, user))
+    .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const next = ['North', 'South'].map(name => rename(first, name, name))
+  const attempts = await Promise.allSettled(next.map(input => f.service.call('automation.rename', input, user)))
+  expect(attempts.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { code: 'SCHEDULE_REVISION_CONFLICT' } }])
+  const winner = next[attempts.findIndex(result => result.status === 'fulfilled')]!.title
+  expect(await f.store.load()).toEqual(original)
+  expect((await f.apply(plan)).items[0]?.status).toBe('confirmed')
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], f.root)
+  expect(await reopened.service.call('automation.rename', request, user)).toEqual(receipt)
+  const query = { ...all, query: winner, limit: 1 }
+  const current = await reopened.service.call('automation.list', query, user)
+  expect(current.rows).toMatchObject([{ ref: one!.ref, title: winner, state: 'paused' }])
+  expect((await reopened.service.call('automation.list', { ...query, query: 'Release review' }, user)).rows).toEqual([])
+  await expect(reopened.service.call('automation.rename', { ...request, operationId: 'stale-basis', expectedTitle: winner }, user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  expect((await reopened.list()).rows[1]).toEqual(two)
+  expect([f.probes, reopened.probes]).toEqual([[], []])
+})
+
+it('names old records without rewriting their JSON, exposing private inputs or confusing daily and fixed intervals', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'automation-legacy-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'continuous-progress-loops.json')
+  const legacy = arrangement('legacy', { status: 'stopped', intervalMs: 5_400_000 })
+  delete legacy.targetAgentId
+  const once = arrangement('once', { afterMs: 151526329, nextCheckAt: fixtureEpoch(20817, 38722) })
+  const daily = arrangement('daily', { calendar: { kind: 'daily', time: fixtureClock(10, 45), timezone: 'Asia/Shanghai',
+    policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } })
+  for (const loop of [legacy, once, daily]) delete loop.everyMs
+  const records = [legacy, once, daily, arrangement('fixed', { everyMs: 86_400_000 }),
+    arrangement('heartbeat', { managedSource: { sourceId: 'managed', revision: 'original' } })]
+  await writeFile(file, JSON.stringify(records))
+  const f = await open([], root)
+  const rows = (await f.list()).rows
+  expect(rows.map(row => row.title)).toEqual(['Continuous progress · every 1 h 30 min', `Once · ${fixtureDay(20817)} ${fixtureClock(10, 45, 22)} UTC`,
+    `Daily · ${fixtureClock(10, 45)}`, 'Every 24 h', 'Mote heartbeat · every 1 min'])
+  expect(rows[1]!.ruleLabel).toBe('once · 151526.329 s')
+  expect(rows[2]!.ruleLabel).toBe(`daily ${fixtureClock(10, 45)} Asia/Shanghai`)
+  expect(JSON.stringify(rows)).not.toMatch(/Reminder|private body|workspace\/fixture/u)
+  expect(await readFile(file, 'utf8')).toBe(JSON.stringify(records))
+  expect(rows[0]!.ref.kind).toBe('legacy')
+  const requests = rows.map((row, i) => rename(row, 'Review ' + i, 'historical-' + i))
+  for (const request of requests) await f.service.call('automation.rename', request, user)
+  expect(await f.store.load()).toEqual(records)
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], root)
+  expect((await reopened.list()).rows.map(row => row.title)).toEqual(requests.map(input => input.title))
+  expect(reopened.probes).toEqual([])
+})
+
+it('retains the inventory on title read failure and recovers a lost rename acknowledgement', async () => {
+  const f = await open([arrangement('one')])
+  vi.spyOn(f.store, 'readReceipt').mockRejectedValueOnce(new Error('Metadata unavailable'))
+  const partial = await f.list()
+  expect(partial.coverage).toContainEqual({ source: 'titles', state: 'partial', issue: 'automation-titles-unconfirmed' })
+  expect(partial.rows[0]!.actions).not.toContain('rename')
+  const [row] = (await f.list()).rows
+  expect(row!.actions).toContain('rename')
+  const input = rename(row!, 'Retained', 'same')
+  const write = f.store.writeBatch.bind(f.store)
+  vi.spyOn(f.store, 'writeBatch').mockImplementationOnce(async (...args) => {
+    await write(...args)
+    throw new Error('Lost acknowledgement')
+  })
+  await expect(f.service.call('automation.rename', input, user)).rejects.toThrow('Lost acknowledgement')
+  expect((await f.list()).rows[0]?.title).toBe('Retained')
+  expect(await f.service.call('automation.rename', input, user)).toMatchObject({ title: 'Retained', operationId: 'same' })
+})
+
+it('rejects a changed authority, foreign Host and wrong rule identity before renaming', async () => {
+  const f = await open([arrangement('original')])
+  const [row] = (await f.list()).rows
+  const input = rename(row!, 'Changed', 'rename')
+  const denied = { code: 'CONTROL_PERMISSION_DENIED' }
+  await expect(f.service.call('automation.rename', input, { ...user, principal: { kind: 'user', id: 'other' } })).rejects.toMatchObject(denied)
+  await expect(f.service.call('automation.rename', { ...input, ref: { ...input.ref, hostId: 'remote' } }, user)).rejects.toMatchObject(denied)
+  const wrong = { kind: 'legacy' as const, hostId: 'local', scopeRef: 'original-original', sourceRef: 'original' }
+  await expect(f.service.call('automation.rename', { ...input, ref: wrong }, user)).rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  let revoked = false
+  const write = f.store.writeBatch.bind(f.store)
+  vi.spyOn(f.store, 'writeBatch').mockImplementationOnce((...args) => {
+    revoked = true
+    return write(...args)
+  })
+  await expect(f.service.call('automation.rename', input, { ...user, assertCurrent: async () => {
+    if (revoked) throw new core.AgentMuxError('Revoked', 'CONTROL_PERMISSION_DENIED')
+  } })).rejects.toMatchObject(denied)
+  expect((await f.list()).rows).toEqual([row])
+  await f.store.save([arrangement('original', { revision: 2, status: 'paused' })])
+  await expect(f.service.call('automation.rename', input, user)).rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  expect(f.probes).toEqual([])
+})
+
+it('renames a recording with no timing records and fences a retired grant', async () => {
+  const c = fixture(true)
+  await c.grant()
+  await c.set(true)
+  const f = await open([], undefined, c.host.readSharing)
+  const [recording] = (await f.list()).rows
+  const input = rename(recording!, 'Shared notes', 'name-recording')
+  await f.service.call('automation.rename', input, user)
+  expect((await f.list()).rows).toEqual([{ ...recording!, title: input.title }])
+  await c.set(false)
+  await expect(f.service.call('automation.rename', { ...input, operationId: 'another', expectedTitle: input.title }, user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  expect(await f.service.call('automation.rename', input, user)).toMatchObject({ title: input.title })
+  expect(await f.store.load()).toEqual([])
+  expect(c.collect).not.toHaveBeenCalled()
+  expect(c.send).not.toHaveBeenCalled()
 })

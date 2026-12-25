@@ -8,6 +8,8 @@ import * as core from '@agentmux/core'
 import { composeOutboundMessage } from '../../../packages/core/src/agent-outbound-message.js'
 import { parseAgentMuxMessagePrefix } from '../../../packages/core/src/agent-message-render.js'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
+import { parseMoteDirectParams, parseMoteDirectResult } from '../../../packages/core/src/mote/direct.js'
+import { parseMoteGroupParams, parseMoteGroupResult } from '../../../packages/core/src/mote/group.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -492,6 +494,45 @@ it('keeps an original private report and enqueues it once for the coordinating M
     .toEqual([assignment.message.id, held.message.id])
 })
 
+it.each(['direct', 'group'])('validates public titles only on %s schedules and binds them to exact receipts', kind => {
+  const target = (spaceId: string) => ({ spaceId, zoneId: 'home-' + spaceId,
+    expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: '/workspace' } })
+  const mote = target('a'), peer = target('b'), groupId = 'room'
+  const body = 'Private assignment', operationId = 'plan'
+  const direct = { mote, peer, operationId, body }
+  const group = { sourceMote: mote, groupId, recipientIds: [peer.spaceId], operationId, body }
+  const parse = (extra: object) => kind === 'direct'
+    ? parseMoteDirectParams('space.mote.direct.schedule', { ...direct, afterMs: 1000, ...extra })
+    : parseMoteGroupParams('space.mote.group.schedule', { ...group, afterMs: 1000, ...extra })
+  const title = '📋'.repeat(80)
+  expect(parse({})).not.toHaveProperty('displayTitle')
+  expect(parse({ displayTitle: '  ' + title + '  ' }).displayTitle).toBe(title)
+  for (const displayTitle of [null, 0, ' ', title + '1', 'a\nb', 'a\u2028b', 'a\u2029b', 'a\u0000', '\ud800']) {
+    expect(() => parse({ displayTitle })).toThrow(expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' }))
+  }
+  expect(() => kind === 'direct'
+    ? parseMoteDirectParams('space.mote.direct.send', { ...direct, displayTitle: title })
+    : parseMoteGroupParams('space.mote.group.send', { ...group, displayTitle: title }))
+    .toThrow(expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' }))
+
+  // A receipt can predate request digests. Its public title must still match exactly.
+  const schedule = { loopId: 'loop', hostId: 'local', agentSessionId: 'owner', providerId: 'codex', workspacePath: '/workspace',
+    afterMs: 1000, revision: 1, creationOperationId: operationId, intervalMs: 1000, prompt: body, nextCheckAt: 1100,
+    status: 'active', moteWork: kind === 'direct' ? { kind, mote, peer } : { kind, mote, groupId,
+      recipients: [{ moteId: peer.spaceId, generation: 'original' }] } }
+  const read = (expected: object, actual: object) => {
+    const receipt = { schedule: { ...schedule, ...actual }, diskDurability: 'confirmed', executionScope: 'connected-host' }
+    return kind === 'direct'
+      ? parseMoteDirectResult('space.mote.direct.schedule', receipt, { ...direct, afterMs: 1000, ...expected })
+      : parseMoteGroupResult('space.mote.group.schedule', receipt, { ...group, afterMs: 1000, ...expected })
+  }
+  const named = { displayTitle: 'Review release notes' }
+  expect(read({}, {}).schedule).not.toHaveProperty('displayTitle')
+  expect(read(named, named).schedule.displayTitle).toBe(named.displayTitle)
+  for (const [request, reply] of [[named, {}], [{}, named], [named, { displayTitle: 'Other' }]] as const)
+    expect(() => read(request, reply)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+})
+
 it('reads assignment history and keeps the original private conversation across Main rotation', async () => {
   const f = await fixture(undefined, ['assignment-owner', 'assignment-peer', 'assignment-successor'])
   const a = f.target('mote-a'), b = f.target('mote-b')
@@ -507,10 +548,11 @@ it('reads assignment history and keeps the original private conversation across 
   const { rpc, server, direct, port } = await f.start(undefined, main, manager)
   f.unblockSecond()
   const assignment = { mote: a, peer: b, operationId: 'recurring-homework', body: 'Review the newest release notes.', everyMs: 60_000 }
-  const original = await f.cli('schedule', assignment, 'assignment-owner', 'direct')
+  const titled = { ...assignment, displayTitle: '发布说明复核' }
+  const original = await f.cli('schedule', { ...titled, displayTitle: '  ' + titled.displayTitle + '  ' }, 'assignment-owner', 'direct')
   expect(original.code, original.stderr).toBe(0)
   const { schedule } = JSON.parse(original.stdout).result
-  expect(schedule).toMatchObject({ moteWork: { mote: a, peer: b }, agentSessionId: 'assignment-owner',
+  expect(schedule).toMatchObject({ moteWork: { mote: a, peer: b }, agentSessionId: 'assignment-owner', displayTitle: titled.displayTitle,
     creationOperationId: assignment.operationId, everyMs: assignment.everyMs, nextCheckAt: now + assignment.everyMs })
   const list = async () => (await rpc.call('space.mote.direct.list', { mote: a })).threads
   await manager.check(schedule.nextCheckAt - 1, schedule.loopId)
@@ -543,10 +585,13 @@ it('reads assignment history and keeps the original private conversation across 
     lastAssignment: { messageId: first, createdAt: expect.any(Number) } })
 
   bindings.set(a.spaceId, 'assignment-successor')
-  const retained = await f.cli('schedule', assignment, 'assignment-successor', 'direct')
+  const retained = await f.cli('schedule', titled, 'assignment-successor', 'direct')
   expect(retained.code, retained.stderr).toBe(0)
-  expect(JSON.parse(retained.stdout).result.schedule.loopId).toBe(schedule.loopId)
-  const denied = await f.cli('schedule', assignment, 'assignment-owner', 'direct')
+  expect(JSON.parse(retained.stdout).result.schedule).toMatchObject({ loopId: schedule.loopId,
+    agentSessionId: 'assignment-owner', moteWork: schedule.moteWork, displayTitle: titled.displayTitle })
+  expect(cliError(await f.cli('schedule', { ...titled, displayTitle: '另一项工作' }, 'assignment-successor', 'direct')))
+    .toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+  const denied = await f.cli('schedule', titled, 'assignment-owner', 'direct')
   expect(cliError(denied)).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
 
   now += assignment.everyMs
@@ -592,6 +637,7 @@ it('reads assignment history and keeps the original private conversation across 
   const retry = await f.cli('schedule', prior, 'assignment-owner', 'direct')
   expect(retry.code, retry.stderr).toBe(0)
   expect(JSON.parse(retry.stdout).result.schedule).toMatchObject({ loopId: saved.schedule.loopId, prompt: frozen })
+  expect(JSON.parse(retry.stdout).result.schedule).not.toHaveProperty('displayTitle')
   const conflict = await f.cli('schedule', { ...prior, body: 'A different private assignment' }, 'assignment-owner', 'direct')
   expect(cliError(conflict)).toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
   await rpc.dispose(); await direct?.dispose(); await port.dispose(); await server.stop(); await manager.stop()
@@ -762,12 +808,18 @@ it('publishes a due Group assignment to the selected original membership generat
   const created = await f.cli('create', { sourceMote: a, operationId: 'make-homework-group', name: 'Homework', members: [b, c] }, 'group-owner')
   expect(created.code, created.stderr).toBe(0)
   const { group } = JSON.parse(created.stdout).result
-  const request = { sourceMote: a, groupId: group.id, recipientIds: [b.spaceId, c.spaceId], body: 'Compare this release.',
-    operationId: 'original-group-homework', everyMs: 60_000 }
+  const assignment = { sourceMote: a, groupId: group.id, recipientIds: [b.spaceId, c.spaceId], body: 'Compare this release.' }
+  const legacy = { ...assignment, operationId: 'untitled-group-homework', afterMs: 300_000 }
+  const untitled = await f.cli('schedule', legacy, 'group-owner')
+  expect(untitled.code, untitled.stderr).toBe(0)
+  const previous = JSON.parse(untitled.stdout).result.schedule
+  expect(previous).not.toHaveProperty('displayTitle')
+  const request = { ...assignment, operationId: 'original-group-homework', everyMs: 60_000, displayTitle: '版本差异核对' }
   expect(cliError(await f.cli('schedule', request, 'unrelated'))).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-  const planned = await f.cli('schedule', request, 'group-owner')
+  const planned = await f.cli('schedule', { ...request, displayTitle: '  ' + request.displayTitle + '  ' }, 'group-owner')
   expect(planned.code, planned.stderr).toBe(0)
   const { schedule } = JSON.parse(planned.stdout).result
+  expect(schedule).toMatchObject({ agentSessionId: 'group-owner', displayTitle: request.displayTitle, prompt: request.body })
   expect(schedule.moteWork).toMatchObject({ kind: 'group', groupId: group.id,
     recipients: [b, c].map(target => ({ moteId: target.spaceId,
       generation: group.members.find((member: core.MoteGroupMember) => member.moteId === target.spaceId).invitation.operationId })) })
@@ -800,6 +852,16 @@ it('publishes a due Group assignment to the selected original membership generat
   now += 6000
   await reopened.check(now, schedule.loopId)
   const receipt = (await restored.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule!
+  expect(receipt.displayTitle).toBe(request.displayTitle)
+  const retry = await f.cli('schedule', request, 'group-successor')
+  expect(retry.code, retry.stderr).toBe(0)
+  expect(JSON.parse(retry.stdout).result.schedule).toMatchObject({ loopId: schedule.loopId, agentSessionId: 'group-owner',
+    moteWork: schedule.moteWork, displayTitle: request.displayTitle })
+  expect(cliError(await f.cli('schedule', { ...request, displayTitle: '另一项工作' }, 'group-successor')))
+    .toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+  const replay = await f.cli('schedule', legacy, 'group-successor')
+  expect(replay.code, replay.stderr).toBe(0)
+  expect(JSON.parse(replay.stdout).result.schedule).toEqual(previous)
   const published = receipt.lastMotePublication!
   expect(published).toMatchObject({ conversationId: group.id, occurrenceAt: schedule.nextCheckAt,
     operationId: pending.pendingCompletion?.operationId })
@@ -1199,6 +1261,13 @@ it('projects exact Group waiting actions without republishing or notifying anoth
   expect(rejoin).toHaveBeenCalledExactlyOnceWith({ ref: original.ref }, expect.any(Object))
   expect(submit.mock.calls.map(([input]) => input.prompt)).toEqual(['', message.body])
   expect((await rpc.call('space.mote.group.inspect', { groupId: group.id })).messages.map(item => item.id)).toEqual([message.id])
+})
+
+it.each(['direct', 'group'])('discovers public titles on the Mote %s schedule command', async kind => {
+  const help = await runSourceObjectCli(['space', 'mote', kind, 'schedule', '--help'], process.env)
+  expect(help.code, help.stderr).toBe(0)
+  expect(help.stdout).toContain('displayTitle')
+  expect(help.stdout).toContain('--input')
 })
 
 it('routes Group leaf help to the Mote guide and identifies invalid fields', async () => {
