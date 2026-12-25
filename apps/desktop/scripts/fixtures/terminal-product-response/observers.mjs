@@ -26,6 +26,38 @@ export function installTerminalProbe(terminal) {
   const input = new Map()
   const parsed = new Map()
   const rendered = new Map()
+  // Observe only the requested markers, only during this burst. Window focus
+  // alone cannot distinguish a different DOM target from a missing dispatch.
+  const textarea = terminal.textarea
+  const doc = textarea?.ownerDocument
+  const events = ['keypress', 'beforeinput', 'input', 'focus', 'blur', 'compositionstart', 'compositionend']
+  let markers, changes, keySubscription
+  const record = (key, phase, event) => {
+    const row = markers.get(key)
+    if (!row) return
+    if (row[phase]) { row[phase].count++; return }
+    row[phase] = {
+      atRendererMs: performance.now(), count: 1, trusted: event.isTrusted,
+      target: event.target === textarea, focused: doc.activeElement === textarea,
+      composing: event.isComposing, modified: 'ctrlKey' in event ? event.ctrlKey || event.metaKey || event.altKey : null
+    }
+  }
+  const observeEvent = event => {
+    if (event.type === 'keypress') {
+      record(event.charCode ? String.fromCharCode(event.charCode) : event.key, event.type, event)
+    } else if (event.type === 'beforeinput' || event.type === 'input') {
+      if (event.data?.length === 1) record(event.data, event.type, event)
+    } else if (event.target === textarea) {
+      if (changes.length < 32) changes.push({ type: event.type, atRendererMs: performance.now() })
+      else if (changes.length === 32) changes.push({ type: 'overflow' })
+    }
+  }
+  const stop = () => {
+    if (!keySubscription) return
+    for (const event of events) doc.removeEventListener(event, observeEvent, true)
+    keySubscription.dispose()
+    keySubscription = undefined
+  }
   const observe = (times, range) => {
     const buffer = terminal.buffer.active
     // The marker ends in CRLF. Cursor coordinates follow the live screen,
@@ -40,17 +72,33 @@ export function installTerminalProbe(terminal) {
     if (key && !times.has(key)) times.set(key, performance.now())
   }
   const dataSubscription = terminal.onData(key => {
-    if (key.length === 1 && !input.has(key)) input.set(key, performance.now())
+    if (key.length === 1 && (!markers || keySubscription && markers.has(key)) && !input.has(key)) input.set(key, performance.now())
   })
   const parseSubscription = terminal.onWriteParsed(() => observe(parsed))
   const renderSubscription = terminal.onRender(range => observe(rendered, range))
   return {
-    read: keys => [...keys].map(key => ({
-      dataAtRendererMs: input.get(key) ?? null,
-      parsedAtRendererMs: parsed.get(key) ?? null,
-      renderedAtRendererMs: rendered.get(key) ?? null
-    })),
+    begin(keys) {
+      if (!doc || keySubscription) throw new Error('Expected an idle original terminal textarea')
+      input.clear()
+      parsed.clear()
+      rendered.clear()
+      changes = []
+      markers = new Map([...keys].map(key => [key, { keypress: null, beforeinput: null, input: null, xtermKey: null }]))
+      keySubscription = terminal.onKey(({ key, domEvent }) => record(key, 'xtermKey', domEvent))
+      for (const event of events) doc.addEventListener(event, observeEvent, true)
+    },
+    focusChanges: () => changes,
+    read(keys) {
+      stop()
+      return [...keys].map(key => ({
+        keyEvents: markers?.get(key) ?? null,
+        dataAtRendererMs: input.get(key) ?? null,
+        parsedAtRendererMs: parsed.get(key) ?? null,
+        renderedAtRendererMs: rendered.get(key) ?? null
+      }))
+    },
     dispose() {
+      stop()
       dataSubscription.dispose()
       parseSubscription.dispose()
       renderSubscription.dispose()

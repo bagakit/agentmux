@@ -269,6 +269,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
     screenProbe = await beginScreenProbe({ binary: binaryForScreen, main, electron: electronApp.slice(0, -4),
       activation: receipt.activation, box: terminal.box, keys })
   }
+  await renderer.evaluate(`productTerminalProbe.begin(${JSON.stringify(keys)})`)
   const clockBefore = await main.evaluate('probe.frames.clockBracket()')
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
@@ -295,7 +296,9 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
     const busyAfter = await readBusy()
     return { burst, busyBefore, busyAfter }
   }, { keyFrames })
-  const terminalTimings = await renderer.evaluate(`productTerminalProbe.read(${JSON.stringify(keys)})`)
+  const { terminalTimings, focusChanges } = await renderer.evaluate(`({
+    terminalTimings: productTerminalProbe.read(${JSON.stringify(keys)}), focusChanges: productTerminalProbe.focusChanges() })`)
+  measurement.terminalFocusChanges = focusChanges
   measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
   measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
   measurement.renderedCount = terminalTimings.filter(row => Number.isFinite(row.renderedAtRendererMs)).length
