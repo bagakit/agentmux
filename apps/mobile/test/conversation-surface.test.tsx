@@ -208,10 +208,18 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
       code: 'AGENT_PROMPT_INPUT_NOT_APPLIED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
     }))
     await click(button(view.element, 'Send'))
-    expect(button(view.element, 'Send').disabled).toBe(false)
+    const check = () => button(view.element, '核对原消息的发送结果')
+    expect(check().disabled).toBe(false)
     await refreshOriginal(view.element)
+    expect(check().disabled).toBe(false)
+    const count = f.inspectInput.mock.calls.length
+    await click(check())
+    expect(f.inspectInput).toHaveBeenCalledTimes(count + 1)
+    expect(f.inspectInput).toHaveBeenLastCalledWith({ key: { kind: 'prompt', agentSessionId: 'session-original',
+      expectedRun: { runId: 'run-original' }, submissionId: f.submit.mock.calls[1]![0].operationId } })
+    expect(f.rejoinInput).not.toHaveBeenCalled()
     expect(f.submit).toHaveBeenCalledTimes(2)
-    expect(button(view.element, 'Send').disabled).toBe(false)
+    expect(editor(view.element).textContent).toBe('准备失败但原Agent健康')
   })
 
   it.each(['success', 'failure'] as const)('binds a late %s receipt to its original operation and preserves edits in both mounted Sessions', async outcome => {
@@ -414,10 +422,17 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await restored.render(<MobileConversationSurface {...options} />)
     expect(button(restored.element, 'Send').disabled).toBe(false)
     await paste(restored.element, '冷启后的补充')
-    const beforeLate = localStorage.getItem(STORAGE)
+    const beforeLate = savedConversation()
+    const draft = beforeLate.drafts.find(([key]) => key === saved.attempts[0]?.[0])?.[1]
+    expect(draft).toContain('冷启后的补充')
+    expect(draft).toContain('agentmux-skill:')
     await act(async () => receipt.resolve())
     expect(editor(restored.element).textContent).toContain('冷启后的补充')
-    expect(localStorage.getItem(STORAGE)).toBe(beforeLate)
+    // The original producer can settle after unmount. Its receipt only owns
+    // that attempt, never the draft edited by the replacement reader.
+    await vi.waitFor(() => expect(savedConversation().attempts[0]?.[1]).toMatchObject({
+      operationId: input.operationId, runId: 'run-original', phase: 'confirmed', request: saved.attempts[0]?.[1].request }))
+    expect(savedConversation().drafts).toEqual(beforeLate.drafts)
     expect(f.submit).toHaveBeenCalledOnce()
     f.setTimeline({ agentSessionId: 'session-original', revision: 2, items: [
       { id: `prompt:${input.operationId}`, agentSessionId: 'session-original', kind: 'user_message', status: 'complete', source: 'user', createdAt: _reshape_fixtureEpoch(0, 0, 2), updatedAt: _reshape_fixtureEpoch(0, 0, 2), title: 'Prompt', content: input.prompt, authorHuman: true }

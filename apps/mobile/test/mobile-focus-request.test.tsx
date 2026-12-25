@@ -383,3 +383,54 @@ it.each([['hook-written', 'confirmed'], ['connection-written', 'unknown']] as co
   expect(f.respond).toHaveBeenCalledOnce()
   expect(f.submit).not.toHaveBeenCalled()
 })
+
+it('keeps the original selection readable after a reload with the same or a replacement request', async () => {
+  const f = source(), form = liveQuestion()
+  const destination = form.questions[1]!
+  form.questions = [{ ...destination, options: [{ id: 'private', label: '私信' }, ...destination.options] }]
+  f.sessions.set(original.agentSessionId, { ...original, pendingInteraction: { request: form } })
+  f.respond.mockImplementation(async input => ({ agentSessionId: input.agentSessionId, operationId: input.operationId,
+    expectedRequest: input.expectedRequest, run: input.expectedRun, response: input.response, delivery: 'bytes-accepted', nativeAdoption: 'unknown' }))
+  const view = await mount(originalSurface(f))
+  await click(button(view.element, '工作群'))
+  expect(f.respond).toHaveBeenCalledOnce()
+  await view.render(null)
+  await view.render(originalSurface(f))
+  const current = view.element.querySelector<HTMLElement>('.agent-interaction [data-original-request="form"]')!
+  expect(current.dataset.phase).toBe('confirmed')
+  expect(current.textContent).toContain('答复已送达')
+  expect(current.querySelector('summary')?.textContent).toBe('我的选择 · 工作群')
+  expect(f.respond).toHaveBeenCalledOnce()
+  await view.render(null)
+  f.sessions.set(original.agentSessionId, { ...original, pendingInteraction: { request } })
+  await view.render(originalSurface(f))
+  const status = view.element.querySelector<HTMLElement>('[data-original-request="form"]')!
+  expect(status.querySelector('summary')?.textContent).toBe('我的选择 · 工作群')
+  expect(status.querySelector('pre')?.textContent).toBe('工作群')
+  expect(status.textContent).toContain('答复已送达')
+  expect(button(view.element, '允许读取').disabled).toBe(false)
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it('keeps a failed Question preflight retryable with the raw diagnostic only in closed connection details', async () => {
+  const f = source(), form = liveQuestion()
+  form.questions = form.questions.slice(1)
+  f.sessions.set(original.agentSessionId, { ...original, pendingInteraction: { request: form } })
+  const view = await mount(originalSurface(f))
+  const diagnostic = 'Original relay disconnected during request lookup'
+  vi.mocked(f.client.readAgentSession).mockRejectedValueOnce(new Error(diagnostic))
+  await click(button(view.element, '工作群'))
+  const card = view.element.querySelector<HTMLElement>('.agent-interaction')!
+  const status = card.querySelector<HTMLElement>('[data-original-request="form"]')!
+  expect(status.dataset.phase).toBe('rejected')
+  expect(status.querySelector('.mobile-send-status__line')?.textContent).toContain('这次没有发送答复')
+  const details = status.querySelector<HTMLDetailsElement>('details')!
+  expect(details.open).toBe(false)
+  expect(details.querySelector('summary')?.textContent).toBe('连接详情')
+  expect(details.querySelector('pre')?.textContent).toContain(diagnostic)
+  expect(card.textContent?.split(diagnostic)).toHaveLength(2)
+  expect(card.querySelector('.agent-interaction__error')?.textContent ?? '').not.toContain(diagnostic)
+  expect(button(card, '工作群').disabled).toBe(false)
+  expect(f.respond).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})

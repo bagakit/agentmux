@@ -24,6 +24,13 @@ function waiting(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionRece
     waiting: { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin', failure: { name: 'AgentMuxError', message: 'Original input observation pending' } } } }
 }
 async function settled(check: () => void) { await act(async () => { await vi.waitFor(check) }) }
+function checkDraftButton(element: HTMLElement) {
+  const action = button(element, '核对原消息的发送结果')
+  expect(action.textContent).toBe('核对结果')
+  expect(action.disabled).toBe(false)
+  expect(element.querySelector('button[aria-label="Send options"]')).toBeNull()
+  return action
+}
 async function setDeliveryDisclosure(root: ParentNode, open: boolean) {
   const details = root.querySelector<HTMLDetailsElement>('.mobile-delivery-details')
   expect(details).not.toBeNull()
@@ -55,6 +62,7 @@ it('keeps a Mote input reference unconfirmed for the original manual send and ch
   const inspectCount = f.inspectInput.mock.calls.length
   await click(button(v.element, '核对原输入'))
   await settled(() => expect(attempt().logId).toBeDefined())
+  await settled(() => expect(v.element.querySelector('.mobile-delivery-details__state')?.textContent).toContain('核对未果，待确认'))
   expect(f.inspectInput.mock.calls.slice(inspectCount)).toEqual([[{ key: { kind: 'prompt', agentSessionId: 'session-original',
     expectedRun: { runId: 'run-original' }, submissionId: original.operationId } }]])
   expect(f.submit).toHaveBeenCalledOnce()
@@ -385,10 +393,20 @@ it.each(['remount', 'new draft', 'new draft and lost ACK'] as const)('protects a
     const first = mounted.pop()!
     await act(async () => first.root.unmount())
     first.element.remove()
+    // A cold editor has no prior pause to deduplicate. Checking the receipt
+    // must stay read-only even when this owner could accept an automation pause.
+    f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'original-runtime', ownerInstanceId: 'original-owner',
+      protocolVersion: 2, processId: 1, ctxmux: null, availability: 'connected' })
+    const forward = vi.fn().mockImplementation(async (method, params) => method === 'message.delivery.report'
+      ? { logId: params.record.logId, availability: 'found', record: params.record, persistence: 'confirmed', issue: null }
+      : { receipt: { status: 'confirmed' } })
+    f.client.forwardRpc = forward
     const cold = await mount(<MobileConversationSurface {...props(f)} />)
     const reads = f.inspectInput.mock.calls.length
-    await click(button(cold.element, 'Send'))
-    await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(reads))
+    await click(checkDraftButton(cold.element))
+    await settled(() => expect(f.inspectInput.mock.calls.slice(reads)).toEqual([[{ key: receipt.key }]]))
+    expect(forward.mock.calls.map(([method]) => method)).not.toContain('agent.automation.pause')
+    expect(f.rejoinInput).not.toHaveBeenCalled()
     expect(f.submit).toHaveBeenCalledTimes(2)
     await act(async () => pending.resolve(receipt))
     expect(attempt().phase).toBe('unknown')
@@ -407,8 +425,9 @@ it.each(['remount', 'new draft', 'new draft and lost ACK'] as const)('protects a
       expect(retained()?.phase).toBe('unknown')
       const reads = f.inspectInput.mock.calls.length
       await paste(view.element, body)
-      await click(button(view.element, 'Send'))
+      await click(checkDraftButton(view.element))
       await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(reads))
+      expect(f.inspectInput).toHaveBeenLastCalledWith({ key: receipt.key })
       expect(f.submit).toHaveBeenCalledTimes(3)
       await act(async () => f.emit({ type: 'agent-input', receipt }))
     } else await act(async () => pending.resolve(receipt))
@@ -442,12 +461,17 @@ it('keeps an unwritten manual input retryable across a failed receipt check, but
   expect(f.submit.mock.calls[1]![0]).toMatchObject({
     agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, prompt: body, operationId: first.operationId
   })
+  await act(async () => f.emit(restored))
   const checks = f.inspectInput.mock.calls.length
-  await click(button(view.element, 'Send'))
+  await click(checkDraftButton(view.element))
   await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(checks))
+  expect(f.inspectInput).toHaveBeenLastCalledWith({ key: { kind: 'prompt', agentSessionId: 'session-original',
+    expectedRun: { runId: 'run-original' }, submissionId: first.operationId } })
   expect(f.submit).toHaveBeenCalledTimes(2)
   expect(f.rejoinInput).not.toHaveBeenCalled()
   expect(attempt()).toMatchObject({ phase: 'unknown', operationId: first.operationId, draft: body })
+  await paste(view.element, '（已修改）')
+  expect(button(view.element, 'Send').disabled).toBe(false)
 })
 
 it('retries the original unsaved manual operation after the same Session replaces its Run', async () => {

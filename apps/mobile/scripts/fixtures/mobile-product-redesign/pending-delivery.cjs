@@ -171,6 +171,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
         expectedRun: { runId: closed.target.runId }, submissionId: expected.operation } } }
       const checked = await state(selector)
       assert.equal(checked.kind, 'unknown', 'The unchanged receipt still reports an unknown original input')
+      assert.equal(checked.status, '已核对，仍待确认')
       assertIdentity(closed, checked, [originalLookup])
       await tap(trigger, 'Close the explicit original-input check')
       await until(`!document.querySelector(${JSON.stringify(selector)})?.open`)
@@ -295,6 +296,18 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await button('关闭通信记录', '.mobile-message-tools')
   await inspect(current(unknown), expectedUnknown, 'pending-unknown-390x844-light', { checkOriginal: true })
 
+  await edit(unknownBody)
+  await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(unknownBody)})`)
+  const beforeCheck = await state(current(unknown))
+  await button('核对原消息的发送结果', '.mobile-conversation')
+  await until(`mobileProductScene.facts().calls.slice(${beforeCheck.calls.length}).some(call=>call.method==='sdk.inspectAgentInput')`)
+  await until(`document.querySelector(${JSON.stringify(current(unknown))})?.querySelector('summary').innerText.includes('已核对，仍待确认')`)
+  assertIdentity(beforeCheck, await state(current(unknown)), [{ method: 'sdk.inspectAgentInput', params: { key: {
+    kind: 'prompt', agentSessionId: beforeCheck.target.sessionId, expectedRun: { runId: beforeCheck.target.runId }, submissionId: unknown
+  } } }])
+  await capture('checked-prompt-390x844-light')
+  await edit(laterDraft)
+
   await read(`mobileProductScene.confirmPendingDelivery(${JSON.stringify(unknown)})`)
   await until(`mobileProductScene.facts().record.conversation.attempts.some(([,attempt])=>attempt.operationId===${JSON.stringify(unknown)}&&attempt.phase==='confirmed')`)
   assert.equal((await state(current(unknown))).editor.text, laterDraft, 'Terminal confirmation does not clear a later draft')
@@ -377,7 +390,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     }
   }
   await button('恢复原投递', original)
-  await until(`!document.querySelector(${JSON.stringify(original)})?.closest('.mobile-send-status').textContent.includes('取消未发起的重试')`)
+  await until(`mobileProductScene.facts().calls.slice(${stopped.calls.length}).some(call=>call.method==='sdk.rejoinAgentInputWaiting')`)
   const resumed = await state(original)
   assert.deepEqual(resumed.calls.slice(stopped.calls.length).filter(call => effectCalls.test(call.method))
     .map(({ method, params }) => ({ method, params })), [{ method: 'sdk.rejoinAgentInputWaiting', params: { ref } }])

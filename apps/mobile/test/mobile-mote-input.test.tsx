@@ -403,7 +403,7 @@ it('selects the inspected saved answer over a newer competing unknown after reop
   expect(originalStatus().closest('[data-request-id]')).not.toBeNull()
   const review = originalStatus().querySelector('details')!
   expect(review.open).toBe(false)
-  expect(review.querySelector('summary')?.textContent).toBe('查看原答复')
+  expect(review.querySelector('summary')?.textContent).toBe('我的选择 · First topic')
   await act(async () => review.querySelector('summary')!.click())
   expect(review.open).toBe(true)
   expect(review.querySelector('pre')?.textContent).toBe('First topic')
@@ -630,6 +630,6 @@ it.each(['saved', 'unknown'] as const)('the original Mote permission distinguish
   const settled = { ...original }; delete settled.pendingInteraction
   await act(async () => f.emit({ type: 'agent-session', session: settled }))
   const retained = view.element.querySelector(`[data-original-response="${input.operationId}"][data-original-request="original-permission"]`)!
-  expect(retained.querySelector('.mobile-send-status__subject > strong')?.textContent).toBe('Original permission')
+  expect(retained.querySelector('.mobile-send-status__subject > strong')?.textContent).toBe('此前的请求 · Original permission')
   expect(button(retained, '查询答复结果')).not.toBeNull()
 })
