@@ -129,6 +129,14 @@ time only. No body, titles, edit history, date backfill or sending. Multiple
 edits between checks can collapse to one observation. The `document` Hook
 matches observed edits by other people after activation.
 
+For all available conversation history, include `all-history` in
+`acceptCapabilities` on connectors. When the original connector confirms it,
+pass `initialHistory: "all"` with `enabled: true` and `createOnly: true`.
+This sets the first regular window. It does not start a manual backfill or
+enable a subscription. Use `continuous: true` for automatic pages, or request
+each page with collect. Omit initialHistory for the ordinary initial window.
+Access and platform retention still limit what can be returned.
+
 When adding a source, send `createOnly: true` with the source and policy to
 `context.source`. If the source already exists, the result includes
 `existing: true` and the unchanged source, including its saved name. Review it and

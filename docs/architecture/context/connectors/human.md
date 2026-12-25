@@ -31,7 +31,7 @@ Host 只解析唯一挂载的用户通道，同时核对操作所需的声明和
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
 4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊才需要 `contact:user:search`，可单独执行 `lark-cli auth check --profile NAME --scope "contact:user:search"`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
-5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 只保存发件人标识、消息标识、时间和类型等基础信息。正文、回复关系和附件引用须明确选择全文后重新读取。默认按需，点击该会话的 Collect now 开始采集。需要持续更新时在原来源选择自动采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md#保存个人来源)。
+5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 只保存发件人标识、消息标识、时间和类型等基础信息。正文、回复关系和附件引用须明确选择全文后重新读取。确认能力后，新增聊天默认自动采集本账号可访问的全部历史。可将首次范围缩短为最近 7 天，或选择按需后逐页点击 Collect now。旧来源保留原选择。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md#保存个人来源)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已经发出的平台请求无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，仅开放本人按需读取与明确开启的个人定时检查。两者使用同一身份校验。实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
 
@@ -125,7 +125,7 @@ OpenAPI 每次操作重新读取 Host 的私有凭证文件。依据[飞书错�
 
 ## 实时事件分类
 
-[聊天历史窗口](../../../../packages/connectors/src/human/history.ts)对飞书两种传输和 Slack 使用相同的默认值。常规采集没有游标时，从当前平台整秒往前取 7 天。原有游标、未完成的翻页和用户指定的日期范围各自沿用原边界。
+[聊天历史窗口](../../../../packages/connectors/src/human/history.ts)对飞书两种传输和 Slack 使用相同的默认值。声明 `all-history` 且实现 `openLiveWindow` 的聊天连接器允许用户选择完整首窗。Host 在创建时以 0 为起点生成并保存常规游标，窗口终点由连接器固定。仅生成游标，不请求平台，不启用实时授权。即使中途退出，重启后仍从原页继续。常规采集没有游标时，从当前平台整秒往前取 7 天。原有游标、未完成的翻页和用户指定的日期范围各自沿用原边界。
 
 Lark OpenAPI 与 Slack OpenAPI 的 `openLiveWindow(source, from)` 从启用时刻（UTC 毫秒，含下界）冻结实时首窗，不沿用普通采集的默认历史长度。首窗各页和重开同一未完成窗口都保留毫秒切点，飞书按整秒读取后再裁掉早于切点的记录。末页游标继续向前检查并回看边界秒，指定区间补采的末页则不续接。Host 仍须逐条按规则的实际启用时间判定新消息。
 

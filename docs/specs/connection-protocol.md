@@ -53,6 +53,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | 变更意图 | 条件与回执 |
 | --- | --- |
 | 只新增 | `createOnly:true` 与版本、策略检查及 `cancelRange` 互斥。重复添加返回 `existing:true` 和未经修改的来源。省略时可新增或更新。 |
+| 首次采集范围 | 用 `context.connectors` 的 `acceptCapabilities` 协商 `all-history`。仅新建时同时传 `initialHistory:"all"`、`createOnly:true`、`enabled:true`，原 Host 在保存事务内固定从最早可访问记录开始的常规首窗。重复创建沿用既有策略和进度。声明该能力的聊天连接器在省略此字段时采用最近 7 天首窗。Desktop 对已确认支持的新聊天默认选择全部及自动，CLI 省略参数的原语义不变。 |
 | 按所见状态修改 | `expectedRevision` 核对返回的 `revision`，包括名称、策略、常规及日期补查进度。只关心原 `enabled` 与 `retention` 时用 `expectedPolicy`。任一条件不符返回 `INVALID_CONTROL_REQUEST`，重读后决定是否重试。 |
 | 建立独立后台来源 | `context.background-source` 传原 `source` 和 `expectedRevision`。Host 决定候选 `backgroundSource` 并[复核两个账号](../architecture/context/connectors/human.md#从本人会话建立独立后台来源)。目标已存在时保持原设置并返回 `existing:true`。 |
 
