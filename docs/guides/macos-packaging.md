@@ -210,6 +210,15 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 在本机仓库按需运行 [`pnpm package:mac:bindings`](../../apps/desktop/scripts/report-package-bindings.mjs) 复核当前工作面。命令使用现有 `amux` 的 `app inspect`、`space state`、`agent ls` 和 `settings hosts` 只读接口，可向已配置的 Host 发起查询。安装不依赖这一步。需要逐项比对时加 `--details`，原始区域地址可能包含本机路径，不要直接对外分享。外部投影的可选字段 `sourceReceipt` 独立记录本次观察取得的正证据。`position` 只确认原位置，`mountedRun` 还确认同一读取器的挂载 Run 匹配。没有字段时不能推断原对象已下线。
 
+按 `actions` 看下一步的分布。`--details` 的 `action` 和 `cleanup` 按区域列出。报告只读。`keep` 保留原件，`desktopRecheck` 表示由 Desktop 核对脱离布局的本机私有投影。启动后及原空间刷新时，Desktop 只对原 Runtime、同一实例、确切 Session 和原 Run 复核退役记录。原图、布局、挂载、其他视图、待处理请求、重开、输入与草稿仍有引用时保留。清理只移除已确认脱离的展示副本，不删除会话或历史。证据不足可在原来源恢复后刷新重查。
+
+重启时，Desktop 按保存的原 Mesh Space 做一次有限时读取，同时至多两个来源。只读来源已在前台打开时由现有读取器负责。可选的 `workbench.desktop.mountedChecks` 由本次启动产生，按同次原位置回执配对，明细显示为 `restoreCheck`。它与实时 `mountedRun` 分开。
+
+- `matchedAtRestore` 表示在恢复时核实过同一原位置、实例、修订、Session 与 Run。查看实时状态需打开原 Space。
+- `runUnconfirmed` 表示读取未能确认原 Run。没有回执时检查原设备连接与原 Space。
+- `noRun` 表示位置上没有 Run。`creationUnknown`、`creationOpened`、`creationRetired` 是原创建操作的只读核对结果。保留原请求，到原来源检查，不自动重发。
+- 本机目录没有会话时先核对[旧会话归档](../../packages/core/guides/modules/storage.md#recover-legacy-native-history)。只有归档记录时保留工作面。
+
 | 分组 | 判定依据 |
 | --- | --- |
 | `retiredProjection` | 同一原本机 Runtime 有明确退役记录，当前本机空间图没有对应位置和会话，且未见原位置仍在的回执 |
