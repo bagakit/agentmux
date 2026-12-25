@@ -51,6 +51,47 @@ const project = (items: AgentSessionHistoryItem[], executionHostId = 'local') =>
   agentSessionId: key.agentSessionId, executionHostId, historyPage: { agentSessionId: key.agentSessionId, source, items, nextCursor: null }
 })
 
+const textInput = (id: string): AgentSessionHistoryItem => ({
+  id, turnId: turn, kind: 'user-message', contentParts: [{ kind: 'text', text: 'Same prompt' }],
+  conversation: { nativeInput: { source, semanticItemId: id, textMessage: true, messageId: 'message-' + id },
+    adoptedInput: { key: { ...key, submissionId: id } } }
+})
+
+// The captured prompt is the public row. The original native user message inside
+// that row supplies the turn, while the qualified text witness supplies its identity.
+function textWindow(inputs: AgentSessionHistoryItem[], answer = reply) {
+  const agentSessionId = key.agentSessionId
+  return projectConversationRecords({ executionHostId: 'local', agentSessionId,
+    timeline: { agentSessionId, revision: 1, items: inputs.map(({ id }) => ({
+      id: 'prompt:' + id, agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+      authorHuman: true, inputRef: { ...key, submissionId: id }, title: 'Prompt', content: 'Same prompt', createdAt: 1, updatedAt: 1
+    })) },
+    historyPage: { agentSessionId, source, items: [...inputs, answer], nextCursor: null } })
+}
+
+it('reads the final reply to the exact adopted text message even while the native outcome is unknown', () => {
+  const records = textWindow([textInput('query')])
+  const prompt = records.find(row => row.original.kind === 'captured')
+  expect(prompt?.records).toHaveLength(2)
+  expect(conversationPromptReply(records, key, { state: 'unknown', reason: 'native-outcome-unconfirmed' }))
+    .toMatchObject({ state: 'reply', turnId: turn, source: { recordId: reply.id }, text: 'answer' })
+  expect(conversationPromptReply(records, { ...key, submissionId: 'other' }).state).toBe('unknown')
+  expect(conversationPromptReply(records.filter(row => row !== prompt), key).state).toBe('unknown')
+  expect(conversationPromptReply(records, key, { ...receipt, nativeTurnId: 'other' }).state).toBe('ambiguous')
+})
+
+it('does not claim a shared turn, missing turn or progress as an answer to a text message', () => {
+  const input = textInput('query')
+  const shared = textWindow([input, textInput('another')])
+  expect(conversationPromptReply(shared, key).state).toBe('ambiguous')
+  expect(conversationPromptReply(shared, key, receipt).state).toBe('ambiguous')
+  const { turnId: _turn, ...unscoped } = input
+  expect(conversationPromptReply(textWindow([unscoped]), key).state).toBe('unknown')
+  const { messagePhase: _phase, ...unphased } = reply
+  expect(conversationPromptReply(textWindow([input], unphased), key, receipt).state).not.toBe('reply')
+  expect(conversationPromptReply(textWindow([input], { ...reply, messagePhase: 'progress' }), key).state).not.toBe('reply')
+})
+
 it('requires the inspected native receipt and original source identity, even when record IDs collide', () => {
   const records = project([reply])
   expect(conversationPromptReply(records, key).state).toBe('unknown')
