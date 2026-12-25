@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -5,6 +6,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from '
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { connectionOfferUrl } from '@agentmux/relay/offer'
+import { AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import { createRelayMeshIdentity } from '@agentmux/relay/gateway'
 import { localMeshIdentityNamespace } from '../src/main/local-mesh-namespace'
 import { readMeshLocalDiagnostics } from '../src/main/mesh-local-diagnostics'
@@ -99,6 +101,8 @@ it('reports the independent active Host, a real rejected gateway upgrade, origin
   expect(report.original.value.service.state).toBe('unavailable')
   expect(report.separate.value.durableRuntimeId.value).toBe(settings.owner.runtimeId)
   const service = report.separate.value.service.value
+  expect(service.authorityHistory).toMatchObject({ state: 'read', value: { history: 'available', observations: { signer: 'confirmed' } } })
+  expect(output).not.toContain('previousFingerprint')
   expect(service.settings.value.lastSave).toMatchObject({ operationId: 'diagnostic-test-join', status: 'unknown' })
   expect(await readFile(receiptPath, 'utf8')).toBe(unconfirmed)
   expect(service.owner.runtimeId).toBe(settings.owner.runtimeId)
@@ -110,4 +114,48 @@ it('reports the independent active Host, a real rejected gateway upgrade, origin
   for (const secret of [child.devicePublicKey, link, 'PRIVATE_DRAFT', 'PRIVATE_ORIGINAL', originalPeer.publicKey]) expect(output).not.toContain(secret)
   expect(await lstat(primary).catch(e => e.code)).toBe('ENOENT')
   expect(await readFile(join(source.profile, 'agent-creation-identity.json'), 'utf8')).toBe('PRIVATE_ORIGINAL')
+})
+
+it('distinguishes duplicate peers from ordinary offline profiles without repairing a missing anchor', async () => {
+  const source = await originalMac(), separate = await localMeshIdentityNamespace(source.profile)
+  await mkdir(separate.profile, { mode: 0o700 })
+  const shared = createRelayMeshIdentity()
+  const signer = generateKeyPairSync('ed25519')
+  const publicKey = signer.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url')
+  const privateKey = signer.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url')
+  async function putPeer(profile: string, key: typeof shared) {
+    await writeFile(join(profile, 'mesh-network-peer.json'),
+      JSON.stringify({ schema: 'agentmux.mesh-peer.v1', ...key, epoch: 0, reservationId: null }), { mode: 0o600 })
+    await writeFile(join(profile, 'mesh-network-identity.json'),
+      JSON.stringify({ schema: 'agentmux.mesh-identity.v1', peerId: key.peerId, publicKey: key.publicKey }), { mode: 0o600 })
+  }
+  for (const [scope, runtimeId] of [[source, 'original-runtime'], [separate, 'other-runtime']] as const) {
+    await new AgentMuxFileAgentSessionStore(scope.storePath).initializeRuntimeAddress(async () => ({
+      runtimeId, signerPublicKey: publicKey
+    }))
+    await putPeer(scope.profile, shared)
+  }
+  const original = await readdir(source.profile)
+  const report = await readMeshLocalDiagnostics(source)
+  const result = JSON.parse(report)
+  expect(result.identityComparison).toEqual({ state: 'conflict', code: 'MESH_PEER_SHARED_BY_RUNTIMES',
+    peerId: shared.peerId, runtimeIds: ['original-runtime', 'other-runtime'] })
+  expect(result.original.value.signingIdentity).toEqual({ state: 'read', value: 'missing' })
+  expect(await readdir(source.profile)).toEqual(original)
+  for (const secret of [shared.publicKey, shared.secretKey]) expect(report).not.toContain(secret)
+  const primary = join(source.profile, 'agent-creation-identity.json')
+  await writeFile(primary + '.original', JSON.stringify({ schema: 'agentmux.agent-creation-authority.v1',
+    runtimeId: 'original-runtime', publicKey, privateKey }), { mode: 0o600 })
+  const recovered = await readMeshLocalDiagnostics(source)
+  expect(JSON.parse(recovered).original.value.signingIdentity.value).toBe('recovery-copy-only')
+  await expect(lstat(primary)).rejects.toMatchObject({ code: 'ENOENT' })
+  for (const secret of [publicKey, privateKey]) expect(recovered).not.toContain(secret)
+  await putPeer(separate.profile, createRelayMeshIdentity())
+  expect(JSON.parse(await readMeshLocalDiagnostics(source)).identityComparison.state).toBe('distinct')
+  const anchor = join(separate.profile, 'mesh-network-identity.json')
+  await rm(anchor)
+  const incomplete = JSON.parse(await readMeshLocalDiagnostics(source))
+  expect(incomplete.identityComparison.state).toBe('unknown')
+  expect(incomplete.separate.value.meshIdentity.codes).toContain('MESH_IDENTITY_UNCONFIRMED')
+  await expect(lstat(anchor)).rejects.toMatchObject({ code: 'ENOENT' })
 })
