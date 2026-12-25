@@ -110,8 +110,19 @@ it('persists an explicit omission across CLI processes, compares both arms witho
       expect(parsed.operation).toBe('knowledge.' + command)
       return parsed.result
     }
+    const neighbor = '北区 `refs/north.md`'
+    const mixed = route + ' 和 ' + neighbor
+    f.data.set(index, mixed)
+    expect(await run('memory', { ...f.begin(), previousLine: mixed }, 1)).toMatchObject({
+      status: 'conflict', code: 'AMBIGUOUS_NAVIGATION'
+    })
+    expect(f.calls).toEqual(['read ' + index])
+    expect(f.body(index)).toBe(mixed)
+
+    f.data.set(index, route + '\n' + neighbor)
     const registered = await run('memory', f.begin())
     expect(registered.status).toBe('pending')
+    expect(f.body(index).split('\n')[1]).toBe(neighbor)
     expect(await run('memory', { ...scope, action: 'inspect' }, 1)).toMatchObject({ status: 'pending', recall: 'hold' })
     const request = { ...scope, action: 'finish', ticket: registered.ticket }
     expect(await run('memory', { ...request, draft: null }, 1)).toMatchObject({ status: 'omitted', recall: 'hold' })
@@ -633,7 +644,16 @@ it('registers only the exact destination, never a label or a suffix of another p
     '- [旧](archive/refs/dispatch.md)', '- [refs/dispatch.md](refs/archive.md)',
     '- [副本](refs/dispatch.md.bak)', '- 旧规则 archive/refs/dispatch.md',
     '读 `archive/old refs/dispatch.md`', '读 `refs/dispatch.md copy.md`', '读 "old refs/dispatch.md"',
-    '- [![北区](refs/north.md)](refs/dispatch.md)'
+    '- [![北区](refs/north.md)](refs/dispatch.md)',
+    '- 东区 `refs/dispatch.md` 和北区 `refs/north.md`',
+    '- 东区 refs/dispatch.md，北区 refs/north.md',
+    '- 北区 "notes/north route.md" 和东区 "refs/dispatch.md"',
+    '- 北区 refs/north.md 和 [东区](refs/dispatch.md)',
+    '- 北区 refs/north.md、[东区](refs/dispatch.md)',
+    '- 北区 refs/north.md（备用）和 [东区](refs/dispatch.md)',
+    '- 读 refs/北区 .md 和 [东区](refs/dispatch.md)',
+    "- don't remove refs/north.md while it's live [东区](refs/dispatch.md)",
+    "- It's 'refs/north.md' and [东区](refs/dispatch.md)"
   ]
   const originalIndex = unrelated.join('\r\n') + '\r\n'
   f.data.set(index, originalIndex)
@@ -644,13 +664,20 @@ it('registers only the exact destination, never a label or a suffix of another p
   expect(f.calls.every(call => call === 'read ' + index)).toBe(true)
   for (const previousLine of [
     '- 旧规则 refs/dispatch.md', 'refs/dispatch.md: 东区周二', 'refs/dispatch.md；旧安排', '读 `refs/dispatch.md`',
-    '[东区](<refs/dispatch.md#规则>)（本周）', '- See refs/dispatch.md.', '    ' + route, '\t读 `refs/dispatch.md`', route
+    '[东区](<refs/dispatch.md#规则>)（本周）', '- See refs/dispatch.md.', '    ' + route, '\t读 `refs/dispatch.md`', route,
+    '- [旧名 north.md](refs/dispatch.md "曾用名 other.md") 使用 .md 格式',
+    '- `weekly` 用 `.md` 格式保存到 "./refs/dispatch.md"'
   ]) {
     f.data.set(index, originalIndex + previousLine)
     expect((await f.submit({ ...f.begin('withdraw'), previousLine: null, keepLines: unrelated })).code).toBe('AMBIGUOUS_NAVIGATION')
     expect((await f.submit({ ...f.begin('withdraw'), previousLine, keepLines: unrelated })).status).toBe('pending')
     expect(f.body(index).startsWith(originalIndex)).toBe(true)
     expect(f.body(index)).not.toContain(previousLine)
+  }
+  const spaced = 'refs/北区 .md'
+  for (const previousLine of ['读 `' + spaced + '`', '读 ' + spaced]) {
+    f.data.set(index, previousLine)
+    expect((await f.submit({ ...f.begin(), path: spaced, previousLine })).status).toBe('pending')
   }
 })
 
