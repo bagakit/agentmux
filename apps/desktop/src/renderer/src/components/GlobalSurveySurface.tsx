@@ -918,6 +918,16 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       return browser ? surveyPageSite(browser) : undefined
     })
   }, [recents.grouped, sections, pageGrouping, ordinaryPages, pageBrowsers])
+  function contentMembers() {
+    const members = new Map<string, SurveyContentReference>()
+    const add = (member: SurveyContentReference) => members.set(surveyContentKey(member), member)
+    for (const page of profileReferences.pages) add({ kind: 'page', ...page })
+    for (const zoneId of itemTitles.keys()) {
+      add({ kind: 'research', zoneId })
+      for (const tabId of tabsByZone.get(zoneId) ?? []) add({ kind: 'tab', tabId })
+    }
+    return members
+  }
   function activateContent(event: React.MouseEvent, reference: SurveyContentReference, navigate: () => void) {
     const additive = event.metaKey || event.ctrlKey
     if (!selectingContent && !additive && !event.shiftKey) {
@@ -925,18 +935,17 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       navigate()
       return
     }
+    changeContentSelection(event, reference)
+  }
+  function changeContentSelection(event: React.MouseEvent | React.KeyboardEvent, reference: SurveyContentReference,
+    knownMembers?: Map<string, SurveyContentReference>) {
+    const additive = event.metaKey || event.ctrlKey
     if (sidebarCollapsed) setSidebarCollapsed(false)
     if (!selectingContent) setSelectedSources([])
     const anchor = selectionAnchor.current
     if (event.shiftKey && anchor) {
       // Read the rendered order only on a range gesture. Captures still use the original typed sources.
-      const members = new Map<string, SurveyContentReference>()
-      const add = (member: SurveyContentReference) => members.set(surveyContentKey(member), member)
-      for (const page of profileReferences.pages) add({ kind: 'page', ...page })
-      for (const zoneId of itemTitles.keys()) {
-        add({ kind: 'research', zoneId })
-        for (const tabId of tabsByZone.get(zoneId) ?? []) add({ kind: 'tab', tabId })
-      }
+      const members = knownMembers ?? contentMembers()
       const order = [...event.currentTarget.closest('.survey-page-list')!.querySelectorAll<HTMLElement>('[data-survey-content-key]')].flatMap(node => {
         const item = members.get(node.dataset.surveyContentKey!)
         if (!item || node.closest('[hidden],[inert]')) return []
@@ -1076,6 +1085,23 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     if (toolsOpen) setToolsOpen(false)
     setBatchNotice('')
   }
+  function deriveSources(zoneIds: string[]) {
+    const sets = zoneIds.map(zoneId => captureContent({ kind: 'research', zoneId }))
+    return sets.length ? sets.every(Boolean) ? sets.flatMap(set => set ?? []) : [] : selectedSources
+  }
+  function deriveKey(key: 'd' | 't', zoneIds: string[]) {
+    if (key === 't') {
+      if (!derive.local.length && !derive.history.failed) return false
+      showDerive()
+      derive.findTasks()
+    } else {
+      const sources = deriveSources(zoneIds)
+      if (!batchPages(sources).length) return false
+      showDerive()
+      derive.start(sources, true)
+    }
+    return true
+  }
   const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
     <span role="status">{selectedSources.length} selected</span>{batchMenu(selectedSources, cancelSelection, capturedSources.length - selectedSources.length)}
     <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
@@ -1152,11 +1178,14 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         </div> : null}
         {batchNotice ? <div role="status" className="survey-relation-notice">{batchNotice}
           <button type="button" className="survey-tab-view" onClick={() => setBatchNotice('')}>Dismiss</button></div> : null}
-        <SurveyItemList selectionScope={selectionScope} footer={zoneIds => {
-          const sets = zoneIds.map(zoneId => captureContent({ kind: 'research', zoneId }))
-          const sources = sets.length ? sets.every(Boolean) ? sets.flatMap(set => set ?? []) : [] : selectedSources
-          return <SurveyDeriveTools work={derive} visible={showPanel} sources={sources} collapsed={sidebarCollapsed} resume={showDerive} />
-        }} recent={recentOrder ? {
+        <SurveyItemList selectionScope={selectionScope} onDeriveKey={deriveKey} onExpandSelection={() => setSidebarCollapsed(false)}
+          onSelectContentKey={(key, event) => {
+            const members = contentMembers()
+            const reference = members.get(key)
+            if (reference) changeContentSelection(event, reference, members)
+          }}
+          footer={zoneIds => <SurveyDeriveTools work={derive} visible={showPanel} sources={deriveSources(zoneIds)}
+            collapsed={sidebarCollapsed} resume={showDerive} />} recent={recentOrder ? {
           order: recentOrder, pages: ordinaryPages,
           render: mixed => pageItems(ordinaryPages, true, mixed),
           commit: order => useAppStore.getState().setSurveyRecents({ ...recents, order }, recents),

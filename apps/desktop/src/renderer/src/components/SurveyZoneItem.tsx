@@ -64,6 +64,7 @@ export function SurveyZoneItem({ zone, title, glyph, selected, activity, activit
     </button>
   const compact = !showTitle && Boolean(tabColumns) && !editing
   const row = <div ref={compact ? drag.setNodeRef : undefined} {...(compact ? drag.attributes : {})} className="survey-item-row" data-survey-zone-id={zone.zoneId} data-selected={selected} data-headerless={compact} data-selectable={Boolean(selection) || undefined} data-multi-tab={Boolean(tabColumns)} data-content-dragging={drag.isDragging || undefined}
+    aria-keyshortcuts={compact && compositionEnabled ? 'Shift+Space' : undefined}
     role={compact ? 'group' : undefined} aria-label={compact ? title : undefined} data-survey-content-key={compact ? surveyContentKey(reference) : undefined}
     onPointerDown={event => {
       const target = event.target

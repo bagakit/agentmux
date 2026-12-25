@@ -3,13 +3,14 @@ import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, closestCenter, 
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { getEventCoordinates, getOwnerDocument, CSS } from '@dnd-kit/utilities'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { TextInput } from '@agentmux/client-ui/input'
 import type { AgentMuxSurveyOrganization } from '@agentmux/core/control'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import type { SurveyContentDrag, SurveyPageDrop, SurveyTabDrop, SurveyContentReference, SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
+import { surveyRowKeys, type SurveyContentDrag, type SurveyPageDrop, type SurveyTabDrop, type SurveyContentReference, type SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
 import type { SurveyListOrganizationModel } from '../hooks/useSurveyListOrganization'
 import { surveyCount, useSurveySelection } from '../lib/survey-selection'
 import { moveSurveyListItem } from '../lib/survey-list'
@@ -87,14 +88,18 @@ class SurveyPointerSensor extends PointerSensor {
   }
 }
 
+const rowSelector = 'button[data-survey-content-key], .survey-list-group-toggle'
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ recent, selectionScope, groupActions, groupPageCount, footer, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ recent, selectionScope, groupActions, groupPageCount, onExpandSelection, onSelectContentKey, onDeriveKey, footer, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   recent?: RecentList | undefined
   selectionScope?: string | undefined
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   footer?(selectedZoneIds: string[]): ReactNode
+  onExpandSelection?(): void
+  onSelectContentKey?(key: string, event: React.KeyboardEvent): void
+  onDeriveKey?(key: 'd' | 't', selectedZoneIds: string[]): boolean
   groupPageCount?(zoneIds: readonly string[]): number | undefined
   groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
@@ -130,7 +135,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, groupPage
   const picked = new Set(groupSelection)
   const pickedGroups = groups.filter(group => picked.has(group.groupId))
   const clearGroups = () => { setGroupSelection(undefined); groupAnchor.current = null }
-  function selectGroup(id: string, event: React.MouseEvent) {
+  function selectGroup(id: string, event: React.MouseEvent | React.KeyboardEvent) {
     const additive = event.metaKey || event.ctrlKey
     const from = groups.findIndex(group => group.groupId === groupAnchor.current)
     if (event.shiftKey && from >= 0) {
@@ -142,6 +147,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, groupPage
       if (!additive && !event.shiftKey) return false
       setGroupSelection(picked.has(id) ? groupSelection.filter(member => member !== id) : [...groupSelection, id])
     }
+    if (sidebarCollapsed) onExpandSelection?.()
     onCancelSelection?.()
     return true
   }
@@ -323,14 +329,53 @@ export function SurveyItemList({ recent, selectionScope, groupActions, groupPage
     </SortableContext>
   }
   const selectedZones = onCancelSelection ? [] : pickedGroups.flatMap(group => group.zoneIds)
-  return <><div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined} onKeyDown={event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || dragging || (!onCancelSelection && !pickedGroups.length) ||
-      !(event.target as Element).closest('[data-survey-content-key], .survey-composition-checkbox, .survey-list-group-toggle, .survey-drag-handle, .survey-composition-toolbar')) return
+  // A compact research shows its title button only during selection. If Escape
+  // removes that button, keep keyboard navigation in the same research.
+  const cancelRow = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const row = cancelRow.current
+    cancelRow.current = null
+    if (visible && row?.isConnected && row.dataset.headerless === 'true' && row.ownerDocument.activeElement === row.ownerDocument.body)
+      row.querySelector<HTMLButtonElement>('.survey-tab-column')?.focus()
+  }, [visible, Boolean(onCancelSelection)])
+  function listKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement
+    const list = event.currentTarget
+    if (!visible || dragging || event.defaultPrevented || isImeOwnedKeyboardEvent(event) || !list.contains(target)) return
+    if (event.key === 'Escape') {
+      if ((!onCancelSelection && !pickedGroups.length) ||
+        !target.closest('[data-survey-content-key], .survey-composition-checkbox, .survey-list-group-toggle, .survey-drag-handle, .survey-composition-toolbar')) return
+      if (pickedGroups.length) clearGroups()
+      else {
+        cancelRow.current = target.closest('.survey-item-row')
+        onCancelSelection?.()
+      }
+    } else {
+      if (event.altKey || target !== list.ownerDocument.activeElement || !target.matches(rowSelector) || target.closest('[hidden],[inert]')) return
+      const modified = event.metaKey || event.ctrlKey || event.shiftKey
+      if (event.key === 'Enter' && modified) {
+        if (!event.repeat) {
+          const groupId = target.closest<HTMLElement>('[data-survey-group-header]')?.dataset.surveyGroupHeader
+          if (groupId) selectGroup(groupId, event)
+          else if (target.dataset.surveyContentKey) onSelectContentKey?.(target.dataset.surveyContentKey, event)
+        }
+      } else if (modified) return
+      else if (event.key === 'd' || event.key === 't') {
+        if (event.repeat || !onDeriveKey?.(event.key, selectedZones)) return
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        // Read current order only on a navigation gesture. No location or page is activated.
+        const rows = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter(row =>
+          !row.closest('[hidden],[inert]') && !(sidebarCollapsed && row.closest('.survey-item-tabs')))
+        const index = rows.indexOf(target)
+        if (index < 0) return
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : index + (event.key === 'ArrowUp' ? -1 : 1)
+        rows[next]?.focus()
+      } else return
+    }
     event.preventDefault()
     event.stopPropagation()
-    if (pickedGroups.length) clearGroups()
-    else onCancelSelection?.()
-  }}>
+  }
+  return <><div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined} onKeyDown={listKey}>
     <DndContext sensors={sensors} modifiers={[listSortingAxis]} onDragStart={start} onDragEnd={end} onDragCancel={() => { releasePointer(); recentDrag.current = null; held.current = null; setDragging(false); composition?.drop(null) }}
       accessibility={{ screenReaderInstructions: { draggable: 'Press Space to pick up. Use arrow keys to choose a destination. Press Space to drop, or Escape to cancel.' },
         announcements: {
@@ -486,7 +531,7 @@ function SurveyListGroup({ group, pages, model, children, visible, selected, com
         <button type="submit" aria-label="Save group name" disabled={saving}><ConfirmIcon size={12} /></button>
         <button type="button" aria-label="Cancel group rename" onClick={cancel}><CancelIcon size={12} /></button>
       </form> : <>
-        <button type="button" className="survey-list-group-toggle" title={`${group.name || 'Unnamed group'} · ${description}`}
+        <button type="button" className="survey-list-group-toggle" aria-keyshortcuts={surveyRowKeys} title={`${group.name || 'Unnamed group'} · ${description}`}
           aria-description={description} aria-current={current ? 'location' : undefined} aria-pressed={picked} aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={event => {
           if (onSelectGroup(group.groupId, event)) return
           void model.commit({ ...model.editable, groups: model.editable.groups.map(original => original.groupId === group.groupId ? { ...original, collapsed: !original.collapsed } : original) }, model.stored)

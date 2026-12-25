@@ -10,6 +10,8 @@ export type SurveyContentDrag = { kind: 'content'; reference: SurveyContentRefer
 export type SurveyPageDrop = { kind: 'page-target'; reference: Extract<SurveyContentReference, { kind: 'page' }> }
 export const surveyContentKey = (reference: SurveyContentReference) => reference.kind === 'page'
   ? JSON.stringify(['page', reference.regionId, reference.browserId]) : JSON.stringify([reference.kind, reference.kind === 'tab' ? reference.tabId : reference.zoneId])
+export const surveyRowKeys = 'ArrowUp ArrowDown Home End Meta+Enter Control+Enter Shift+Enter D T'
+
 export function useSurveyContentDrag(reference: SurveyContentReference, enabled: boolean, presentation?: SurveyContentDrag['presentation']) {
   const drag = useDraggable({ id: 'survey-content:' + surveyContentKey(reference), data: { kind: 'content', reference, ...(presentation ? { presentation } : {}) } satisfies SurveyContentDrag, disabled: !enabled })
   // These activators are also navigation buttons. Leave unmodified Enter and Space to the browser.
@@ -19,7 +21,7 @@ export function useSurveyContentDrag(reference: SurveyContentReference, enabled:
       if (event.shiftKey && event.code === 'Space' && !event.nativeEvent.isComposing) drag.listeners?.onKeyDown?.(event)
     }
   } : undefined
-  return { ...drag, attributes: enabled ? { ...drag.attributes, 'aria-keyshortcuts': 'Shift+Space' } : {}, listeners }
+  return { ...drag, attributes: enabled ? { ...drag.attributes, 'aria-keyshortcuts': surveyRowKeys + ' Shift+Space' } : { 'aria-keyshortcuts': surveyRowKeys }, listeners }
 }
 
 export type SurveyCompositionSelectionControl = { checked: boolean; partial: boolean; toggle(checked: boolean): void }
