@@ -8189,8 +8189,10 @@ export function fileNavigationSelection(state: AppState, detached?: KnowledgeSur
   if (state.mainSurface === 'recall') return JSON.stringify([state.mainSurface, state.recallNotebookId, state.recallNoteId, state.recallZoneSelection])
   if (state.mainSurface === 'survey') return JSON.stringify([state.mainSurface, state.activeWorkspaceId, state.surveyZoneSelection, state.workbenchSpaceSelection])
   const reference = mainRegionReference(state.workbenchSpaceSelection)
+  // A floating view can move execution focus without navigating the main
+  // workface. Its exact selection already distinguishes same-Session Regions.
   if (reference) return JSON.stringify([state.mainSurface, state.focusView, state.activeWorkspaceId, state.workbenchSpaceSelection,
-    state.agentFocus.execution.sessionId, state.agentFocus.execution.reference, isWorkbenchSurfaceDetached('survey') ? null : state.surveyZoneSelection])
+    isWorkbenchSurfaceDetached('survey') ? null : state.surveyZoneSelection])
   const layout = state.activeWorkspaceId ? state.layouts[state.activeWorkspaceId] : undefined
   const tabId = layout ? findGroup(layout, layout.activeGroupId)?.activeTabId : undefined
   return JSON.stringify([state.mainSurface, state.focusView, state.activeWorkspaceId, layout?.activeGroupId, tabId,
