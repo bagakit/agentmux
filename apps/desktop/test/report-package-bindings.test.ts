@@ -246,6 +246,16 @@ describe('binding diagnostics follow-up', () => {
     expect(report).not.toHaveProperty('regions.3.restoreCheck')
   })
 
+  it('shows a failed Mesh opening without granting a position receipt or cleanup', async () => {
+    const tab = projection('unavailable', remote.runtimeId)
+    const desktop = { mountedChecks: [{ tabId: tab.id, regionId: tab.regions[0]!.regionId, check: 'sourceTimeout' }] }
+    const { query } = fixture({ 'app inspect': { observation: { workbench: { tabs: [tab], sourceTabProjections: [], desktop } } },
+      'settings hosts ls': { hosts: [] } })
+    const report = await reportBindings(query, { details: true })
+    expect(report).toHaveProperty('regions.0', expect.objectContaining({ restoreCheck: 'sourceTimeout', action: 'checkOriginalSpace', cleanup: 'keep' }))
+    expect(report).not.toHaveProperty('regions.0.sourceReceipt')
+  })
+
   it('keeps independent Desktop receipts visible during a configured Host outage', async () => {
     const tabs = ['opening', 'seen', 'matched'].map(id => projection(id, remote.runtimeId))
     const sourceTabProjections = ['seen', 'matched'].map(id => {
