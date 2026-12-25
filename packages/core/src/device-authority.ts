@@ -1,10 +1,12 @@
 import { exportPublicKey, importPublicKey } from '@agentmux/relay/e2ee'
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
+import { rpcRecord, rpcString } from './rpc-data.js'
+import { loadOrCreateRelayKeyPair } from './rpc-relay-keypair.js'
 import { DEVICE_OPERATION_WINDOW, MAX_AUTHORIZED_DEVICES, matchesDeviceTarget, parseDeviceConnection, type DeviceRevocationTarget, type TrustedDevice, type DeviceConnection, type DeviceOperation } from './public-rpc-device.js'
 import type { AgentOperationDevice } from './types.js'
 
@@ -68,6 +70,101 @@ function stateFrom(value: unknown): AuthorityState {
     ids.add(device.deviceId); hashes.add(device.credentialHash)
   }
   return { schema: state.schema, hostId: state.hostId, devices: state.devices, ...(state.daemonPublicKeyB64 === undefined ? {} : { daemonPublicKeyB64: state.daemonPublicKeyB64 }) }
+}
+
+const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
+async function present(path: string): Promise<boolean> {
+  const stat = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
+  if (stat && !stat.isFile()) throw denied()
+  return stat !== null
+}
+
+/** MeshNetworkIdentity.initializeIdentity can create a key or restore an anchor.
+ * Validate the shared pair with its relay codec without invoking that writer. */
+async function inspectMeshPublicKey(directory: string): Promise<string> {
+  const peer = join(directory, 'mesh-network-peer.json'), anchor = join(directory, 'mesh-network-identity.json')
+  if (!await present(peer) || !await present(anchor)) throw denied()
+  const stored = rpcRecord(JSON.parse(await readFile(peer, 'utf8')), ['schema', 'peerId', 'publicKey', 'secretKey', 'epoch', 'reservationId'])
+  const original = rpcRecord(JSON.parse(await readFile(anchor, 'utf8')), ['schema', 'peerId', 'publicKey'])
+  if (stored.schema !== 'agentmux.mesh-peer.v1' || original.schema !== 'agentmux.mesh-identity.v1' ||
+      stored.peerId !== original.peerId || stored.publicKey !== original.publicKey ||
+      !Number.isSafeInteger(stored.epoch) || Number(stored.epoch) < 0 || !Number.isSafeInteger(Number(stored.epoch) + 1) ||
+      stored.reservationId !== null && typeof stored.reservationId !== 'string') throw denied()
+  const { parseRelayMeshConfiguration } = await import('@agentmux/relay/gateway')
+  const { peerId, publicKey, secretKey } = stored
+  const { identity } = parseRelayMeshConfiguration({ networkId: 'identity-validation',
+    identity: { peerId, publicKey, secretKey, epoch: Math.max(1, Number(stored.epoch)) }, members: [{ peerId, publicKey }], peers: [] })
+  return identity.publicKey
+}
+
+/** Check admission on each original Mesh domain. No gateway,
+ * identity initialization, operation reconfirmation or network observation. */
+async function meshDeviceGrants(directory: string, expectedRuntimeId?: string | null) {
+  const domains = join(directory, 'mesh-domains')
+  const entries = await readdir(domains, { withFileTypes: true }).catch(error => { if (absent(error)) return []; throw error })
+  const names = entries.filter(entry => entry.isDirectory() && /^[0-9a-f]{64}$/u.test(entry.name)).map(entry => entry.name).sort()
+  const grants: string[] = []
+  let sharedPublicKey: string | undefined
+  for (const name of ['', ...names]) {
+    const root = name ? join(domains, name) : directory
+    const path = join(root, 'mesh-network.json')
+    if (!await present(path)) {
+      const operations = await readdir(join(root, 'mesh-network-operations')).catch(error => { if (absent(error)) return []; throw error })
+      if (operations.length) throw denied()
+      continue
+    }
+    const saved = rpcRecord(JSON.parse(await readFile(path, 'utf8')))
+    const runtimeId = rpcString(saved.runtimeId, 'Mesh Runtime')
+    if (saved.schema !== 'agentmux.mesh-network.v1') throw denied()
+    const config = rpcRecord(saved.configuration)
+    // A domain without device grants needs no other settings or receipts.
+    const { defaultMeshNetworkConfiguration, parseMeshNetworkConfiguration } = await import('./mesh-network.js')
+    const { networkId, endpointAccess } = parseMeshNetworkConfiguration({ ...defaultMeshNetworkConfiguration(),
+      networkId: config.networkId, role: config.role, endpointAccess: config.endpointAccess })
+    if (!endpointAccess.allowedClientKeys.length) continue
+    if (expectedRuntimeId !== undefined && runtimeId !== expectedRuntimeId) throw denied()
+    if (name) {
+      const marker = rpcRecord(JSON.parse(await readFile(join(root, 'domain.json'), 'utf8')))
+      if (marker.schema !== 'agentmux.mesh-domain.v1' || marker.runtimeId !== runtimeId ||
+          marker.domain !== networkId || digest(networkId) !== name) throw denied()
+    }
+    // Only the current save may attest this revision. A normal inspection can
+    // reconfirm an unknown operation, so force observation-only here.
+    const { MeshNetworkState } = await import('./mesh-network-state.js')
+    const mesh = new MeshNetworkState({ directory: root, domain: networkId, owner: { runtimeId, ownerInstanceId: 'upgrade-inspection' },
+      validate() { throw denied() }, adopt() { throw denied() }, async write() { throw denied() } })
+    const { revision, operation, configuration } = await mesh.inspect(undefined, undefined, true)
+    if (operation?.status !== 'confirmed' || operation.operationId !== saved.operationId ||
+        revision !== saved.revision || operation.revision !== revision) throw denied()
+    const peer = configuration.role === 'disabled' ? null : (sharedPublicKey ??= await inspectMeshPublicKey(directory))
+    grants.push(JSON.stringify([runtimeId, networkId, configuration.role, peer, [...configuration.endpointAccess.allowedClientKeys].sort()]))
+  }
+  return grants.sort()
+}
+
+/** Device files belong to the Session store directory. Mesh policy belongs to
+ * the Core state directory. A never-enrolled Core has no relay identity. */
+export async function inspectUpgradeDeviceAuthority(directory: string, meshDirectory = directory,
+  runtimeId?: string | null): Promise<{ devices: string; relay: string | null }> {
+  try {
+    const path = join(directory, 'agentmux-devices.json')
+    const state = await present(path) ? stateFrom(JSON.parse(await readFile(path, 'utf8'))) : null
+    const relayPath = join(directory, 'agentmux-relay-keypair.json')
+    const hasRelay = await present(relayPath)
+    if (!state && (hasRelay || await present(operationArchivePath(path)))) throw denied()
+    const publicKey = hasRelay
+      ? exportPublicKey((await loadOrCreateRelayKeyPair(relayPath, { createIfMissing: false })).publicKey) : null
+    if (state?.daemonPublicKeyB64 !== undefined && state.daemonPublicKeyB64 !== publicKey) throw denied()
+    if (!publicKey && state?.devices.some(device => device.credentialKind === 'relay-key')) throw denied()
+    // Revoked credentials must stay denied even when their Mesh pins remain.
+    const records = (state?.devices ?? []).map(device => [device.credentialHash, device.deviceId, device.revokedAt !== undefined] as const)
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    const hostId = records.length ? state?.hostId : null
+    return { devices: digest(JSON.stringify([hostId, records, await meshDeviceGrants(meshDirectory, runtimeId)])),
+      relay: publicKey === null ? null : digest(JSON.stringify([state?.hostId, publicKey])) }
+  } catch {
+    throw new AgentMuxError('The original device access records could not be verified. Preserve their files and check the original Core.', 'CONTROL_PROTOCOL_ERROR')
+  }
 }
 
 /** Device admission belongs to this original endpoint; it never owns a Session, Run or attachment. */
