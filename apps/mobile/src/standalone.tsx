@@ -5,8 +5,7 @@ import { exportPublicKey } from '@agentmux/relay/e2ee'
 import type { ConnectionOffer } from '@agentmux/relay/offer'
 import { BrandIcon } from '@agentmux/client-ui/components/BrandIcon'
 import { MobileGatewayAccess } from './connection/MobileGatewayAccess'
-import { freshInstall, loadMobileClient } from './standalone-start'
-import { StartupWorkface } from './recovery/startup-workface'
+import { freshInstall, loadMobileClient, shouldPreloadConversation, takeStartup } from './standalone-start'
 import { loadMobileConversation, loadMobileShell } from './connection/load-mobile-modules'
 import './connection/startup.css'
 import './mobile.css'
@@ -25,10 +24,10 @@ const root = createRoot(document.getElementById('root')!)
 async function open(offer?: ConnectionOffer) {
   const client = loadMobileClient()
   void loadMobileShell().catch(() => {})
-  const startup = offer ? undefined : StartupWorkface.read()
-  if (startup?.conversation) void loadMobileConversation().catch(() => {})
+  if (shouldPreloadConversation()) void loadMobileConversation().catch(() => {})
   const { mobileClient } = await client
-  root.render(mobileClient(offer, startup))
+  const { startup, returning } = takeStartup()
+  root.render(mobileClient(offer, startup, returning))
 }
 
 function GatewayStart() {

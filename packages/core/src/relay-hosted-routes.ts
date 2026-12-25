@@ -6,7 +6,7 @@ import { AgentMuxError } from './errors.js'
 import { parseHostedBootstrap, parseHostedRuntimeOwnerIdentity } from './hosted-value.js'
 import { firstAvailableRead, observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError, type JSONRPCRequest } from './public-rpc-http.js'
-import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
+import { createAgentMuxRpcRelayClient, type AgentMuxRelayOpening, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
 import type { AgentMuxHostedRelayRecheck, AgentMuxRuntimeFence } from './hosted-client-contract.js'
 import type { ConnectionFailure } from './remote-transport-observation.js'
 
@@ -83,12 +83,13 @@ async function waitForCarrierCheck(delay: number, signal: AbortSignal) {
 }
 
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
+  relayOpening?: AgentMuxRelayOpening
   readSameOriginDescription?: (signal: AbortSignal) => Promise<ConnectionOffer>
 }
 
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
 export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
-  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions,
+  keyPair = generateKeyPair(), createWebSocket, relayOpening }: HostedRelayRouteOptions,
   observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void, savedRelays?: RelayAddress[]): Omit<AgentMuxRpcRelayClient, 'open'> & {
     open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
       onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean, retry?: RetryOpening): Promise<HostedRelayReader>
@@ -106,7 +107,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const key = addressKey(relay)
     let value = relays.get(key)
     if (!value) {
-      value = createAgentMuxRpcRelayClient({ keyPair, ...(createWebSocket ? { createWebSocket } : {}), offer: { ...offer, relay } })
+      value = createAgentMuxRpcRelayClient({ keyPair, ...(createWebSocket ? { createWebSocket } : {}), offer: { ...offer, relay } }, relayOpening)
+      relayOpening = undefined
       relays.set(key, value)
     }
     return value
@@ -495,6 +497,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       if (closing.signal.aborted) return
       closing.abort()
       const errors: unknown[] = []
+      try { relayOpening?.dispose() } catch (error) { errors.push(error) }
       for (const relay of relays.values()) try { relay.dispose() } catch (error) { errors.push(error) }
       if (errors.length) throw new AggregateError(errors, 'Hosted Relay routes reported errors during release.')
     }

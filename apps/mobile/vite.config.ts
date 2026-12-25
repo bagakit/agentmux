@@ -35,6 +35,13 @@ function startupChunks(standalone: boolean): Rollup.OutputOptions {
         if (gateway.has(file) || names.has(file)) continue
         names.set(file, reading.has(file) ? 'workspace-reading' : editing.has(file) ? 'workspace-editing' : 'conversation-workspace')
       }
+      // A paired gateway can open its encrypted transport while the SDK is still in flight.
+      // The unpaired page must not download the transport or the rest of the client.
+      if (standalone) {
+        for (const file of dependencies('connection/returning-relay.ts')) {
+          if (!gateway.has(file)) names.set(file, 'relay-opening')
+        }
+      }
       return names.get(id)
     }
   }

@@ -14,7 +14,7 @@ import { DEVICE_WORKFACE_KEY, DeviceHostMismatchError, DeviceWorkfaceRecordChang
 import { withDeviceStorageLock } from '../recovery/device-storage-lock'
 import { deviceRelayIdentity, existingDeviceRelayIdentity } from './relay-identity'
 import type { KeyPair } from '@agentmux/relay/e2ee'
-import { fileUploadRevision } from '@agentmux/core/files'
+import { relayDeviceKeyFingerprint } from '@agentmux/core/public-rpc-relay'
 import { MobileWebCatalogObservation, useMobileWebObservation } from '../mobile-web/use-mobile-web-observation'
 import { MobileWebUpdateSafetyProvider } from '../mobile-web/update-safety'
 import { finishReloadIdentity, matchesReloadIdentity, mobileUpdateFragment, prepareReloadIdentity, reloadOfferIdentity } from './reload-identity'
@@ -22,6 +22,7 @@ import { openDesktopDeviceWorkface, type DesktopDeviceOpening, type ReadCurrentD
 import { MobileGatewayAccess } from './MobileGatewayAccess'
 import './startup.css'
 
+import type { ReturningRelay } from './returning-relay'
 import { OFFER_KEY } from './offer-key'
 function sameDeviceKey(left: KeyPair, right: KeyPair): boolean {
   const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, index) => byte === b[index])
@@ -32,10 +33,11 @@ function reloadRecordIdentity(hostId: string): string | null {
   if (issue || record.host?.origin !== location.origin || record.host.hostId !== hostId) throw new Error('这台设备的工作面记录暂时无法完整读取。')
   return record.recordId ?? null
 }
-export function MobileConnectionRoot({ platform, native, focusComposer, offer: initialOffer, pin: initialPin, linkIssue: initialIssue, deviceAccess, onDeviceClient, desktopOpening }: {
+export function MobileConnectionRoot({ platform, native, returning, focusComposer, offer: initialOffer, pin: initialPin, linkIssue: initialIssue, deviceAccess, onDeviceClient, desktopOpening }: {
   platform: ClientUiPlatform; native: boolean; focusComposer?: () => boolean; offer?: ConnectionOffer; pin?: ConnectionPin; linkIssue?: string
   onDeviceClient?: (client: AgentMuxHostedClient | null, relay?: ConnectionOffer['relay'], readCurrentWorkface?: ReadCurrentDesktopWorkface) => void
   deviceAccess?: (retry: () => void, connected: boolean, admitted: boolean) => ReactNode
+  returning?: ReturningRelay
   desktopOpening?: DesktopDeviceOpening
 }) {
   const [manual, setManual] = useState<ConnectionOffer | null>(null)
@@ -140,6 +142,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
       // A prospective public address must not displace a confirmed route before admission.
       if (offer && !offer.relay.useTls && (native || location.hash !== mobileUpdateFragment)) keepOffer(offer)
     } catch (error) {
+      returning?.opening.dispose()
       if (desktopOpening && !admittedDesktop.current) void desktopOpening.unavailable(error instanceof Error ? error.message : String(error)).catch(() => {})
       setConnection({ state: 'unavailable', message: error instanceof Error ? error.message : String(error), ...(selected ? { paired: true } : unpaired ? { paired: false } : {}) })
       return
@@ -166,7 +169,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
         const pairedHost = !deviceAccess && originalHost?.origin === pinOrigin && originalHost.hostId === selectedOffer.serverId ? originalHost : undefined
         const keyPair = pinKey ?? (updating || desktopOpening || pairedHost ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
         if (pin && keyPair) pinKey = keyPair
-        const deviceKeyFingerprint = keyPair && fileUploadRevision(keyPair.publicKey)
+        const deviceKeyFingerprint = keyPair && relayDeviceKeyFingerprint(keyPair.publicKey)
         if (pairedHost && (!keyPair || pairedHost.deviceKeyFingerprint && pairedHost.deviceKeyFingerprint !== deviceKeyFingerprint)) {
           setConnection({ state: 'unavailable', message: '这台设备的原连接密钥无法确认。请恢复原设备身份后重新检查，原工作面仍保留。', paired: true })
           return
@@ -194,7 +197,13 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
         const savedRuntime = pairedHost?.runtimeId
-        const reopenSavedWorkface = !updating && !pin && !offer && savedRuntime && selectedOffer.alternateRelays?.length
+        const savedRoute = !deviceAccess && !updating && !pin && !offer && !!savedRuntime
+        if (savedRoute && !pinSourceCurrent()) {
+          manualRetryRequired = true
+          setConnection({ state: 'unavailable', message: '原工作面或连接记录已变化，请核对后重新检查。', paired: true })
+          return
+        }
+        const reopenSavedWorkface = savedRoute && selectedOffer.alternateRelays?.length
         let value: AgentMuxHostedClient
         let openingRelay: ConnectionOffer['relay'] | undefined
         let currentRelay: (() => ConnectionOffer['relay'] | undefined) | undefined
@@ -218,7 +227,13 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
           selected = admitted.offer
           keepOffer(admitted.offer)
         } else {
+          // The full store and the current device key have now been read. Core checks the exact
+          // peer and key again when taking the carrier. A stale preparation never selects a route.
+          const relayOpening = savedSameOrigin && returning && savedRuntime === returning.runtimeId &&
+            pinRecord === returning.recordId && saved === returning.saved ? returning.opening : undefined
+          if (!relayOpening) returning?.opening.dispose()
           const options = { offer: selectedOffer, keyPair, signal: controller.signal, sessions: 'summary' as const,
+            ...(relayOpening ? { relayOpening } : {}),
             ...(savedRuntime ? { expectedRuntimeId: savedRuntime } : {}),
             ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) }
           if (reopenSavedWorkface) {
@@ -261,7 +276,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
             return
           }
         }
-        if (!deviceAccess && (!matchesWorkface() || reopenSavedWorkface && !pinSourceCurrent())) {
+        if (!deviceAccess && (!matchesWorkface() || savedRoute && !pinSourceCurrent())) {
           retireChangedWorkface()
           return
         }
@@ -394,6 +409,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
         setConnection({ state: 'disconnected', message: '暂时无法连接，正在自动重试。', diagnostic, paired: true })
         timer = setTimeout(() => { void connect() }, Math.min(30000, 1000 * 2 ** Math.min(attempt++, 5)))
       } finally {
+        returning?.opening.dispose()
         working = false
         if (!controller.signal.aborted && cancelMetadata.current === cancelObservation) { cancelMetadata.current = null; setMetadataPending(false) }
       }
@@ -410,14 +426,14 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
     window.addEventListener('storage', workfaceChanged)
     void connect()
     return () => {
-      controller.abort(); metadata.abort()
+      controller.abort(); metadata.abort(); returning?.opening.dispose()
       if (cancelMetadata.current === cancelObservation) cancelMetadata.current = null
       clearTimeout(timer); release?.(); releaseWorkface()
       if (binding.current?.client === owned) binding.current = null
       void owned?.dispose().catch(() => {})
       window.removeEventListener('storage', workfaceChanged); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume)
     }
-  }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening])
+  }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening, returning])
   const recheckConnection = () => retryConnection(value => value + 1)
   const observationPanel = metadataPending ? <div className="mobile-startup-observation" role="status"><button type="button" onClick={() => cancelMetadata.current?.()}>取消本次读取</button></div>
     : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={recheckConnection}>重新检查连接</button></div> : null

@@ -28,6 +28,7 @@ import type { MobileAgentPresentation } from './mobile-agent-status'
 import { mobileNeedsYouReason, type MobileNeedsYouItem } from './needs-you'
 import type { MobileFocusRequest } from '../conversation/use-mobile-interaction-controller'
 import { MobileNeedsYouAnswer, MobileTicketVisibility } from './MobileNeedsYouAnswer'
+import { MobileFocusSearch } from './MobileFocusSearch'
 import './focus-home.css'
 import { useMobileWebCatalogObservation } from '../mobile-web/use-mobile-web-observation'
 import './navigation.css'
@@ -584,7 +585,25 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus{updateLabel && <span className="mobile-focus-updating" role="status">{updateLabel}</span>}</h1>
       <p>需要你处理的事项与最近执行</p></div>
       <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}<MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} focus={retainedRows ? 'retained' : 'partial'} />{onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}{!showReadStatus && (!wide || !focusIssues.length) && <IconButton className="mobile-icon-button" aria-label={retainedRows ? '重新读取 Focus' : '刷新空间目录'} onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>}</div></div>
-    <label className="mobile-spatial-search"><SemanticIcon name="action.search" size={16} /><TextInput value={focusQuery} onChange={event => setFocusQuery(event.target.value)} placeholder="查找 Agent 或工作空间" aria-label="查找" /></label>
+    <MobileFocusSearch query={focusQuery} onChange={setFocusQuery} visible={focusActive} connected={connected}
+      client={client} runtimeId={runtimeId} target={({ hostId, sourceHostId, agentSessionId: id }) => {
+        // Search Host is an endpoint route. Never substitute a same-SID local conversation for a remote hit.
+        if (hostId === 'local') {
+          // Focus can have a presentation row before its metadata directory. The row
+          // names a route, so verify the source against the SDK's own Session.
+          try {
+            const local = client?.agentSession(id)
+            if (!local || local.agentSessionId !== id || local.hostId !== sourceHostId) return { name: '历史会话' }
+          } catch { return { name: '历史会话' } }
+        }
+        const row = focusRowById.get(id, hostId) ?? (hostId === 'local' ? focusRowById.get(id, sourceHostId) : undefined)
+        if (hostId !== 'local' && row?.hostId !== hostId) return { name: '历史会话' }
+        const name = row?.name || '历史会话'
+        if (!row) return { name }
+        const object = identity({ agentSessionId: id, hostId }, undefined, row)
+        if (object.member?.issue || (hostId !== 'local' && !object.member?.target)) return { name }
+        return { name, project: object.project, open: trigger => openFocusSession ? openFocusSession(id, object, undefined, trigger) : openSession(id, object) }
+      }} />
     {readStatus}
 
     <MobileTicketVisibility.Provider value={focusActive}>

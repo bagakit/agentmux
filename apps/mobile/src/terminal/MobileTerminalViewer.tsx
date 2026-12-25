@@ -13,6 +13,7 @@ import { createMobileTerminalReader, type MobileTerminalReading } from './reader
 import { createMobileTerminalControl, type MobileTerminalControlState } from './control'
 import { subscribeTerminalInput } from '@agentmux/client-ui/terminal/input'
 import { bindMobileTerminalGestures, MOBILE_TERMINAL_FONT_DEFAULT } from './gestures'
+import { MobileTerminalSearch } from './MobileTerminalSearch'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
@@ -85,11 +86,12 @@ export function MobileTerminalViewer({ client, agentSessionId, targetRuntimeId, 
   const [fontSize, setFontSize] = useState(MOBILE_TERMINAL_FONT_DEFAULT)
   const [renderIssue, setRenderIssue] = useState<string | null>(null)
   const [readingOpen, setReadingOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   useLayoutEffect(() => {
     if (canvasSession.current === scope) return
     terminal.current?.dispose(); terminal.current = null; setCurrentCanvas(null); canvasSession.current = scope
     setReading(idleReading); setInputState(idleInput); setCopyFeedback(null); setRenderIssue(null)
-    setReadingOpen(false); setSizeOpen(false)
+    setReadingOpen(false); setSizeOpen(false); setSearchOpen(false)
   }, [scope])
   useEffect(() => {
     gestures.current?.reset()
@@ -248,9 +250,13 @@ export function MobileTerminalViewer({ client, agentSessionId, targetRuntimeId, 
         : <button className="mobile-terminal-mode" onClick={() => control.current?.watch()}>回到观看</button>)}
       {actions.write && inputState.mode === 'control' && <button className="mobile-terminal-keys-toggle" aria-label="终端按键" aria-expanded={keysOpen} onPointerDown={event => event.preventDefault()}
         onClick={() => { setKeysOpen(value => !value); setSizeOpen(false) }}><SemanticIcon name="object.keyboard" size={18} /></button>}
+      {currentCanvas && <button type="button" aria-label="查找终端输出" aria-expanded={searchOpen} onClick={() => setSearchOpen(open => !open)}>
+        <SemanticIcon name="action.search" size={18} /></button>}
       <button aria-label="最新输出" onClick={() => { terminal.current?.scrollToBottom(); if (container.current) container.current.scrollTop = container.current.scrollHeight }}><SemanticIcon name="navigation.down" size={18} /></button>
       <button className="mobile-terminal-reading-trigger" aria-label="终端阅读与状态" aria-haspopup="dialog" data-notice={Boolean(serviceMessage)} title={serviceMessage ? noticeSummary(serviceMessage) : '阅读设置与输出详情'} onClick={() => { control.current?.leaveControl(); setReadingOpen(true) }}><SemanticIcon name="action.read-terminal" size={18} />{serviceMessage && <span className="mobile-terminal-reading-notice" aria-label="有待核实事项"><SemanticIcon name="status.terminal-notice" size={6} /></span>}</button>
     </div>
+    {currentCanvas && canvasSession.current === scope &&
+      <MobileTerminalSearch key={scope} canvas={currentCanvas} visible={visible} open={searchOpen} close={() => setSearchOpen(false)} />}
     {actions.write && inputState.mode === 'control' && keysOpen && <div className="mobile-terminal-keys" aria-label="终端常用按键">
       {MOBILE_TERMINAL_KEYS.map(([label, data, icon, wide]) =>
         <button key={label} type="button" className="mobile-terminal-key" data-wide={wide || undefined} disabled={inputState.phase === 'unknown' || connection.state !== 'connected'} aria-label={`终端 ${label}`}

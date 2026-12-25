@@ -3,7 +3,7 @@ import { parseNoteTitleProjection } from './note-title.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
-import { sha256 } from '@noble/hashes/sha2.js'
+import { byteRevision as fileUploadRevision } from './byte-revision.js'
 import { parseNoteProvenanceSnapshot, noteProvenanceResourceKey, type NoteProvenanceSnapshot } from './note-provenance.js'
 import { isNoteMarkdownPath, readNoteMarkdownHeader } from './note-format.js'
 import type { AgentMuxRpcFilePathsOwner, FileStatParams, FileStatResult, FileMkdirParams, FileMkdirResult, FileMutationInspectParams, FileMutationInspectResult, FileMoveParams, FileMoveResult, FileDeleteParams, FileDeleteResult, FileDeleteSnapshotsParams, FileDeleteSnapshotsResult } from './public-rpc-file-path.js'
@@ -68,10 +68,7 @@ export type FileWriteReceipt =
 export type FileWriteResult = { resource: FileReadResource | null; result: FileWriteReceipt }
 /** One bounded file, below the original encrypted Relay frame/backlog budget even after both base64 layers. */
 export const FILE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024
-/** Browser-safe digest of the pinned local bytes, also usable on insecure LAN origins. */
-export function fileUploadRevision(bytes: Uint8Array): string {
-  return 'sha256:' + Array.from(sha256(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
-}
+export { fileUploadRevision }
 export type FileUploadIdentity = { hostId: string; agentSessionId: string; expectedRun: { runId: string }; operationId: string;
   name: string; mimeType: string; byteLength: number; revision: string }
 export type FileUploadParams = FileUploadIdentity & { dataBase64: string }

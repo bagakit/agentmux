@@ -1,10 +1,11 @@
-import { draftPageIndex, readDraftPage } from './device-draft-index'
+import { isWorkfaceHost } from './workface-host'
+import { deviceId, draftPageIndex, readDraftPage } from './device-draft-index'
 import { DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import type { DeviceWorkface } from './device-workface'
 
 export const MAX_DEVICE_RECORD_BYTES = 2 * 1024 * 1024
 
-// This hint decides only which static assets to fetch. Keep the full device
+// This hint permits early downloads and transport preparation. Keep the full device
 // schema, validation, draft pages and current selection with DeviceWorkfaceStore.
 export function hasConversationReference(raw: unknown): boolean {
   const value = raw as Partial<DeviceWorkface> | null
@@ -16,6 +17,14 @@ export function hasConversationReference(raw: unknown): boolean {
 /** Passed only to the first device read. No other page or later read retains it. */
 export class StartupWorkface {
   private constructor(private readonly bytes: string, private readonly decoded: unknown) {}
+  /** A candidate for transport preparation only. The full store still owns admission. */
+  returningHost() {
+    const record = this.decoded as Partial<DeviceWorkface> | null
+    if (record?.version !== 1 || record.recordId !== undefined && !deviceId(record.recordId)) return
+    const host = record.host
+    if (!isWorkfaceHost(host) || !host.runtimeId || !host.deviceKeyFingerprint || host.origin !== location.origin) return
+    return { ...host, recordId: record.recordId ?? null }
+  }
   get conversation() { return hasConversationReference(this.decoded) }
   decode(bytes: string): unknown { return this.bytes === bytes ? this.decoded : JSON.parse(bytes) }
 

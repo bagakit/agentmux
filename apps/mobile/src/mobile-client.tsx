@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { MobileConnectionRoot } from './connection/MobileConnectionRoot'
 import { getDeviceWorkface } from './recovery/device-workface'
+import type { ReturningRelay } from './connection/returning-relay'
 import type { StartupWorkface } from './recovery/startup-workface'
 import { createBrowserPlatform } from './platform/browser'
 import { createNativePlatform } from './platform/native/device'
@@ -12,7 +13,7 @@ const browser = createBrowserPlatform({ overlayContainer })
 const native = Capacitor.isNativePlatform()
 const adapted = native ? createNativePlatform(browser) : null
 
-export function mobileClient(selected?: ConnectionOffer, startup?: StartupWorkface) {
+export function mobileClient(selected?: ConnectionOffer, startup?: StartupWorkface, returning?: ReturningRelay) {
   if (startup && !location.hash) getDeviceWorkface(undefined, startup)
   let offer = selected
   let pin: ConnectionPin | undefined
@@ -26,6 +27,6 @@ export function mobileClient(selected?: ConnectionOffer, startup?: StartupWorkfa
     if (offer) history.replaceState(null, '', location.pathname + location.search)
   }
   return <MobileConnectionRoot platform={adapted?.platform ?? browser} native={native}
-    {...(offer ? { offer } : {})} {...(pin ? { pin } : {})} {...(linkIssue ? { linkIssue } : {})}
+    {...(returning ? { returning } : {})} {...(offer ? { offer } : {})} {...(pin ? { pin } : {})} {...(linkIssue ? { linkIssue } : {})}
     {...(adapted ? { focusComposer: adapted.focusComposer } : {})} />
 }

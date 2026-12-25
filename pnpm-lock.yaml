@@ -437,6 +437,9 @@ importers:
       '@capawesome/capacitor-file-picker':
         specifier: 8.0.0
         version: 8.0.0(@capacitor/core@8.5.2)
+      '@xterm/addon-search':
+        specifier: 0.17.0-beta.300
+        version: 0.17.0-beta.300(patch_hash=b7f68047ea3db54672484599b7e2f5946c53b11c76a9b20d38d4d73f844ec0b9)(@xterm/xterm@6.1.0-beta.303(patch_hash=bbe3226ebcbb34d7d7b6d3e48f5aaabc59c2213f95b807d3bd8484fc0bc029c0))
       '@xterm/xterm':
         specifier: catalog:terminal
         version: 6.1.0-beta.303(patch_hash=bbe3226ebcbb34d7d7b6d3e48f5aaabc59c2213f95b807d3bd8484fc0bc029c0)

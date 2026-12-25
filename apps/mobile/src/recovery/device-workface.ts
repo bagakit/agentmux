@@ -19,6 +19,7 @@ import { parseMobileGoalOperationRecord as parseGoalOperation, type MobileGoalOp
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
 import { validateAgentPromptCondition, validateAgentPromptInputBinding, validateAgentPromptInputKey } from '@agentmux/core/prompt-condition'
 import { isWorkfaceOrigin } from './workface-origin'
+import { isWorkfaceHost, type DeviceWorkfaceHost } from './workface-host'
 import { deliveryUpdate, sameConversationValue } from './conversation-delivery'
 import type { PromptAttempt, ResponseAttempt } from '../conversation/local-drafts'
 import { parseMobileFileUpload, type MobileFileUpload } from '../conversation/attachments'
@@ -119,7 +120,6 @@ export type DeviceWorkface = Navigation & { version: 1;
   agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: DeviceWorkfaceHost | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
   topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[]; modelIntents?: MobileModelIntent[] }
-type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; deviceKeyFingerprint?: string }
 function matchesGoalSource({ host, hostUrl }: DeviceWorkface, scope: MobileGoalDraftScope): boolean {
   return (host?.hostId ?? null) === scope.deviceHostId && (host?.origin || hostUrl || globalThis.location?.origin) === scope.origin &&
     (!host?.runtimeId || host.runtimeId === scope.runtimeId)
@@ -160,13 +160,6 @@ function parseMobileGoalOperationRecord(value: unknown): MobileGoalOperationReco
   const { runtimeId, namespace } = record(expectedOwner, ['runtimeId', 'namespace'])
   if (!id(runtimeId) || !id(namespace) || original.runtimeId !== null && original.runtimeId !== runtimeId) throw invalid()
   return { ...original, request: { ...original.request, expectedOwner: { runtimeId, namespace } } }
-}
-function validateHost(value: unknown): void {
-  const keys = ['origin', 'hostId']
-  if (Object.hasOwn(value ?? {}, 'runtimeId') || Object.hasOwn(value ?? {}, 'deviceKeyFingerprint')) keys.push('runtimeId', 'deviceKeyFingerprint')
-  const host = record(value, keys)
-  if (!isWorkfaceOrigin(host.origin) || !id(host.hostId) || keys.length > 2 &&
-    (!id(host.runtimeId) || typeof host.deviceKeyFingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(host.deviceKeyFingerprint))) throw invalid()
 }
 function phase(value: unknown): value is PromptAttempt['phase'] {
   return value === 'sending' || value === 'unknown' || value === 'rejected' || value === 'confirmed'
@@ -419,7 +412,7 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (v.version !== 1 || !(v.selectedSessionId === null || id(v.selectedSessionId))
     || !(v.hostUrl === '' || isWorkfaceOrigin(v.hostUrl))
     || !(v.panel === 'conversation' || v.panel === 'sessions' || v.panel === 'terminal')) throw invalid()
-  if (v.host !== null) validateHost(v.host)
+  if (v.host !== null && !isWorkfaceHost(v.host)) throw invalid()
   parseDraftRecord(v.conversation)
   if (v.goalDrafts !== undefined) parseMobileGoalDrafts(v.goalDrafts)
   if (v.goalDraftConflicts !== undefined) parseMobileGoalDraftConflicts(v.goalDraftConflicts)
@@ -1428,7 +1421,7 @@ export class DeviceWorkfaceStore {
   }
   confirmHost(host: DeviceWorkfaceHost, expectedRecordId?: string | null, signal?: AbortSignal): Promise<void> {
     return this.update(value => {
-      validateHost(host)
+      if (!isWorkfaceHost(host)) throw invalid()
       const previous = value.host
       if (previous && previous.hostId !== host.hostId) {
         throw new DeviceHostMismatchError('当前连接的 Mac 和保存工作面的 Mac 不同。请连回之前那台 Mac，或另建一份工作面。')

@@ -244,16 +244,16 @@
 .mobile-app .mobile-conversation .conversation-native-thread { padding: var(--sp-2) var(--mobile-gutter); }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { margin-block: var(--sp-1); padding: 0; border-radius: 0; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] { width: 100%; margin-inline: 0; }
-.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__body { margin-top: 0; font-size: var(--fs-body); line-height: 1.55; }
+.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__body { margin-top: 0; font-size: var(--fs-body); line-height: 1.5; }
 /* The person's message is the one bubble: right-aligned, no avatar column, soft group surface. */
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']):where(:not(.conversation-submission-reader *)) {
-  max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-1) var(--sp-4);
+  max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-1) var(--sp-3);
   border-radius: var(--mobile-radius-group) var(--mobile-radius-group) var(--mobile-radius-sm) var(--mobile-radius-group);
   background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 8%), var(--mobile-group)); box-shadow: none; }
-.mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
+.mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.5; }
 /* Let a short reply share a line with its author and actions. Rich records keep their own grid. */
 .mobile-conversation .log-turn[data-speaker-role='human'][data-message-layout='stacked'][data-person-identity]:where(:not(.conversation-submission-reader *)):has(> .log-turn__head:first-child + .log-turn__body:last-child) {
-  display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-4);
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-3);
   > .log-turn__head { order: 1; max-width: 100%; margin-inline-start: auto; }
   > .log-turn__body { max-width: 100%; }
 }

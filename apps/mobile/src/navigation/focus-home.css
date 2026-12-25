@@ -66,7 +66,7 @@
 .mobile-focus-project > h2 > span:last-child { margin-left: auto; color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
 :is(.mobile-focus-project, .mobile-focus-available) > .mobile-session-list { border-radius: var(--mobile-radius-group); background: var(--mobile-group); overflow: hidden; }
 .mobile-focus-facet .mobile-agent-row { position: relative; }
-.mobile-focus-facet .mobile-agent-row + .mobile-agent-row::before { content: ''; position: absolute; top: 0; left: 48px; right: 0; height: 1px; background: var(--mobile-hairline); pointer-events: none; }
+.mobile-focus-facet .mobile-agent-row + .mobile-agent-row::before { content: ''; position: absolute; top: 0; left: 44px; right: 0; height: 1px; background: var(--mobile-hairline); pointer-events: none; }
 .mobile-focus-facet .mobile-agent-row > .mobile-agent-row__more { align-self: center; margin-right: var(--sp-1); color: var(--text-3); }
 .mobile-focus-available .mobile-row-detail { color: var(--text-2); }
 
@@ -85,3 +85,22 @@
 .mobile-focus-read-status .mobile-text-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 44px; min-height: 44px; background: transparent; }
 .mobile-focus-available .mobile-spatial-subheading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .mobile-focus-available .mobile-spatial-subheading > span { color: var(--text-3); font-size: var(--fs-meta); font-weight: 400; }
+
+.mobile-focus-search { display: flex; align-items: center; gap: var(--sp-4); }
+.mobile-focus-search > label { min-width: 0; flex: 1; }
+.mobile-focus-search button, .mobile-focus-history button { flex: none; }
+.mobile-focus-search button:disabled { color: var(--text-3); }
+.mobile-focus-history { max-height: min(44dvh, 400px); overflow-y: auto; margin-block: var(--sp-2); padding-inline: var(--sp-4); background: var(--mobile-group); border-radius: var(--mobile-radius-group); font-size: var(--fs-meta); color: var(--text-2); }
+.mobile-focus-history :is(header, article) { display: flex; align-items: center; gap: var(--sp-3); }
+.mobile-focus-history header { position: sticky; top: 0; background: var(--mobile-group); z-index: 1; }
+.mobile-focus-history header button { margin-inline-start: auto; }
+.mobile-focus-history article { border-block-start: 1px solid var(--mobile-hairline); }
+.mobile-focus-history details { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.mobile-focus-history summary { min-height: 44px; align-content: center; cursor: pointer; }
+.mobile-focus-history article summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1); padding-block: var(--sp-3); }
+.mobile-focus-history article summary::-webkit-details-marker { display: none; }
+.mobile-focus-history details[open] summary svg { transform: rotate(90deg); }
+.mobile-focus-history article summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.mobile-focus-history article summary small { grid-column: 1 / -1; color: var(--text-3); font-size: var(--fs-micro); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mobile-focus-history article summary > span { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.4; }
+.mobile-focus-history pre { margin: 0 0 var(--sp-3); overflow-wrap: anywhere; color: var(--text); white-space: pre-wrap; font: inherit; line-height: 1.5; user-select: text; }

@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { relayOpeningFailure, type RetryOpening } from './hosted-prompt-opening.js'
 import { createClientChannel, type EncryptedChannel, type Transport, type KeyPair } from '@agentmux/relay/e2ee'
 import { buildRelayWebSocketUrl } from '@agentmux/relay/endpoint'
@@ -5,6 +6,8 @@ import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offe
 import { AgentMuxError } from './errors.js'
 import { randomClientRequestId } from './client-request-id.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, encodeRpcFrame, parseRpcResponse, rpcEncode, rpcResponseError, type JSONRPCRequest } from './public-rpc-frame.js'
+
+export { byteRevision as relayDeviceKeyFingerprint } from './byte-revision.js'
 
 export type AgentMuxRpcRelayOptions = { offer: ConnectionOffer; keyPair?: KeyPair; createWebSocket?: (url: string) => WebSocket }
 export type AgentMuxRpcRelayReader = { dispose(): Promise<void>; readStreamingOwner?(runtimeId: string, signal: AbortSignal): Promise<unknown> }
@@ -33,9 +36,53 @@ function clearOpeningDeadline(carrier: Carrier): void {
 const cancelled = () => new AgentMuxError('RPC reader was cancelled.', 'CONTROL_CANCELLED')
 const failure = (error: unknown) => error instanceof Error ? error : new Error(String(error))
 
-/** Each reader owns its connection. Only a released finite reply may leave one idle connection for this client. */
-export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): AgentMuxRpcRelayClient {
+const adopt = Symbol('adopt Relay opening')
+export type AgentMuxRelayOpening = {
+  /** Release an unused handshake. Once adopted, the original client alone owns its readers. */
+  dispose(): void
+  [adopt](options: AgentMuxRpcRelayOptions): AgentMuxRpcRelayClient | undefined
+}
+
+/** Start only the encrypted transport. No public RPC, device registration or consumer exists yet. */
+export function prepareAgentMuxRpcRelay(options: AgentMuxRpcRelayOptions & { keyPair: KeyPair }): AgentMuxRelayOpening {
+  const offer = structuredClone(parseConnectionOffer(options.offer))
+  const keyPair = structuredClone(options.keyPair)
+  return oneTimeOpening({ ...options, offer, keyPair, client: relayClient({ ...options, offer, keyPair }, true) })
+}
+
+function oneTimeOpening(pending: (AgentMuxRpcRelayOptions & { client: AgentMuxRpcRelayClient }) | undefined): AgentMuxRelayOpening {
+  function dispose() {
+    const client = pending?.client
+    pending = undefined
+    client?.dispose()
+  }
+  return {
+    dispose,
+    [adopt](next) {
+      if (!pending) return
+      const { offer, keyPair, createWebSocket, client } = pending
+      const target = next.offer
+      if (createWebSocket !== next.createWebSocket || offer.serverId !== target.serverId ||
+          offer.daemonPublicKeyB64 !== target.daemonPublicKeyB64 || offer.originPeerId !== target.originPeerId ||
+          !dequal(offer.relay, target.relay) || !dequal(keyPair, next.keyPair)) {
+        dispose()
+        return
+      }
+      pending = undefined
+      return client
+    }
+  }
+}
+
+export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions, opening?: AgentMuxRelayOpening): AgentMuxRpcRelayClient {
   const offer = parseConnectionOffer(options.offer)
+  return opening?.[adopt]({ ...options, offer }) ?? relayClient({ ...options, offer }, false)
+}
+
+/** Each reader owns its connection. Only a released finite reply may leave one idle connection for this client. */
+function relayClient(options: AgentMuxRpcRelayOptions, prepare: boolean): AgentMuxRpcRelayClient {
+  const { offer } = options
+  let preparing: Carrier | undefined
   const carriers = new Set<Carrier>()
   let idle: Carrier | undefined, disposed = false
   // Cleanup can share a busy finite channel after its exact reply. A stream,
@@ -58,6 +105,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     carrier.closed = true
     carriers.delete(carrier)
     if (idle === carrier) idle = undefined
+    if (preparing === carrier) preparing = undefined
     const lease = detach(carrier)
     wake()
     lease?.probe?.settle?.(undefined, error ?? cancelled())
@@ -152,6 +200,14 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     })
     return carrier
   }
+  // A gateway expects the first encrypted frame within 10 s. Use at most half
+  // for speculative work, including time spent suspended before timers resume.
+  const expires = prepare ? Date.now() + 5_000 : 0
+  if (prepare) {
+    preparing = createCarrier()
+    const unused = preparing
+    unused.openingDeadline = setTimeout(() => close(unused), expires - Date.now())
+  }
   return {
     async open(request, onFrame, onEnd, signal, stream, reuseOnly, retry) {
       if (disposed || signal.aborted) throw cancelled()
@@ -166,7 +222,13 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
         })
         if (disposed || signal.aborted) { wake(); throw cancelled() }
       }
-      let carrier = !stream && idle ? idle : createCarrier()
+      // A speculative channel has never carried an operation. It cannot serve a reuse-only cleanup.
+      if (preparing && (Date.now() >= expires || preparing.socket.readyState >= WebSocket.CLOSING)) close(preparing)
+      let carrier = !reuseOnly && preparing ? preparing : !stream && idle ? idle : createCarrier()
+      if (preparing === carrier) {
+        clearOpeningDeadline(carrier)
+        preparing = undefined
+      }
       if (idle === carrier) idle = undefined
       const lease: Lease = { request, encoded, onFrame, onEnd, signal, stream, responseSeen: false, complete: false, sent: false, released: false,
         abort: () => { if (!lease.complete) close(carrier, cancelled()) } }

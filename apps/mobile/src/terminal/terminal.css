@@ -16,6 +16,26 @@
 .mobile-app .mobile-terminal-toolbar .mobile-terminal-mode:disabled { opacity: .45; }
 .mobile-terminal .mobile-terminal-canvas { touch-action: none; }
 .mobile-terminal .mobile-terminal-canvas .xterm { min-height: 0; }
+.mobile-terminal-canvas .xterm-find-result-decoration { background: color-mix(in srgb, var(--amber) 28%, transparent); }
+.mobile-terminal-search { display: flex; align-items: center; padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); border-bottom: 1px solid var(--mobile-hairline); }
+.mobile-terminal-search .ui-search-field { --search-action-size: 44px; flex: 1; min-width: 0; min-height: 44px; border-radius: var(--mobile-radius); }
+.mobile-terminal-search .ui-search-field > input { min-width: 0; font-size: 16px; }
+.mobile-terminal-search > output { padding-inline-start: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mobile-terminal-search > button { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: var(--text); background: transparent; }
+.mobile-terminal-search > button:disabled { opacity: .4; }
+.mobile-terminal-search > button:last-child { color: var(--mobile-accent); }
+@media (max-width: 359px) {
+  .mobile-app .mobile-terminal-toolbar { gap: 0; padding-inline: var(--sp-2); }
+  .mobile-app .mobile-terminal-toolbar .mobile-terminal-mode { padding-inline: var(--sp-2); }
+  .mobile-terminal-search { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px); }
+  .mobile-terminal-search .ui-search-field { grid-template-columns: minmax(0, 1fr) var(--search-action-size); }
+  .mobile-terminal-search .ui-search-field > svg { display: none; }
+  .mobile-terminal-search > * { grid-row: 1; }
+  .mobile-terminal-search > output { grid-column: 2 / 4; align-self: end; justify-self: center; padding: 0; pointer-events: none; }
+  .mobile-terminal-search > button:first-of-type { grid-column: 2; }
+  .mobile-terminal-search > button:nth-of-type(2) { grid-column: 3; }
+  .mobile-terminal-search > output:not(:empty) ~ button:not(:last-child) { padding-bottom: var(--sp-6); }
+}
 /* Healthy details stay on demand; the marked toolbar entry owns service visibility. */
 .mobile-terminal-notice { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
 .mobile-terminal-reading-trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; }
