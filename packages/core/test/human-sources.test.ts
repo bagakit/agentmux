@@ -532,3 +532,26 @@ it('negotiates an all-history first window only when adding an enabled source', 
   expect(contextCapabilitiesForReader(capabilities)).toEqual(['history'])
   expect(contextCapabilitiesForReader(capabilities,['all-history'])).toEqual(capabilities)
 })
+
+it('negotiates automatic check progress separately from the saved policy and a manual date window', () => {
+  const request = { source, includeCheckStatus: true } as const
+  const automatic = { ...status, continuous: true, coverage: 'partial', range, issue: 'Backfill needs attention.' }
+  const page = (checkStatus: unknown, row = automatic) => ({ sources: [{ ...row, checkStatus }], next: null })
+  expect(params('context.sources', request)).toEqual(request)
+  expect(() => params('context.sources', { includeCheckStatus: false })).toThrow()
+  for (const snapshot of [{ nextAt: 0 }, { startedAt: 100 }, { issue: 'Read failed.', nextAt: 200 },
+    { lastSuccessAt: 120, received: 0, written: 0, more: false, nextAt: 60100 },
+    { lastSuccessAt: 180, received: 50, written: 2, more: true, startedAt: 220 }]) {
+    const listed = page(snapshot)
+    expect(parseRpcNativeResult('context.sources', listed, request)).toEqual(listed)
+    expect(() => result('context.sources', listed, { source })).toThrow()
+    expect(() => result('context.sources', page(snapshot, { ...automatic, continuous: false }), request)).toThrow()
+    expect(() => result('context.source', listed.sources[0], policy)).toThrow()
+  }
+  const legacy = { sources: [automatic], next: null }
+  expect(result('context.sources', legacy, request)).toEqual(legacy)
+  for (const malformed of [null, { startedAt: -1 }, { nextAt: Number.MAX_SAFE_INTEGER }, { issue: '' },
+    { more: 1 }, { written: 0, received: 0 }, { lastSuccessAt: 100, received: 3 },
+    { lastSuccessAt: 100, received: 1, written: 2 }, { lastSuccessAt: 100, received: 51, written: 2 },
+    { cursor: 'private' }]) expect(() => result('context.sources', page(malformed), request)).toThrow()
+})
