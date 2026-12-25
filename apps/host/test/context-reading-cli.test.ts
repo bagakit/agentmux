@@ -1,3 +1,4 @@
+import { fixtureDay } from '../../../test/fixture-values.mjs'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createConnectionServices } from '@agentmux/connectors'
@@ -122,11 +123,11 @@ async function heartbeatFixture(display?: Parameters<typeof privateMainFixture>[
 }
 
 it('delivers Personal timeline to the private Main and saves the report on that original scheduled input', async () => {
-  const { owner, main, target, schedules, endpoint, user, check, unexpected, collect, cli } = await privateMainFixture()
+  const { owner, main, target, schedules, context, endpoint, user, check, unexpected, collect, cli } = await privateMainFixture()
   const moteId = owner.graph.spaces[0]!.topicId!
   main.roles.setTargets([{ target, mapping: moteId }])
   main.roles.begin(target)(await main.readCurrentMoteMain(target))
-  schedules.setScheduleMainReader(main)
+  schedules.setScheduleMainReader(main, context.qualifyMain)
   schedules.setMoteScheduleScope(async () => ({ moteId, directoryPaths: [owner.root] }))
   const connect = async (agentSessionId: string) => {
     const rpc = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability: owner.capability } })
@@ -142,9 +143,20 @@ it('delivers Personal timeline to the private Main and saves the report on that 
   const catalog = await user.call('schedule.catalog', {})
   const entry = catalog.definitions.find(value => value.reference.scheduleId === 'personal-trajectory')!
   expect(entry).toMatchObject({ source: 'official', defaultTiming: { everyMs: 86_400_000 } })
-  const { schedule } = await user.call('schedule.subscribe', {
+  // The production Host normally converts direct arrangements to work Threads.
+  const chooseThread = vi.fn(async () => target)
+  schedules.setOriginalScheduleSpaceReader(chooseThread)
+  await expect(user.call('schedule.subscribe', { operationId: 'wrong-main', definition: entry.reference,
+    target: { ...role.target, agentSessionId: 'member' } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(user.call('schedule.subscribe', { operationId: 'wrong-thread', definition: entry.reference,
+    mote: { target } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const subscribing = user.call('schedule.subscribe', {
     operationId: 'timeline-direct', definition: entry.reference, target: role.target
   })
+  await expect(subscribing).resolves.toMatchObject({ schedule: { agentSessionId: role.target.agentSessionId }, diskDurability: 'confirmed' })
+  const { schedule } = await subscribing
+  expect(chooseThread).not.toHaveBeenCalled()
+  expect(schedule.threadSpace).toBeUndefined()
   expect(await agent.call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
   expect(collect).not.toHaveBeenCalled()
   expect(owner.writes).toHaveLength(0)
@@ -164,6 +176,7 @@ it('delivers Personal timeline to the private Main and saves the report on that 
   expect(wire).toContain('amux context commit-scan --input -')
   expect(wire).toContain('amux schedule result publish')
   expect(wire).toContain('personal-trajectory')
+  expect(wire).toContain('observations')
   const { inputKey } = sent.lastInputRef!
   const reference = { scheduleId: schedule.loopId, occurrenceAt: schedule.nextCheckAt,
     inputOperationId: inputKey.attemptId ?? inputKey.submissionId }
@@ -176,7 +189,9 @@ it('delivers Personal timeline to the private Main and saves the report on that 
   expect(last).toMatchObject({ progress: 0, next: null, events: [{ id: 'other' }] })
   const report = { reference, result: { kind: 'summary' as const,
     summary: 'The designer proposed a blue background and the editor agreed. No decision is attributed to the account holder.',
-    sources: [ref.subscriptionId + '/1-3'] } }
+    sources: [ref.subscriptionId + '/1-3'], observations: [
+      { day: fixtureDay(20797), kind: 'inference' as const, text: 'The person may be reviewing the palette.', sources: [ref.subscriptionId + '/1-3'] }
+    ] } }
   await expect(member.call('schedule.result.publish', report)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   const published = await agent.call('schedule.result.publish', report)
   expect(published).toMatchObject({ diskDurability: 'confirmed', record: {
@@ -185,12 +200,30 @@ it('delivers Personal timeline to the private Main and saves the report on that 
   await expect(member.call('schedule.result.read', reference)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect(await agent.call('schedule.result.read', reference)).toEqual({ record: published.record })
   expect(await user.call('schedule.result.read', reference)).toEqual({ record: published.record })
+  const filter = { scheduleId: schedule.loopId, from: fixtureDay(20797), to: fixtureDay(20797) }
+  await expect(member.call('schedule.timeline', filter)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(agent.call('schedule.timeline', {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const ledger = await user.call('schedule.timeline', {})
+  expect(ledger.entries).toEqual([{ ...report.result.observations[0], reference, publishedAt: published.record.publishedAt, index: 0 }])
+  expect(await agent.call('schedule.timeline', filter)).toEqual(ledger)
+  const env = objectCliEnvironment(owner.root, { HOME: owner.root, TMPDIR: owner.root, NODE_OPTIONS: '--experimental-transform-types --no-warnings' })
+  const result = await runSourceObjectCli(['--endpoint', 'unix:' + endpoint.path, 'schedule', 'timeline', '--data', '-'],
+    env, JSON.stringify(filter), 30_000, loader)
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, operation: 'schedule.timeline', result: ledger })
   expect((await agent.call('context.scan', scan)).progress).toBe(0)
   expect(await cli('context.commit-scan', page.receipt!, role.target.agentSessionId)).toMatchObject({ through: 2 })
   expect(await agent.call('context.commit-scan', last.receipt!)).toMatchObject({ through: 3 })
   expect(await agent.call('context.scan', scan)).toMatchObject({
     progress: 3, events: [], receipt: null, subscription: { reviewed: 3 }
   })
+  main.roles.setTargets([])
+  await check(schedule.nextCheckAt + 86_400_000)
+  expect(schedules.inspectLoop(schedule.loopId)).toMatchObject({ status: 'active',
+    lastDecision: expect.stringContaining('private Main or its audience is unconfirmed') })
+  expect(owner.writes).toHaveLength(1)
+  await expect(agent.call('schedule.timeline', filter)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(await user.call('schedule.timeline', {})).toEqual(ledger)
   expect(collect).toHaveBeenCalledOnce()
   expect(unexpected).not.toHaveBeenCalled()
 })

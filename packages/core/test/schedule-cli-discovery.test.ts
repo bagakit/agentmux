@@ -17,7 +17,7 @@ const commands = AGENTMUX_CLI_COMMANDS.filter(command => command.method.startsWi
 
 describe('compiled schedule discovery and invocation', () => {
   it('prints one usable syntax with parser-accurate inputs in every discovery surface', async () => {
-    expect(commands).toHaveLength(14)
+    expect(commands).toHaveLength(15)
     const [catalog, brief, surface] = await Promise.all([run(['--help']), run(['schedule', '--help']), run(['--help', '--full', 'schedule'])])
     expect(brief.code, brief.stderr).toBe(0)
     expect(brief.stdout).toContain('amux --help --full schedule')
@@ -62,6 +62,7 @@ describe('compiled schedule discovery and invocation', () => {
     expect(guide.code, guide.stderr).toBe(0)
     expect(guide.stdout).toContain('The scheduler owns schedule identity')
     expect(guide.stdout).toContain('amux schedule list --self')
+    expect(guide.stdout).toContain('amux schedule timeline')
     expect(guide.stdout).toContain('--display-title')
     expect(guide.stdout).toContain('displayTitle')
     expect(guide.stdout).toContain('action and subject')
@@ -74,7 +75,7 @@ describe('compiled schedule discovery and invocation', () => {
   }, 30_000)
 
   it('rejects missing required data before contacting an owner', async () => {
-    const required = commands.filter(command => !['schedule.list', 'schedule.catalog'].includes(command.method))
+    const required = commands.filter(command => !['schedule.list', 'schedule.catalog', 'schedule.timeline'].includes(command.method))
     expect(required).toHaveLength(12)
     for (const command of required) {
       const result = await run(command.method.split('.'))
