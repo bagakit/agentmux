@@ -37,6 +37,7 @@ export function SurveyPageItem({ page, browser, title, hint, ordinal, visible, r
     data: { kind: 'page-target', reference } satisfies SurveyPageDrop })
   const tooltip = useWorkbenchNameTooltip(title, status, !visible || drag.isDragging || drop.isOver, { placement: 'right', pointerPassThrough: true })
   const dragDescription = 'aria-describedby' in drag.attributes ? drag.attributes['aria-describedby'] : undefined
+  const dropLabel = hint ?? (ordinal ? `#${ordinal}` : undefined)
   const row = <div ref={drop.setNodeRef} className="survey-item-row" data-survey-page-region-id={page.regionId} data-survey-page-browser-id={page.browserId}
     data-selected={selected} data-selectable={Boolean(selection) || undefined} data-compose-over={drop.isOver || undefined} data-content-dragging={drag.isDragging || undefined}>
     {selection ? <SurveyCompositionCheckbox selection={selection} label={`Select page: ${title}`} /> : dragHandle}
@@ -67,7 +68,7 @@ export function SurveyPageItem({ page, browser, title, hint, ordinal, visible, r
       {onClose ? <button type="button" className="survey-item-tab-close" aria-label={`Close survey page: ${title}`} title={`Close ${title}`} onClick={onClose}><CloseIcon size={12} /></button> : null}
       {actions}
     </div>
-    {drop.isOver ? <span className="survey-compose-cue" aria-hidden="true">Combine into new research</span> : null}
+    {drop.isOver ? <span className="survey-compose-cue" aria-hidden="true">{dropLabel ? `Combine · ${dropLabel}` : 'Combine pages'}</span> : null}
     {!browser ? <span role="status" className="survey-relation-notice">The original Browser is unconfirmed. Its exact reference is kept.</span> : null}
   </div>
   return onContextMenu ? <ContextMenu.Trigger asChild onContextMenu={event => {
