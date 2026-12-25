@@ -27,6 +27,8 @@ inherit these rights from a plan. Existing single-target controls keep their own
    Use `currentAgentSessionId` when present to locate the same Agent after succession.
    Verify the Agent and original rule again before making a change.
    Check rows with `issue` set to `preparation-unconfirmed` or `invalid-time` even before the first check.
+   Add `includeCheckPause:true` to request a progress rule’s saved checkPause.
+   This cause can precede a later receipt. Check that receipt at the source.
    A scheduled check does not promise delivery. Confirm task results at their source.
 2. Use `amux automation batch preview --input FILE` with a new batchId, action
    `pause` or `resume-schedule`, and items with distinct itemId plus each original
@@ -54,6 +56,28 @@ Automation. Timing, recipients, private instructions and original creation stay 
 Check the returned ref, basis, title and operationId. If the reply is lost, read the
 original row again and retry only the identical request. On a conflict review the
 current rule and name before deciding on a new request. A name never identifies a rule.
+
+## Review default names together
+
+Only the original local user may name rules. Use one Host and 1–100 distinct
+rules whose actions include `naming`. Use `--input FILE` with each command.
+
+1. `amux automation naming preview` reads `{items:[{ref,basis,expectedTitle}]}`.
+   Copy the current title into expectedTitle. Read the public suggestion and
+   reason for each ready item. Supply missing purpose yourself. Leave protected
+   titles intact. Refresh changed or unavailable items.
+2. `amux automation naming apply` takes only the items you approve. Keep the
+   original three fields and add a public title and a unique operationId for
+   each. Skip unchanged defaults so they can follow the recipient.
+3. To undo, preview the current selection again. For each undoable name, check
+   defaultTitle. With `amux automation naming undo`, send the three original
+   fields, appliedOperationId and defaultTitle from this preview, plus a new
+   operationId. This removes only your matching override. A later manual save
+   wins even if the text is identical.
+
+Read each status. Writes exit nonzero if any item is neither confirmed nor
+unchanged. On a lost reply retry only the exact original item with its same
+operationId. A matching displayed name is insufficient evidence of a write.
 
 ## Delegate one subscription
 

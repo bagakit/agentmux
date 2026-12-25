@@ -61,6 +61,37 @@ Home can compare `automationHomeRef(home.target.spaceId)` from
 `@agentmux/core/continuous-progress-scheduler`. Directory-backed Space IDs
 contain private paths. Keep them out of inventory requests and responses.
 
+## Progress checks and public names
+
+Pass `includeCheckPause: true` to `automation.list` to request the recorded
+pause cause for a progress or legacy rule. Keep the same projection with the
+cursor. In this projection, a paused Goal with an unresolved initial input
+can carry `inputUnconfirmed` independently of the schedule window. A saved
+`checkPause` explains the pause, even if a later receipt has arrived.
+Input or persistence checks, changed sources and ended execution belong in
+attention. Reaching the next check time alone says nothing about task success.
+Older owners can still list rules without this projection.
+
+Use the original local user and a separate selection per Host. Only rules
+advertising `naming` support the following methods. Each takes `{items}` with
+1–100 distinct references. Keep `ref`, `basis` and the current `expectedTitle`
+on each item. The Host returns the same ordered selection.
+
+- `automation.naming.preview` reads public suggestions. A ready row may need
+  a user-supplied purpose. Existing manual, creation and subscription titles
+  stay protected. An undoable row provides the current default and the original
+  application ID.
+- `automation.naming.apply` adds a public `title` and distinct `operationId`
+  to each explicitly chosen ready row. An unchanged default stays dynamic.
+- `automation.naming.undo` adds the preview's `appliedOperationId` and
+  `defaultTitle` plus a fresh `operationId`. Removing an override restores
+  dynamic naming. A later manual edit, even to the same text, wins.
+
+Write results are per item. After a lost reply retry the exact item with the
+same operation ID. A later conflict requires another review. The read-only
+preview recovers the currently reversible items after reopening the workspace.
+See the [CLI guide](../core/guides/modules/automation.md) for the public flow.
+
 ## Responsibilities
 
 - Core checks the original local user's authority on its Unix connection.
