@@ -127,6 +127,15 @@ export async function reportBindings(query = read, { details = false } = {}) {
     if (!targets.has(host.id)) targets.set(host.id, { host })
     return targets.get(host.id)
   }
+  // Preserve what the Desktop observed independently of the configured Host.
+  // A position alone says nothing about the Run or the reader's lifetime.
+  function sourceReceipt(row) {
+    if (!row.projection) return
+    const source = observedTabs?.get(row.tabId)?.source
+    if (typeof source?.ownerInstanceId !== 'string' || !source.ownerInstanceId ||
+        !Number.isSafeInteger(source.revision) || source.revision < 0) return
+    return matchingPositions?.get(position(row.tabId, row.regionId)) ? 'mountedRun' : 'position'
+  }
   // A projection on another Core identifies a route to that Core, not a local Session.
   const evidence = rows.map(row => {
     if (row.kind !== 'agent') return {}
@@ -144,10 +153,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
       }
       // A different route (e.g. a mounted Mesh Space) may still be healthy.
       if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId)) {
-        const tab = observedTabs.get(row.tabId)
-        if (matchingPositions?.get(position(row.tabId, row.regionId)) && typeof tab?.source?.ownerInstanceId === 'string' &&
-            tab.source.ownerInstanceId && Number.isSafeInteger(tab.source.revision) && tab.source.revision >= 0)
-          return { mounted: true }
+        if (sourceReceipt(row) === 'mountedRun') return { mounted: true }
         return { reason: seen ? 'projectionWithoutConfiguredHost' : 'projectionWithoutCurrentReceipt' }
       }
       return {}
@@ -206,7 +212,9 @@ export async function reportBindings(query = read, { details = false } = {}) {
     counts[outcome]++
     if (details) {
       const { tabId, regionId, projection } = rows[index]
+      const receipt = sourceReceipt(rows[index])
       report.regions.push({ tabId, regionId, projected: !!projection, outcome,
+        ...(receipt && { sourceReceipt: receipt }),
         ...(unknownReason && { unknownReason }),
         ...((outcome === 'localSession' || outcome === 'remoteSession') && { state: current.state }),
         ...((link || outcome === 'remoteSession') && { hostId: target.host.id }) })
