@@ -71,3 +71,31 @@
   .focus-find__trail::first-letter { text-transform: uppercase; }
   .focus-find .icon-button { width: 22px; padding: 0; }
 }
+
+/* Keep the question in reach without adding another rail. */
+.focus-find__origin, .focus-find__open-thread {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+}
+.focus-find__origin {
+  max-width: min(28%, 32ch);
+  background: color-mix(in srgb, var(--amber-text) 9%, transparent);
+  color: var(--amber-text);
+}
+.focus-find__origin > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.focus-find__origin:hover, .focus-find__open-thread:hover { color: var(--text); background: var(--surface-3); }
+.focus-find__open-thread { color: var(--blue); }
+.focus-find__result .focus-find__role { font-weight: 450; margin-inline-end: var(--sp-1); color: var(--text-2); }
+.focus-find__result .focus-find__role[data-role='a2a'] { color: var(--blue); }
+.focus-find__result .focus-find__role[data-role='user'] { color: var(--amber-text); }
+@container recent-focus (width < 700px) {
+  .focus-find__origin > span:last-child, .focus-find__open-thread > span { display: none; }
+  .focus-find__origin, .focus-find__open-thread { min-width: 22px; justify-content: center; padding-inline: var(--sp-1); }
+}

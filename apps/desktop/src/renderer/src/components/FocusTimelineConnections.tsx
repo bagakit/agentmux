@@ -253,6 +253,15 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   const lanes = useRef(new Map<Element, RelationPoint>())
   const [paths, setPaths] = useState<readonly Connection[]>([])
   const rowsRef = useRef(new Map<string, Track | null>())
+  const match = useContext(FocusTimelineMatchContext)
+  const recipient = match?.origin?.presentationReference
+  const recipientKey = recipient && focusContextIdentityKey(recipient.hostId, recipient.agentSessionId)
+  const mail = useTrackMail(recipientKey)
+  const matchKey = useMemo(() => {
+    if (!match?.current) return
+    const arrivals = mail.filter(item => item.direction === 'received' && item.record === match.current)
+    return arrivals.length === 1 ? arrivals[0]!.key : undefined
+  }, [match?.current, mail])
   const trace = useCommunicationTrace(svg, edges, paths, range, formatEventTime, onFrame, onRecipients, step => {
     // Explicit navigation can address a retained input or a track beyond
     // the warm rows. Neither belongs in the per-frame geometry index.
@@ -278,16 +287,16 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
       }
     }
     return to ? indexAnchors(to).arrival(step.message)?.target : step.message.arrival
-  })
-  const match = useContext(FocusTimelineMatchContext)
-  const recipient = match?.origin?.presentationReference
-  const recipientKey = recipient && focusContextIdentityKey(recipient.hostId, recipient.agentSessionId)
-  const mail = useTrackMail(recipientKey)
-  const matchKey = useMemo(() => {
-    if (!match?.current) return
-    const arrivals = mail.filter(item => item.direction === 'received' && item.record === match.current)
-    return arrivals.length === 1 ? arrivals[0]!.key : undefined
-  }, [match?.current, mail])
+  }, match?.question ? matchKey : undefined)
+  // The find bar owns the button and its keyboard events. Publish only the
+  // action for the current verified receipt, independent of arrow geometry.
+  const { threadEntry } = trace
+  const setThread = match?.setThread
+  useLayoutEffect(() => {
+    if (!setThread || !threadEntry) return
+    setThread(threadEntry)
+    return () => setThread(undefined)
+  }, [threadEntry, setThread])
   const selectedKey = trace.selectedKey ?? matchKey
   const highlighted = matchKey && !trace.selectedKey
     ? paths.find(path => path.kind === 'communication' && path.origin?.message?.key === matchKey) : undefined

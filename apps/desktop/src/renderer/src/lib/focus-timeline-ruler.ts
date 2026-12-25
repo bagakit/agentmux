@@ -161,7 +161,7 @@ export function createFocusTimeFormatters(timeZone: string, locale?: string): Fo
   const detailed = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset' })
   const result: FocusTimeFormatters = {
     zone,
-    clock: (instant: number) => clock.format(instant),
+    clock: cachedLabels(clock, 2 * RULER_LINE_BUDGET),
     minuteClock: instant => minuteClock.format(instant),
     calendarDate: instant => calendarDate.format(instant),
     shortDate: (instant: number) => shortDate.format(instant),

@@ -96,6 +96,7 @@
   scrollbar-width: none;
 }
 .focus-trace:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.focus-trace__thread { color: var(--blue); }
 .focus-trace__position { color: var(--text); min-width: 4ch; text-align: center; }
 .focus-trace > :not(.focus-trace__step) { flex: none; }
 .focus-trace__step {
@@ -124,6 +125,7 @@
 @container recent-focus (width < 610px) {
   .focus-trace { gap: 1px; padding-right: var(--sp-1); }
   .focus-trace .icon-button { width: 22px; padding: 0; }
+  .focus-trace__thread { display: block; font-size: 10px; }
   .focus-trace__step { margin-inline: var(--sp-1); }
   .focus-trace__read span, .focus-trace__time > :first-child { display: none; }
   .focus-trace__time > :last-child { display: inline; }

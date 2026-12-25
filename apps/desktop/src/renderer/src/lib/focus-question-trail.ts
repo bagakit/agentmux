@@ -6,6 +6,33 @@ import { projectFocusWorkHistory, type FocusWorkFacts } from './focus-work-histo
 export type TimedRecord = ConversationRecord & { recordedAt: number }
 export type QuestionTrail = { kind: 'turn' | 'segment'; records: readonly TimedRecord[] }
 
+// Store addresses only. Event revisions and timestamps belong to the loaded
+// reader, so the same snapshot works for ordinary searches and for a trail.
+export function focusRecordAddress(record: TimedRecord) {
+  return { id: record.id, at: record.recordedAt, revision: record.event?.revision }
+}
+
+function uniqueRecords(records: readonly ConversationRecord[]) {
+  const byId = new Map<string, ConversationRecord | undefined>()
+  for (const record of records) byId.set(record.id, byId.has(record.id) ? undefined : record)
+  return byId
+}
+
+function sameVersion(item: ConversationRecord | undefined, address: ReturnType<typeof focusRecordAddress>) {
+  return item?.recordedAt === address.at && item.event?.revision === address.revision
+}
+
+export function resolveFocusMatches(hits: readonly ReturnType<typeof focusRecordAddress>[], page: readonly ConversationRecord[], trail: boolean) {
+  const byId = uniqueRecords(page)
+  const records = hits.map(hit => {
+    const record = byId.get(hit.id)
+    return sameVersion(record, hit) ? record : undefined
+  })
+  // A refreshed page may contain the old follow-ups beside a different root.
+  if (trail && (!records[0] || records[0] !== page[0])) records.fill(undefined)
+  return { records, matches: new Set(records.filter(record => record !== undefined)) }
+}
+
 function timed(record: ConversationRecord, now: number): record is TimedRecord {
   return record.recordedAt !== undefined && Number.isFinite(record.recordedAt) && record.recordedAt <= now
 }
@@ -17,9 +44,12 @@ export function focusQuestionTrail(selected: ConversationRecord, messages: reado
   if (focusMessageVoice(selected) !== 'user' || !timed(selected, now)) return
   const records = messages.filter(item => item.agentSessionId === selected.agentSessionId &&
     item.sourceHostId === selected.sourceHostId && item.executionHostId === selected.executionHostId)
-  const question = records.find(item => item.id === selected.id)
-  if (!question || !timed(question, now) || question.recordedAt !== selected.recordedAt ||
-    question.event?.revision !== selected.event?.revision || focusMessageVoice(question) !== 'user' ||
+  const byId = uniqueRecords(records)
+  const question = byId.get(selected.id)
+  const allowed = selection && uniqueRecords(selection)
+  const root = focusRecordAddress(selected)
+  if (!question || !timed(question, now) || !sameVersion(question, root) ||
+    (allowed && !sameVersion(allowed.get(root.id), root)) || focusMessageVoice(question) !== 'user' ||
     question.kind !== 'user-message' || question.input?.declaredTrigger) return
   const at = question.recordedAt
   const native = question.original.kind === 'native' ? question.original.item : undefined
@@ -50,12 +80,8 @@ export function focusQuestionTrail(selected: ConversationRecord, messages: reado
   const stop = candidates.find(item => item !== question && focusMessageVoice(item) === 'user')
   // A pinned group sets the scope, but only the current reader can
   // confirm each retained record and provide the objects used by the track.
-  const allowed = selection && new Map(selection.map(item => [item.id, item]))
   const follow = candidates.filter(item => {
-    if (allowed) {
-      const original = allowed.get(item.id)
-      if (original?.recordedAt !== item.recordedAt || original.event?.revision !== item.event?.revision) return false
-    }
+    if (!byId.get(item.id) || (allowed && !sameVersion(allowed.get(item.id), focusRecordAddress(item)))) return false
     if (item.recordedAt <= at || stop && item.recordedAt >= stop.recordedAt) return false
     const voice = focusMessageVoice(item)
     if (voice === 'agent') return focusClipCues([item], item.agentSessionId)[0]?.source === 'Reply'

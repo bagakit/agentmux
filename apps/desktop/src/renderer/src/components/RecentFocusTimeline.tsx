@@ -1,3 +1,5 @@
+import { FocusTrackMessages, type InspectTimelineEvent, type InspectTimelineMessage } from './FocusTrackMessages'
+import { focusSpeakerResolver, useFocusSpeakerResolver } from './FocusTimelineSpeaker'
 import { distinctExcerpt, narrowClipCaption } from '../lib/focus-clip-caption'
 import { focusQuestionTrail } from '../lib/focus-question-trail'
 import { FocusTimelineMailProvider, useMailSource, useTrackMail } from './FocusTimelineMail'
@@ -6,12 +8,11 @@ import { projectActivity, type ProjectWork } from '../lib/focus-project-activity
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
 import { focusTimelineBranches } from '../lib/focus-history-timeline'
-import { focusMessageContext, sameFocusTrack, type FocusMessageLine } from '../lib/focus-message-context'
+import { type FocusMessageLine } from '../lib/focus-message-context'
 import { useKeyframes } from '../lib/timeline-keyframes'
 import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { TimelineFilmStrip } from './TimelineFilm'
 import { focusFilmFrames } from '../lib/focus-film-resource'
-import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { FOCUS_READING_BYTES, focusRecordDeleted } from '../lib/focus-reading-budget'
@@ -19,8 +20,7 @@ import { EMPTY_FOCUS_MESSAGES, focusMarkerSelection, focusMarkerOriginals, focus
 import { useFocusTimelineReader } from '../lib/use-focus-timeline-reader'
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
-import { conversationItemRef } from '@agentmux/core/conversation'
-import { createFocusMessageIndex, focusMessageVoice, focusMessageRange, focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
+import { createFocusMessageIndex, focusMessageRange, focusClipInsets, focusMessageMarkers } from '../lib/focus-message-markers'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { createContext, createRef, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -30,7 +30,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentTimelineItem } from '@agentmux/core'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../lib/agent-focus'
-import { addFocusKeyframes, focusClipCues, matchFocusClipCues, matchFocusClipMail, focusClipText, focusPeerExcerpt, focusMessageCues, focusClipStory, EMPTY_CLIP_CUES, type FocusClip, type FocusClipCue, type FocusClipMail } from '../lib/focus-work-clips'
+import { addFocusKeyframes, focusClipCues, matchFocusClipCues, matchFocusClipMail, focusClipText, focusMessageCues, EMPTY_CLIP_CUES, type FocusClip, type FocusClipMail } from '../lib/focus-work-clips'
 import '../styles/focus-clip-mail.css'
 import { createFocusClipSelector, focusTimelineForSession, type FocusContext } from '../lib/focus-context'
 import { useAppStore } from '../store'
@@ -39,12 +39,7 @@ import { FOCUS_TIMELINE_HEIGHT_MAX, FOCUS_TIMELINE_HEIGHT_MIN } from '../lib/foc
 import { FOCUS_TIMELINE_NAME_WIDTH_DEFAULT, FOCUS_TIMELINE_NAME_WIDTH_MIN, FOCUS_TIMELINE_NAME_WIDTH_MAX } from '../lib/focus-timeline-name-width'
 import { useSidebarResize } from '../hooks/useSidebarResize'
 import { AgentAvatar } from './AgentAvatar'
-import { FocusSpeakerAvatar } from './FocusSpeakerAvatar'
-import { ConversationMessageAvatar } from './ConversationMessageAvatar'
-import { useChannelActorProfiles, channelProfileKey } from '../lib/use-channel-actor-profiles'
 import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
-import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
-import { createConversationSpeakerFactsSelector, createConversationSpeakerMetadataReader, currentConversationSenderDetails, type FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { semanticStatusStale } from '@agentmux/core/agent-status'
 import { createFirstPromptSelector, sessionPresentationById } from '../lib/session-presentation'
@@ -59,8 +54,8 @@ import { FocusTimelineFind, FocusTimelineMatchContext, useFocusTimelineFind } fr
 import { FocusMessagePreview } from './FocusMessagePreview'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { FocusTimelineEventPreview, type FocusEventPreview } from './FocusTimelineEventPreview'
-import { FocusExcerpt, sharedClipMarkdown, useClipMarkdown } from './FocusExcerpt'
-import { focusVisitFacts, focusWorkingFacts, focusClipDetails, focusLiveFacts, focusGapFacts, type FocusTimelineEventFacts } from '../lib/focus-timeline-event-facts'
+import { sharedClipMarkdown, useClipMarkdown } from './FocusExcerpt'
+import { focusVisitFacts, focusWorkingFacts, focusLiveFacts, focusGapFacts, type FocusTimelineEventFacts } from '../lib/focus-timeline-event-facts'
 import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelineRulerSettings'
 import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, createFocusRulerCalendar, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
@@ -74,11 +69,6 @@ import { FocusTimelineConnections } from './FocusTimelineConnections'
 import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
 import { TimelineBand, TimelineGrid, TimelineRuler } from './TimelineRuler'
 
-const voiceIcon = {
-  user: semanticIconComponent('object.user'),
-  agent: semanticIconComponent('object.agent'),
-  a2a: semanticIconComponent('object.agent-messaging')
-}
 const TRACK_HEIGHT = 38
 const ThemeStatusPresenceRunningIcon = semanticIconComponent('status.presence-running')
 const ThemeConversationMixedIcon = semanticIconComponent('conversation.mixed')
@@ -100,61 +90,6 @@ const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionZoomOutIcon = semanticIconComponent('action.zoom-out')
 const ThemeActionZoomInIcon = semanticIconComponent('action.zoom-in')
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
-
-
-// Keep the temporary Store snapshot outside the long-lived resolver's closure scope.
-function focusSpeakerMetadata(ids: readonly string[]) {
-  const state = useAppStore.getState()
-  const read = createConversationSpeakerMetadataReader({
-    sessions: state.sessions, config: state.config, workspaces: state.config?.workspaces ?? [],
-    agentNames: state.agentNames, timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots,
-    spaceObjectIcons: state.spaceObjectIcons
-  })
-  return new Map(ids.map(id => [id, read(id)]))
-}
-
-function focusSpeakerResolver(selfLabel: string, profiles?: ReturnType<typeof useChannelActorProfiles>, metadataById?: ReturnType<typeof focusSpeakerMetadata>, local = false): FocusDescribeSpeaker {
-  const original = createSpeakerResolver({ selfLabel, lookupExternal: author => profiles?.get(channelProfileKey(author)), lookupAgent: id => {
-    const metadata = metadataById?.get(id)
-    return metadata ? { ...metadata, readDetails: () => {
-      const current = useAppStore.getState()
-      return currentConversationSenderDetails(id, { sessions: current.sessions, config: current.config, workspaces: current.config?.workspaces ?? [], agentNames: current.agentNames, timelines: current.timelines, scratchTopicSnapshots: current.scratchTopicSnapshots, spaceObjectIcons: current.spaceObjectIcons, demands: current.demands })
-    } } : undefined
-  } })
-  // Shared ConversationMessage already accepts an avatar ReactNode; Space facts stay Desktop-owned.
-  return speaker => {
-    if (speaker.role === 'unknown' && !speaker.nativeCollaboration) return { name: 'Author unknown' }
-    const described = original(speaker)
-    const identity = speaker.role === 'agent' ? metadataById?.get(speaker.id) : undefined
-    const { mote, executorId } = identity ?? {}
-    if (!mote && !executorId && !(local && speaker.role === 'human')) return described
-    return { ...described, ...(mote && { mote }), ...(executorId && { executorId }),
-      avatar: <ConversationMessageAvatar speaker={speaker} name={described.name} mote={mote}
-        executorId={executorId} providerId={described.providerId} project={described.project} /> }
-  }
-}
-
-// Subscribe only to the canonical authors in this mounted input surface. Session
-// output/status and other senders cannot re-render it or start avatar reads.
-function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visible: boolean, local = true): FocusDescribeSpeaker {
-  const external = useMemo(() => messages.flatMap(message => message.author?.kind === 'external' ? [message.author] : []), [messages])
-  const owner = useMemo(() => {
-    const records = messages.filter(message => message.author?.kind === 'external'), first = records[0]
-    return first?.executionHostId && first.sourceHostId && records.every(record => record.executionHostId === first.executionHostId && record.sourceHostId === first.sourceHostId)
-      ? { hostId: first.executionHostId, sourceHostId: first.sourceHostId } : undefined
-  }, [messages])
-  const profiles = useChannelActorProfiles(external, owner, visible)
-  const ids = useMemo(() => [...new Set(messages.flatMap(message => message.speaker?.role === 'agent' ? [message.speaker.id] : []))], [messages])
-  const selectFacts = useMemo(() => createConversationSpeakerFactsSelector(ids), [ids])
-  const scope = useMemo(() => ({ sessionIds: visible ? ids : [], navigation: false }), [ids, visible])
-  const facts = useObservedAppStore('speaker', visible, scope, useShallow(selectFacts))
-  const topics = useObservedAppStore('speaker', visible, scope, state => state.scratchTopicSnapshots)
-  const icons = useObservedAppStore('speaker', visible, scope, state => state.spaceObjectIcons)
-  const selfLabel = useConversationSelfLabel()
-  return useMemo(() => {
-    return focusSpeakerResolver(selfLabel, profiles, ids.length ? focusSpeakerMetadata(ids) : undefined, local)
-  }, [ids, facts, topics, icons, profiles, selfLabel, local])
-}
 
 // Long-lived cleanup must not own the Track render scope and its complete Session.
 function focusTrackPresenceCleanup(key: string, onPresence: (key: string, present: boolean) => void, selected: boolean, onCurrentPresence: (present: boolean) => void) {
@@ -361,29 +296,10 @@ function FocusMailLabel({ mail, fit, below, formatted }: {
   </span>
 }
 
-function messageCounts(inputs: number, replies: number, observations: number, interactions: number, systems: number) {
-  const count = (n: number, noun: string, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural)
-  const parts = [count(inputs, 'input'), count(replies, 'reply', 'replies')]
-  if (observations || interactions) parts.push(count(observations, interactions ? 'observation' : 'reply observation'))
-  if (interactions) parts.push(count(interactions, 'recorded interaction'))
-  if (observations || interactions || systems) parts.push(count(systems, 'system message'))
-  const last = parts.pop()
-  return parts.join(', ') + ' and ' + last
-}
-
-function messageDetails(records: readonly ConversationRecord[], byId: ReadonlyMap<string, FocusClipCue>, time: FocusTimeFormatters) {
-  const story = focusClipStory(records.flatMap(record => byId.get(record.id) ?? []).sort((a, b) => a.at - b.at))
-  return story ? focusClipDetails(story, time) : undefined
-}
-
 function clipDescription(cue: FocusClip | undefined, text = cue?.text, query?: string) {
   const earlier = query ? `, Query during this interval, ${query}` : ''
   return cue ? `${earlier}, ${cue.source === 'Observation' ? 'Reply snapshot (author unknown)' : cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${text}` : ''
 }
-
-type InspectTimelineEvent = (trackKey: string, key: string, describe: () => FocusEventPreview, target: HTMLElement, immediate?: boolean) => void
-type InspectTimelineMessage = (track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean,
-  immediate?: boolean, records?: readonly ConversationRecord[], describeNearby?: () => readonly FocusMessageLine[], summary?: boolean) => void
 
 // Register time facts independently of the moving viewport. Batch sibling
 // effects so a project with many new tracks still writes just two paths.
@@ -1009,7 +925,14 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
       before.localClips !== after.localClips || before.trackLayer !== after.trackLayer) return false
   if (before.position !== after.position && [before.position, after.position].some(p => p >= 0 && p <= 100)) return false
   const { workSegments, workIndex, trackRecords, workHistory, currentStart } = after.source
-  if (workIndex || trackRecords.length || after.localClips?.messages.length || after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
+  if (workIndex || after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
+  // A lone marker cannot split or merge. Its parked control only depends
+  // on membership in the window, including the exact boundary.
+  const markers = after.localClips?.messages ?? trackRecords
+  if (markers.length > 1) return false
+  const at = markers[0]?.recordedAt
+  if (at !== undefined && (at > after.row.now ||
+    (before.window.start <= at && at <= before.window.end) !== (after.window.start <= at && at <= after.window.end))) return false
   for (const { segment } of workSegments) {
     const start = segment.startAt
     if (start > after.row.now) continue
@@ -1019,152 +942,6 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
     if (visible && start < Math.max(before.window.start, after.window.start)) return false
   }
   return true
-})
-
-// The speaker and its resolver are independent of the marker position.
-const TimelineAvatar = memo(function TimelineAvatar({ speaker, describe }: {
-  speaker: NonNullable<ConversationRecord['speaker']>; describe: FocusDescribeSpeaker
-}) {
-  return <FocusSpeakerAvatar speaker={speaker} identity={describe(speaker)} size={16} />
-})
-
-// Only mounted message controls need speaker and avatar subscriptions.
-function markerInput(record: ConversationRecord) {
-  return !!record.input || record.kind === 'user-message'
-}
-
-// Resolve only on inspection or activation. A trailing system event must
-// not displace the latest available message in the original source order.
-function primaryRecordIndex(records: readonly ConversationRecord[]) {
-  for (let i = records.length - 1; i >= 0; --i) {
-    const item = records[i]!
-    if (item.role === 'message' && sameFocusTrack(records[0]!, item)) return i
-  }
-  return records.length - 1
-}
-
-function MessagePair({ records }: { records: readonly ConversationRecord[] }) {
-  return <span className="recent-focus__message-pair" aria-hidden="true">
-    {records.map(record => {
-      const voice = focusMessageVoice(record)
-      const Icon = voice ? voiceIcon[voice] : record.role === 'observation' ? ThemeObjectHistoryIcon
-        : record.speaker?.role === 'unknown' ? ThemeStatusUnknownIcon : ThemeObjectConversationIcon
-      return <span key={record.id} data-voice={voice}><Icon size={10} /></span>
-    })}
-  </span>
-}
-
-const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, originalSource, messages, messageGroups, needsCues, messagesById, coverEdges, skipped }: {
-  skipped: boolean
-  row: FocusTimeTrackProps; name: string; originalSource: boolean; messages: readonly ConversationRecord[]
-  messageGroups: ReturnType<typeof focusMessageMarkers>; needsCues: boolean
-  messagesById: ReturnType<typeof focusMessageCues> | undefined; coverEdges: ReadonlyMap<string, number> | undefined
-}) {
-  const { track, time, scaleWidth, observing, onPreview, onDismiss, onEvent } = row
-  const { clock } = time
-  const { identity } = track
-  const summary = !row.nativeMessages
-  const search = useContext(FocusTimelineMatchContext)
-  const stableMessages = useShallow((items: readonly ConversationRecord[]) => items)
-  const describeMessageSpeaker = useFocusSpeakerResolver(stableMessages(originalSource || skipped ? EMPTY_FOCUS_MESSAGES : messages), observing && !skipped, !originalSource)
-  return messageGroups.map(({ records, startAt, endAt, fraction, anchorFraction }, index) => {
-    const message = records[0]!, multiple = records.length > 1
-    const hit = search?.current && records.includes(search.current) ? search.current
-      : search && records.find(record => search.matches.has(record))
-    const match = hit ? hit === search?.current ? 'current' : 'match' : undefined
-    const read = (anchor: HTMLElement, selected: ConversationRecord) =>
-      onPreview(track, selected, anchor, true, false, multiple ? records : undefined, undefined, summary)
-    const open = (event: React.MouseEvent<HTMLButtonElement>) => {
-      if (hit && search) search.read(hit)
-      else read(event.currentTarget, multiple ? records[primaryRecordIndex(records)]! : message)
-    }
-    if (skipped) return <button key={message.id} type="button" className="recent-focus__message"
-      data-message-id={message.id} data-timeline-at={startAt} data-message-at={startAt} data-message-through={endAt}
-      aria-label={`${records.length} conversation records in ${name} at ${clock(startAt)}`}
-      data-timeline-match={match} onClick={open} />
-    const inputs = records.filter(record => record.role === 'message' && (markerInput(record) || record.author?.kind !== 'agent')).length, replies = records.filter(record => record.role === 'message' && record.author?.kind === 'agent' && !markerInput(record)).length
-    const observations = records.filter(record => record.role === 'observation').length
-    const systems = records.filter(record => record.role === 'notice').length, interactions = records.filter(record => record.role === 'interaction').length
-    const recordKind = Number(inputs > 0) + Number(replies > 0) + Number(systems > 0) + Number(observations > 0) + Number(interactions > 0) > 1 ? 'mixed' : observations ? 'observation' : interactions ? 'interaction' : message.kind
-    const recordCounts = multiple ? messageCounts(inputs, replies, observations, interactions, systems) : ''
-    const recordedRange = startAt === endAt ? `at ${time.detailed(startAt)}` : `from ${time.detailed(startAt)} through ${time.detailed(endAt)}`
-    const speaker = message.speaker!
-    const anchorOffset = (anchorFraction - fraction) * scaleWidth
-    // Share the empty space between markers. Labels never expand the
-    // hit area or feed back into grouping and timestamp placement.
-    const label = needsCues || multiple ? null : focusMarkerLabelSpace(messageGroups, index, scaleWidth)
-    const action = observations ? 'Observation'
-      : systems ? 'Notice' : interactions ? 'Interaction' : replies ? 'Reply'
-      : markerInput(message) ? 'Input' : speaker.role === 'human' ? 'You' : speaker.role === 'external' ? 'External' : 'Message'
-    const voice = focusMessageVoice(message)
-    const direct = !multiple ? conversationMessageEvidence(message).directMessage : undefined
-    const groupVoice = multiple && records.some(record => focusMessageVoice(record) !== voice) ? 'mixed' : voice
-    const Voice = voice && voiceIcon[voice]
-    const entry = messagesById?.get(message.id)
-    const image = messagesById?.size ? records.find(record => messagesById.get(record.id)?.image) : undefined
-    const shot = image && messagesById?.get(image.id)
-    const adjacent = shot?.frames?.[0] && coverEdges?.get(shot.frames[0].key)
-    const sharedStill = adjacent !== undefined && Math.abs(fraction * scaleWidth - adjacent) <= TIMELINE_MARKER_SIZE
-    const nearby = () => focusMessageContext(messageGroups, index, messagesById, describeMessageSpeaker, time)
-    const groupFacts = (target: HTMLElement, move: number): FocusEventPreview => ({
-      kind: 'messages', name, event: multiple ? `${records.length} conversation records` : summary ? 'Conversation excerpt' : shot?.source === 'Query' ? 'Your image' : 'Reply image', time: recordedRange,
-      ...(messagesById?.size && (!multiple || shot) && messageDetails(records, messagesById, time)),
-      ...(summary && !multiple && !entry && { recap: focusPeerExcerpt(message) ?? '' }),
-      ...(multiple ? { group: { records, primary: primaryRecordIndex(records), move, describe: describeMessageSpeaker, time,
-        read: (selected: ConversationRecord) => read(target, selected) } } : { nearby: nearby() }),
-      project: identity?.project ? `Observed Context project · ${identity.project.name}` : 'Project not recorded',
-      note: multiple ? '↑ ↓ Choose a record · Enter to read' : summary ? 'Open Conversation Records to read the original.' : 'Click to open the original message.'
-    })
-    const inspect = (target: HTMLElement, immediate = false, move = 0) => {
-      if (summary || multiple || shot) onEvent(track.key, message.id, () => groupFacts(target, move), target, immediate)
-      else onPreview(track, message, target, false, immediate, undefined, nearby)
-    }
-    return <button key={message.id} type="button" className={`recent-focus__message${multiple ? ' recent-focus__message--group' : ''}`} data-excerpt={summary || undefined} data-image-source={shot?.source} data-voice={groupVoice}
-      aria-haspopup={multiple ? 'listbox' : undefined}
-      aria-description={multiple ? `${shot ? 'Includes images. ' : ''}Use up and down arrows to choose a record. Enter opens the original.` : voice === 'a2a' ? 'Agent-to-agent message' : shot ? 'Image attached. Open the original message.' : undefined}
-      data-message-query={!multiple && entry?.source === 'Query' || undefined} data-message-run={multiple ? undefined : entry?.runId}
-      data-direct-message-id={direct?.messageId} data-direct-sender={direct?.senderSessionId}
-      data-direct-recipient={direct ? message.agentSessionId : undefined} data-direct-run={direct?.recipientRunId}
-      data-message-id={message.id} data-message-ids={JSON.stringify(records.map(record => record.id))} data-message-raw-ids={JSON.stringify(records.map(record => record.rawId))} data-conversation-item-refs={JSON.stringify(records.map(conversationItemRef))} data-record-count={records.length} data-message-raw-id={message.rawId} data-message-source={message.source.kind} data-timeline-at={startAt} data-message-at={startAt} data-message-through={endAt} data-message-author={multiple ? undefined : speaker.role} data-record-kind={recordKind} data-input-message-id={message.input?.id}
-      data-layer={index < 12 || undefined}
-      style={summary && scaleWidth > 0 ? { left: 0, transform: `translateX(${fraction * scaleWidth - TIMELINE_MARKER_SIZE / 2}px)` }
-        : { left: `${fraction * 100}%` }} data-anchor-fraction={anchorFraction} data-display-fraction={fraction} aria-label={multiple ? `${records.length} conversation records in ${name} ${recordedRange}, including ${recordCounts}. Open recorded messages.` : speaker.nativeCollaboration ? `Native collaboration in ${name} at ${clock(message.recordedAt!)}, from ${describeMessageSpeaker(speaker).name}` : speaker.role === 'external' ? `External message in ${name} at ${clock(message.recordedAt!)}, from ${describeMessageSpeaker(speaker).name}, channel ${speaker.external?.actor.application.domain ?? 'not recorded'}, conversation ${speaker.external?.externalConversationId ?? 'not recorded'}` : message.role === 'interaction' ? `Recorded interaction in ${name} at ${clock(message.recordedAt!)}` : message.role === 'observation' ? `${COLLECTED_REPLY_TITLE} · ${name} at ${clock(message.recordedAt!)}, author ${speaker.role === 'unknown' ? 'not recorded' : speaker.id}` : speaker.role === 'system' ? `System message in ${name} at ${clock(message.recordedAt!)}, from ${speaker.id}` : speaker.role === 'agent' ? `${markerInput(message) ? 'Agent input' : 'Agent reply'} in ${name} at ${clock(message.recordedAt!)}, sender ${speaker.id}` : speaker.role === 'human' ? `Your message in ${name} at ${clock(message.recordedAt!)}` : `Prompt in ${name} at ${clock(message.recordedAt!)}, sender not recorded`}
-
-      onMouseEnter={event => inspect(event.currentTarget)} onMouseLeave={event => onDismiss(message.id, event)}
-      onFocus={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview'))) inspect(event.currentTarget, true) }}
-      onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__event-preview'))) onDismiss(message.id) }}
-      onKeyDown={multiple && !search ? event => {
-        // Escape closes the list but leaves focus on this marker. A new
-        // arrow can reopen it without an extra tab cycle.
-        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-            event.nativeEvent.isComposing || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
-        event.preventDefault()
-        inspect(event.currentTarget, true, event.key === 'ArrowUp' ? -1 : 1)
-      } : undefined}
-      data-timeline-match={match} onClick={open}>
-      {records.length === 2 ? <MessagePair records={records} /> : multiple ?
-        <span className="recent-focus__message-count" aria-hidden="true">{records.length > 99 ? '99+' : records.length}</span> : <>
-        {shot && <span className="recent-focus__image-cut" aria-hidden="true">
-          {!sharedStill && shot.frames?.length ? <TimelineFilmStrip frames={shot.frames} /> : <ThemeFileImageIcon size={13} />}
-        </span>}
-        {!shot && <span className="recent-focus__message-avatar"><TimelineAvatar speaker={speaker} describe={describeMessageSpeaker} /></span>}
-        {Voice && <span className="recent-focus__voice-icon" aria-hidden="true"><Voice size={8} /></span>}
-      </>}{label && <span className="recent-focus__marker-label" data-side={label.side}
-        aria-hidden="true" style={{ maxWidth: label.width }}>
-        {entry?.text ? <FocusExcerpt text={entry.text} /> : action}
-      </span>}
-      {Math.abs(anchorOffset) > .1 ? <span className="timeline-marker-stem" data-anchor-side={anchorOffset < 0 ? 'left' : 'right'} style={{ left: `calc(50% + ${Math.min(0, anchorOffset)}px)`, width: `${Math.abs(anchorOffset)}px` }} aria-hidden="true" /> : null}
-    </button>
-  })
-}, (before, after) => {
-  // Park geometry only. Native Tab stops follow the exact current grouping.
-  // The track reveals its visuals synchronously on focus or before scrolling in.
-  if (!before.skipped || !after.skipped || before.row !== after.row || before.name !== after.name ||
-      before.messagesById !== after.messagesById || before.messageGroups.length !== after.messageGroups.length) return false
-  return before.messageGroups.every(({ records }, index) => {
-    const next = after.messageGroups[index]!.records
-    return records.length === next.length && records.every((record, i) => record === next[i])
-  })
 })
 
 const FocusTimeProject = memo(function FocusTimeProject({ project, creation, registered, currentContext, onCurrentPresence, onEvent, onEventChanged, messagesByTrack, messagesByReference, recordedMessageTracks, workByReference, observeWork, observing, now, scaleWidth, lanesByContext, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork }: {
@@ -1901,7 +1678,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         </div>
       </div>
     </div> : null}
-    {find.found && find.match && <FocusTimelineFind found={find.found} match={find.match} show={find.show} exit={find.exit}
+    {find.found && find.match && <FocusTimelineFind thread={find.thread} found={find.found} match={find.match} show={find.show} exit={find.exit}
       visible={documentVisible} time={time} viewport={viewportRef}
       describe={preview?.records ? describePreviewSpeaker : access ? describeRecorded : describeLocal} />}
     {documentVisible && workObservation ? <FocusWorkingObservation {...workObservation} time={time}

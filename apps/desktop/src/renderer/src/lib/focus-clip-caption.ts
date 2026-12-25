@@ -10,12 +10,11 @@ const budgets = {
 type Fit = keyof typeof budgets
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
 const glyphs = new Intl.Segmenter()
-const han = /^\p{Script=Han}+$/u
 const ascii = /^[\x20-\x7e]+$/u
+const editHeading = /^(?:Fix|Edit|Patch|Update) /u
 const negative = /尚未|无法|不要|没有|禁止|[不未没勿无]|\b(?:not|never|no|without|cannot|unable|\w+n['’]t)\b/iu
-const failure = /失败|\bfailed\b/iu
 
-/** Only elide shared words, never the qualification of the remaining phrase. */
+/** Keep shared qualifications. Only elide a short heading or expose a name. */
 export function distinctExcerpt(text: string, neighbor: string) {
   if (neighbor === text || text.length <= 4 || text[0] !== neighbor[0]) return text
   let start = 0
@@ -25,60 +24,54 @@ export function distinctExcerpt(text: string, neighbor: string) {
   }
   const remaining = text.slice(start).trimStart()
   const prefix = text.slice(0, start)
-  return start >= 2 && remaining.length >= 2 && !negative.test(prefix) && !failure.test(prefix) ? remaining : text
+  if (start < 2 || remaining.length < 2 || negative.test(prefix) || /[?？]/u.test(prefix)) return text
+  if (prefix === '已完成') return remaining
+  if (prefix === editHeading.exec(prefix)?.[0]) return remaining
+  const names = /^[A-Z][a-z]+$/u
+  return /^Review .+ in $/u.test(prefix) && names.test(remaining) && names.test(neighbor.slice(start)) ? remaining : text
 }
 
-// Every choice is a contiguous excerpt. Keep negation with its operand
-// before considering an identifier, a name or a whole-word ending.
-function candidates(text: string, distinct: boolean) {
-  // Prefer the answer to a leading question. Never turn a standalone
-  // question into an assertion by stripping its final punctuation.
+function candidates(text: string, distinct: boolean, original: string) {
+  // Preserve a standalone question. For a question and answer, use the reply.
   const answer = text.replace(/^[^。！？!?；;\n]*[?？]\s*/u, '') || text
-  const phrase = answer.split(/[。！!；;\n]/u, 1)[0]!.trim() || answer
+  const phrase = answer.replace(/[。！!；;]$/u, '').trim() || answer
   const question = phrase.match(/^.*?[?？]/u)?.[0]
   if (question) return [question, question.slice(-1)]
   const qualifier = negative.exec(phrase)
   if (qualifier) {
-    const end = qualifier.index + qualifier[0].length
-    for (const word of words.segment(phrase)) {
-      const through = word.index + word.segment.length
-      if (word.isWordLike && through > end) return [phrase, phrase.slice(qualifier.index, through)]
-    }
-    return [phrase, qualifier[0]]
+    // Never promote a negated intermediate step to the outcome of a longer message.
+    const subject = phrase.slice(0, qualifier.index).trim()
+    const object = phrase.slice(qualifier.index + qualifier[0].length).trim()
+    if (words.segment(subject).containing(0)?.segment === subject &&
+        words.segment(object).containing(0)?.segment === object) return [phrase, phrase.slice(qualifier.index)]
+    return [phrase]
   }
-  const failed = failure.exec(phrase)
-  if (failed) return [phrase, failed[0]]
   if (distinct) {
     for (const word of words.segment(phrase)) {
       if (word.isWordLike) return [phrase, word.segment]
     }
   }
-  const id = phrase.match(/(?:^|[^\p{L}\p{N}_])([A-Z][A-Z0-9]{1,4}|[A-Za-z]+\d+)(?![\p{L}\p{N}_])/u)?.[1]
-  if (id) return [id]
-  const parts = Array.from(words.segment(phrase)).filter(word => word.isWordLike)
-  const last = parts.at(-1)
-  if (!last) return [phrase]
-  const named = parts.find(word => word.index && /^[A-Z][a-z]/u.test(word.segment))
-  if (!han.test(last.segment)) return named ? [phrase, named.segment, last.segment] : [phrase, last.segment]
-
-  // Prefer the longest whole-word suffix that fits. Keep a one-character
-  // suffix with its stem (时间 + 轴), even when another word follows it.
-  const choices = [last.segment]
-  for (let i = parts.length - 2; i >= 0; i--) {
-    const word = parts[i]!
-    if (!han.test(word.segment) || word.index + word.segment.length !== parts[i + 1]!.index) break
-    const previous = parts[i - 1]
-    if (word.segment.length === 1 && previous && han.test(previous.segment) &&
-        previous.index + previous.segment.length === word.index) {
-      choices.push(previous.segment + word.segment)
-      break
-    }
-    const suffix = phrase.slice(word.index, last.index + last.segment.length)
-    if (suffix.length > budgets.short.han) break
-    choices.push(suffix)
+  // A capitalized word can itself be an outcome. Only extract an object
+  // from a short action heading, never from a waiting or conditional clause.
+  const identifier = phrase.match(/^(?:Render|Review|Export) ([A-Z][A-Z0-9]{1,4})$/u)?.[1]
+  if (identifier) return [identifier]
+  // A quoted code token can identify the subject of an instruction. Never
+  // drop "Check" before an unqualified outcome such as "PASS".
+  const code = original.match(/^Check `([A-Z][A-Z0-9]{1,4})`$/u)?.[1]
+  if (code) return [code]
+  const heading = editHeading.exec(phrase)?.[0]
+  if (heading) {
+    const object = phrase.slice(heading.length).split(' ', 1)[0]!
+    if (/^(?:[A-Z][A-Z0-9]{1,4}|[A-Za-z]+\d+)$/u.test(object)) return [object]
+    if (/^[A-Z][a-z]+$/u.test(object)) return [phrase, object]
   }
-  choices.push(phrase)
-  return choices.reverse()
+  // Keep compounds intact. A lone Han character needn't be a noun suffix.
+  const compound = phrase.match(/\p{Script=Han}{2}[轴器夹栏框键]/u)?.[0]
+  if (compound) return [phrase, compound]
+
+  // Only shorten an explicitly confirmed normal operation from the end.
+  const confirmed = phrase.match(/^已确认(\p{Script=Han}+(正常(\p{Script=Han}{2})))$/u)
+  return confirmed ? [phrase, ...confirmed.slice(1)] : [phrase]
 }
 
 function fitLabel(choices: string[], fit: Fit) {
@@ -92,9 +85,19 @@ function fitLabel(choices: string[], fit: Fit) {
   const word = choices.at(-1)!
   const limit = ascii.test(word) ? budget.latin : budget.han
   const qualifier = negative.exec(word)?.[0]
-  if (qualifier && /\s/u.test(word) && qualifier.length <= limit) {
+  if (qualifier && word.startsWith(qualifier) && /\s/u.test(word) && qualifier.length <= limit) {
     return qualifier.length === limit ? qualifier : qualifier + '…'
   }
+
+  // Default to a visibly incomplete prefix. Never present the last word
+  // of a request, condition or retry as a standalone result.
+  let end = 0
+  for (const part of words.segment(word)) {
+    const through = part.index + part.segment.length
+    if (through >= limit) break
+    if (part.isWordLike) end = through
+  }
+  if (end) return word.slice(0, end) + '…'
   let prefix = ''
   for (const glyph of glyphs.segment(word)) {
     if (glyph.index >= limit - 1) return prefix + '…'
@@ -110,7 +113,7 @@ const plans = new WeakMap<FocusClip, { text: string; distinct: boolean; choices:
 export function narrowClipCaption(clip: FocusClip, text: string, fit: Fit, distinct = false) {
   let plan = plans.get(clip)
   if (plan?.text !== text || plan.distinct !== distinct) {
-    plan = { text, distinct, choices: candidates(text, distinct), labels: {} }
+    plan = { text, distinct, choices: candidates(text, distinct, clip.text), labels: {} }
     plans.set(clip, plan)
   }
   return plan.labels[fit] ??= fitLabel(plan.choices, fit)

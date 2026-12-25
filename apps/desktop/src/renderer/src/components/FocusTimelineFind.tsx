@@ -1,16 +1,18 @@
 import { createContext, useContext, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import type { QuestionTrail, TimedRecord } from '../lib/focus-question-trail'
+import { focusRecordAddress, resolveFocusMatches, type QuestionTrail, type TimedRecord } from '../lib/focus-question-trail'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { EMPTY_FOCUS_MESSAGES, type PreviewOrigin } from '../lib/focus-timeline-records'
 import type { FocusTimeFormatters } from '../lib/focus-timeline-ruler'
+import { focusMessageVoice } from '../lib/focus-message-markers'
 import { focusReaderExcerpt, focusRecordTitle } from '../lib/focus-record-summary'
 import { FocusRelations } from './FocusCardRelations'
 import { FocusExcerpt } from './FocusExcerpt'
 import '../styles/focus-timeline-find.css'
 
+const Arrow = semanticIconComponent('conversation.outgoing')
 const Search = semanticIconComponent('action.search')
 const Previous = semanticIconComponent('navigation.previous')
 const Next = semanticIconComponent('navigation.next')
@@ -37,18 +39,23 @@ export function ShowOnTimeline({ results, selectedId, onLocate, now }: {
   </button>
 }
 
+export type FocusThreadEntry = { open(restore: () => void): void }
+
 type Match = {
   current: ConversationRecord | undefined
   matches: ReadonlySet<ConversationRecord>
   origin: PreviewOrigin | undefined
   read(record: ConversationRecord): void
+  question?: ConversationRecord | undefined
+  setThread?: (entry: FocusThreadEntry | undefined) => void
 }
 export const FocusTimelineMatchContext = createContext<Match | null>(null)
 
 type FindState = {
   trail: QuestionTrail['kind'] | undefined
+  runtimeId: PreviewOrigin['runtimeId']
   anchor: HTMLElement | undefined; scope: string | undefined; source: string | undefined
-  hits: readonly { id: string; at: number; revision: NonNullable<ConversationRecord['event']>['revision'] | undefined }[]
+  hits: readonly ReturnType<typeof focusRecordAddress>[]
   index: number; scrollTop: number; trigger: HTMLElement
 }
 
@@ -63,25 +70,19 @@ export function useFocusTimelineFind({ anchor, origin, source, trail, messages, 
   locateMatch(at: number, now: number): void; endSearch(): void; read(record: ConversationRecord): void
 }) {
   const [state, setState] = useState<FindState | null>(null)
+  const [thread, setThread] = useState<FocusThreadEntry>()
   const restore = useRef<{ scrollTop: number; trigger?: HTMLElement } | null>(null)
-  const valid = state && state.anchor === anchor && state.scope === origin?.scope && state.source === source
+  const valid = state && state.anchor === anchor && state.scope === origin?.scope &&
+    state.runtimeId === origin?.runtimeId && state.source === source
   const found = valid ? state : null
   const page = found?.trail ? trail?.kind === found.trail ? trail.records : EMPTY_FOCUS_MESSAGES : messages
   const hits = found?.hits
-  const resolved = useMemo(() => {
-    if (!hits) return
-    const byId = new Map(page.map(record => [record.id, record]))
-    const records = hits.map(hit => {
-      const record = byId.get(hit.id)
-      return record && record.recordedAt === hit.at && record.event?.revision === hit.revision ? record : undefined
-    })
-    return { records, matches: new Set(records.filter(record => record !== undefined)) }
-  }, [hits, page])
+  const resolved = useMemo(() => hits && resolveFocusMatches(hits, page, !!found?.trail), [hits, page, found?.trail])
   const begin: LocateRecords = (records, selectedId, trigger, trail) => {
     const index = Math.max(0, records.findIndex(record => record.id === selectedId))
     if (!records[index]) return
-    const hits = records.map(record => ({ id: record.id, at: record.recordedAt, revision: record.event?.revision }))
-    setState({ anchor, trail, scope: origin?.scope, source, hits, index, scrollTop: viewport.current?.scrollTop ?? 0, trigger })
+    const hits = records.map(focusRecordAddress)
+    setState({ anchor, trail, runtimeId: origin?.runtimeId, scope: origin?.scope, source, hits, index, scrollTop: viewport.current?.scrollTop ?? 0, trigger })
     locateMatch(records[index].recordedAt, now)
   }
   const exit = useCallback((record?: ConversationRecord) => {
@@ -120,17 +121,19 @@ export function useFocusTimelineFind({ anchor, origin, source, trail, messages, 
     locateMatch(hit.at, now)
   }
   const match = useMemo<Match | null>(() => found && resolved ? {
+    question: found.trail ? resolved.records[0] : undefined, setThread,
     current: resolved.records[found.index], matches: resolved.matches, origin, read: exit
   } : null, [found, resolved, origin, exit])
-  return { match, begin, found, show, exit }
+  return { match, begin, found, show, exit, thread }
 }
 
-export function FocusTimelineFind({ found, match, show, exit, time, describe, viewport, visible }: {
+export function FocusTimelineFind({ found, match, show, exit, thread, time, describe, viewport, visible }: {
+  thread: FocusThreadEntry | undefined
   found: FindState; match: Match; show(index: number): void; exit(record?: ConversationRecord): void
   time: FocusTimeFormatters; describe: FocusDescribeSpeaker; viewport: Viewport; visible: boolean
 }) {
   const { index, hits } = found
-  const { current } = match
+  const { current, question } = match
   const bar = useRef<HTMLDivElement>(null)
   const [missingRow, setMissingRow] = useState(false)
   useLayoutEffect(() => { bar.current?.focus({ preventScroll: true }) }, [index])
@@ -150,8 +153,12 @@ export function FocusTimelineFind({ found, match, show, exit, time, describe, vi
     const frame = requestAnimationFrame(reveal)
     return () => cancelAnimationFrame(frame)
   }, [visible, index, viewport, current])
+  const locate = () => { show(index); requestAnimationFrame(reveal) }
   const notices = useContext(FocusRelations)?.notices
   const excerpt = useMemo(() => current && focusReaderExcerpt(current, notices), [current, notices])
+  const prompt = useMemo(() => question && focusReaderExcerpt(question, notices), [question, notices])
+  const role = question && current && focusMessageVoice(current)
+  const step = role === 'a2a' ? 'Message' : role === 'agent' ? 'Reply' : role === 'user' ? 'Question' : undefined
   const speaker = current?.speaker && focusRecordTitle(current, describe(current.speaker).name, notices)
   const at = hits[index]!.at
   const label = found.trail === 'turn' ? 'Same turn' : found.trail === 'segment' ? 'Same segment' : undefined
@@ -159,6 +166,8 @@ export function FocusTimelineFind({ found, match, show, exit, time, describe, vi
     onKeyDown={event => {
       if (!visible || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return
       if (event.key === 'Escape') exit()
+      else if (label && event.key === 'Home') show(0)
+      else if (label && event.key === 'End') show(hits.length - 1)
       else if (event.key === 'ArrowLeft') show(index - 1)
       else if (event.key === 'ArrowRight') show(index + 1)
       else return
@@ -172,14 +181,22 @@ export function FocusTimelineFind({ found, match, show, exit, time, describe, vi
       {index + 1} / {hits.length}
     </span>
     <IconButton type="button" aria-label={label ? "Next step" : "Next timeline match"} title={label ? "Next step (→)" : "Next match (→)"} disabled={index + 1 === hits.length} onClick={() => show(index + 1)}><Next size={14} /></IconButton>
+    {question && index > 0 && <button className="focus-find__origin" type="button"
+      aria-label="Back to original question" title={prompt ? prompt + ' (Home)' : 'Original question (Home)'} onClick={() => show(0)}>
+      <span aria-hidden="true">↩</span><span dir="auto">{prompt ? <FocusExcerpt text={prompt} /> : 'Question'}</span>
+    </button>}
     <div className="focus-find__result" aria-live="polite" aria-atomic="true">
       {current ? <>
-        {speaker && <strong title={speaker}>{speaker}</strong>}
+        {(speaker || step) && <strong title={speaker}>{step && <span className="focus-find__role" data-role={role}>{step} </span>}{speaker}</strong>}
         <span dir="auto">{missingRow ? 'Track not in view · Open the record' : excerpt ? <FocusExcerpt text={excerpt} /> : 'View original in records'}</span>
       </> : <span>Match no longer in loaded records</span>}
       <time title={time.detailed(at)}><span>{time.shortDate(at)} </span>{time.clock(at)}</time>
     </div>
-    <IconButton type="button" aria-label={label ? "Locate step" : "Locate timeline match"} title={label ? "Locate step" : "Locate match"} disabled={!current} onClick={() => { show(index); requestAnimationFrame(reveal) }}><Locate size={14} /></IconButton>
+    {question && role === 'a2a' && thread && <button className="focus-find__open-thread" type="button"
+      aria-label="Follow message thread" title="Follow this message in its recorded thread" onClick={() => thread.open(locate)}>
+      <Arrow size={13} /><span>Thread</span>
+    </button>}
+    <IconButton type="button" aria-label={label ? "Locate step" : "Locate timeline match"} title={label ? "Locate step" : "Locate match"} disabled={!current} onClick={locate}><Locate size={14} /></IconButton>
     <IconButton type="button" aria-label={label ? "Read step in conversation records" : "Read matching record"} title={label ? "Read this step in conversation records" : "Read this match in conversation records"} disabled={!current} onClick={() => exit(current)}><Records size={14} /></IconButton>
     <IconButton type="button" aria-label={label ? "Exit question trail" : "Exit timeline search"} title={label ? "Return to question (Esc)" : "Return to conversation records (Esc)"} onClick={() => exit()}><Close size={14} /></IconButton>
   </div>

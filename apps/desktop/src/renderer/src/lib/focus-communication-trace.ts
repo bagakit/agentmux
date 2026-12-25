@@ -156,6 +156,23 @@ export function mergeTimelineMessages(pairs: readonly FocusMessageConnection[]):
   return Array.from(groups.values(), ({ edge, coverage }) => ({ ...edge, coverage: [...coverage].join(' · ') }))
 }
 
+// Each participant can observe the same journal entry. Open one participant's
+// window, preferring the recipient and keeping an already open source pinned.
+export function receivedMessageTrace(edges: readonly (FocusCreationEdge | FocusMessageConnection)[], key: string, pinned?: string) {
+  let selected: FocusMessageTrace | undefined
+  for (const edge of edges) {
+    if (edge.kind !== 'communication') continue
+    for (const message of edge.messages ?? []) {
+      const trace = message.trace
+      if (message.key !== key || !trace) continue
+      if (selected && (selected.threadId !== trace.threadId || selected.incarnation !== trace.incarnation ||
+        selected.subject.hostId !== trace.subject.hostId || selected.sequence !== trace.sequence)) return
+      if (!selected || trace.id === pinned || (selected.id !== pinned && trace.subject.agentSessionId === message.recipientSessionId)) selected = trace
+    }
+  }
+  return selected
+}
+
 function inThread(message: TimelineMessage, id: string): message is TimelineMessage & { trace: FocusMessageTrace } {
   return message.trace?.id === id
 }

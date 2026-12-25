@@ -6,7 +6,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { collaborationSubjectKey } from '../lib/agent-collaboration'
-import { focusCommunicationTrace, readFocusOriginalMessage, type FocusCommunicationStep } from '../lib/focus-communication-trace'
+import { focusCommunicationTrace, receivedMessageTrace, readFocusOriginalMessage, type FocusCommunicationStep } from '../lib/focus-communication-trace'
 import type { MessageTarget } from '../lib/focus-timeline-messages'
 import type { TimeWindow } from '../lib/timeline-scale'
 import type { Connection, FocusCardConnection } from './FocusConnectionDrawing'
@@ -63,16 +63,31 @@ function Original({ step, time, target, onRead }: { onRead: (body: string | unde
 }
 
 type Choice = { thread: string; key: string; source: string }
-type Selection = Choice & { choices: Choice[] }
+type Selection = Choice & { choices: Choice[]; entry?: { key: string; restore(): void } }
+
+function threadChoice(key: string, trace: FocusCommunicationStep['message']['trace']): Choice {
+  return { thread: trace.id, key, source: collaborationSubjectKey(trace.subject) }
+}
 
 export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edges: readonly FocusCardConnection[],
   paths: readonly Connection[], range: TimeWindow, time: Format = String, onFrame: ((start: number, through: number) => void) | undefined,
   onRecipients: ((keys: ReadonlySet<string> | null) => void) | undefined,
-  reveal: (step: FocusCommunicationStep) => MessageTarget | undefined) {
+  reveal: (step: FocusCommunicationStep) => MessageTarget | undefined, questionKey?: string) {
   const scope = useContext(FocusRelations)
   const { unplaced, pin } = scope ?? {}
   const originals = scope?.originals ?? edges
-  const [selection, select] = useState<Selection | null>(null)
+  const [picked, select] = useState<Selection | null>(null)
+  const pinned = picked?.entry ? picked.thread : undefined
+  const entry = useMemo(() => {
+    if (!questionKey) return
+    const trace = receivedMessageTrace(originals, questionKey, pinned)
+    return trace && threadChoice(questionKey, trace)
+  }, [originals, questionKey, pinned])
+  const selection = picked?.entry && (picked.entry.key !== entry?.key || picked.thread !== entry.thread) ? null : picked
+  useLayoutEffect(() => { if (picked && !selection) select(null) }, [picked, selection])
+  const threadEntry = useMemo(() => entry && ({
+    open: (restore: () => void) => select({ ...entry, entry: { key: entry.key, restore }, choices: [entry] })
+  }), [entry])
   const navigation = useRef({ range, reveal, onFrame })
   useLayoutEffect(() => { navigation.current = { range, reveal, onFrame } }, [range, reveal, onFrame])
   const begin = useCallback((edge: Connection) => {
@@ -80,7 +95,7 @@ export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edge
     const threads = new Map<string, Choice>()
     for (const { message } of edge.members) {
       const trace = message.trace
-      if (trace && !threads.has(trace.id)) threads.set(trace.id, { thread: trace.id, key: message.key, source: collaborationSubjectKey(trace.subject) })
+      if (trace && !threads.has(trace.id)) threads.set(trace.id, threadChoice(message.key, trace))
     }
     const choices = [...threads.values()]
     if (choices.length) select({ ...choices[0]!, choices })
@@ -111,7 +126,7 @@ export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edge
   const panel = selection && host && createPortal(<TraceBar selection={selection} steps={steps} index={index}
     time={time} kind={target?.kind} receivedAt={target?.at} canFrame={!!onFrame}
     svg={svg} host={host} select={select} navigation={navigation} />, host)
-  return { begin, path, selectedKey, panel }
+  return { begin, path, selectedKey, panel, threadEntry }
 }
 
 type Navigation = {
@@ -134,9 +149,11 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
   const markdown = useClipMarkdown(excerpt)
   useLayoutEffect(() => { dock.current?.focus({ preventScroll: true }) }, [selection])
   const end = () => {
-    const anchor = svg.current?.querySelector<SVGGElement>('[aria-pressed=true]') ??
+    const anchor = (selection.entry ? host.querySelector<HTMLElement>('.focus-find__open-thread') : undefined) ??
+      svg.current?.querySelector<SVGGElement>('[aria-pressed=true]') ??
       host.querySelector<HTMLElement>('[aria-label="Focus window size"]')
     select(null)
+    selection.entry?.restore()
     anchor?.focus({ preventScroll: true })
   }
   const show = (item: FocusCommunicationStep) => {
@@ -167,7 +184,9 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
     }}>
     {step ? <>
       <IconButton type="button" aria-label="Previous message in thread" title="Previous message (←)" disabled={!index} onClick={() => move(-1)}><Previous size={14} /></IconButton>
-      <span className="focus-trace__position" title={step.coverage} aria-description={step.coverage}>{index + 1} / {steps.length}</span>
+      <span className="focus-trace__position" title={step.coverage} aria-description={step.coverage}>
+        {selection.entry && <span className="focus-trace__thread">Thread </span>}{index + 1} / {steps.length}
+      </span>
       <IconButton type="button" aria-label="Next message in thread" title="Next message (→)" disabled={index + 1 === steps.length} onClick={() => move(1)}><Next size={14} /></IconButton>
       {selection.choices.length > 1 && <select aria-label="Threads on this arrow" value={selection.thread}
         onChange={event => {
