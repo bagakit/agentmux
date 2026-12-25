@@ -58,7 +58,9 @@ it('previews then publishes only verified private historical bytes through the l
 
 it('keeps a retired history retired and rejects wrong Runs, aliases, changed bytes and mixed identities', async t => {
   const f = await fixture(t, true)
-  const { fingerprint, state } = await f.call()
+  const preview = await f.call()
+  if (!('fingerprint' in preview)) throw Error('Expected a complete native preview for the recorded Run.')
+  const { fingerprint, state } = preview
   expect(state).toBe('retired')
   await expect(recoverSessionHistory(f.original, 'exact', 'replacement')).rejects.toThrow(/recorded Run/)
   for (const dir of [f.state, f.parent]) await expect(f.call(dir, fingerprint)).rejects.toThrow(/outside/)
