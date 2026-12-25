@@ -72,6 +72,36 @@ This history-only file cannot restore or resume a Session.
 Keep the original and complete recovery points for that purpose.
 Local file operations do not accept managed callers or RPC endpoints.
 
+## Recover legacy native history
+
+In the original local user shell, select the retained version 5
+`agent-sessions.json.original-<sha256>` by absolute path. The first read
+checks the index and returns the original local Session's recorded Run
+and historical state. It works even if the native file is unavailable.
+Compare that Run with the original reference before continuing.
+
+```sh
+amux storage session archive recover --original "$ORIGINAL" --session "$SID"
+amux storage session archive recover --original "$ORIGINAL" --session "$SID" --run "$RUN"
+amux storage session archive recover --original "$ORIGINAL" --session "$SID" --run "$RUN" --output "$PRIVATE_DIR" --confirm "$FINGERPRINT"
+```
+
+With the exact Run, preview checks the missing native path, its private
+gzip sibling and the Provider's native identity. Read the record counts,
+size, digests and `fingerprint`. Confirm only a trusted original. A digest
+does not authenticate the writer or establish continuity. Supported
+Providers currently include Claude and Codex. The index limit is 64 MiB,
+the expanded history limit is 8 GiB and each JSONL line may use 32 MiB.
+
+Use an existing private directory (0700) by its canonical absolute path
+outside the original state and native storage. Allow the expanded size
+plus 64 MiB. Confirmation repeats verification and creates a new private
+`<fingerprint>.recovered.jsonl` (0600). It may include sensitive prompts,
+tool data and output in plain text. No existing file is replaced.
+The copy can have gaps even when all records decode. No database, native
+session, retirement, authority or workface binding changes. No Run starts
+and no input is replayed. Keep the original and any complete recovery point.
+
 To inspect a Session database on macOS, run
 `amux storage session compact --state-directory DIR` in a local user shell.
 Choose the absolute path of the original directory containing
