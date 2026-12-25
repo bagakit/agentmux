@@ -70,6 +70,34 @@ it.each(['codex', 'claude'] as const)('checks only the retained %s leaf while pr
   await f.noControls()
 })
 
+it.each(['claude', 'codex'] as const)('reports only an exact regular .gz sibling for the missing %s original, without adopting its contents', async provider => {
+  const f = await createHistoryQueryFixture(cleanups)
+  const { transcriptPath, session, scope } = await retained(f, provider)
+  const sibling = transcriptPath + '.gz'
+  const inspect = () => f.client.inspectAgentSessionRecord({ ...f.reference, checkOriginalSession: true })
+  await writeFile(sibling + '.old', 'irrelevant')
+  await symlink(sibling + '.old', sibling)
+  expect(await inspect()).not.toHaveProperty('originalSessionGzip')
+  await rm(sibling)
+  // The probe cannot claim gzip validity or discover identity from the bytes.
+  await writeFile(sibling, 'invalid gzip bytes')
+  const observation = { originalSession: 'not-found', originalSessionGzip: 'path-present' }
+  expect(await inspect()).toMatchObject(observation)
+  expect((await f.client.sessionHistorySources(scope))[0]).toMatchObject(observation)
+  expect(await f.client.inspectAgentSessionRecord(f.reference)).not.toHaveProperty('originalSessionGzip')
+  await writeFile(transcriptPath, 'original')
+  const present = await inspect()
+  expect(present).toMatchObject({ originalSession: 'path-present' })
+  expect(present).not.toHaveProperty('originalSessionGzip')
+  await rm(transcriptPath)
+  await rm(sibling)
+  const missing = await inspect()
+  expect(missing).toMatchObject({ originalSession: 'not-found' })
+  expect(missing).not.toHaveProperty('originalSessionGzip')
+  expect((await f.store.readMetadata(session.agentSessionId))?.nativeHandle).toEqual(session.nativeHandle)
+  await f.noControls()
+})
+
 it('keeps default discovery free of probes and bounds explicit page work independently of unrelated identities', async () => {
   const f = await createHistoryQueryFixture(cleanups)
   const { session } = await retained(f, 'claude')
@@ -218,9 +246,11 @@ it('discards a late observation after the retained source changes and cancels on
     nativeHandle: { ...session.nativeHandle, sessionId: 'changed', transcriptPath: join(dirname(transcriptPath), 'changed.jsonl') } }
   const probe = vi.spyOn(provider as CheckingProvider, 'checkOriginalSession').mockImplementationOnce(async () => {
     await f.store.compareAndSwap(session, changed)
-    return 'not-found' as const
+    return 'not-found-with-gzip-sibling' as const
   })
-  expect((await f.client.sessionHistorySources(scope))[0]).toMatchObject({ history: { nativeHandle: changed.nativeHandle }, originalSession: 'unconfirmed' })
+  const rebound = (await f.client.sessionHistorySources(scope))[0]
+  expect(rebound).toMatchObject({ history: { nativeHandle: changed.nativeHandle }, originalSession: 'unconfirmed' })
+  expect(rebound).not.toHaveProperty('originalSessionGzip')
   probe.mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'EIO' }))
   expect((await f.client.sessionHistorySources(scope))[0]?.originalSession).toBe('unconfirmed')
   const controller = new AbortController(), reason = new Error('closed history')
@@ -263,8 +293,10 @@ it('passes the explicit check through the Unix Hosted SDK and public CLI/RPC for
   await retire(f.store, session)
   const closed = await plain()
   expect(closed.state).toBe('retired')
-  expect(await inspect()).toMatchObject({ state: 'retired', originalSession: 'not-found' })
-  expect((await f.client.sessionHistorySources(scope))[0]).toMatchObject({ state: 'retired', originalSession: 'not-found' })
+  await writeFile(transcriptPath + '.gz', 'archive candidate')
+  const archived = { state: 'retired', originalSession: 'not-found', originalSessionGzip: 'path-present' }
+  expect(await inspect()).toMatchObject(archived)
+  expect((await f.client.sessionHistorySources(scope))[0]).toMatchObject(archived)
   await writeFile(transcriptPath, 'restored path')
   expect(await inspect()).toMatchObject({ state: 'retired', originalSession: 'path-present' })
   expect(await plain()).toEqual({ ...closed, observedAt: expect.any(Number) })
@@ -281,6 +313,11 @@ it('rejects forged check inputs, unrequested observations and invalid or termina
   expect(() => parseAgentSessionRecordInput({ ...checked, expectedRetiredAt: 10, expectedRetirementRevision: '2'.repeat(64), operationId: 'x' }, true)).toThrow()
   const receipt = { ...ref, state: 'active', originalSession: 'not-found', observedAt: 10 }
   expect(() => parseAgentSessionRecordInspection(receipt, ref)).toThrow()
+  const gzip = { ...receipt, originalSessionGzip: 'path-present' }
+  expect(() => parseAgentSessionRecordInspection(gzip, ref)).toThrow()
+  for (const invalid of [{ originalSession: undefined }, { originalSession: 'path-present' }, { originalSession: 'unconfirmed' }, { originalSessionGzip: 'valid' }]) {
+    expect(() => parseAgentSessionRecordInspection({ ...gzip, ...invalid }, checked)).toThrow()
+  }
   for (const invalid of [{ state: 'absent' }, { originalSession: ['not-found'] }, { originalSession: 'deleted' }]) {
     expect(() => parseAgentSessionRecordInspection({ ...receipt, ...invalid }, checked)).toThrow()
   }
