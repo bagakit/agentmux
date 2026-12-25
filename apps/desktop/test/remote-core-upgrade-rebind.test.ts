@@ -31,6 +31,11 @@ async function fixture() {
     processId: 777, ctxmux: native, availability: 'connected' as 'connected' | 'unverified' }
     return { config, identity, connect: vi.fn(async () => {}), connectRuntime: vi.fn(async () => {}),
       runtimeOwnerIdentity: () => identity, runtimeIdentity: () => native, onEvent: vi.fn(() => () => {}),
+      forwardRpc: async (method: string, params: unknown) => {
+        expect(method).toBe('runtime.owner.identity')
+        expect(params).toEqual({ expectedRuntimeId: host.runtimeId })
+        return { owner: identity }
+      },
       dispose: vi.fn(async () => {}), setRemoteCommand: vi.fn(),
       prepareRoute: vi.fn(async () => ({ owner: identity, assertCurrent: vi.fn(), activate: vi.fn(), dispose: vi.fn(async () => {}) })),
       listRuns: vi.fn(async () => [{ runId: control.run.runId, state: 'running' }]),
