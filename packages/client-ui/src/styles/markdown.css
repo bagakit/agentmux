@@ -21,6 +21,22 @@
 .md-table th[data-align='right'], .md-table td[data-align='right'] { text-align: right; }
 .md-table tr:last-child td { border-bottom: 0; }
 
+/* Keep the table's tools outside its horizontal reading surface. */
+.md-export-block {
+  display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; align-items: start;
+  min-width: 0; gap: var(--sp-3); margin-block: var(--sp-1);
+}
+.md-export-block > .md-table-scroll { border: 1px solid var(--line); border-radius: var(--radius); }
+.md-export-block .md-table { font-variant-numeric: tabular-nums; }
+.md-export-block .md-table :is(th, td) { padding-block: var(--sp-3); }
+.md-export-block .md-table th { color: var(--text); background: color-mix(in srgb, var(--green-2) 8%, var(--surface-1)); }
+.md-export-block .md-table td { min-width: 6em; white-space: normal; overflow-wrap: break-word; text-wrap: balance; }
+.md-export-block .md-table code { white-space: nowrap; }
+.md-export-block .md-table tbody tr:hover { background: var(--wash-1); }
+.md-table-actions { display: flex; gap: var(--sp-1); padding-block-start: var(--sp-1); font-size: var(--fs-meta); }
+.md-table-actions > .content-copy { min-inline-size: 28px; min-block-size: 28px; padding: 0; }
+@media (pointer: coarse) { .md-table-actions > .content-copy { min-inline-size: 44px; min-block-size: 44px; } }
+
 .md-quote { margin: 0; padding-left: var(--sp-4); border-left: 2px solid var(--wash-2); color: var(--text-2); }
 .md-rule { height: 0; margin: var(--sp-1) 0; border: 0; border-top: 1px solid var(--wash-2); }
 .md-list { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -112,11 +128,15 @@
   padding: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro);
 }
 .md-code-toolbar__language { max-inline-size: 8ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.md-code-toolbar__copy { position: relative; min-inline-size: 24px; min-block-size: 24px; padding: 0; }
-.md-code-toolbar__copy > span { position: absolute; clip-path: inset(50%); white-space: nowrap; }
+.md-code-toolbar__copy { min-inline-size: 24px; min-block-size: 24px; padding: 0; }
+:is(.md-code-toolbar__copy, .md-table-actions > .content-copy) { position: relative; }
+:is(.md-code-toolbar__copy, .md-table-actions > .content-copy) > span { position: absolute; clip-path: inset(50%); white-space: nowrap; }
 .md-code-toolbar__copy[data-copy-state='failed'] > span {
   clip-path: none; inset-block-start: 100%; inset-inline-end: 0; z-index: 1;
   padding: var(--sp-1) var(--sp-2); color: var(--text); background: var(--surface-3); border-radius: var(--radius-sm);
+}
+.md-table-actions > [data-copy-state='failed'] > span {
+  clip-path: none; inset-block-start: 100%; inset-inline-start: 0; color: var(--red-text);
 }
 .md-code-toolbar + .md-block-code { grid-area: 1 / 1; margin: 0; padding: var(--sp-2) var(--sp-3); border: 0; background: transparent; box-shadow: none; }
 .md-code-container > .md-math-error { grid-column: 1 / -1; }
@@ -234,8 +254,6 @@ th.md-html-cell { color: var(--text-2); font-weight: 620; }
 .md-document .md-code, .md-document .md-block-code code { font-size: .92em; }
 .md-document .md-code-toolbar { font-size: .85em; }
 
-.md-export-block { display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; align-items: start; gap: var(--sp-1); min-width: 0; }
 .md-png-action { min-inline-size: 24px; min-block-size: 24px; padding: 0; }
-.md-export-block > .md-png-action { margin-block-start: var(--sp-1); }
 .md-code-toolbar ~ .file-diagram-preview { grid-area: 1 / 1; min-width: 0; }
 @media (pointer: coarse) { .md-png-action { min-inline-size: 44px; min-block-size: 44px; } }

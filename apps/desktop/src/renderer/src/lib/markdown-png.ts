@@ -183,6 +183,14 @@ export async function renderMarkdownPng(block: MarkdownPngBlock, doc: Document, 
   ctx.fillStyle = muted; ctx.font = `12px ${mono}`; ctx.textAlign = 'right'
   ctx.fillText(body.detail, width - pad, 48, body.width * 0.55)
   line(ctx, pad, 67, body.width); line(ctx, pad, 66, 34, accent)
+  // Keep the signature inside the existing paper margin, clear of every block.
+  ctx.save()
+  ctx.font = `650 10px ${sans}`
+  ctx.letterSpacing = '1.5px'
+  ctx.globalAlpha = 0.72
+  ctx.fillStyle = muted
+  ctx.fillText('AMUX', width - pad, height - 11)
+  ctx.restore()
   ctx.textAlign = 'left'
   ctx.translate(pad, top)
   body.draw(ctx)
