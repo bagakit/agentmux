@@ -77,7 +77,9 @@ try {
   const lateGuard = 'if (!semanticHost && previouslyInstalled) {\n          semanticHost = await prepareSemanticHostReload(currentPath, next, undefined, profile, runtimeDirectory)'
   assert.equal(source[products[0]].split(prepareGuard).length - 1, 1)
   assert.equal(source[products[0]].split(lateGuard).length - 1, 1)
-  const uiPrepareFailures = [uiSuccessCase, unconfirmedUiCase, unrelatedAncestryCase, ...uiChangedCases, ...uiSameSourceChildCases]
+  const activatedHostCase = 'cannot certify an activation that lost message trust (original Host present: true)'
+  const lateGrantCase = 'keeps a late Host and stops a ui-only cutover when its original grant changes'
+  const uiPrepareFailures = [activatedHostCase, lateGrantCase, uiSuccessCase, unconfirmedUiCase, unrelatedAncestryCase, ...uiChangedCases, ...uiSameSourceChildCases]
   const phases = uiOnlyReload ? [
     { name: 'ui-only-baseline-original', product: products[0], before: prepareGuard, after: prepareGuard, failures: [] },
     { name: 'restore-first-full-only-assertion-red', product: products[0], before: prepareGuard,
@@ -88,7 +90,7 @@ try {
     { name: 'late-common-prepare-original-restored-green', product: products[0], before: lateGuard, after: lateGuard, failures: [] }
   ] : [
     { name: 'baseline-original', product: products[0], before: handoff, after: handoff, failures: [] },
-    { name: 'withdraw-prepared-plan-assertion-red', product: products[0], before: handoff, after: handoff.replace(', semanticHost,', ', null,'), failures: [successCase, ...changedCases, endpointWorkerCase, ...sameSourceChildCases, uiSuccessCase, ...uiChangedCases, ...uiSameSourceChildCases, unrelatedAncestryCase, unknownAdmissionCase, externalActivationCase, originalSurvivorCase, retainedAdmissionCase, ...nativeRunCases] },
+    { name: 'withdraw-prepared-plan-assertion-red', product: products[0], before: handoff, after: handoff.replace(', semanticHost,', ', null,'), failures: [activatedHostCase, successCase, ...changedCases, endpointWorkerCase, ...sameSourceChildCases, uiSuccessCase, ...uiChangedCases, ...uiSameSourceChildCases, unrelatedAncestryCase, unknownAdmissionCase, externalActivationCase, originalSurvivorCase, retainedAdmissionCase, ...nativeRunCases] },
     { name: 'prepared-plan-original-restored-green', product: products[0], before: handoff, after: handoff, failures: [] },
     { name: 'relax-exact-semantic-fence-assertion-red', product: products[1], before: fence, after: weakFence, failures: [...changedCases, ...uiChangedCases] },
     { name: 'exact-semantic-fence-original-restored-green', product: products[1], before: fence, after: fence, failures: [] },

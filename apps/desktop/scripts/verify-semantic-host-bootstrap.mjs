@@ -20,9 +20,9 @@ const inputs = [owner, 'apps/desktop/scripts/package-macos.mjs', 'apps/desktop/s
   'apps/host/dist/macos-service.js', 'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd']
 const sourceSHA256 = Object.fromEntries(await Promise.all(inputs.map(async file => [file, digest(await readFile(join(root, file)))])))
 const original = await readFile(join(root, owner), 'utf8')
-const anchor = "    maxBuffer: 64 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }"
+const anchor = "    maxBuffer: 64 * 1024, env"
 assert.equal(original.split(anchor).length - 1, 1, 'Exact original default bootstrap exec options')
-const oldTimeout = original.replace(anchor, "    timeout: 10000, maxBuffer: 64 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }")
+const oldTimeout = original.replace(anchor, "    timeout: 10000, maxBuffer: 64 * 1024, env")
 const directory = join(root, '.local/state/semantic-host-bootstrap'); await mkdir(directory, { recursive: true })
 const attempt = await mkdtemp(join(directory, 'attempt-'))
 const receipt = { schema: 'agentmux.semantic-host-bootstrap.v1', passed: false, sourceStable: false,

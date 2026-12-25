@@ -2,6 +2,8 @@ import { fixturePath as _reshape_fixturePath } from "../../../test/fixture-value
 import { fixturePath as _hygiene_fixturePath, fixturePsBirth as _hygiene_fixturePsBirth } from "../scripts/lib/fixture-values.mjs"
 import { describe, it, expect, vi } from 'vitest'
 import { dirname } from 'node:path'
+// Load the real comparator during collection, outside the individual shutdown checks.
+import '@agentmux/core'
 import { assertSemanticHostOwner, prepareSemanticHostReload, stopSemanticHostForInstall,
   confirmSemanticHostReload, confirmDormantAuthority } from '../scripts/package-semantic-host.mjs'
 
