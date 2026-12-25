@@ -266,7 +266,9 @@ function DesktopApp() {
     return () => media.removeEventListener('change', sync)
   }, [surveyWindow])
   const narrowControls = surveyWindow ? childControlsCoverPage : windowWidth <= 1100
-  const surveyControlsCoverPage = surveyToolsOpen && narrowControls
+  const [deriveCoversPage, setDeriveCoversPage] = useState(false)
+  const toolsCoverPage = surveyToolsOpen && narrowControls
+  const surveyControlsCoverPage = toolsCoverPage || deriveCoversPage
   useEffect(() => {
     const resized = () => setWindowWidth(window.innerWidth)
     window.addEventListener('resize', resized)
@@ -973,7 +975,7 @@ function DesktopApp() {
                 <WorkbenchSurfaceHost surface="survey" homeId="survey-surface-home" visible={surveyVisible}>
                   {SurveySurface ? <SurveySurface
                     windowAction={surveyDetached ? null : surveyWindowAction}
-                    visible={surveyVisible} observeWork={observeSurvey} controlsCoverPage={surveyControlsCoverPage}
+                    visible={surveyVisible} observeWork={observeSurvey} controlsCoverPage={toolsCoverPage} onDeriveCoverChange={setDeriveCoversPage}
                     onSelectReference={selectSurveyReference} unconfirmedBrowserRegionIds={unconfirmedBrowserRegionIds}
                     catalog={surveyCatalog} projection={surveyProjection} selection={surveyCurrentSelection} pageOpening={surveyPageOpening}
                     pageSelection={isSurveyPage(surveySelection) ? surveySelection : null} viewTargets={viewTargets} />

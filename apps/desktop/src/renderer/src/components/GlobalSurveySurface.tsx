@@ -40,6 +40,7 @@ import { surveyPinnedReferences, surveyPinKey } from '../lib/survey-pins'
 import type { AgentMuxSurveyPinReference } from '@agentmux/core/control'
 import { surveyCompositionDestinations, type SurveyCompositionDestinationIntent } from '../lib/survey-composition-destinations'
 import { surveyContentKey, type SurveyContentReference, type SurveyCompositionDropTarget, type SurveyCompositionSelectionControl } from '../lib/survey-composition-drag'
+import { SurveyDeriveTools, SurveyDeriveWorkspace, useSurveyDerive } from './SurveyDeriveWorkspace'
 import { SurveyBatchDialog, type SurveyBatch } from './SurveyBatchDialog'
 import { batchPages, readBrowserMaterial } from '../lib/survey-batch'
 import { availableSurveySources, surveyActionScope, surveyCount, useSurveySelection } from '../lib/survey-selection'
@@ -126,11 +127,12 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const emptyZoneTabs: ReadonlyMap<string, readonly string[]> = new Map()
 
 
-export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAction, visible = true, observeWork = visible, controlsCoverPage = false, unconfirmedBrowserRegionIds, catalog, projection, selection, pageSelection = null, pageOpening, viewTargets, onSelectReference }: {
+export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAction, visible = true, observeWork = visible, controlsCoverPage = false, onDeriveCoverChange, unconfirmedBrowserRegionIds, catalog, projection, selection, pageSelection = null, pageOpening, viewTargets, onSelectReference }: {
   observeWork?: boolean
   windowAction?: import('react').ReactNode
   visible?: boolean
   controlsCoverPage?: boolean
+  onDeriveCoverChange?(covered: boolean): void
   unconfirmedBrowserRegionIds?: ReadonlySet<string> | undefined
   catalog: AgentMuxSpaceCatalog | null
   projection: WorkbenchProjection | null
@@ -881,6 +883,8 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const pageBrowsers = useMemo(() => new Map(profileReferences.pages.map(page =>
     [page, surveyPageOwner(tabs, page, catalog)?.surface] as const)), [profileReferences, tabs, catalog])
   const { pageHints, tabHints, finderHints } = useSurveyPageLabels(profileReferences, pageBrowsers, tabsByZone, tabs)
+  const derive = useSurveyDerive(selectionScope, profiles.profiles?.find(profile => profile.id === finderProfileId)?.label ??
+    (profileViewRecovery ? 'Unconfirmed environment' : profileView.kind === 'default' ? 'Default environment' : 'Unavailable environment'), pageHints)
   const currentPageOwner = pageSelection && !pageReferences.some(page => page.regionId === pageSelection.regionId && page.browserId === pageSelection.browserId)
     ? surveyPageOwner(tabs, pageSelection, catalog) : null
   const pageHeaderOwner = pageSelection ? currentPageOwner ?? surveyPageOwner(tabs, pageSelection, catalog) : null
@@ -1045,7 +1049,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         {sources.length > 0 && <>
           <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, false)}>{label('Copy links', web)}</Menu.Item>
           <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, true)}>{label('Copy page summaries', web)}</Menu.Item>
-          <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => open('derive')}>{label('Derive with Agent…', web)}</Menu.Item>
+          <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => { showDerive(); derive.start(sources) }}>{label('Derive with Agent…', web)}</Menu.Item>
           <Menu.Separator className="tab-context-menu__separator" />
           <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent(null); setMovingSources(sources) }}>{label('Move selected to research…', contents)}</Menu.Item>
           <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent({ intent: { kind: 'new-research', zoneId: mintObjectId() }, requestId: mintObjectId() }); setMovingSources(sources) }}>{label('New research from selected…', contents)}</Menu.Item>
@@ -1064,10 +1068,42 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       </Menu.Content></Menu.Portal>
     </Menu.Root>
   }
+  function showDerive() {
+    if (toolsOpen) setToolsOpen(false)
+    setBatchNotice('')
+  }
   const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
     <span role="status">{selectedSources.length} selected</span>{batchMenu(selectedSources, cancelSelection, capturedSources.length - selectedSources.length)}
     <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
   </div> : null
+
+  // On narrow surfaces give the panel the page slot. A CSS overlay alone
+  // cannot hide a native Browser. Keep the original workbench mounted.
+  const showPanel = visible && !toolsOpen && !controlsCoverPage
+  const panelOnly = !!derive.active && showPanel && availableWidth > 0 &&
+    availableWidth - (sidebarCollapsed ? 40 : effectiveSidebarWidth) < 660
+  useLayoutEffect(() => {
+    if (!panelOnly || !onDeriveCoverChange) return
+    onDeriveCoverChange(true)
+    return () => onDeriveCoverChange(false)
+  }, [panelOnly, onDeriveCoverChange])
+  const pageVisible = visible && !controlsCoverPage && !panelOnly
+  function showSource(page: AgentMuxSurveyPageReference) {
+    if (profileReferences.pages.some(original => samePage(original, page))) {
+      setError(null)
+      setSelection({ kind: 'page', ...page }, 'visit')
+    } else {
+      const tab = surveyPageOwner(useAppStore.getState().tabs, page, catalog)?.tab
+      const zone = tab && membership?.tabsById.get(tab.id)?.zoneId
+      if (!tab || !zone || !profileReferences.zoneIds.has(zone)) {
+        setError('This source is no longer in this Survey environment. Its reviewed material is kept in Derive.')
+        if (panelOnly) derive.show(null)
+        return
+      }
+      chooseTab(zone, tab.id, page)
+    }
+    if (panelOnly) derive.show(null)
+  }
 
   const recoveringSelection = !!error && !!pageSelection && !pageSelection.presentation &&
     failedCreation.current?.reference?.regionId === pageSelection.regionId &&
@@ -1159,7 +1195,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       {locationChoice ? <SurveyPanelChoices mode="button" open visible={visible && !controlsCoverPage} choices={locationChoice.choices} facts={useAppStore.getState()}
         onOpenChange={open => { if (!open) setLocationChoice(null) }} onSelect={reference => locationChoice.kind === 'close-page' ? closePage(locationChoice.page, reference) : locationChoice.kind === 'close' ? closeItemTab(locationChoice.zoneId, reference.tabId, locationChoice.subject, reference) : locationChoice.kind === 'note' ? newItemNote(locationChoice.zoneId, reference) : void newItemTab(locationChoice.zoneId, locationChoice.kind, reference)} /> : null}
       {batch ? <SurveyBatchDialog batch={batch} visible={visible && !controlsCoverPage} catalog={catalog}
-        dismiss={() => setBatch(null)} notice={setBatchNotice} report={reportBatch} review={setReviewingComposition}
+        dismiss={() => setBatch(null)} report={reportBatch} review={setReviewingComposition}
         complete={source => setSelectedSources(current => current?.filter(item => item !== source))}
         close={steps => { intent.current += 1; void tabClose.requestBatch(steps) }} /> : null}
       {tabClose.dialog}
@@ -1168,6 +1204,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         setSelectedSources(current => current?.filter(source => !movingSources.includes(source)))
         if (movingIntent?.createSurveyGroup && movingIntent.surveyGroupId) list.setRenamingGroupId(movingIntent.surveyGroupId)
       }} {...(movingIntent ?? {})} sources={movingSources} catalog={catalog} visible={visible && !controlsCoverPage} onClose={() => { setMovingSources(null); setMovingIntent(null) }} /> : null}
+      <SurveyDeriveTools work={derive} visible={showPanel} sources={selectedSources} collapsed={sidebarCollapsed} resume={showDerive} />
       <div className="survey-sidebar-actions"><button type="button" className="survey-new-page" aria-label="New webpage" title="New browser" disabled={opening} onClick={() => void openBrowser('about:blank', true)}><ThemeActionCreateBrowserIcon size={16} /><span>New browser</span></button>
         <Menu.Root modal={false} open={visible && !controlsCoverPage && createMenuOpen} onOpenChange={setCreateMenuOpen}>
           <Menu.Trigger asChild><button type="button" className="survey-icon-button" aria-label="New browser options" title="New browser options" disabled={opening}><ThemeNavigationDisclosureIcon size={12} /></button></Menu.Trigger>
@@ -1191,7 +1228,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         onWidthChange={setSidebarWidth} onResizeStart={onResizeStart} onResizeReset={onResizeReset} />
     </nav>
     <div className="survey-content">
-      <div className="survey-page-content" inert={controlsCoverPage} aria-hidden={controlsCoverPage}>
+      <div className="survey-page-content" inert={!pageVisible} aria-hidden={!pageVisible} hidden={panelOnly}>
         {reconnected && reconnected === failedCreation.current && pageSelection?.regionId === reconnected.reference?.regionId &&
           pageSelection?.browserId === reconnected.createdBrowser?.id && projection ? <div className="survey-relation-notice" role="status">
             The original page is open. It hasn’t been added to the Survey list yet.{' '}
@@ -1210,16 +1247,16 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         </div>)}
         {pageOpening ? <SurveyOpeningPage opening={pageOpening} /> : pageSelection ? <>{pageSelection.presentationReadRecovery ? <div className="survey-relation-notice" role="status">{pageSelection.presentationReadRecovery.issue}</div> : null}
           {projection ? <WorkspaceWorkbench workspaceId={projection.displayWorkspaceId}
-          projection={projection} viewOwnership="projection" viewTargets={viewTargets} visible={visible && !controlsCoverPage}
+          projection={projection} viewOwnership="projection" viewTargets={viewTargets} visible={pageVisible}
           projectionHeader={pageHeaderOwner?.surface.kind === 'browser' ? <SurveyPageTabHeader tabId={pageHeaderOwner.tab.id} browser={pageHeaderOwner.surface}
-            visible={visible && !controlsCoverPage} leadingChrome={windowControlsInset} creating={opening}
+            visible={pageVisible} leadingChrome={windowControlsInset} creating={opening}
             onClose={() => closePage(pageSelection)} onCreate={() => void openBrowser('about:blank', true)} /> : null}
           leadingChrome={windowControlsInset} onCreateTab={groupId => void newBrowserTab(projection.displayWorkspaceId, groupId)} />
           : recoveringSelection ? null : <div role="status" className="survey-relation-notice">
             {pageSelection.presentation ? <>The selected Tab location is not confirmed. The original Browser and saved selection are kept.
               <button type="button" className="note-text-button" onClick={() => setSelection({ kind: 'page', regionId: pageSelection.regionId, browserId: pageSelection.browserId })}>Show original page</button></>
               : 'The original Browser Region is not confirmed. Its page reference is kept; inspect the same Region and Browser before choosing its original location.'}
-          </div>}</> : !selection ? <BrowserStartPage config={resolveBrowserStartPage(config?.browser.startPage)} visible={visible && !controlsCoverPage} historyRevision={historyRevision}
+          </div>}</> : !selection ? <BrowserStartPage config={resolveBrowserStartPage(config?.browser.startPage)} visible={pageVisible} historyRevision={historyRevision}
           historyTarget={workspace && !profileViewRecovery && (profileView.kind === 'default' || profileView.profileId === defaultProfileId) ? { kind: 'workspace', workspaceId: workspace.id } : null}
           onChooseHistory={value => { setQuery(value); browserInput.current?.submit(value) }}>
           <form className="browser-start-page__input" onSubmit={event => { event.preventDefault(); browserInput.current?.submit() }}>
@@ -1231,10 +1268,11 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           </div> : null}
           <WorkbenchZone zoneId={selection.zoneId} catalog={catalog} projection={projection} viewTargets={viewTargets}
             onCreateTab={(displayWorkspaceId, groupId) => void newBrowserTab(displayWorkspaceId, groupId)}
-            onStartBrowsing={() => void openBrowser('about:blank', true)} leadingChrome={windowControlsInset} visible={visible && !controlsCoverPage} />
+            onStartBrowsing={() => void openBrowser('about:blank', true)} leadingChrome={windowControlsInset} visible={pageVisible} />
         </>}
         {list.error ? <div className="survey-relation-notice" role="alert">{list.error}</div> : null}
       </div>
+      <SurveyDeriveWorkspace work={derive} visible={showPanel} onPage={showSource} />
       {workspace && (toolsVisited || toolsOpen) ? <aside ref={managementRef} id="survey-management" className="survey-management" aria-label="Browser management controls" hidden={!toolsOpen} inert={!toolsOpen || !visible} aria-hidden={!toolsOpen || !visible}>
         <header data-knowledge-window-tools={returnInTools ? '' : undefined} data-native-controls={windowChrome?.nativeControls}>
           <strong>Browser tools · {workspace.name}</strong>
