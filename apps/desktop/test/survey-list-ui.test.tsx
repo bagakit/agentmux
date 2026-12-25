@@ -92,15 +92,15 @@ it('counts and highlights only visible group members while a research is pinned'
     pinnedItems: { [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'zone', zoneId: original })] } })
   await render()
   const first = group('group-a')
-  const count = () => first.querySelector('.survey-list-group-toggle > span')!.textContent
+  const count = () => first.querySelector('.survey-group-label > span')!.textContent
   expect(row(0).closest('.survey-pinned-items')).not.toBeNull()
   expect(row(0).dataset.selected).toBe('true')
   expect(first.dataset.selected).toBeUndefined()
-  expect(count()).toBe('0')
+  expect(count()).toBe('0 items')
   await click(button('Expand survey group: First group'))
   expect(first.querySelector('.survey-list-empty')).not.toBeNull()
   await act(async () => useAppStore.setState({ pinnedItems: {} }))
-  expect(count()).toBe('1')
+  expect(count()).toBe('1 item')
   expect(first.contains(row(0))).toBe(true)
   expect(row(0).dataset.selected).toBe('true')
   expect(useAppStore.getState().surveyOrganization.groups[0]!.zoneIds).toEqual([original])
@@ -605,6 +605,8 @@ it('[survey-batch] ungrouping two selected list groups preserves their independe
   await act(async () => first.dispatchEvent(new MouseEvent('click', { metaKey: true, bubbles: true })))
   await act(async () => second.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
   await openMenu(button('Actions for selected groups'))
+  const headings = [...document.querySelectorAll('[role="menu"] .tab-context-menu__heading')].map(node => node.textContent)
+  expect(headings).toEqual(['Move or combine content', 'Keep research items separate'])
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.firstElementChild?.textContent === 'Remove from group')!
   expect(remove?.querySelector('small')?.textContent).toBe('2 research items')
   await click(remove)

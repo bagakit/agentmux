@@ -3075,6 +3075,7 @@ it('[survey-batch] detaching two Tabs creates independent research without touch
 it('[survey-batch] two pages form one new research inside a new named list group after location review', async () => {
   await batchPair()
   const before = source()
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('Group as one research item')
   await click(named('New list group…'))
   expect(useAppStore.getState().surveyOrganization.groups).toHaveLength(0)
   const list = await destinationList('Research location')
@@ -3089,6 +3090,11 @@ it('[survey-batch] two pages form one new research inside a new named list group
   const group = useAppStore.getState().surveyOrganization.groups[0]!
   expect(group.zoneIds).toHaveLength(1)
   expect(catalog().tabs.filter(tab => tab.zoneId === group.zoneIds[0])).toHaveLength(2)
+  await vi.waitFor(() => expect(named('Cancel group rename')).toBeDefined())
+  await click(named('Cancel group rename'))
+  const toggle = named('Collapse survey group: New group')
+  expect(toggle.querySelector('.survey-group-label > span')?.textContent).toBe('2 pages')
+  expect(toggle.getAttribute('aria-description')).toBe('1 research item · 2 pages')
   expect(source().regions['composition-file']).toBe(before.regions['composition-file'])
   expect(source().regions['composition-agent-region']).toBe(before.regions['composition-agent-region'])
 })
@@ -3281,6 +3287,7 @@ it('[survey-profile] manual groups keep their scope across Profiles and describe
   const { clipboard, change } = await surveyProfilePair('mixed-group')
   const group = () => document.querySelector<HTMLElement>('[data-survey-list-group="sources"] .survey-list-group-toggle')!
   expect(group().getAttribute('aria-expanded')).toBe('false')
+  expect(group().querySelector('.survey-group-label > span')?.textContent).toBe('2 items')
   await modifiedClick(group(), { ctrlKey: true })
   await change('other')
   expect(group().getAttribute('aria-pressed')).toBe('false')
