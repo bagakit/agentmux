@@ -50,6 +50,14 @@ operations available; retry only the retained original diagnostic occurrence whe
 
 ## Resource metrics and captures
 
+Use `amux system metrics storage inspect` on the original local Unix endpoint to
+read the latest and previous in-memory disk observations. A null latest means no
+measurement is available. Only `--refresh` requests a scan of fixed AgentMux roots.
+Read again without the flag to check scanning, scannedFiles, error and the last
+observation time. Check complete before interpreting totals. sharedBytes counts
+repeated allocations and fallbackBytes uses allocation estimates for unmapped
+data. Neither predicts savings from deletion. This command never cleans up files.
+
 system metrics app-memory inspect reads retained application-process working-set peaks
 without opening the resource panel or starting sampling. rssKib is Electron workingSetSize
 in KiB, not an independent RSS/footprint or reclaimable-memory reading. The Main owner samples
