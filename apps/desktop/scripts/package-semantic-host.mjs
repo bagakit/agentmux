@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { lstat, readFile } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { observeApplicationProcesses, applicationQuitOwnershipDiagnostic } from './package-process-scope.mjs'
@@ -22,9 +22,13 @@ async function packageSource(app) {
   return identity.sourceCommit
 }
 
-async function bootstrap(app) {
+async function bootstrap(app, runtimeDirectory) {
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  // LaunchServices can use a different namespace from the installing shell.
+  if (runtimeDirectory === null) delete env.AGENTMUX_RUNTIME_DIRECTORY
+  else if (runtimeDirectory !== undefined) env.AGENTMUX_RUNTIME_DIRECTORY = runtimeDirectory
   const result = await exec(process.execPath, [script, '--bootstrap', core(app)], {
-    maxBuffer: 64 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    maxBuffer: 64 * 1024, env
   })
   return JSON.parse(result.stdout)
 }
@@ -74,10 +78,10 @@ export function assertSemanticHostOwner(app, identity, row, mode) {
   return row
 }
 
-async function activateRegisteredService(app) {
+async function activateRegisteredService(app, runtimeDirectory) {
   const [{ defaultAgentMuxControlSocketPath }, { macosHostServiceAddress, macosHostServiceRegistration, macosHostServicePid }] =
     await Promise.all([runtimePaths(core(app)), macosService()])
-  const address = macosHostServiceAddress(defaultAgentMuxControlSocketPath())
+  const address = macosHostServiceAddress(defaultAgentMuxControlSocketPath(runtimeDirectory === undefined ? undefined : { AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory ?? undefined }))
   if (!await macosHostServiceRegistration(address)) return false
   await macosHostServicePid(address)
   return true
@@ -96,7 +100,23 @@ async function serviceOwner(app, identity) {
   return { service, expected }
 }
 
-const operations = { bootstrap, processRow, processes: observeApplicationProcesses, activateRegisteredService, serviceOwner,
+async function authority(storePath) {
+  const { inspectUpgradeAuthority } = await import('@agentmux/core')
+  return inspectUpgradeAuthority({ stateDirectory: dirname(storePath), storePath })
+}
+
+async function checkAuthority(plan, identity, ops) {
+  const { assertUpgradeAuthority } = await import('@agentmux/core')
+  if (identity.storePath !== plan.identity.storePath)
+    throw Object.assign(new Error('The upgrade authorization Store changed. Preserve the original profile.'), { code: 'UPGRADE_AUTHORITY_UNCONFIRMED' })
+  const current = await ops.authority(identity.storePath)
+  if (current.runtimeId !== identity.owner.runtimeId)
+    throw Object.assign(new Error('The Host and its original authorization Store disagree. Preserve the original profile.'), { code: 'UPGRADE_AUTHORITY_UNCONFIRMED' })
+  assertUpgradeAuthority(plan.authority, current)
+  return current
+}
+
+const operations = { bootstrap, authority, processRow, processes: observeApplicationProcesses, activateRegisteredService, serviceOwner,
   stopService: async binding => (await macosService()).stopMacosHostService(binding.service, binding.expected),
   source: packageSource, bundleImage, processImage,
   signal: (pid, signal) => process.kill(pid, signal), wait, now: () => Date.now() }
@@ -123,10 +143,18 @@ export function semanticHostProcessIds(app, owner, processes) {
   return selected
 }
 
-export async function prepareSemanticHostReload(currentApp, candidateApp, ops = operations) {
+export async function inspectDormantAuthority(profile, candidateApp, ops = operations, runtimeDirectory) {
+  const storePath = join(profile, 'agent-sessions.json')
+  return { dormant: true, runtimeDirectory, identity: { storePath }, authority: await ops.authority(storePath),
+    candidateSource: await ops.source(candidateApp), candidateImage: await ops.bundleImage(candidateApp) }
+}
+
+export async function prepareSemanticHostReload(currentApp, candidateApp, ops = operations, profile, runtimeDirectory) {
   const originalSource = await ops.source(currentApp), candidateSource = await ops.source(candidateApp)
-  const registered = await ops.activateRegisteredService(currentApp)
-  const registeredIdentity = registered ? await ops.bootstrap(currentApp) : null
+  // A registered but stopped service may initialize a profile when activated.
+  const original = profile ? await inspectDormantAuthority(profile, candidateApp, ops, runtimeDirectory) : null
+  const registered = await ops.activateRegisteredService(currentApp, runtimeDirectory)
+  const registeredIdentity = registered ? await ops.bootstrap(currentApp, runtimeDirectory) : null
   const processes = await ops.processes(scope(currentApp))
   const entry = join(currentApp, 'Contents/Resources/app/out/main/agentmux-host.js')
   // No semantic worker from this bundle means ordinary new App startup owns the cold path.
@@ -134,17 +162,19 @@ export async function prepareSemanticHostReload(currentApp, candidateApp, ops = 
   const rows = await Promise.all(selectedPids.map(pid => ops.processRow(pid)))
   if (!rows.some(row => row?.command?.startsWith(`${scope(currentApp).executable} ${entry} --store `))) {
     fail(!registered, 'The registered Host is outside this installed bundle. Its original service and Runs were retained.')
-    return null
+    return original
   }
-  const identity = registeredIdentity ?? await ops.bootstrap(currentApp)
+  const identity = registeredIdentity ?? await ops.bootstrap(currentApp, runtimeDirectory)
   const row = assertSemanticHostOwner(currentApp, identity, await ops.processRow(identity.hostProcessId), processes.nodeModes.find(mode => mode.pid === identity.hostProcessId))
-  return { currentApp, originalSource, candidateSource, candidateImage: await ops.bundleImage(candidateApp), identity, owner: row, service: await ops.serviceOwner(currentApp, identity) }
+  const retained = original ? await checkAuthority(original, identity, ops) : await ops.authority(identity.storePath)
+  fail(retained.runtimeId === identity.owner.runtimeId, 'The original Host authorization Store is unconfirmed. No service was stopped.')
+  return { currentApp, originalSource, candidateSource, runtimeDirectory, authority: retained, candidateImage: await ops.bundleImage(candidateApp), identity, owner: row, service: await ops.serviceOwner(currentApp, identity) }
 }
 
 /** Read the prepared namespace again; preparation is not permanent exit authority. */
 export async function inspectSemanticHostForInstall(plan, ops = operations) {
   fail(await ops.source(plan.currentApp) === plan.originalSource, 'Another installation changed the App; its current Host is retained.')
-  const identity = await ops.bootstrap(plan.currentApp)
+  const identity = await ops.bootstrap(plan.currentApp, plan.runtimeDirectory)
   fail(identity.hostProcessId === plan.identity.hostProcessId && identity.storePath === plan.identity.storePath &&
     identity.owner.runtimeId === plan.identity.owner.runtimeId && identity.owner.ownerInstanceId === plan.identity.owner.ownerInstanceId,
     'The original Semantic Host owner changed before activation; retry without replacing the original namespace.')
@@ -152,6 +182,7 @@ export async function inspectSemanticHostForInstall(plan, ops = operations) {
   const row = assertSemanticHostOwner(plan.currentApp, identity, await ops.processRow(identity.hostProcessId), processes.nodeModes.find(mode => mode.pid === identity.hostProcessId))
   fail(row.birth === plan.owner.birth && row.command === plan.owner.command && row.uid === plan.owner.uid,
     'The original Semantic Host process changed before activation; no process was signalled.')
+  await checkAuthority(plan, identity, ops)
   return { processes, row }
 }
 
@@ -192,12 +223,26 @@ export async function stopSemanticHostForInstall(plan, ops = operations) {
   return { ...plan, stopped: true }
 }
 
+export async function confirmStoppedAuthority(plan, ops = operations) {
+  await checkAuthority(plan, plan.identity, ops)
+}
+
+export async function confirmDormantAuthority(plan, late, ops = operations) {
+  if (!plan) return
+  const { assertUpgradeAuthority } = await import('@agentmux/core')
+  fail(late && late.identity.storePath === plan.identity.storePath && late.candidateSource === plan.candidateSource &&
+    late.candidateImage.device === plan.candidateImage.device && late.candidateImage.inode === plan.candidateImage.inode, 'The original dormant authorization Store changed before replacement.')
+  assertUpgradeAuthority(plan.authority, late.authority)
+  assertUpgradeAuthority(plan.authority, await ops.authority(plan.identity.storePath))
+}
+
 export async function confirmSemanticHostReload(plan, app, ops = operations) {
   if (!plan) return
   fail(await ops.source(app) === plan.candidateSource, 'The activated App Source does not match this installation.')
-  const identity = await ops.bootstrap(app)
-  fail(identity.hostProcessId !== plan.identity.hostProcessId && identity.storePath === plan.identity.storePath &&
-    identity.owner.runtimeId === plan.identity.owner.runtimeId && identity.owner.ownerInstanceId !== plan.identity.owner.ownerInstanceId,
+  const identity = await ops.bootstrap(app, plan.runtimeDirectory)
+  fail(identity.storePath === plan.identity.storePath &&
+    (plan.dormant || identity.hostProcessId !== plan.identity.hostProcessId &&
+      identity.owner.runtimeId === plan.identity.owner.runtimeId && identity.owner.ownerInstanceId !== plan.identity.owner.ownerInstanceId),
     'The new App has not activated its original Semantic Host namespace; the original Runs are retained.')
   fail(await ops.serviceOwner(app, identity), 'The installed Host has no confirmed platform service owner; its Runs are retained.')
   const processes = await ops.processes(scope(app))
@@ -209,6 +254,7 @@ export async function confirmSemanticHostReload(plan, app, ops = operations) {
     finalImage.device === current.device && finalImage.inode === current.inode &&
     after?.pid === row.pid && after.uid === row.uid && after.birth === row.birth && after.command === row.command,
     'The Semantic Host is not serving this installed App image; the original Runs are retained.')
+  await checkAuthority(plan, identity, ops)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === '--bootstrap') {

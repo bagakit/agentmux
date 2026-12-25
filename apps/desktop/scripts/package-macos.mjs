@@ -963,7 +963,8 @@ export async function installApplication(appPath, { intent = installIntent, home
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
     requestRuntimeRestart, stopAndPrepareRestart, waitForColdListener, notifyRestartIssue,
     prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
-  const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
+  const semantic = await import('./package-semantic-host.mjs')
+  const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = semantic
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
   const currentPath = installationPath
@@ -1075,7 +1076,11 @@ export async function installApplication(appPath, { intent = installIntent, home
     const originalDirectory = previouslyInstalled ? await lstat(destination).catch(() => null) : null
     const candidateDirectory = await lstat(next).catch(() => null)
     let readers
-    let runtimeUpgrade = null, uiRuntime = null, before = null, semanticHost = null
+    let runtimeUpgrade = null, uiRuntime = null, before = null, semanticHost = null, dormant = null
+    const login = (await runtimeOptions()).runtimeEnvironment
+    const profile = login?.AGENTMUX_DESKTOP_USER_DATA ?? join(login?.HOME ?? homeDirectory, 'Library', 'Application Support', 'dev.agentmux.desktop')
+    assert(isAbsolute(profile), 'The Desktop user data directory must be absolute. The original application was kept.')
+    const runtimeDirectory = login ? login.AGENTMUX_RUNTIME_DIRECTORY ?? null : undefined
     let native = { status: 'unchanged' }
     let previousScope = await scopedProcesses(currentPath)
     let running = previousScope.serving
@@ -1093,11 +1098,19 @@ export async function installApplication(appPath, { intent = installIntent, home
         process.stderr.write('External Toolkit readers are unverified. Upgrade clients that require per-bucket input or report counts before their server.\n')
       }
       if (previouslyInstalled) {
-        semanticHost = await prepareSemanticHostReload(currentPath, next)
+        semanticHost = await prepareSemanticHostReload(currentPath, next, undefined, profile, runtimeDirectory)
+        if (semanticHost?.dormant) { dormant = semanticHost; semanticHost = null }
         // Admit original GUI owners only after independent namespace facts are
         // available. A preliminary observation is not permanent ownership.
         previousScope = await scopedProcesses(currentPath, [], semanticHost ? [semanticHost.owner] : [])
         running = previousScope.serving
+      }
+      if (!previouslyInstalled && await lstat(profile).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })) {
+        // The user may have removed only the bundle. The original profile still owns its grants.
+        dormant = await semantic.inspectDormantAuthority(profile, next, undefined, runtimeDirectory)
       }
       if (running.length > 0) before = await qualifyOutgoingUi(currentPath)
       if (intent === 'full' && !checkFullRuntime) {
@@ -1152,16 +1165,31 @@ export async function installApplication(appPath, { intent = installIntent, home
           ui.status = 'unknown'
           ui.recoveryFailure = { stage: recoveryStage, reason: recoveryError.message }
         }
+        if (stage === 'confirm-stopped-host-authority' && !quitOutcome.wasRunning) {
+          ui.status = 'unknown'
+          ui.reason = 'The original background Host stopped before authorization could be confirmed. Keep its Store and Runs. Review the original approvals and reopen the retained App.'
+        }
         return Object.assign(error, { transaction: { intent, ui, native } })
       }
 
       let stage = 'prepare-semantic-host-reload'
       try {
+        if (login) await runtimeOptions()
         if (!semanticHost && previouslyInstalled) {
-          semanticHost = await prepareSemanticHostReload(currentPath, next)
+          semanticHost = await prepareSemanticHostReload(currentPath, next, undefined, profile, runtimeDirectory)
+        }
+        if (dormant) {
+          semanticHost ??= await semantic.inspectDormantAuthority(profile, next, undefined, runtimeDirectory)
+          await semantic.confirmDormantAuthority(dormant, semanticHost)
         }
         stage = 'stop-semantic-host'
-        await stopSemanticHostForInstall(semanticHost)
+        if (!semanticHost?.dormant) {
+          await stopSemanticHostForInstall(semanticHost)
+          if (semanticHost) {
+            stage = 'confirm-stopped-host-authority'
+            await semantic.confirmStoppedAuthority(semanticHost)
+          }
+        }
         if (runtimeUpgrade?.kind === 'pending-restart') {
           stage = 'stop-and-verify-original-runtime'
           runtimeUpgrade = await stopAndPrepareRestart(runtimeUpgrade)
@@ -1347,9 +1375,13 @@ export async function installApplication(appPath, { intent = installIntent, home
         }
         stage = 'confirm-semantic-host-reload'
         await confirmSemanticHostReload(semanticHost, destination)
+        if (semanticHost) process.stdout.write('upgrade_authority=confirmed\n')
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
-        if (coldPlan?.restart && coldStateMayAcceptWork) {
+        if (stage === 'confirm-semantic-host-reload') {
+          // A running replacement may already have accepted work. Keep the evidence and both images.
+          result.ui.failure = { stage, reason: error.message }
+        } else if (coldPlan?.restart && coldStateMayAcceptWork) {
           const message = restartIssue(stage)
           result.ui.failure = { stage, reason: error.message }
           if (observed) result.ui.observation = observed

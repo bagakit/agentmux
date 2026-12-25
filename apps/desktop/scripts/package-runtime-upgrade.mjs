@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
 /** Resolve the namespace used by the login-session launcher. */
 export async function installedRuntimeEnvironment() {
-  const keys = ['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'HOME']
+  const keys = ['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'AGENTMUX_DESKTOP_USER_DATA', 'HOME']
   const entries = await Promise.all(keys.map(async key => {
     const { stdout } = await exec('/bin/launchctl', ['getenv', key], { env: {}, maxBuffer: 8192 })
     return [key, stdout.trim() || undefined]
