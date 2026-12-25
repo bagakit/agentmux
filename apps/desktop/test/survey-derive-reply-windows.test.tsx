@@ -92,3 +92,28 @@ it('never shares across Runtimes, pinned records, original space readers or ordi
   expect(read).toHaveBeenCalledTimes(6)
   expect(read.mock.calls.filter(([input]) => input.record)).toHaveLength(2)
 })
+
+it('uses only the original native source from the exact submission if the current thread cannot open', async () => {
+  const reader = await conversationPagePortFixture(session.control, source, async id => ({
+    agentSessionId: id, source, nextCursor: null, items: [{
+      id: 'original-answer', kind: 'assistant-message', turnId: 'retained', messagePhase: 'final',
+      contentParts: [{ kind: 'text', contentEligibility: 'public', text: 'Archived reply' }] }]
+  }))
+  try {
+    const read = vi.mocked(api.conversation.readAgentConversation).mockRejectedValueOnce(new Error('Current unavailable'))
+    const submissionId = 'retained'
+    vi.spyOn(api.sessions, 'inspectSubmission').mockResolvedValue({ agentSessionId, run,
+      admission: { operationId: submissionId, submissionId, startByte: 0, endByte: 1 },
+      nativeSource: { actorId: 'original-actor', nativeHandle: { kind: 'provider', providerId: source.providerId,
+        sessionId: source.nativeSessionId } },
+      nativeResult: { state: 'completed', run, promptSubmissionId: submissionId, nativeTurnId: submissionId,
+        nativeSessionId: source.nativeSessionId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]),
+        recordId: 'end', observedAt: 1, correlation: { kind: 'native-ack', clientCorrelation: submissionId } } })
+    const signal = new AbortController().signal
+    await expect(readQueryReply(task(submissionId), [], signal, new Map())).resolves.toMatchObject({ state: 'reply', text: 'Archived reply' })
+    expect(read.mock.calls[1]?.[0].nativeSource).toEqual(source)
+    read.mockRejectedValueOnce(new Error('No original receipt'))
+    await expect(readQueryReply(task('different'), [], signal, new Map())).rejects.toThrow('No original receipt')
+    expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(1)
+  } finally { await reader.close() }
+})

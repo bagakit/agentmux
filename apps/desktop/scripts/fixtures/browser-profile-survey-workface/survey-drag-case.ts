@@ -87,12 +87,13 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const searchTasks = '[aria-label="Search tasks"]'
   const focusedTask = () => evaluate(`document.activeElement.matches('${rows}') ?
     document.activeElement.querySelector('small:last-child')?.textContent ?? null : false`)
-  const visitByKeyboard = async (operation: string, marker?: string) => {
+  const visitByKeyboard = async (operation: string, marker?: string, checkReply?: () => Promise<void>) => {
     assert.equal(await focusedTask(), operation)
     await key('Enter', 13)
     assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-meta p:nth-of-type(2)')?.textContent.split(' · ').at(-1) === ${JSON.stringify(operation)}`)),
       'Return must open the focused original request')
     if (marker) assert.equal(await evaluate(`document.querySelector('.survey-derive-receipt .survey-task-identity')?.textContent.trim()`), marker)
+    await checkReply?.()
     await key('Escape', 27)
     assert.ok(await until(async () => await focusedTask() === operation), 'Escape returns to the same task in the list')
   }
@@ -250,7 +251,11 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
         })()`), 'The original task shows its keyboard action beside the reply match')
         await frame('derive-search-answer')
         await key('ArrowDown', 40)
-        await visitByKeyboard(identity.renamedTask)
+        await visitByKeyboard(identity.renamedTask, undefined, async () => {
+          assert.ok(await until(() => evaluate(`document.querySelector('.survey-derive-answer mark')?.textContent === ${JSON.stringify(reply)} &&
+            document.querySelector('.survey-derive-answer .survey-derive-citation')?.checkVisibility()`)), 'Reopen the verified reply with its match and intact citation')
+          await frame('derive-search-original')
+        })
         assert.equal(await evaluate(`document.querySelector('${searchTasks}').value`), reply)
         await taskButton(fullText)
         await quickMiss(reply)

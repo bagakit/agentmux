@@ -423,6 +423,8 @@ it('finds a verified cold reply past the recent window and reopens its exact rec
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
       expect(dom.container.querySelector('.survey-derive-answer')?.textContent?.endsWith('[2]')).toBe(true)
     })
+    expect(dom.container.querySelector('.survey-derive-answer mark')?.textContent).toBe('Baikal')
+    expect(dom.container.querySelector('.survey-derive-citation')?.textContent).toBe('[2]')
     expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
       input.record?.source.kind === 'native' && input.record.source.recordId === 'original-answer')).toBe(true)
     expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(3)
@@ -430,7 +432,7 @@ it('finds a verified cold reply past the recent window and reopens its exact rec
   } finally { await reader.close() }
 }, 15000)
 
-it.each(['complete', 'gap', 'cancel'] as const)('shares the older traversal across original tasks and handles %s', async mode => {
+it.each(['complete', 'gap', 'cancel', 'coalesced'] as const)('shares the older traversal across original tasks and handles %s', async mode => {
   const controller = new AbortController()
   const names = ['first', 'second', 'conflict']
   const tasks = names.map(operationId => {
@@ -458,7 +460,7 @@ it.each(['complete', 'gap', 'cancel'] as const)('shares the older traversal acro
       if (input.kind !== 'prompt') return null
       const { submissionId } = input
       return { agentSessionId, run, admission: { operationId: submissionId, submissionId, startByte: 0, endByte: 1 },
-        nativeResult: { state: 'completed', run, promptSubmissionId: submissionId, nativeTurnId: submissionId,
+        nativeResult: { state: 'completed', run, promptSubmissionId: submissionId, nativeTurnId: mode === 'coalesced' ? 'first' : submissionId,
           nativeSessionId: source.nativeSessionId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]),
           recordId: 'end-' + submissionId, observedAt: 1, correlation: { kind: 'native-ack', clientCorrelation: submissionId } } }
     })
@@ -470,6 +472,11 @@ it.each(['complete', 'gap', 'cancel'] as const)('shares the older traversal acro
     if (mode === 'cancel') {
       await expect(search).rejects.toMatchObject({ name: 'AbortError' })
       expect(seen).toEqual(['first'])
+    } else if (mode === 'coalesced') {
+      const results = await search
+      expect(results.checked).toBe(3)
+      expect(results.hits.size).toBe(0)
+      expect(results.missingReplies).toBe(3)
     } else {
       const results = await search
       expect(results.checked).toBe(3)
@@ -478,9 +485,11 @@ it.each(['complete', 'gap', 'cancel'] as const)('shares the older traversal acro
       expect(results.hits.has('conflict')).toBe(false)
       expect(results.missingReplies).toBe(mode === 'gap' ? 2 : 1)
     }
+    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
+      input.nativeSource?.nativeSessionId === source.nativeSessionId)).toBe(true)
     expect(inspect).toHaveBeenCalledTimes(3)
     expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(2)
     expect(reader.nativeRead.mock.calls.filter(([, request]) => request?.cursor === 'first')).toHaveLength(1)
-    expect(reader.nativeRead.mock.calls.filter(([, request]) => request?.cursor === 'second')).toHaveLength(mode === 'cancel' ? 0 : 1)
+    expect(reader.nativeRead.mock.calls.filter(([, request]) => request?.cursor === 'second')).toHaveLength(mode === 'cancel' || mode === 'coalesced' ? 0 : 1)
   } finally { await reader.close() }
 })
