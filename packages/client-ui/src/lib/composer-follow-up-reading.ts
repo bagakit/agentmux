@@ -64,8 +64,11 @@ export function composerFollowUpReading(target: FollowUpTarget, original: Follow
         }
         if (page.kind !== options.kind) { unavailable({ code: 'CONTROL_PROTOCOL_ERROR' }, signal); return null }
         const reply = page.followUpReply
-        if (reply && (!turnId || !reply.turnId || turnId === reply.turnId))
-          return { ...reply, revision: page.revision }
+        if (!reply) return
+        // Native activity can still point at the original reply while the background turn settles.
+        const latestTurn = reply.throughTurnId ?? reply.turnId
+        if (turnId && latestTurn && turnId !== latestTurn && turnId !== reply.turnId) return
+        return { ...reply, revision: page.revision }
       } catch (error) { unavailable(error, signal); return null }
     },
     async observe(onChange, signal) {
