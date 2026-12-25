@@ -20,13 +20,14 @@ afterEach(async () => { await fixture.stop(); useAppStore.setState(initial, true
 it('a pending original Focus File consumes the exact main owner, while floating sibling input is only local', async () => {
   let resolve!: (value: Awaited<ReturnType<typeof api.files.read>>) => void
   vi.spyOn(api.files, 'read').mockImplementation(() => new Promise(accept => { resolve = accept }))
-  const before = useAppStore.getState(), execution = before.agentFocus.execution
+  const before = useAppStore.getState()
   const context = createSessionProjectFileContextSelector(targetSid, origin, () => null)(before)
   const opening = openSessionFileLink(origin, context, 'pending-main.md', undefined, 'right')
   await vi.waitFor(() => expect(resolve).toBeTypeOf('function'))
   useAppStore.getState().focusRegion('display', tabId, regionIdB, 'floating-pointer', 'display-group')
   expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(reference)
-  expect(useAppStore.getState().agentFocus.execution).toBe(execution)
+  const execution = useAppStore.getState().agentFocus.execution
+  expect(execution).toEqual({ ...before.agentFocus.execution, reference: { ...reference, regionId: regionIdB } })
   resolve({ status: 'read', document: { path: 'pending-main.md', content: '# Retained File', revision: 'private-v1' } })
   await opening
   const after = useAppStore.getState(), file = Object.values(after.tabs[tabId]!.regions).find(region => region.kind === 'file' && region.path === 'pending-main.md')!
@@ -43,10 +44,12 @@ it('an older File reply preserves a later same-SID exact Region choice', async (
   await vi.waitFor(() => expect(resolve).toBeTypeOf('function'))
   const later = { ...reference, regionId: regionIdB }
   expect(useAppStore.getState().selectMainRegion(later, before.workbenchSpaceSelection)).toBe(true)
+  const selected = useAppStore.getState().agentFocus.execution
+  expect(selected).toEqual({ ...before.agentFocus.execution, reference: later })
   resolve({ status: 'read', document: { path: 'late-main.md', content: '# Late readable bytes', revision: 'private-v1' } })
   expect(await outcome).toBeInstanceOf(Error)
   expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(later)
-  expect(useAppStore.getState().agentFocus.execution).toBe(before.agentFocus.execution)
+  expect(useAppStore.getState().agentFocus.execution).toBe(selected)
   fixture.noLifecycle()
 })
 
@@ -64,19 +67,24 @@ it('a new Browser Tab uses the exact display Group and common owner without chan
   expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(chosen)
   fixture.noLifecycle()
 })
-it('a late Browser attachment retains a newer same-Tab main Region choice', async () => {
+it.each(['main', 'floating'] as const)('a late Browser respects the main selection after a %s Region choice', async owner => {
   let resolve!: (value: Awaited<ReturnType<typeof api.browser.create>>) => void
-  vi.spyOn(api.browser, 'create').mockImplementation(() => new Promise(accept => { resolve = accept }))
+  const create = vi.spyOn(api.browser, 'create').mockImplementation(() => new Promise(accept => { resolve = accept }))
   const before = useAppStore.getState()
   const opening = before.openHttpLink(origin, 'https://example.org/late-continuity', 'right')
   await vi.waitFor(() => expect(resolve).toBeTypeOf('function'))
   const later = { ...reference, regionId: regionIdB }
-  expect(useAppStore.getState().selectMainRegion(later, before.workbenchSpaceSelection)).toBe(true)
-  resolve({ id: 'private-browser', navigationId: 'private-navigation', profileId: 'private-profile', url: 'https://example.org/late-continuity', title: 'Late browser', loading: false,
+  if (owner === 'main') expect(useAppStore.getState().selectMainRegion(later, before.workbenchSpaceSelection)).toBe(true)
+  else useAppStore.getState().focusRegion('display', tabId, regionIdB, 'floating-pointer', 'display-group')
+  const selected = useAppStore.getState().agentFocus.execution
+  expect(selected).toEqual({ ...before.agentFocus.execution, reference: later })
+  const id = create.mock.calls[0]![0]
+  resolve({ id, mode: 'normal', navigationId: 'private-navigation', profileId: 'private-profile', url: 'https://example.org/late-continuity', title: 'Late browser', loading: false,
     canGoBack: false, canGoForward: false, viewport: 'responsive', error: null, driving: false, appLinkPrompt: null })
   await opening
-  expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(later)
-  expect(useAppStore.getState().agentFocus.execution).toBe(before.agentFocus.execution)
+  expect(useAppStore.getState().tabs[tabId]!.regions[id]).toMatchObject({ kind: 'browser', browserId: id })
+  expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(owner === 'main' ? later : { ...reference, regionId: id })
+  expect(useAppStore.getState().agentFocus.execution).toBe(selected)
   fixture.noLifecycle()
 })
 it('a failed new Browser Tab reclaims only its own pending main mark and retains the original File/Agent workface', async () => {
