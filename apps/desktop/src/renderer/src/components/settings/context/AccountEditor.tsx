@@ -127,7 +127,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
           selection.expectedFileAccount && (!failure || failure.fileMismatch) ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
-          profile ? <p>Choose a local profile to read messages on demand. Credentials stay with the CLI.</p> :
+          profile ? <p>Choose a local profile to read messages. Credentials stay with the CLI.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
       {change}

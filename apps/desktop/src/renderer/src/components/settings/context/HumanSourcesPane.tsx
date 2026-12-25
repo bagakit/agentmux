@@ -192,13 +192,13 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   const checkHint = pendingRange ? 'Read one page of the pending date range. Regular collection keeps its place.'
     : document ? 'Check the most recent edit. No document text is read.'
     : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
-    : 'Read one page. The first regular check starts 7 days back. Later checks resume from saved progress.'
+    : 'Read one page from the selected starting point or resume from saved progress.'
   return <SourceHintScope.Provider value={{ name: item.displayName || source.channelId, outlet }}>
     <li data-personal-source={source.channelId} data-selecting={selecting || undefined} data-compact={selecting && !expanded && !tool && !issue && !pendingRange || undefined} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
-        mode === 'on' && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to start with the last 7 days.')}
+        mode === 'on' && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to read the first page.')}
     </p>}
     <div className="source-overview">
       <div className="source-row-title">
@@ -293,7 +293,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       {tool === 'history' && <SourceHistory source={source} />}
       {canBackfill && tool === 'range' && <div ref={backfill.panel} className="context-detail">
         <h3>Collect a custom date range</h3>
-        <p>Choose any start and end time or edit a preset. Each check reads one page. Regular progress is unchanged.</p>
+        <p>Choose any start and end time or edit a preset. The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. Regular progress is unchanged.</p>
         <CollectionRange value={draft} onChange={setDraft} />
         <div className="context-actions">
           <Button variant="primary" disabled={changed || !requested} onClick={() => requested && collect({ range: requested })}>Collect date range</Button>
@@ -546,7 +546,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
         <p>Choose the timing beside a source to change it. {automaticCheckHelp} Saving full messages does not change the schedule.</p>
-        <p>Each check reads one page. A successful check can return no records. Counts apply to that page only.
+        <p>The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>

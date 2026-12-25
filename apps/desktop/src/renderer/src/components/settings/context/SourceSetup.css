@@ -39,7 +39,7 @@
 }
 .source-setup .source-policy { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); }
 .source-policy > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; min-width: 0; }
-.source-policy__retention > span { color: var(--text); font-weight: 500; }
+.source-policy__retention > span, .source-policy__history > span { color: var(--text); font-weight: 500; }
 .source-policy .segmented-control {
   --segmented-selection: var(--green-bg);
   --segmented-selection-shadow: inset 0 0 0 1px var(--green-line);

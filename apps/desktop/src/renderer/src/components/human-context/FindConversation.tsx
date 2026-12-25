@@ -1,17 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { HumanSource, UserContextResultMap } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { api } from '../../lib/api'
 import { hasPendingBackfill } from '../../lib/context-source'
 import { useSettingsSave } from '../settings/SettingsSaveBar'
-import { AccountPicker, useHumanConnectors } from '../settings/context/HumanConnectors'
+import { AccountPicker, creationCapabilities, useHumanConnectors } from '../settings/context/HumanConnectors'
+import { defaultPolicy, newSourcePolicy, PolicyControls } from '../settings/context/SourceSetup'
 import { validChannelId } from '../settings/context/HumanConnectorCatalog'
 import { ConversationPicker, conversationId, useConversationPicker, type ConversationChoice } from '../settings/context/ConversationPicker'
 import './FindConversation.css'
 
-export type OpenConversation = 'collect' | 'review-text' | 'read'
+export type OpenConversation = 'collect' | 'review-text' | 'read' | 'scheduled'
 
 type FindProps = {
   collecting(source: HumanSource['source']): boolean
@@ -19,13 +19,15 @@ type FindProps = {
   onOpen(item: HumanSource, action: OpenConversation): void
 }
 
-/** The personal directory stores a target, never a grant. Only the reader starts collection. */
+/** An automatic new source belongs to the Host scheduler. The reader imports on demand. */
 export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
   const [account, verify] = useState<UserContextResultMap['context.account']>()
   const [choice, choose] = useState<ConversationChoice>()
-  const [retention, retain] = useState<HumanSource['retention']>('full')
-  const { connectors, error, reload } = useHumanConnectors(!!account)
-  const picker = useConversationPicker(account, connectors?.find(item => item.adapterId === account?.adapterId)?.capabilities)
+  const [policy, setPolicy] = useState(defaultPolicy)
+  const { connectors, error, reload } = useHumanConnectors(!!account, creationCapabilities)
+  const capabilities = connectors?.find(item => item.adapterId === account?.adapterId)?.capabilities
+  const picker = useConversationPicker(account, capabilities)
+  const { retention } = policy
   const action = useSettingsSave()
   const channelId = conversationId(choice)
   const ready = account && validChannelId(account.adapterId, channelId)
@@ -43,18 +45,25 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
   function save() {
     if (!account || !ready || busy || picker.open) return
     const name = typeof choice === 'object' && choice.name
+    const preferences = newSourcePolicy(policy, capabilities)
     void action.run(async () => {
       const { existing, ...item } = await api.userContext.call('context.source', {
-        source: { ...account, channelId }, createOnly: true, enabled: true, continuous: false, retention,
+        source: { ...account, channelId }, createOnly: true, ...preferences,
         ...(name && { displayName: name })
       })
       // An existing source can be paused, use a different retention policy or have a dated backfill in flight.
       if (!mounted.current) return
+      if (!existing && item.continuous) {
+        onOpen(item, 'scheduled')
+        return
+      }
       if (existing && item.enabled && item.retention === 'metadata' && retention === 'full') {
         onOpen(item, 'review-text')
         return
       }
-      const collect = !existing || (item.enabled && item.retention === retention && !hasPendingBackfill(item))
+      // A retry after losing the create receipt can return the same scheduled source.
+      const collect = item.enabled && item.retention === retention && !hasPendingBackfill(item) &&
+        !(item.continuous && preferences.continuous)
       onOpen(item, collect ? 'collect' : 'read')
     })
   }
@@ -65,18 +74,19 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
       <h2>Find a conversation</h2>
       <fieldset disabled={action.saving}>
         <AccountPicker active initialAccount={account?.accountId}
-          onReset={() => { verify(undefined); select(undefined) }}
+          onReset={reason => {
+            verify(undefined)
+            select(undefined)
+            if (reason === 'change') setPolicy(defaultPolicy)
+          }}
           onVerified={(adapterId, accountId) => verify({ adapterId, accountId })} />
         {account && <>
           {error && <div role="alert">{error} <Button onClick={reload}>Retry capabilities</Button></div>}
           <ConversationPicker picker={picker} choice={choice} onSelect={select}>
             {ready && <div className="inbox-find__save">
-              <p>Account <bdi>{account.accountId}</bdi> · Collect on this Host until caught up or paused. New sources are on demand. No access is granted to a Mote.</p>
-              <SegmentedControl aria-label="Keep from new messages" value={retention}
-                options={[{ value: 'full', label: 'Full messages' }, { value: 'metadata', label: 'Details only' }]}
-                onValueChange={value => { retain(value); action.resolve() }} />
-              <p>{retention === 'full' ? 'Keep message text for this and future collections.' :
-                'Keep sender, time, ID and type without message text.'}</p>
+              <p>Account <bdi>{account.accountId}</bdi> · No access is granted to a Mote.</p>
+              <PolicyControls creating="find" confirmed={capabilities} value={policy}
+                onChange={next => { setPolicy(next); action.resolve() }} />
               <p>Existing sources keep their settings. You’ll review any change to full messages first. Paused chats and unfinished imports won’t start automatically.</p>
               {action.state === 'error' && <p role="alert">{action.error || 'Could not confirm the saved source. Try again.'}</p>}
               <Button variant="primary" onClick={save} disabled={busy || action.saving}>

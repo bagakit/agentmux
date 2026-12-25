@@ -301,7 +301,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     choose(item)
     if (action === 'collect') void collectPage(item)
     else if (receipts.get(id)?.state !== 'collecting') {
-      const message = action === 'read' ? 'Opened saved history only. Existing collection settings were kept.' : ''
+      const message = action === 'scheduled' ? 'Saved. This Host will collect messages automatically.'
+        : action === 'read' ? 'Opened saved history only. Existing collection settings were kept.' : ''
       remember({ item, state: 'opened', message })
     }
   }

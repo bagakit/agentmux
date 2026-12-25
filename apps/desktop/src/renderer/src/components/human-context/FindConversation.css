@@ -24,4 +24,5 @@
   border-top: 1px solid var(--line-soft);
   padding-top: var(--sp-4);
 }
-.inbox-find__save p + p { color: var(--text-3); font-size: var(--fs-meta); }
+.inbox-find__save .source-policy { justify-self: stretch; }
+.inbox-find__save .source-policy + p { color: var(--text-3); font-size: var(--fs-meta); }

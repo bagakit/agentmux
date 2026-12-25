@@ -6,7 +6,7 @@ import './source-guide.css'
 const routes = [
   { title: 'For you', steps: [
     ['action.save', 'Save', 'Choose Add source, verify your account and select a chat. Choose Full message to keep text. Saving alone gives no Mote access.'],
-    ['action.download', 'Collect', 'Collect now reads one page. Choose Automatic in Edit source for regular checks. Start 7 days back, then resume from saved progress. Use Backfill dates for a different period.'],
+    ['action.download', 'Collect', 'Collect now reads one page. New chats default to automatic checks when available. Start with all available history or the last 7 days. Use Backfill dates for a different period.'],
     ['object.history', 'Read history', 'History opens what this Host has saved. If you kept details only, choose Full message in Edit source and collect those dates again for text.']
   ] },
   { title: 'For a Mote', steps: [
@@ -32,7 +32,7 @@ export function SourceGuide() {
           </button>)}
       </div>)}
       <div className="source-guide__note" id={id} role="status">
-        {selected ?? 'First chat check · Last 7 days. Use Backfill dates for a custom range.'}
+        {selected ?? 'Start with all available history or the last 7 days. Use Backfill dates for a custom range.'}
       </div>
     </div>
   </div>

@@ -138,6 +138,8 @@ export function HumanConnectorsPane({ active, onNavigate }: SettingsPaneProps) {
   </div>
 }
 
+export const creationCapabilities: ContextCapability[] = ['scheduled-history', 'all-history']
+
 export function useHumanConnectors(active: boolean, acceptCapabilities?: ContextCapability[]) {
   const { page, error, reload } = useContextRead(active, 'context.connectors', acceptCapabilities ? { acceptCapabilities } : {})
   return { connectors: page?.connectors.filter(item => item.identity === 'human') ?? null, error: error ?? '', reload }
@@ -145,12 +147,13 @@ export function useHumanConnectors(active: boolean, acceptCapabilities?: Context
 
 const labels: Record<ContextCapability, string> = {
   account: 'Account check', discover: 'Browse conversations', 'search-groups': 'Search joined groups', 'search-direct': 'Find existing direct chats', history: 'History', 'topic-history': 'Topic history', 'message-reactions': 'Read message reactions', range: 'Date range', edits: 'Detect edits', deletions: 'Detect deletions',
-  'on-demand': 'Share saved history by date only', 'scheduled-history': 'Automatic personal checks', send: 'Send with approval', automation: 'Automation events', document: 'Document edit details',
+  'on-demand': 'Share saved history by date only', 'scheduled-history': 'Automatic personal checks',
+  'all-history': 'Import all available history', send: 'Send with approval', automation: 'Automation events', document: 'Document edit details',
   ingress: 'Incoming messages', publish: 'Publishing', rooms: 'Rooms', api: 'API'
 }
 
 export function HumanConnectorPane({ adapter, active, onNavigate, navigationRequest }: SettingsPaneProps & { adapter: HumanAdapter }) {
-  const { connectors, error, reload } = useHumanConnectors(active, ['message-reactions', 'scheduled-history'])
+  const { connectors, error, reload } = useHumanConnectors(active, ['message-reactions', ...creationCapabilities])
   if (!active) return null
   const managed = navigationRequest?.humanAccountId
   const capabilities = connectors?.find(item => item.adapterId === adapter.id)?.capabilities

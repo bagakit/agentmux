@@ -16,7 +16,7 @@ const schema = z.strictObject({
     document: z.literal(true).optional(),
       chats: z.array(z.strictObject({ channelId: id, name: z.string().optional() }).transform(({ channelId, name }) => ({ channelId, ...(name && { name }) }))),
       manual: z.string().optional(),
-      policy: z.strictObject({ enabled: z.boolean(), continuous: z.boolean(), retention })
+      policy: z.strictObject({ enabled: z.boolean(), continuous: z.boolean(), retention, initialHistory: z.literal('all').optional() })
     }).nullable(),
     selected: z.array(z.strictObject({ source, retention, displayName: z.string().optional() }).transform(({ source, retention, displayName }) => ({ source, retention, ...(displayName && { displayName }) })))
   })

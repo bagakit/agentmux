@@ -14,11 +14,29 @@ import { ConversationPicker, useConversationPicker, type Conversation } from './
 import { collectionTiming, sourceKey } from '../../../lib/context-source'
 import { grantSelection } from './grantReview'
 import { documentSourceFor, humanConnectorName, sourceCapabilities, validChannelId } from './HumanConnectorCatalog'
-import { AccountPicker, useHumanConnectors } from './HumanConnectors'
+import { AccountPicker, creationCapabilities, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
 
 export type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
-const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'full' }
+type NewSourcePolicy = Policy & { initialHistory?: 'all' | 'recent' }
+export const defaultPolicy: NewSourcePolicy = { enabled: true, retention: 'full' }
+
+function offersFullHistory(capabilities: readonly ContextCapability[] | undefined) {
+  return capabilities?.includes('history') && capabilities.includes('all-history')
+}
+
+// Only the original Host can enable defaults. Preserve explicit choices,
+// including on-demand schedules and recent history from older drafts.
+export function newSourcePolicy(value: NewSourcePolicy, capabilities: readonly ContextCapability[] | undefined) {
+  const { enabled, retention } = value
+  const declared = capabilities?.includes('history') || capabilities?.includes('document')
+  return {
+    enabled, retention,
+    continuous: enabled && supportsPersonalChecks(capabilities) && (value.continuous ?? !!declared),
+    ...(enabled && offersFullHistory(capabilities) && value.initialHistory !== 'recent' && { initialHistory: 'all' as const })
+  }
+}
+
 export const retentionTitles = { metadata: 'Details only', full: 'Full message' }
 
 const PolicyCatalog = createContext<(ReturnType<typeof useHumanConnectors> & { observe(): () => void }) | null>(null)
@@ -27,7 +45,7 @@ const PolicyCatalog = createContext<(ReturnType<typeof useHumanConnectors> & { o
 export function SourcePolicies({ children }: { children: ReactNode }) {
   const readers = useRef(0)
   const [active, setActive] = useState(false)
-  const catalog = useHumanConnectors(active, ['scheduled-history'])
+  const catalog = useHumanConnectors(active, creationCapabilities)
   const observe = useCallback(() => {
     if (++readers.current === 1) setActive(true)
     return () => { if (--readers.current === 0) setActive(false) }
@@ -35,27 +53,39 @@ export function SourcePolicies({ children }: { children: ReactNode }) {
   return <PolicyCatalog.Provider value={{ ...catalog, observe }}>{children}</PolicyCatalog.Provider>
 }
 
-export const automaticCheckHelp = 'While this Host runs, it normally checks about once a minute. It reads updates from saved progress, or starts 7 days back.'
+export const automaticCheckHelp = 'While this Host runs, it normally checks about once a minute. Checks continue from saved progress.'
 
-export function PolicyFields({ adapterId, value, onChange, reported, documentDraft = false }: {
+export function PolicyFields({ adapterId, value, onChange, reported }: {
   reported?: readonly ContextCapability[] | undefined
   adapterId: string
   value: Policy
   onChange(value: Policy): void
-  documentDraft?: boolean
 }) {
   const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
   useEffect(observe, [observe])
   const current = connectors?.find(item => item.adapterId === adapterId)
   // Only Host responses can offer automatic collection. Local descriptions are labels only.
   const capabilities = current?.capabilities ?? reported
-  const { document: reportedDocument } = sourceCapabilities(adapterId, capabilities)
-  const document = documentDraft || reportedDocument
-  const confirmed = documentDraft && !reportedDocument ? undefined : capabilities
+  return <PolicyControls document={sourceCapabilities(adapterId, capabilities).document}
+    confirmed={capabilities} value={value} onChange={onChange}>
+    {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
+  </PolicyControls>
+}
+
+export function PolicyControls({ confirmed, value, onChange, creating, document = false, children }: {
+  confirmed: readonly ContextCapability[] | undefined
+  value: NewSourcePolicy
+  onChange(value: NewSourcePolicy): void
+  creating?: 'find' | 'setup'
+  children?: ReactNode
+  document?: boolean
+}) {
+  const policy = creating ? newSourcePolicy(value, confirmed) : value
+  const immediate = creating === 'find'
   const automatic = supportsPersonalChecks(confirmed)
   const archiveOnly = confirmed?.includes('on-demand')
   const timing = useId()
-  const mode = collectionTiming(value)
+  const mode = collectionTiming(policy)
   return <div className="context-policy source-policy">
     {document ? <div className="source-policy__retention">
       <strong>Latest edit only</strong>
@@ -73,22 +103,31 @@ export function PolicyFields({ adapterId, value, onChange, reported, documentDra
       <NativeSelect id={timing} value={mode}
         onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
         <option value="on">On demand</option>
-        {(value.continuous || automatic) && <option value="background">Automatic</option>}
-        <option value="off">Paused</option>
+        {(policy.continuous || automatic) && <option value="background">Automatic</option>}
+        {!immediate && <option value="off">Paused</option>}
       </NativeSelect>
       <small>{mode === 'off' ? 'Pause personal collection. Keep saved history.' :
         mode === 'background' ? !automatic ? 'This Host has not confirmed automatic checks.' :
           document ? 'This Host checks the latest edit automatically.' : automaticCheckHelp :
+        immediate ? 'Collect once now. Use Collect now when you want an update.' :
         automatic ? 'Use Collect now, or choose Automatic to check about once a minute while this Host runs.' :
           archiveOnly ? 'Use Collect now or the CLI. Automatic checks are unavailable on this Host.' :
             'Choose Collect now when you’re ready.'}</small>
     </div>
-    <small className="source-policy__scope">
+    {creating && !document && policy.enabled && offersFullHistory(confirmed) && <div className="source-policy__history">
+      <span>First collection</span>
+      <SegmentedControl aria-label="First collection" value={policy.initialHistory ?? 'recent'}
+        options={[{ value: 'all', label: 'All available' }, { value: 'recent', label: 'Last 7 days' }]}
+        onValueChange={initialHistory => onChange({ ...value, initialHistory })} />
+      <small>{policy.initialHistory === 'all' ? 'The first import can take time. Only messages available to this account can be saved.' :
+        'Start with the last 7 days, then collect new messages.'}</small>
+    </div>}
+    {!immediate && <small className="source-policy__scope">
       {archiveOnly ? 'Share saved history by date only. No live sync or Hook runs.' :
         confirmed?.includes('automation') ? 'Applies to new records for you, Motes and Hooks.' : 'Applies to new records only.'}
-      {' '}Saved history stays unchanged.{!document && ' Saving full messages does not change the schedule.'}
-    </small>
-    {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
+      {!creating && <> Saved history stays unchanged.{!document && ' Saving full messages does not change the schedule.'}</>}
+    </small>}
+    {children}
   </div>
 }
 
@@ -130,7 +169,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const [chats, setChats] = useState(() => new Map<string, Conversation>(original?.chats.map(item => [item.channelId, item])))
   const [document, setDocument] = useState(!!original?.document)
   const [manual, setManual] = useState(original?.manual)
-  const [policy, setPolicy] = useState(original?.policy ?? defaultPolicy)
+  const [policy, setPolicy] = useState<NewSourcePolicy>(() => original
+    ? { ...original.policy, initialHistory: original.policy.initialHistory ?? 'recent' } : defaultPolicy)
   const [errors, setErrors] = useState(new Map<string, string>())
   const [confirmed, setConfirmed] = useState(new Map<string, SavedReceipt>())
   const action = useSettingsSave()
@@ -138,19 +178,20 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const draftOwner = useRef<VerifiedAccount | undefined>(original ?
     { account: { adapterId: original.adapterId, accountId: original.accountId }, fromFile: original.fromFile } : previous)
   const [mismatch, setMismatch] = useState(false)
-  function retain(next: { document?: boolean; chats?: Map<string, Conversation>; manual?: string | undefined; policy?: Policy }, flush = false) {
+  function retain(next: { document?: boolean; chats?: Map<string, Conversation>; manual?: string | undefined; policy?: NewSourcePolicy }, flush = false) {
     if (!verified) return
     const choices = next.chats ?? chats
     const input = 'manual' in next ? next.manual : manual
-    const settings = next.policy ?? policy
+    const preferences = next.policy ?? policy
     const asDocument = next.document ?? document
     setDocument(asDocument)
     setChats(choices)
     setManual(input)
-    setPolicy(settings)
+    setPolicy(preferences)
+    const settings = newSourcePolicy(preferences, asDocument ? documentCapabilities : connector?.capabilities)
     const hasEdit = choices.size || !!input || asDocument || settings.retention !== defaultPolicy.retention ||
-      !settings.enabled || settings.continuous
-    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: { ...settings, continuous: !!settings.continuous },
+      !settings.enabled || preferences.continuous !== undefined || preferences.initialHistory !== undefined
+    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: settings,
       ...(asDocument && { document: true as const }), ...(input && { manual: input }),
       chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null, flush)
   }
@@ -171,7 +212,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
     draftOwner.current = undefined
     edit(null, true)
   }
-  const { connectors, error, reload } = useContext(PolicyCatalog)!
+  const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
+  useEffect(() => account ? observe() : undefined, [account, observe])
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const id = manual?.trim()
@@ -181,6 +223,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const supportsDocuments = account && declaration && connectors &&
     documentSourceFor(account.adapterId, connectors)?.id === declaration.id
   const sourceAdapterId = document ? declaration?.id : account?.adapterId
+  const documentCapabilities = supportsDocuments ? connectors?.find(item => item.adapterId === declaration?.id)?.capabilities : undefined
+  const capabilities = document ? documentCapabilities : connector?.capabilities
   const valid = document ? supportsDocuments && (!id || declaration.channel.test(id)) &&
     [...chats.keys()].every(token => declaration.channel.test(token)) :
     !id || account && validChannelId(account.adapterId, id)
@@ -210,7 +254,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
         try {
           saved.push(await api.userContext.call('context.source', {
             source: { adapterId: sourceAdapterId, accountId: account.accountId, channelId },
-            createOnly: true, ...policy, ...(document && { retention: 'metadata' as const }), ...(name && { displayName: name })
+            createOnly: true, ...newSourcePolicy(policy, capabilities),
+            ...(document && { retention: 'metadata' as const }), ...(name && { displayName: name })
           }))
         } catch (cause) { failures.set(channelId, presentError(cause)) }
       }
@@ -295,8 +340,9 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       </div>}
       {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
         <p key={key}><code>{key}</code> · {error}</p>)}</div>}
-      {sourceAdapterId && <PolicyFields adapterId={sourceAdapterId} documentDraft={document}
+      {sourceAdapterId && <PolicyControls creating="setup" confirmed={capabilities} document={document}
         value={policy} onChange={policy => retain({ policy })} />}
+      {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
     </>}
     <div className="source-setup__actions">
       {account && <span>Existing sources keep their settings and progress.</span>}
