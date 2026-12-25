@@ -199,9 +199,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const threadRuntimeId = threadClient?.runtimeOwnerIdentity?.()?.runtimeId
   const threadScope = thread && threadRuntimeId ? mobileMainThreadScope(thread, threadRuntimeId) : undefined
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const available = Boolean(client && agentSessionId && connection.state === 'connected' && !disconnected && sessionState !== 'retired' && sessionState !== 'deleted')
   const visit = useMemo(() => ({}), [threadClient, threadScope, agentSessionId, visible, local])
-  const current = useRef({ client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup, visit, moteSource })
-  current.current = { client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup, visit, moteSource }
+  const current = useRef({ client, threadClient, agentSessionId, visible, available, onRolloverRequired, onThreadSetup, visit, moteSource })
+  current.current = { client, threadClient, agentSessionId, visible, available, onRolloverRequired, onThreadSetup, visit, moteSource }
   const captureThreadVisit = () => {
     const revision = threadNavigationRevision?.(), recordId = getDeviceWorkface().recordIdentity()
     return () => current.current.visit === visit && current.current.visible &&
@@ -241,7 +242,6 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   }
   visibleThreads.current = pendingThreads
   const [attemptKey, attempt] = draftAttempt ?? latestThreadAttempt ?? [draftKey, undefined]
-  const available = Boolean(client && agentSessionId && connection.state === 'connected' && !disconnected && sessionState !== 'retired' && sessionState !== 'deleted')
   async function readSession(source: MobileConversationClient, id: string) {
     const observed = await readMobileConversationSession(source, id)
     if (!observed.session || observed.metadata.state !== 'active') throw Object.assign(new Error(observed.metadata.issue ??
@@ -894,6 +894,38 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     local.savePrompt()
     if (mounted.current) redraw(value => value + 1)
   }
+  // After a reload the delivery receipt survives, but the editor revision does
+  // not. Equal text can be a newer draft: neither erase it nor silently send it.
+  const [repeat, setRepeat] = useState<{ original: PromptAttempt; visit: object; explicit: boolean; bodyOnly: boolean } | null>(null)
+  function restoredDelivery(original = scopedAttempt(draftKey)) {
+    if (!original || original.phase !== 'confirmed' || original.movedToDraft || !original.draft) return
+    const owner = original.manualInput?.runtimeId ?? original.request?.runtimeId ?? original.originalRuntimeId
+    if (owner && runtimeId && owner !== runtimeId) return
+    if (original.manualInput && original.manualInput.agentSessionId !== agentSessionId) return
+    if ((original.textSource?.key ?? draftKey) !== textDraftKey || original.textSource?.recordId !== textDraft?.recordId) return
+    const producer = producers.current.get(original)
+    if (producer?.cleared || (producer?.revision ?? 0) !== draftEdits.current) return
+    return original.draft === textDrafts.get(textDraftKey) ? original : undefined
+  }
+  async function submitDraft(explicit = true, preparation?: MobilePromptPreparation | null, bodyOnly = false) {
+    const original = !preparation && restoredDelivery()
+    if (original) {
+      setRepeat({ original, visit, explicit, bodyOnly })
+      return
+    }
+    setRepeat(null)
+    await submit(explicit, undefined, draftKey, preparation, bodyOnly)
+  }
+  const deliveredDraft = exactAttempt && restoredDelivery(exactAttempt)
+  const repeatDraft = repeat && repeat.visit === visit && repeat.original === deliveredDraft && visible && !preparingKeys.current.has(draftKey) ? {
+    bodyOnly: repeat.bodyOnly, explicit: repeat.explicit,
+    send() {
+      if (!mounted.current || current.current.visit !== visit || !current.current.visible || !current.current.available ||
+          !local.isOriginalRecord() || isTextTargetCurrent?.() === false || repeat.original !== restoredDelivery()) return
+      setRepeat(null)
+      return submit(repeat.explicit, undefined, draftKey, undefined, repeat.bodyOnly)
+    }
+  } : null
   async function submit(explicit = true, originalBody?: PromptAttempt, selectedKey = draftKey, preparation?: MobilePromptPreparation | null, bodyOnly = false): Promise<void> {
     const selectedSource = moteSource && structuredClone(moteSource)
     const exact = scopedAttempt(selectedKey)
@@ -1383,9 +1415,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (runtimeId && hostId && runId && sessionId) confirmedAttachmentPrompt = { operationId: attempt.operationId, body: attempt.draft, source: { runtimeId, hostId, sessionId, runId } }
   }
   return { draftKey, textDraftKey, draft, attemptKey, attempt, clearedInput,
-    conflicts: local.conflicts.filter(item => mobilePromptConflictVisible(item, [draftKey, textDraftKey], scope)), available, diagnostics, setDraft, submit, promptActions,
-    confirmedAttachmentPrompt,
-    sendBodyOnly: () => submit(true, undefined, draftKey, undefined, true),
+    conflicts: local.conflicts.filter(item => mobilePromptConflictVisible(item, [draftKey, textDraftKey], scope)), available, diagnostics, setDraft, submit: submitDraft, repeatDraft, promptActions,
+    confirmedAttachmentPrompt, deliveredDraft: Boolean(deliveredDraft),
+    sendBodyOnly: () => submitDraft(true, undefined, true),
     preparing: Boolean(preparingKeys.current.get(draftKey) && !preparingKeys.current.get(draftKey)!.cancelled),
     hasAnyPreparation: () => [...preparingKeys.current.values()].some(item => !item.cancelled),
     isDispatchedPrompt: dispatched.includes,

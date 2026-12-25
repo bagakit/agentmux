@@ -285,7 +285,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts: promptConflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts: promptConflicts, available, diagnostics, setDraft, submit, deliveredDraft, repeatDraft, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, promptGroupId, clearedInput, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
@@ -870,6 +870,14 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
               return appendNamedFileReference('', path, original.identity.name)
             }, { separate: 'attachment' })
           }} />
+            {repeatDraft && (!hasPendingAttachments || repeatDraft.bodyOnly) && <aside className="mobile-send-status" aria-live="polite">
+              <div className="mobile-send-status__summary">
+                <button type="button" className="mobile-text-button" disabled={!available} onClick={() => void repeatDraft.send()}>
+                  {repeatDraft.bodyOnly ? '仅将正文作为新消息发送' : repeatDraft.explicit ? '作为新消息发送' : '按普通方式另发'}
+                </button>
+                <span>草稿已保留，未重发</span>
+              </div>
+            </aside>}
             {sessionShortcuts}
           </>}
           active={visible} onCompletionQuery={onCompletionQuery}
@@ -894,16 +902,17 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
               actionFor={posture.actionFor} />
           } : {})}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
-          {...(pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } :
-            isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
+          {...(deliveredDraft && !hasPendingAttachments ? { submitCaption: '已发过', submitLabel: '已发过，查看发送选项' } :
+            pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } : {})}
+          {...(!pendingDraft && isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : receiptHint ?? '发消息'}
           hasPendingContent={hasPendingAttachments}
           onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {
-            onSubmit: () => void submit(true, undefined, draftKey, attachmentControls.current?.captureForSend()),
+            onSubmit: () => void submit(true, attachmentControls.current?.captureForSend()),
             onQueue: () => {
               const preparation = attachmentControls.current?.captureForSend()
               void submit(Boolean(moteDirectAgent === false && !isWorking && !reading.session?.pendingInteraction && !preparation),
-                undefined, draftKey, preparation)
+                preparation)
             }
           } : {})}
           onAttach={onAttach ?? (() => { void attachmentControls.current?.choose() })}

@@ -287,8 +287,12 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     state.canSave = false
     state.notice = '暂时读不到这台手机上的草稿，已存的记录尚未覆盖。可以继续编辑和复制，但修改只留在当前页面。请恢复设备存储后重新读取。'
   }
-  function capturePrompt(intent: PromptAttempt, previous?: Omit<PromptAttempt, 'message'>): Omit<PromptAttempt, 'message'> {
-    const phase = storedPhase(intent), draft = phase === 'confirmed' && !intent.manualInput ? '' : intent.draft
+  function capturePrompt(intent: PromptAttempt, previous: Omit<PromptAttempt, 'message'> | undefined, key: string): Omit<PromptAttempt, 'message'> {
+    const phase = storedPhase(intent)
+    // Keep the comparison across a second reload only while that editor still
+    // holds the same text. A completed Enter normally releases its body.
+    const sameEditor = !intent.mainThread && drafts.get(intent.textSource?.key ?? key) === intent.draft
+    const draft = phase === 'confirmed' && !intent.manualInput && !sameEditor ? '' : intent.draft
     if (previous) {
       const { message, inputReceipt, mainRecord, retryThreadRecovery, ...persistent } = intent
       persistent.draft = draft
@@ -315,10 +319,10 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     }
   }
   function captureRows<Live, Saved>(values: Map<string, Live>, previous: Array<[string, Saved]> | undefined,
-    capture: (item: Live, prior?: Saved) => Saved): Array<[string, Saved]> {
+    capture: (item: Live, prior: Saved | undefined, key: string) => Saved): Array<[string, Saved]> {
     let rows: Array<[string, Saved]> | undefined, index = 0
     for (const [key, item] of values) {
-      const prior = previous?.[index], value = capture(item, prior?.[0] === key ? prior[1] : undefined)
+      const prior = previous?.[index], value = capture(item, prior?.[0] === key ? prior[1] : undefined, key)
       if (prior?.[0] !== key || prior[1] !== value) rows ??= previous?.slice(0, index) ?? []
       rows?.push([key, value])
       index++
@@ -408,7 +412,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         const intent = structuredClone(value) as Omit<PromptAttempt, 'message'>, live = attempts.get(key)
         const phase = intent.phase === 'sending' ? 'unknown' : intent.phase
         const wasConfirmed = live?.phase === 'confirmed'
-        if (live && intent.phase === 'confirmed' && adoptConfirmedPrompt(live, capturePrompt(live), intent)) {
+        if (live && intent.phase === 'confirmed' && adoptConfirmedPrompt(live, capturePrompt(live, undefined, key), intent)) {
           if (!wasConfirmed) {
             // A previously observed wait cannot remain actionable once another
             // page has confirmed this submission. Its stop reference is retained.
@@ -505,7 +509,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         row.acknowledged = revision
         durableBaseline = withRow(durableBaseline, edit.bucket, edit.key, value)
         const prompt = edit.bucket === 'attempts' ? attempts.get(edit.key) : undefined
-        const current = edit.bucket === 'attempts' ? prompt && capturePrompt(prompt)
+        const current = edit.bucket === 'attempts' ? prompt && capturePrompt(prompt, undefined, edit.key)
           : isTextBucket(edit.bucket) ? textValues[edit.bucket].get(edit.key) : replyValue(edit.bucket, edit.key)
         if (row.revision !== revision || !sameConversationValue(current, edit.next)) continue
         baseline = withRow(baseline, edit.bucket, edit.key, value)
