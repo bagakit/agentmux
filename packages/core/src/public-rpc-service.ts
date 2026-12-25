@@ -357,6 +357,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   diagnosticCoreAuthority?(scope: AgentMuxRpcCoreClient): import('./diagnostic-evidence.js').AgentMuxDiagnosticAuthorityObservation | Promise<import('./diagnostic-evidence.js').AgentMuxDiagnosticAuthorityObservation>
   conversationLandmarks?: ConversationLandmarkStore
   storageRecovery?: StorageRecoveryPort
+  authorityHistory?: Pick<import('./agent-creation-authority.js').AgentMuxCreationAuthority, 'authorityHistory'>
   signingRecovery?: import('./agent-signing-recovery.js').SigningRecoveryPort
   storageRecoveryExports?: StorageRecoveryExportsPort
   notesStorage?: NotesStoragePort
@@ -1779,6 +1780,12 @@ export class AgentMuxRpcService {
         parseStorageRecoveryResult<StorageRecoveryMethod>(method, result, input) as AgentMuxRpcResult<M>
       context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
       context.signal?.throwIfAborted()
+      if (method === 'storage.authority.history') {
+        const audit = this.ports.authorityHistory
+        if (!audit) throw new AgentMuxError('Authority history is unavailable on this original Core.', 'CONTROL_UNAVAILABLE')
+        const page = await audit.authorityHistory(input as StorageRecoveryParamsMap['storage.authority.history'])
+        return decodeStorage(page)
+      }
       if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
         const signing = this.ports.signingRecovery
         if (!signing) throw new AgentMuxError('The original live signing owner is unavailable.', 'CONTROL_UNAVAILABLE')

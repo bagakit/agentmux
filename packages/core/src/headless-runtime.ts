@@ -96,6 +96,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
   let executionReader: Promise<AgentMuxHostedClient> | undefined
   let hostRoutes: HostRouteGateway | undefined
   let storageRecovery: AgentMuxStorageRecovery | undefined
+  let auditBaseline: Promise<void> | undefined
   // A supplied endpoint/administration borrows its original owner (e.g. Host).
   // Only the durable standalone entry composes its own portable device owner.
   const deviceAccess = storePath !== null && !options.meshEndpoint && !options.service?.deviceAdministration ? createAgentMuxDeviceAccess(store) : undefined
@@ -121,7 +122,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
       deviceAccess?.close()
       producerLeaseActive = false // revoke borrowing synchronously, before any close/observer await
       return stopping ??= (async () => {
-      try { await server?.stop() }
+      try { await server?.stop(); await auditBaseline }
       finally { try { try { await storageRecovery?.dispose(); hostRoutes?.dispose(); await executionBindings?.dispose(); await (await executionReader)?.dispose(); await capsules?.dispose(); await hosted?.dispose() } finally { await client?.dispose() } }
         finally { try { await deviceAccess?.flush() } finally { await endpointLease?.close(); await semanticLease.close() } } }
       })()
@@ -257,7 +258,12 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     }
     server = new AgentMuxControlServer({ ...folders, ...options.service, socketPath, meshState: { directory: stateDirectory, owner: { runtimeId, ownerInstanceId } }, ...(options.http ? { http: options.http } : {}),
       ...(storageRecovery ? { storageRecovery } : {}),
-      ...(signingRecovery ? { signingRecovery } : {}),
+      ...(signingRecovery ? { signingRecovery, authorityHistory: {
+        async authorityHistory(input) {
+          await auditBaseline
+          return await creationAuthority.authorityHistory(input)
+        }
+      } } : {}),
       ...(options.relayGateway === undefined ? {} : { relayGateway: options.relayGateway }),
       ...((options.meshEndpoint ?? deviceAccess?.endpoint) ? { meshEndpoint: options.meshEndpoint ?? deviceAccess!.endpoint } : {}),
       ...(deviceAccess ? {
@@ -279,6 +285,10 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
       hostedRuntime: () => hosted!,
       onControlEndpointState: state => hosted?.publishControlEndpointState(state) })
     await server.start()
+    // An observation is not a grant. The original serving Core remains usable if evidence cannot be saved.
+    // Join the original local identity load. Never wait for a remote peer or delay serving Unix clients.
+    if (signingRecovery) auditBaseline = server.originalMeshReady().catch(() => {})
+      .then(() => creationAuthority.recordAuthorityObservation()).catch(() => {})
     storageRecovery?.start({ automatic: options.automaticBackups === true })
     capsules.start()
     hosted.publishControlEndpointState(server.controlEndpointState())

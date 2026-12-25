@@ -124,6 +124,7 @@ export class AgentMuxControlServer {
   private readonly relayGateway: CoreMeshNetworks
   private readonly localPrincipal: AgentMuxRpcPrincipal = { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` }
   readonly path: string
+  originalMeshReady() { return this.relayGateway.originalReady() }
   localMeshPeer(domain?: string) { return this.relayGateway.localPeer(domain) }
   constructor(private readonly options: AgentMuxControlServerOptions = {}, path?: string) {
     this.relayGateway = new CoreMeshNetworks(options.relayGateway, options.meshState, options.meshEndpoint ? { source: options.meshEndpoint, server: this } : undefined,

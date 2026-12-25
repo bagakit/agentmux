@@ -1,3 +1,4 @@
+import { parseAuthorityHistory, parseAuthorityHistoryInput, type AuthorityHistoryInput, type AuthorityHistory } from './agent-authority-history.js'
 import { AgentMuxError } from './errors.js'
 import { archiveProbeLimit, optimizationOutcomes, type RecoveryOptimization } from './storage-optimization.js'
 import { rpcRecord } from './rpc-data.js'
@@ -11,6 +12,7 @@ import type { SigningRecoveryView, SigningReplacementRequest } from './agent-sig
 export const STORAGE_RECOVERY_METHODS = {
   'storage.backup.create': 'long', 'storage.backup.list': 'long',
   'storage.backup.inspect': 'long', 'storage.backup.optimize': 'long', 'storage.recovery.status': 'short',
+  'storage.authority.history': 'long',
   'storage.signing.inspect': 'long', 'storage.signing.replace': 'long',
   'storage.retention.inspect': 'long', 'storage.retention.preview': 'long', 'storage.retention.apply': 'long',
   'storage.source.capture': 'long', 'storage.source.release': 'long', 'storage.source.inspect': 'short',
@@ -24,6 +26,7 @@ export type StorageRecoveryParamsMap = {
   'storage.backup.list': { requireIdle?: true }
   'storage.backup.inspect': { generationId: string }
   'storage.recovery.status': Record<string, never>
+  'storage.authority.history': AuthorityHistoryInput
   'storage.signing.inspect': { operationId?: string }
   'storage.signing.replace': SigningReplacementRequest
   'storage.retention.inspect': Record<string, never>
@@ -45,6 +48,7 @@ export type StorageRecoveryResultMap = {
   'storage.backup.list': Awaited<ReturnType<AgentMuxStorageRecovery['inventory']>>
   'storage.backup.inspect': { generation: RecoveryGeneration }
   'storage.recovery.status': { status: RecoveryStatus }
+  'storage.authority.history': AuthorityHistory
   'storage.signing.inspect': SigningRecoveryView
   'storage.signing.replace': SigningRecoveryView
   'storage.retention.inspect': { policy: RecoveryRetentionPolicy }
@@ -101,6 +105,7 @@ const isSigningFingerprint = (value: unknown): value is string | null =>
   value === null || typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
 
 export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(method: M, value: unknown): StorageRecoveryParamsMap[M] {
+  if (method === 'storage.authority.history') return parseAuthorityHistoryInput(value) as StorageRecoveryParamsMap[M]
   if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
     const p = rpcRecord(value, method === 'storage.signing.inspect' ? ['operationId'] : ['operationId', 'runtimeId', 'expectedFingerprint'])
     if (method === 'storage.signing.inspect') return (p.operationId === undefined ? {} : {
@@ -239,6 +244,12 @@ function retentionPoint(point: Record<string, unknown>) {
   return { generationId: identifier(point.generationId), createdAt: count(point.createdAt) }
 }
 export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(method: M, value: unknown, params: StorageRecoveryParamsMap[M]): StorageRecoveryResultMap[M] {
+  if (method === 'storage.authority.history') {
+    const page = parseAuthorityHistory(value)
+    const { before, limit = 50 } = params as AuthorityHistoryInput
+    if (page.events.length > limit || before !== undefined && page.events.some(event => event.sequence >= before)) return invalid()
+    return page as StorageRecoveryResultMap[M]
+  }
   if (method === 'storage.backup.optimize') {
     const p = rpcRecord(value, ['outcome', 'probed', 'hashedBytes', 'archiveReadBytes', 'nextCursor'], 'CONTROL_PROTOCOL_ERROR')
     const outcome = optimizationOutcomes.find(item => item === p.outcome)

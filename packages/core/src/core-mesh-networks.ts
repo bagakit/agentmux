@@ -50,6 +50,7 @@ export class CoreMeshNetworks implements MeshNetworkPort {
     if (this.state) void this.scan()
   }
 
+  originalReady() { return this.original.ready() }
   inspect() { return this.original.inspect() }
 
   localPeer(domain?: string) {
