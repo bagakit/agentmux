@@ -423,6 +423,7 @@ export async function registerIpc(args: {
   spatialLinks?: SpatialLinkIngress
   zoomCommands?: ZoomCommands
   performanceScene?: PerformanceSceneOwner
+  storage?: import('@agentmux/core/storage-inventory').StorageInventory
   appMemory?: import('./app-memory-evidence.js').AppMemoryEvidenceOwner
   performanceHeap?: RendererHeapSnapshotOwner
   clientIncidents?: ClientIncidentArchive
@@ -919,6 +920,7 @@ export async function registerIpc(args: {
   const metrics = createResourceMetricsPort({ sampler: args.runtime.resourceSampler, currentWindow: currentMetricsWindow, profiler, tracer, memory, animations, allocations, cache,
     ...(args.performanceHeap ? { heap: { owner: args.performanceHeap, dependencies: { contents, currentTarget: currentRendererCaptureTarget,
       host: () => ({ kind: 'unix-host' as const, hostId: 'local' as const, hostname: hostname(), mainPid: process.pid }) } } } : {}),
+    ...(args.storage ? { storage: args.storage } : {}),
     ...(args.appMemory ? { appMemory: args.appMemory } : {}),
     ...(args.performanceScene ? { scene: { owner: args.performanceScene, currentTarget: currentRendererCaptureTarget, loaded: () => ({ mainPid: process.pid,
       package: args.loadedPackage ?? null, renderer: contents.isLoadingMainFrame() ? null : args.loadedRenderer?.() ?? null }) } } : {}) })

@@ -7,6 +7,7 @@ import { AgentMuxError } from './errors.js'
 import { normalizeStoredAgentSession } from './agent-session-store.js'
 import { initializeLegacyClosedCreationSchema, readCurrentSessionDatabase, syncSessionDatabase } from './agent-session-database.js'
 import { hashRecoveryFile, requireRecoverySpace } from './storage-snapshot.js'
+import { inlineRecoverySegments } from './session-tier-recovery.js'
 
 import type { SessionInputRestorePreparation, SessionInputRestorePrepared, RestoredInputSelector } from './input-restoration-contract.js'
 
@@ -38,6 +39,9 @@ export async function prepareSessionInputRestore(livePath: string, input: Sessio
     await backup(source, file); await chmod(file, 0o600)
     const after = await hashRecoveryFile(input.sourcePath)
     if (after.sha256 !== before.sha256 || after.bytes !== before.bytes) invalid('The qualified original snapshot changed during preparation.')
+    // An offline original can reference details outside SQLite. Resolve only
+    // verified segments at the enrolled target, inside this private candidate.
+    await inlineRecoverySegments(file, livePath, incarnation, 'restore')
     const namespace=recoveryInputNamespace(incarnation,input.operationId,before.sha256)
     const {inputEpoch}=namespace
     let heldInitialInputs=0,heldFutureIntents=0

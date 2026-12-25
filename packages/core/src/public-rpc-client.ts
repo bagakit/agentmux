@@ -1,5 +1,5 @@
 import { terminalSnapshotStream, unpackTerminalSnapshot } from './attachment-snapshot-wire.js'
-import { isSessionTierCall } from './rpc-local-user.js'
+import { isLocalStorageCall } from './rpc-local-user.js'
 import { parseAgentSessionTierInput } from './agent-session-record.js'
 import { parseScheduleRpcParams } from './public-rpc-schedules.js'
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
@@ -413,6 +413,8 @@ class RpcClient implements AgentMuxRpcClient {
     handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions & PromptOpening = {}, route = this.route, legacyReply = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
     if (this.closed) throw new AgentMuxError('RPC client is disposed.', 'CONTROL_CANCELLED')
     const endpoint = route.endpoint
+    if (method === 'system.metrics.storage.inspect' && endpoint.transport !== 'unix')
+      throw new AgentMuxError('Inspect storage on the original local Unix endpoint.', 'CONTROL_PERMISSION_DENIED')
     const body = rpcRecord(params)
     if ((method === 'connection.credential.store' || method === 'connection.credential.identify' || method === 'connection.credential.enroll') && route.endpoint.transport === 'http') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
     if (Object.hasOwn(body, 'acceptSnapshotEncoding')) throw new AgentMuxError('Terminal encoding is a transport option.', 'INVALID_CONTROL_REQUEST')
@@ -633,8 +635,8 @@ class RpcClient implements AgentMuxRpcClient {
     return { response, reader: finalReader!, ...(subscriptionId === undefined ? {} : { subscriptionId }) }
   }
   async call<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, options: AgentMuxRpcCallOptions = {}): Promise<AgentMuxRpcResult<M>> {
-    if ((this.endpoint.transport === 'ssh' || this.endpoint.transport === 'tailcat') && isSessionTierCall(method, params))
-      throw new AgentMuxError('Change storage on the original local Unix endpoint.', 'CONTROL_PERMISSION_DENIED')
+    if ((this.endpoint.transport === 'ssh' || this.endpoint.transport === 'tailcat') && isLocalStorageCall(method, params))
+      throw new AgentMuxError('Use the original local Unix endpoint for this storage operation.', 'CONTROL_PERMISSION_DENIED')
     if (method === 'agent.history.record.tier') params = parseAgentSessionTierInput(params) as AgentMuxRpcParams<M>
     if (isAgentMuxRpcDeviceMethod(method) && method !== 'device.hello' && method !== 'device.link' && this.endpoint.transport !== 'unix') {
       throw new AgentMuxError('Device management requires the local Unix endpoint and a local user. Nothing was connected or submitted.', 'CONTROL_PERMISSION_DENIED')

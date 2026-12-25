@@ -19,8 +19,8 @@ export function isOriginalLocalUser(context: RpcAuthority) {
 
 /** A remote stdio connection terminates on a local Unix socket. Block both spellings
  * before they could acquire its authority, without decoding unrelated SDK payloads. */
-export function isSessionTierCall(method: string, params: unknown): boolean {
-  if (method === 'agent.history.record.tier') return true
+export function isLocalStorageCall(method: string, params: unknown): boolean {
+  if (method === 'system.metrics.storage.inspect' || method === 'agent.history.record.tier') return true
   if (method !== 'runtime.invoke') return false
   const invocation = (params as { invocation?: unknown } | undefined)?.invocation
   if (!invocation || typeof invocation !== 'object') return false

@@ -45,6 +45,7 @@ import type { RendererAnimationsInput, RendererAnimationsResult } from './render
 import type { RendererTraceInput, RendererTraceResult } from './renderer-trace.js'
 import type { AgentMuxMetricsPort, MetricsObservation } from './metrics.js'
 export * from './metrics.js'
+export * from './storage-observation.js'
 export { createInputPerformanceRecorder, readInputObservation } from './performance-diagnostics.js'
 export { isTerminalMouseReportPayload } from './terminal-input-protocol.js'
 export type { InputObservationReference, InputPerformanceSnapshot, InputPerformanceSender, InputPerformanceHandle } from './performance-diagnostics.js'
@@ -285,7 +286,7 @@ export type AgentMuxArrangeMode =
   | { kind: 'active-first' }
 
 type RequestBase = { schemaVersion: typeof AGENTMUX_CONTROL_SCHEMA_VERSION; requestId: string }
-export type AgentMuxControlMetricsRequest = RequestBase & ({ operation: 'metrics.get' } | { operation: 'metrics.watch' } | { operation: 'metrics.app-memory.inspect' } | ({ operation: 'metrics.scene.capture' } & RendererSceneCaptureInput) | ({ operation: 'metrics.scene.inspect' } & RendererSceneInspectInput) | ({ operation: 'metrics.allocations.capture' } & RendererAllocationsInput) | ({ operation: 'metrics.cache.inspect' } & RendererCacheInput) | ({ operation: 'metrics.cache.reclaim' } & RendererCacheInput) | ({ operation: 'metrics.memory.inspect' } & RendererMemoryInput) | ({ operation: 'metrics.memory.workers.inspect' } & RendererWorkerMemoryInput) | ({ operation: 'metrics.heap.capture' } & RendererHeapSnapshotInput) | ({ operation: 'metrics.heap.inspect' } & RendererHeapSnapshotInspectInput) | ({ operation: 'metrics.animations.inspect' } & RendererAnimationsInput) | ({ operation: 'metrics.profile.capture' } & RendererV8ProfileInput) | ({ operation: 'metrics.trace.capture' } & RendererTraceInput))
+export type AgentMuxControlMetricsRequest = RequestBase & ({ operation: 'metrics.get' } | { operation: 'metrics.watch' } | { operation: 'metrics.app-memory.inspect' } | { operation: 'metrics.storage.inspect'; refresh?: boolean } | ({ operation: 'metrics.scene.capture' } & RendererSceneCaptureInput) | ({ operation: 'metrics.scene.inspect' } & RendererSceneInspectInput) | ({ operation: 'metrics.allocations.capture' } & RendererAllocationsInput) | ({ operation: 'metrics.cache.inspect' } & RendererCacheInput) | ({ operation: 'metrics.cache.reclaim' } & RendererCacheInput) | ({ operation: 'metrics.memory.inspect' } & RendererMemoryInput) | ({ operation: 'metrics.memory.workers.inspect' } & RendererWorkerMemoryInput) | ({ operation: 'metrics.heap.capture' } & RendererHeapSnapshotInput) | ({ operation: 'metrics.heap.inspect' } & RendererHeapSnapshotInspectInput) | ({ operation: 'metrics.animations.inspect' } & RendererAnimationsInput) | ({ operation: 'metrics.profile.capture' } & RendererV8ProfileInput) | ({ operation: 'metrics.trace.capture' } & RendererTraceInput))
 /** A host-owned, content-free client observation; the host owns its concrete schema. */
 export type AgentMuxControlInspectClientRequest = RequestBase & { operation: 'inspect.client'; conversation?: ConversationConsumerQuery }
 export type AgentMuxControlInspectMoteContextRequest = RequestBase & {
@@ -917,6 +918,7 @@ export type AgentMuxControlResult =
   | { operation: 'metrics.scene.capture'; capture: RendererSceneCaptureResult }
   | { operation: 'metrics.scene.inspect'; inspection: RendererSceneInspection }
   | { operation: 'metrics.profile.capture'; capture: RendererV8ProfileResult }
+  | { operation: 'metrics.storage.inspect'; observation: import('./storage-observation.js').StorageObservation }
   | { operation: 'metrics.cache.inspect'; observation: RendererCacheResult }
   | { operation: 'metrics.cache.reclaim'; observation: RendererCacheResult }
   | { operation: 'metrics.memory.inspect'; observation: RendererMemoryResult }
@@ -1203,6 +1205,7 @@ const OPERATION_BUDGET: Record<AgentMuxControlRequest['operation'], 'long' | 'sh
   'metrics.get': 'short',
   'metrics.app-memory.inspect': 'short',
   'metrics.watch': 'short',
+  'metrics.storage.inspect': 'short',
   'metrics.cache.inspect': 'short',
   'metrics.cache.reclaim': 'short',
   'metrics.memory.inspect': 'short',

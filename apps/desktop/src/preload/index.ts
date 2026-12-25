@@ -123,6 +123,7 @@ const api: AgentMuxPreloadApi = {
   executeRendererCache,
   waitForTerminalBatch: delayMs => ipcRenderer.invoke(TERMINAL_BATCH_CHANNEL, delayMs),
   performance: {
+    storage: action => ipcRenderer.invoke('metrics:storage', action),
     inspectCache: input => ipcRenderer.invoke('metrics:inspectCache', input),
     reclaimCache: input => ipcRenderer.invoke('metrics:reclaimCache', input),
     captureHeapSnapshot: input => ipcRenderer.invoke('metrics:captureHeapSnapshot', input),

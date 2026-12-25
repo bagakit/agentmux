@@ -45,7 +45,7 @@ export function rpcText(value: unknown, label: string): string {
 /** Adapt public named params into the original owner DTO, never an old wire. */
 export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METHODS,
   value: unknown, caller?: AgentMuxControlCaller): AgentMuxControlRequest {
-  const source = rpcRecord(value)
+  const source = rpcRecord(value, method === 'system.metrics.storage.inspect' ? ['refresh'] : undefined)
   if (['schemaVersion', 'requestId', 'operation', 'caller', 'resource'].some(key => Object.hasOwn(source, key))) {
     throw new AgentMuxError('RPC business parameters cannot contain an internal Control envelope.', 'INVALID_CONTROL_REQUEST')
   }

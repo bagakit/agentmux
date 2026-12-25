@@ -506,6 +506,10 @@
       "types": "./dist/durable-write.d.ts",
       "import": "./dist/durable-write.js"
     },
+    "./storage-inventory": {
+      "types": "./dist/storage-inventory.d.ts",
+      "import": "./dist/storage-inventory.js"
+    },
     "./storage-recovery": {
       "types": "./dist/storage-recovery.d.ts",
       "import": "./dist/storage-recovery.js"

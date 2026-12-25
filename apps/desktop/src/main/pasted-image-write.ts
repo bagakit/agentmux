@@ -10,8 +10,12 @@ const extensions = new Set<string>(PASTED_IMAGE_EXTENSIONS)
 export type PastedImageWriteReceipt = { path: string; sha256: string; byteLength: number; diskDurability: 'confirmed' }
 
 /** Verify the original object, including on retry. A hash-shaped filename is not a receipt. */
-async function confirm(path: string, bytes: Buffer): Promise<void> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+async function confirmIfPresent(path: string, bytes: Buffer): Promise<boolean> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  if (!file) return false
   try {
     const before = await file.stat()
     if (!before.isFile() || before.size !== bytes.length) throw new Error('The retained pasted image differs from the original bytes.')
@@ -30,6 +34,7 @@ async function confirm(path: string, bytes: Buffer): Promise<void> {
     await file.sync()
     const named = await lstat(path)
     if (!named.isFile() || named.dev !== after.dev || named.ino !== after.ino) throw new Error('The retained pasted image changed during confirmation.')
+    return true
   } finally { await file.close() }
 }
 
@@ -49,25 +54,27 @@ export async function savePastedImage(home: string, input: { bytes: Uint8Array; 
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const directory = pastedDirectory(home), legacyPath = join(directory, `${sha256}.${extension}`)
   const objectId = deriveObjectId('pasted-image.v1', JSON.stringify([sha256, extension]))
-  const shortPath = join(directory, `paste-${objectId}.${extension}`)
-  const path = shortPath
-  const temporary = join(directory, `.${sha256}.${mintObjectId()}.partial`)
+  const path = join(directory, `paste-${objectId}.${extension}`)
+  let temporary: string | undefined
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 })
-    // Preserve the original object and references, but make every new reference compact.
-    let retainedLegacy = false
-    try { await confirm(legacyPath, bytes); retainedLegacy = true }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-    if (retainedLegacy) {
-      try { await link(legacyPath, path) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-    } else {
-      const file = await open(temporary, 'wx', 0o600)
-      try { await file.writeFile(bytes); await file.sync() } finally { await file.close() }
-      try { await link(temporary, path) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    // Preserve old references. A retry can confirm the short object even with no room for another copy.
+    const retainedLegacy = await confirmIfPresent(legacyPath, bytes)
+    if (!await confirmIfPresent(path, bytes)) {
+      if (retainedLegacy) {
+        try { await link(legacyPath, path) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      } else {
+        const candidate = join(directory, `.${sha256}.${mintObjectId()}.partial`)
+        const file = await open(candidate, 'wx', 0o600)
+        temporary = candidate
+        try { await file.writeFile(bytes); await file.sync() } finally { await file.close() }
+        try { await link(temporary, path) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      }
+      // A racing publisher may have created the name with different bytes.
+      if (!await confirmIfPresent(path, bytes)) throw new Error('The published pasted image disappeared.')
     }
-    await confirm(path, bytes)
     await syncDirectory(directory)
     // Also persist newly created pasted/.agentmux directory entries. A later same-byte retry
     // performs these syncs too; it does not infer a prior successful receipt from existence.
@@ -78,6 +85,6 @@ export async function savePastedImage(home: string, input: { bytes: Uint8Array; 
     throw new Error(`Pasted image save is unconfirmed: ${cause instanceof Error ? cause.message : String(cause)} Keep the original image and draft; retry the same image to confirm its original file.`, { cause })
   } finally {
     // Never remove the shared content object, even when publication or its reply is unknown.
-    await unlink(temporary).catch(() => {})
+    if (temporary) await unlink(temporary).catch(() => {})
   }
 }

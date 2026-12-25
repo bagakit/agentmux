@@ -152,6 +152,10 @@ function partial(method: AgentMuxRpcMethod, result: unknown): boolean {
   if (method === 'system.metrics.allocations.capture' && (body.capture as {status:string}).status !== 'completed') return true
   if (method === 'system.metrics.scene.capture') { const capture=body.capture as {scene:{status:string};persistence:{status:string}}; if(capture.scene.status !== 'completed' || capture.persistence.status !== 'confirmed') return true }
   if (method === 'system.metrics.scene.inspect' && (body.inspection as {status:string}).status !== 'available') return true
+  if (method === 'system.metrics.storage.inspect') {
+    const storage = body.observation as import('./storage-observation.js').StorageObservation
+    return !storage.scanning && (storage.error !== null || storage.latest?.complete === false)
+  }
   if (method === 'system.metrics.animations.inspect' && (body.observation as { status: string }).status !== 'completed') return true
   if ((method === 'system.metrics.cache.inspect' || method === 'system.metrics.cache.reclaim') && (body.observation as { status: string }).status !== 'completed') return true
   if ((method === 'system.metrics.memory.inspect' || method === 'system.metrics.memory.workers.inspect') && (body.observation as { status: string }).status !== 'completed') return true
@@ -317,8 +321,8 @@ async function main(): Promise<number> {
   }
   assertAgentToolContextAvailable()
   let endpointSelector = invocation.endpoint
-  if (method === 'agent.history.record.tier' && invocation.sourceHost !== undefined) throw new AgentMuxError(
-    'Change storage on the original local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
+  if ((method === 'system.metrics.storage.inspect' || method === 'agent.history.record.tier') && invocation.sourceHost !== undefined) throw new AgentMuxError(
+    'Use this storage operation on the original local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
   if (method === 'mesh.diagnose' || method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
     const selected = endpointSelector ?? process.env.AGENTMUX_RPC_ENDPOINT
     if (invocation.sourceHost !== undefined || selected && !selected.startsWith('unix:')) {

@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { watch } from 'node:fs'
 import { lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
+import { inlineSnapshotRevision } from './session-tier-recovery.js'
 import { canonicalSessionFile, readCurrentSessionDatabase, sessionDatabaseFile } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
@@ -214,14 +215,20 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
       if (database) {
         const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(database.file, { readOnly: true })
         let incarnation: string; try { incarnation = String(db.prepare('SELECT incarnation FROM identity').get()?.incarnation ?? '') } finally { db.close() }
-        prepared = await store.prepareRecoveryRestore({ sourcePath: database.file, stagingPath: join(directory, 'session'), operationId: database.operationId, expectedIncarnation: incarnation })
+        try {
+          prepared = await store.prepareRecoveryRestore({ sourcePath: database.file, stagingPath: join(directory, 'session'), operationId: database.operationId, expectedIncarnation: incarnation })
+        } catch (error) {
+          if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_CONVERSATION_VERSION_UNAVAILABLE') throw error
+          return { state: 'unavailable', selectors: [{ memberId: database.id, reason: 'RECOVERY_SESSION_COLD_SEGMENT_UNAVAILABLE' }] }
+        }
         if (prepared.state === 'unavailable') return { state: 'unavailable', selectors: prepared.selectors.map(selector => ({ agentSessionId: selector.agentSessionId, reason: selector.reason })) }
       }
       const result = []
       for (const member of members) {
         const file = member.id === 'database' && prepared?.state === 'prepared' ? prepared.file : join(directory, recoveryDigest(member.id))
         if (member.id !== 'database') await snapshotRecoveryFile(member.file, file)
-        result.push({ ...member, file, sha256: (await hashRecoveryFile(file)).sha256 })
+        const { sha256 } = await hashRecoveryFile(file)
+        result.push({ ...member, file, sha256, ...(member.id === 'database' ? { revision: inlineSnapshotRevision(sha256) } : {}) })
       }
       return { state: 'prepared', members: result, ...(prepared?.state === 'prepared' ? { metadata: { heldInitialInputs: prepared.heldInitialInputs, heldFutureIntents: prepared.heldFutureIntents } } : {}) }
     },

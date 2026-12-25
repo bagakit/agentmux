@@ -6,7 +6,7 @@ import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from '.
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { prepareColdSegment, publishColdSegment, warmColdFrames, collectColdSegments, removeUnusedColdSegments,
   forgetColdSegments, registerColdSegment } from './captured-cold-segments.js'
-import { checkInlineBatch, deleteCapturedVersionBatch, inlineRecoverySegments, type InlineCursor } from './session-tier-recovery.js'
+import { assertInlineSnapshot, checkInlineBatch, deleteCapturedVersionBatch, inlineRecoverySegments, inlineSnapshotRevision, type InlineCursor } from './session-tier-recovery.js'
 import { parseAgentSessionTierInput, type AgentSessionTierInput, type AgentSessionTierResult } from './agent-session-record.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
 import { parseRecoveryInformation } from './agent-information.js'
@@ -3967,14 +3967,21 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   async restoreRecoveryMember(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'> {
     const targets: Record<string, string> = { database: this.path, incarnation: this.path + '.sqlite-identity', 'incarnation-original': this.path + '.sqlite-identity.original' }
     if (targets[member.id] !== member.target || member.kind !== (member.id === 'database' ? 'session-database' : 'file')) throw new AgentMuxError('The Session recovery member targets another original owner or format.', 'STORAGE_RECOVERY_INVALID')
+    let incarnation: string | undefined
+    if (member.kind === 'session-database') {
+      const source = await readCurrentSessionDatabase(member.file, { readOnly: true })
+      if (!source) throw new AgentMuxError('The original recovery database is unavailable.', 'STORAGE_RECOVERY_INVALID')
+      try {
+        // A pre-upgrade operation can publish without another preparation.
+        // Check its private copy before taking the live Session writer.
+        if (member.revision !== inlineSnapshotRevision(member.sha256)) await assertInlineSnapshot(source)
+        incarnation = String(source.prepare('SELECT incarnation FROM identity').get()!.incarnation)
+      } finally { source.close() }
+    }
     await this.tail
     const release = await this.acquireLock()
     try {
       if (member.kind === 'session-database') {
-        const source = await readCurrentSessionDatabase(member.file, { readOnly: true })
-        if (!source) throw new AgentMuxError('The original recovery database is unavailable.', 'STORAGE_RECOVERY_INVALID')
-        let incarnation: string
-        try { incarnation = String(source.prepare('SELECT incarnation FROM identity').get()!.incarnation) } finally { source.close() }
         for (const suffix of ['.sqlite-identity', '.sqlite-identity.original']) {
           try { if (await readFile(this.path + suffix, 'utf8') !== incarnation) return 'conflict' }
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }

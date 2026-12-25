@@ -6,6 +6,7 @@ import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ToolkitActions } from '../toolkit/ToolkitActions'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import { PerformanceResourceDetails, type ResourceScope } from './PerformanceResourceDetails'
+import { PerformanceStorage } from './PerformanceStorage'
 import { PerformanceReclaim } from './PerformanceReclaim'
 import { usePerformanceAppTrend } from './use-performance-app-trend'
 import { PerformanceLiveOverview } from './PerformanceLiveOverview'
@@ -31,6 +32,7 @@ const CompactIcon = semanticIconComponent('layout.collapse')
 const sections = [
   ['overview', 'Overview', 'Environment and load', 'object.performance'],
   ['resources', 'Resources', 'Processes and owners', 'object.processor'],
+  ['storage', 'Storage', 'Disk usage by group', 'object.disk'],
   ['reclaim', 'Reclaim', 'Release with care', 'action.erase'],
   ['diagnostics', 'Diagnose', 'CPU and memory', 'action.inspect'],
   ['artifacts', 'Artifacts', 'Scenes and saved files', 'object.folder-open']
@@ -113,6 +115,9 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
       </section>
       <section role="tabpanel" id={navigationId + '-panel-resources'} aria-labelledby={navigationId + '-resources'} hidden={section !== 'resources'} data-performance-section="resources">
         <PerformanceResourceDetails snapshot={snapshot} trend={trend} paused={paused} waiting={waiting} scope={scope} setScope={setScope} active={section === 'resources'} onNavigate={close} />
+      </section>
+      <section role="tabpanel" id={navigationId + '-panel-storage'} aria-labelledby={navigationId + '-storage'} hidden={section !== 'storage'} data-performance-section="storage">
+        <PerformanceStorage active={section === 'storage'} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-reclaim'} aria-labelledby={navigationId + '-reclaim'} hidden={section !== 'reclaim'} data-performance-section="reclaim">
         <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => inspectResources('runs')} />

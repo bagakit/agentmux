@@ -33,6 +33,7 @@ import { CrashLog } from './crash-log.js'
 import { crashReporterOptions, registerCrashCapture } from './crash-capture-wiring.js'
 import { registerWorkbenchStartupCapture } from './workbench-startup-capture.js'
 import { ConfigStore } from './config-store.js'
+import { StorageInventory } from '@agentmux/core/storage-inventory'
 import { registerIpc } from './ipc.js'
 import { appIconPath } from './app-brand-icon.js'
 import { RuntimeController } from './runtime-controller.js'
@@ -130,6 +131,12 @@ function startPrimaryInstance(): void {
     user: workbenchUserState, windows: workbenchWindowStore, close: workbenchCloseOwner, exports: storageRecoveryExports,
     confirmInstalledForRecovery: connectHost.confirmInstalledForRecovery })
   const performanceScene = new PerformanceSceneOwner(join(app.getPath('userData'), 'performance-scene.json'))
+  const storage = new StorageInventory({
+    userData: app.getPath('userData'),
+    ...(process.env.AGENTMUX_DESKTOP_USER_DATA === undefined ? { home: homedir() } : {}),
+    ...(app.isPackaged && process.platform === 'darwin' ? { application: dirname(dirname(dirname(process.execPath))) } : {})
+  })
+  app.once('will-quit', () => storage.dispose())
   const appMemory = new AppMemoryEvidenceOwner(join(app.getPath('userData'), 'app-memory-evidence.json'))
   void app.whenReady().then(() => appMemory.start()).catch(error => console.error('Application memory observation failed:', error))
   app.once('will-quit', () => appMemory.dispose())
@@ -312,7 +319,7 @@ function startPrimaryInstance(): void {
       ...(process.env.AGENTMUX_DESKTOP_RESOURCE_WORKFACE
         ? { resourceProbeTerminalReader: (read: ResourceProbeTerminalReader) => { resourceProbeTerminalReader = read } } : {}),
       meshIdentity,
-      performanceScene, appMemory, performanceHeap, clientIncidents, loadedAppVersion: app.getVersion(), loadedPackage: packageIdentity, loadedRenderer: () => rendererUpdates?.loadedRenderer() ?? null,
+      performanceScene, appMemory, storage, performanceHeap, clientIncidents, loadedAppVersion: app.getVersion(), loadedPackage: packageIdentity, loadedRenderer: () => rendererUpdates?.loadedRenderer() ?? null,
       onRendererStartupFailure: failure => startupCapture.recordRenderer(failure),
       onRendererUpdateReady: (token) => { if (updateReady?.token === token) { startupCapture.ready(token); updateReady.resolve() } }, environmentWarning: () => environmentWarning })
     reportStartupStage('after-ipc')

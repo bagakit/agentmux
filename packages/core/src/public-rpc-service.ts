@@ -131,6 +131,7 @@ import { parseRendererV8ProfileResult } from './renderer-v8-profile.js'
 import { parseRendererCacheResult } from './renderer-cache.js'
 import { parseRendererMemoryResult } from './renderer-memory.js'
 import { parseRendererWorkerMemoryResult } from './renderer-worker-memory.js'
+import { parseStorageObservation } from './storage-observation.js'
 import { parseAppMemoryEvidence } from './app-memory-evidence.js'
 import { parseRendererHeapSnapshotResult, parseRendererHeapSnapshotInspection } from './renderer-heap-snapshot.js'
 import { parseRendererAnimationsResult } from './renderer-animations.js'
@@ -1425,17 +1426,23 @@ export class AgentMuxRpcService {
     return { grants: this.pagePermissions.list() }
   }
 
-  private async authenticated(context: AgentMuxRpcCallContext, exactOnly = false) {
+  private async authenticated(context: AgentMuxRpcCallContext, exactOnly: boolean | 'local' = false) {
     if (!context.caller) return undefined
     const caller = rpcRecord(context.caller, ['agentSessionId', 'capability'])
     const agentSessionId = rpcString(caller.agentSessionId, 'Caller Session ID')
     const capability = rpcString(caller.capability, 'Caller capability')
-    const scopes = await this.clients()
+    const scopes = await this.clients(exactOnly === 'local' ? 'local' : undefined)
     const authorize = async (scope: AgentMuxRpcCoreClient, unavailable: AgentMuxRpcUnavailable[] = []) => {
       const session = await scope.client.authorizeRetainedAgentCaller(capability, agentSessionId)
       if (session.agentSessionId !== agentSessionId || session.hostId !== (scope.client.forwardRpc ? 'local' : scope.hostId)) throw new AgentMuxError(
         'Caller identity does not belong to this exact semantic Host.', 'AGENT_CAPABILITY_INVALID')
       return { ...scope, agentSessionId, capability, session, unavailable }
+    }
+    if (exactOnly === 'local') {
+      const local = scopes.filter(scope => scope.hostId === 'local')
+      if (local.length !== 1 || this.endpointUnverified(local[0]!.client))
+        throw new AgentMuxError('The original local Agent owner is unavailable.', 'AGENT_CALLER_UNAVAILABLE')
+      return await authorize(local[0]!)
     }
     let confirmedAbsent: AgentMuxRpcCoreClient | undefined
     if (scopes.length === 1 && !this.endpointUnverified(scopes[0]!.client)) {
@@ -3654,7 +3661,10 @@ export class AgentMuxRpcService {
         }
       }, method, params, context) as AgentMuxRpcResult<M>
     }
-    const caller = await this.authenticated(context)
+    const localStorage = method === 'system.metrics.storage.inspect'
+    if (localStorage && !isLocalUnixPrincipal(context))
+      throw new AgentMuxError('Inspect storage on the original local Unix endpoint.', 'CONTROL_PERMISSION_DENIED')
+    const caller = await this.authenticated(context, localStorage ? 'local' : false)
     if (method === 'message.pending.ls') {
       const input = rpcRecord(params)
       if (input.closeout !== undefined && (!this.ports.execute || caller || context.transport !== 'unix' || context.principal?.kind !== 'user'))
@@ -4350,6 +4360,10 @@ export class AgentMuxRpcService {
       return parsed as AgentMuxRpcResult<M>
     }
     if (Object.hasOwn(AGENTMUX_RPC_CONTROL_METHODS, method)) {
+      if (localStorage) {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+      }
       if (method === 'settings.set' && p.key === SURVEY_SITE_NOTES_KEY &&
           (context.caller || context.routeDelegation || !context.principal?.id.trim() ||
             (context.principal.kind !== 'user' && context.principal.kind !== 'device'))) {
@@ -4527,7 +4541,9 @@ export class AgentMuxRpcService {
         const focusKind = method === 'app.focus' && rpcRecord(p.target).kind
         const validateFocus = focusKind === 'recall' || focusKind === 'human-chat'
         if (validateFocus) rpcControlRequest('app.focus', p)
+        if (method === 'system.metrics.storage.inspect') rpcControlRequest(method, p)
         const forwarded = await this.ports.forwardControl(method, params, context)
+        if (method === 'system.metrics.storage.inspect') return parseRpcControlResult(method, forwarded, p) as AgentMuxRpcResult<M>
         if (originalGoalDecision) return parseRpcControlResult('goal.decision', forwarded, p) as AgentMuxRpcResult<M>
         return validateFocus ? parseRpcControlResult('app.focus', forwarded, p) as AgentMuxRpcResult<M> : forwarded
       }
@@ -4688,6 +4704,7 @@ export class AgentMuxRpcService {
           ...(request.purpose === undefined ? {} : { purpose: request.purpose }) }, context.signal) }
         : request.operation === 'metrics.profile.capture' ? { operation: 'metrics.profile.capture', capture: await this.captureProfile({ target: request.target, durationMs: request.durationMs }, context.signal) }
         : request.operation === 'metrics.get' ? { operation: 'metrics.get', observation: await this.metrics(context.signal) }
+        : request.operation === 'metrics.storage.inspect' ? { operation: request.operation, observation: await this.inspectStorage(request.refresh, context.signal) }
         : request.operation === 'metrics.app-memory.inspect' ? { operation: 'metrics.app-memory.inspect', evidence: await this.inspectAppMemory() }
         : await this.execute(request, nameContext, operationContext)
       if (requestedMoteAddress && resolvedMoteLink) { const focus=result as AgentMuxControlResult; if(focus.operation !== 'focus' || focus.navigation.requested.kind !== 'mote' || focus.navigation.requested.address || focus.navigation.requested.spaceId !== resolvedMoteLink.target.spaceId || focus.navigation.requested.eventId !== resolvedMoteLink.target.eventId) throw new AgentMuxError('Mote navigation returned another original target.','CONTROL_PROTOCOL_ERROR'); result={...focus,navigation:{...focus.navigation,requested:requestedMoteAddress,moteLink:resolvedMoteLink}} }
@@ -6060,6 +6077,11 @@ export class AgentMuxRpcService {
   private async captureTrace(input: import('./renderer-trace.js').RendererTraceInput, signal?: AbortSignal) {
     if (!this.ports.metrics?.captureTrace) throw new AgentMuxError('Renderer tracing is unavailable on the original metrics owner.', 'METRICS_UNSUPPORTED')
     return parseRendererTraceResult(await this.ports.metrics.captureTrace(input, signal), input)
+  }
+  private async inspectStorage(refresh: boolean | undefined, signal?: AbortSignal) {
+    if (!this.ports.metrics?.inspectStorage) throw new AgentMuxError('Desktop storage metrics are unavailable.', 'METRICS_UNSUPPORTED')
+    signal?.throwIfAborted()
+    return parseStorageObservation(await this.ports.metrics.inspectStorage(refresh === undefined ? {} : { refresh }, signal))
   }
   private async inspectAppMemory(): Promise<import('./app-memory-evidence.js').AppMemoryEvidence> {
     if (!this.ports.metrics?.inspectAppMemory) throw new AgentMuxError('App memory evidence owner is unavailable.', 'METRICS_UNSUPPORTED')

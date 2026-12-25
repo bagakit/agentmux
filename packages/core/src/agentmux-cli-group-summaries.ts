@@ -167,6 +167,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'system.metrics.allocations': 'Sample surviving allocations in one Renderer.',
   'system.metrics.animations': 'Inspect active web animations in a Renderer document.',
   'system.metrics.app-memory': 'Read retained working-set peaks for application processes.',
+  'system.metrics.storage': 'Read disk usage and scan progress for this local Desktop.',
   'system.metrics.cache': 'Inspect or reclaim platform caches for one Renderer.',
   'system.metrics.heap': 'Pause a Renderer for a heap capture or inspect a previous capture.',
   'system.metrics.host-profile': 'Capture a Host main-thread CPU profile.',

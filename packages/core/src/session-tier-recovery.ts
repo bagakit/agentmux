@@ -48,20 +48,27 @@ export function deleteCapturedVersionBatch(db: DatabaseSync, sessionId: string) 
   return rows.length
 }
 
+// Only the private prepared member has this revision. Its digest is checked
+// again by the restore journal and on the exact copy before publication.
+export function inlineSnapshotRevision(sha256: string) { return 'inline:' + sha256 }
+
 // Walk a private recovery copy in key ranges, yielding between bounded reads.
 // No live writer or live read transaction is held during this verification.
-async function assertInlineSnapshot(db: DatabaseSync) {
+export async function assertInlineSnapshot(db: DatabaseSync) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_record_versions'").get()) return
-  const boundary = db.prepare('SELECT rowid FROM captured_record_versions WHERE rowid>? ORDER BY rowid LIMIT 1 OFFSET 2047')
-  const candidates = db.prepare(locatorCandidates + ' AND rowid>? AND rowid<=?')
-  let lower = 0
+  // The composite Session key puts no constraints on SQLite's signed rowid.
+  const boundary = db.prepare('SELECT rowid FROM captured_record_versions WHERE rowid>=? ORDER BY rowid LIMIT 1 OFFSET 2047')
+  boundary.setReadBigInts(true)
+  const candidates = db.prepare(locatorCandidates + ' AND rowid BETWEEN ? AND ?')
+  const last = (1n << 63n) - 1n
+  let lower = -(1n << 63n)
   for (;;) {
     const end = boundary.get(lower)
-    const upper = end ? Number(end.rowid) : Number.MAX_SAFE_INTEGER
+    const upper = end ? end.rowid as bigint : last
     for (const row of candidates.iterate(locatorBytes, lower, upper))
       if (row.item_json instanceof Uint8Array && isColdFrame(row.item_json)) coldUnavailable()
-    if (!end) return
-    lower = upper
+    if (upper === last) return
+    lower = upper + 1n
     await setImmediate()
   }
 }
@@ -70,15 +77,18 @@ async function assertInlineSnapshot(db: DatabaseSync) {
  * The caller verifies the resulting self-contained database before publication.
  * A concurrent return to inline can remove a source file. In that case this
  * candidate fails; the previous recovery point is not superseded. */
-export async function inlineRecoverySegments(file: string, sourcePath: string, incarnation: string) {
+export async function inlineRecoverySegments(file: string, sourcePath: string, incarnation: string, purpose: 'capture' | 'restore' = 'capture') {
   const db = await readCurrentSessionDatabase(file)
   try {
     if (!db || db.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
       throw new AgentMuxError('The staged Session database changed before recovery capture.', 'RECOVERY_SOURCE_CHANGED')
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_cold_segments'").get()) {
-      // A legacy database has no segment table or directory.
-      try { await lstat(coldDirectory(sourcePath)) }
-      catch (error) { if (absent(error)) return; throw error }
+      // Only capture can observe the original directory. An offline import
+      // may have lost both its segment registry and the original directory.
+      if (purpose === 'capture') {
+        try { await lstat(coldDirectory(sourcePath)) }
+        catch (error) { if (absent(error)) return; throw error }
+      }
       return await assertInlineSnapshot(db)
     }
     const next = db.prepare('SELECT session_id, epoch, first_sequence FROM captured_cold_segments ORDER BY session_id, epoch, first_sequence LIMIT 1')
@@ -102,7 +112,7 @@ export async function inlineRecoverySegments(file: string, sourcePath: string, i
       if (row) await setImmediate()
     }
     await assertInlineSnapshot(db)
-    if (!changed) return
+    if (!changed || purpose === 'restore') return
   } finally { db?.close() }
   await syncFile(file)
 }

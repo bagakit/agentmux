@@ -439,6 +439,7 @@ const mockApi: AgentMuxDesktopApi = {
   executeRendererCache: () => { throw new Error('Open Desktop to access the original Renderer platform cache.') },
   waitForTerminalBatch: async () => {},
   performance: {
+    storage: async () => { throw new Error('Open Desktop to measure local storage.') },
     inspectCache: async () => { throw new Error('Open Desktop to inspect the original Renderer platform cache.') },
     reclaimCache: async () => { throw new Error('Open Desktop to reclaim the original Renderer platform cache.') },
     captureHeapSnapshot: async () => { throw new Error('Open Desktop to explicitly capture native heap material.') },

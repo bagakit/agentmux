@@ -1948,6 +1948,7 @@ export type AgentMuxDesktopApi = {
   /** One Main timer for a hidden document. Does not transfer or acknowledge output. */
   waitForTerminalBatch(delayMs: number): Promise<void>
   performance: {
+    storage(action: 'read' | 'refresh'): Promise<import('./storage-observation').StorageObservation>
     inspectCache(input: import('@agentmux/core/control').RendererCacheInput): Promise<import('@agentmux/core/control').RendererCacheResult>
     reclaimCache(input: import('@agentmux/core/control').RendererCacheInput): Promise<import('@agentmux/core/control').RendererCacheResult>
     captureHeapSnapshot(input: import('@agentmux/core/control').RendererHeapSnapshotInput): Promise<import('@agentmux/core/control').RendererHeapSnapshotResult>

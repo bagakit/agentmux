@@ -94,6 +94,7 @@ import {
 import { AgentMuxError, parseAgentMuxErrorData } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMetricsObservation, type MetricsObservation, type MetricsSubscription } from './metrics.js'
+import { parseStorageObservation } from './storage-observation.js'
 import { parseAppMemoryEvidence } from './app-memory-evidence.js'
 import { assertToolkitResultTarget, isToolkitOperation, parseToolkitRequest, parseToolkitResult } from './toolkit.js'
 import { parseDesktopFocusRequest, parseDesktopFocusSuccessReceipt } from './desktop-focus-parser.js'
@@ -367,6 +368,13 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'target'], 'INVALID_CONTROL_REQUEST')
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation,
       ...parseRendererAnimationsInput({ target: source.target }) }
+  }
+  if (source.operation === 'metrics.storage.inspect') {
+    settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'refresh'], 'INVALID_CONTROL_REQUEST')
+    if (Object.hasOwn(source, 'refresh') && typeof source.refresh !== 'boolean')
+      throw new AgentMuxError('Storage refresh must be a boolean.', 'INVALID_CONTROL_REQUEST')
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation,
+      ...(typeof source.refresh === 'boolean' ? { refresh: source.refresh } : {}) }
   }
   if (source.operation === 'metrics.cache.inspect' || source.operation === 'metrics.cache.reclaim') {
     settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'target'], 'INVALID_CONTROL_REQUEST')
@@ -1572,6 +1580,11 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     settingsFields(result, ['observation'], 'CONTROL_PROTOCOL_ERROR')
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation,
       result: { observation: parseRendererAnimationsResult(result.observation) } }
+  }
+  if (operation === 'metrics.storage.inspect') {
+    settingsFields(result, ['observation'], 'CONTROL_PROTOCOL_ERROR')
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation,
+      result: { observation: parseStorageObservation(result.observation) } }
   }
   if (operation === 'metrics.cache.inspect' || operation === 'metrics.cache.reclaim') {
     settingsFields(result, ['observation'], 'CONTROL_PROTOCOL_ERROR')

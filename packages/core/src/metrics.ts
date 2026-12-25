@@ -15,6 +15,7 @@ export * from './renderer-cache.js'
 import type { RendererCacheInput, RendererCacheResult } from './renderer-cache.js'
 export * from './renderer-animations.js'
 export * from './app-memory-evidence.js'
+import type { StorageObservation } from './storage-observation.js'
 import type { AppMemoryEvidence } from './app-memory-evidence.js'
 import type { RendererAnimationsInput, RendererAnimationsResult } from './renderer-animations.js'
 import type { RendererMemoryInput, RendererMemoryResult } from './renderer-memory.js'
@@ -128,6 +129,7 @@ export type MetricsSubscription = { dispose(): void }
 export interface AgentMuxMetricsPort {
   inspectCache?(input: RendererCacheInput, signal?: AbortSignal): Promise<RendererCacheResult>
   reclaimCache?(input: RendererCacheInput, signal?: AbortSignal): Promise<RendererCacheResult>
+  inspectStorage?(input: { refresh?: boolean }, signal?: AbortSignal): Promise<StorageObservation>
   inspectAppMemory?(): Promise<AppMemoryEvidence>
   captureHeapSnapshot?(input: RendererHeapSnapshotInput, signal?: AbortSignal): Promise<RendererHeapSnapshotResult>
   inspectHeapSnapshot?(input: RendererHeapSnapshotInspectInput, signal?: AbortSignal): Promise<RendererHeapSnapshotInspection>

@@ -72,17 +72,24 @@ export function nativeFileAllocation(file: FileHandle): { kind: 'private' | 'com
   }
   return { kind: 'ineligible' }
 }
-// A truncated clone may have its own clone ID. Compare one complete data
-// block on the same volume for a lower bound on sharing, never for identity.
 const F_LOG2PHYS_EXT = 65
 let darwinFcntl: ((fd: number, command: number, type: string, data: Buffer) => number) | undefined
-export function sharesFirstDarwinBlock(file: FileHandle, source: FileHandle): boolean {
+// Darwin log2phys is packed. Callers own the scratch space and never
+// expose device addresses outside the local allocation observer.
+export function readDarwinExtent(fd: number, extent: Buffer, start: number, length: number): boolean {
   if (process.platform !== 'darwin') return false
   darwinFcntl ??= darwinLibrary().func('int fcntl(int fd, int command, ...)')
+  extent.writeUInt32LE(0)
+  extent.writeBigInt64LE(BigInt(length), 4)
+  extent.writeBigInt64LE(BigInt(start), 12)
+  return darwinFcntl(fd, F_LOG2PHYS_EXT, 'void *', extent) === 0
+}
+// A common first block is a lower bound on sharing, never proof of identity.
+export function sharesFirstDarwinBlock(file: FileHandle, source: FileHandle): boolean {
+  if (process.platform !== 'darwin') return false
   const firstBlock = (fd: number) => {
     const extent = Buffer.alloc(20)
-    extent.writeBigInt64LE(4096n, 4)
-    if (darwinFcntl!(fd, F_LOG2PHYS_EXT, 'void *', extent) !== 0 || extent.readBigInt64LE(4) < 4096n) return
+    if (!readDarwinExtent(fd, extent, 0, 4096) || extent.readBigInt64LE(4) < 4096n) return
     const offset = extent.readBigInt64LE(12)
     if (offset > 0n && offset % 4096n === 0n) return offset
   }
@@ -228,4 +235,10 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
     if (error instanceof AgentMuxError || (created && isolateSourceWrites)) throw error
     throw new AgentMuxError('The filesystem could not confirm the original native snapshot. Ordinary reads and input remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
   }
+}
+
+// This bit is independent of the other file flags and of clone eligibility.
+export function darwinCompressed(fd: number): boolean | undefined {
+  const flags = readDarwinAttribute({ fd }, ATTR_CMN_FLAGS, 0)
+  return flags === undefined ? undefined : Boolean(flags & UF_COMPRESSED)
 }
