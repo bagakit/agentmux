@@ -47,7 +47,10 @@ it('keeps a real message preview across a slow multi-row crossing, including a c
   const onSelect = vi.fn()
   await dom.render(createElement(RecentFocusTimeline, { entries: [], currentSessionId: sessionId, contexts, onSelect }))
   const marker = (role: string) => dom.container.querySelector<HTMLElement>('.recent-focus__message[data-message-author="' + role + '"]')!
-  await waitForConversation(() => expect(marker('human')).not.toBeNull())
+  await waitForConversation(() => {
+    act(() => { vi.advanceTimersByTime(51) })
+    expect(marker('human')).not.toBeNull()
+  })
   const human = marker('human'), peer = marker('agent')
   await mouse(human, 'mouseover'); await wait(181)
   const preview = popup()!

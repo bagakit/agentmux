@@ -147,7 +147,10 @@ describe('bounded local packing of original timeline authors',()=>{
   }
   await expectCount(dom.container, '.recent-focus__message', 3)
   const group=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!,single=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message[data-message-raw-id="old-input"]')!
-  expect(group.dataset.recordKind).toBe('mixed');expect(group.dataset.recordCount).toBe('2');expect(group.querySelector('.recent-focus__message-direction use')?.getAttribute('href')).toBe('#agentmux-icon-conversation.mixed');expect(group.querySelector('.recent-focus__message-avatar')).toBeNull()
+  expect(group.dataset.recordKind).toBe('mixed');expect(group.dataset.recordCount).toBe('2')
+  expect([...group.querySelectorAll('.recent-focus__message-pair use')].map(icon => icon.getAttribute('href')))
+    .toEqual(['#agentmux-icon-object.user', '#agentmux-icon-object.history'])
+  expect(group.querySelector('.recent-focus__message-count, .recent-focus__message-avatar')).toBeNull()
   expect(single.dataset.messageRawId).toBe('old-input');expect(single.dataset.voice).toBe('user')
   expect(single.querySelector('.recent-focus__voice-icon use')?.getAttribute('href')).toBe('#agentmux-icon-object.user')
   await act(async()=>single.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})))

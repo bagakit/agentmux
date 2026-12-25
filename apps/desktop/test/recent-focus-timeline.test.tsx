@@ -666,7 +666,7 @@ describe('Recent Focus timeline', () => {
     expect(select).toHaveBeenCalledWith('one')
   })
 
-  it('opens a compact group against the original reader without selecting unrelated records', async () => {
+  it.each(['group', 'excerpt'])('opens the chosen original from a compact %s without selecting unrelated records', async trigger => {
     vi.useRealTimers()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
@@ -681,15 +681,28 @@ describe('Recent Focus timeline', () => {
     }))
     useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
     await agentCardConversationFixture(control => source(control.agentSessionId))
-    await render()
+    const select = vi.fn()
+    await render(select)
     await act(async () => measure(310))
     const group = container.querySelector<HTMLElement>('[data-excerpt][data-record-count="2"]')
     expect(group).toBeTruthy()
-    await act(async () => group!.click())
+    const reads = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
+    if (trigger === 'excerpt') {
+      await act(async () => group!.focus())
+      const row = document.querySelector<HTMLButtonElement>('[data-nearby-record="group"]')!
+      expect(row.textContent).toContain('Original message first')
+      expect(select).not.toHaveBeenCalled()
+      expect(vi.mocked(api.conversation.readAgentConversation).mock.calls).toHaveLength(reads)
+      await act(async () => row.click())
+    } else await act(async () => group!.click())
     const choices = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-record-raw-id]')]
     await waitForConversation(() => expect(choices().map(row => row.dataset.recordRawId)).toEqual(['first', 'second']))
-    await act(async () => choices()[1]!.click())
-    expect(document.querySelector('[data-record-preview-id]')?.textContent).toContain('Original message second')
+    const expected = trigger === 'group' ? 'second' : 'first'
+    expect(choices().find(row => row.getAttribute('aria-pressed') === 'true')?.dataset.recordRawId).toBe(expected)
+    expect(document.querySelector('[data-record-preview-id]')?.textContent).toContain(`Original message ${expected}`)
+    const other = choices().find(row => row.dataset.recordRawId !== expected)!
+    await act(async () => other.click())
+    expect(document.querySelector('[data-record-preview-id]')?.textContent).toContain(`Original message ${other.dataset.recordRawId}`)
   })
 
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {

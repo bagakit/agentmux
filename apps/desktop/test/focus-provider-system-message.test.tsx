@@ -163,7 +163,7 @@ it('conversation Ruler preserves the native system identity and original objects
   expect(result[1]!.record).toBe(original.items[1])
 })
 
-it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline marks %s groups with accurate system counts and direction', async mode => {
+it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline marks %s pairs and opens a message before a trailing system event', async mode => {
   // The mounted ruler waits for both its scale and tick label border boxes.
   // happy-dom supplies no layout. Production still owns all marker grouping.
   vi.stubGlobal('ResizeObserver', class {
@@ -207,9 +207,11 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
   expect(single.querySelector('.recent-focus__message-direction')).toBeNull()
   expect(group.dataset.recordKind).toBe(mode === 'mixed' ? 'mixed' : 'system-message')
   expect(group.getAttribute('aria-label')).toContain(mode === 'mixed' ? '1 input, 0 replies and 1 system message' : '0 inputs, 0 replies and 2 system messages')
-  if (mode === 'system-only') expect(group.querySelector('.recent-focus__message-direction')).toBeNull()
-  else expect(group.querySelector('.recent-focus__message-direction')).not.toBeNull()
+  expect(group.querySelectorAll('.recent-focus__message-pair > span')).toHaveLength(2)
+  expect(group.querySelectorAll('[data-semantic-icon="object.conversation"]')).toHaveLength(mode === 'mixed' ? 1 : 2)
   await act(async () => group.click())
+  expect(overlay().querySelector<HTMLElement>('[data-record-raw-id][aria-pressed="true"]')?.dataset.recordRawId)
+    .toBe(mode === 'mixed' ? 'second' : 'third-system')
   expect(overlay().querySelector('[data-record-raw-id="third-system"]')?.getAttribute('aria-label')).toContain('System message from fixture-provider')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!.click())
   await waitForConversation(() => expect(overlay().querySelector('[aria-label="Available conversation records"]')).not.toBeNull())

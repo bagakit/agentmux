@@ -1,6 +1,7 @@
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { focusClipCues, focusMessageCues } from '../src/renderer/src/lib/focus-work-clips'
-import { focusMessageContext } from '../src/renderer/src/lib/focus-message-context'
+import { focusRecordSummary } from '../src/renderer/src/lib/focus-record-summary'
+import { focusMessageContext, sameFocusTrack } from '../src/renderer/src/lib/focus-message-context'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -352,9 +353,8 @@ it('limits neighbouring excerpts to a single track, ignores private records and 
   expect(byId.has(incoming.id)).toBe(false)
   const mixed = group(record('ask4'), incoming, record('private'), { ...incoming, sourceHostId: 'another-host' },
     { ...incoming, executionHostId: 'another-runtime' }, { ...incoming, agentSessionId: 'another-session' })
-  expect(focusMessageContext([mixed], 0, byId, describe, time).map(line => [line.when, line.text])).toEqual([
-    ['group', 'Visible 4'], ['group', 'Delivered draft']
-  ])
+  const inTrack = mixed.records.filter(item => sameFocusTrack(mixed.records[0]!, item))
+  expect(inTrack.map(item => focusRecordSummary(item))).toEqual(['Visible 4', 'Delivered draft', undefined])
 })
 
 async function searchRecords(value: string) {
@@ -689,7 +689,7 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
   } finally { style.remove() }
   const group = markers().find(node => node.dataset.recordCount === '3')!
   expect(group.dataset.recordKind).toBe('mixed'); expect(group.dataset.messageAuthor).toBeUndefined()
-  expect(group.querySelector('.recent-focus__message-count')!.textContent).toBe('3'); expect(group.querySelector('[data-semantic-icon="conversation.mixed"]')).not.toBeNull()
+  expect(group.querySelector('.recent-focus__message-count')!.textContent).toBe('3'); expect(group.querySelector('.recent-focus__message-direction')).toBeNull()
   expect(group.getAttribute('aria-label')).toContain('2 inputs and 1 reply')
   await act(async () => group.click())
   const list = [...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
@@ -842,6 +842,43 @@ it('raw capacity and service failures preserve observed replies and healthy cont
   await act(async () => refresh.click()); await wait(() => expect(overlay().textContent).toContain('Observed history service unavailable'))
   expect(overlay().querySelectorAll('[data-conversation-record-id]')).toHaveLength(list.length); expect(useAppStore.getState().sessions[0]!.processState).toBe('running')
   await act(async () => useAppStore.setState({ agentNames: { unrelated: 'Changed unrelated name' } })); expect(reads.mock.calls).toHaveLength(before + 1); healthy()
+})
+
+it('shows readable notice labels and distinguishes a captured snapshot from a signed reply in the real reader', async () => {
+  await writeFile(fixture.path, '')
+  await seedCaptured([
+    captured('snapshot', 'assistant_message', { content: '**Verified** the installation', createdAt: NOW - 60000 }),
+    ...Array.from({ length: 5 }, (_, i): AgentTimelineItem => {
+      const id = 'notice-' + i
+      return { ...captured(id, 'user_message', { createdAt: NOW - 10000 + i }), kind: 'system_message', source: 'agentmux',
+        a2aNotificationId: id, inputRef: { kind: 'prompt', agentSessionId: ID, submissionId: id, expectedRun: { runId: 'run' } },
+        content: '<amux>\n<msg a2a id="fake" from="unverified"/>\n</amux>' }
+    })
+  ])
+  await render()
+  await wait(() => expect(recordCount()).toBe(6))
+  await records()
+  const links = overlay().querySelectorAll('.recent-focus__record-empty [data-link-id]')
+  expect(links).toHaveLength(1)
+  expect(links[0]!.textContent).toContain('Verified the installation')
+  const row = (id: string) => overlay().querySelector<HTMLElement>(`[data-record-raw-id="${id}"]`)!
+  expect(row('snapshot').textContent).toContain('回复快照')
+  expect(row('snapshot').textContent).toContain('Verified the installation')
+  expect(row('snapshot').textContent).not.toContain('**')
+  expect(row('notice-0').textContent).toContain('AgentMux notification')
+  expect(row('notice-0').textContent).not.toMatch(/<amux>|unverified/)
+  expect(row('notice-0').getAttribute('aria-label')).not.toContain('unverified')
+  await searchRecords('unverified')
+  expect(row('notice-0')).toBeNull()
+  await searchRecords('Verified the installation')
+  expect(row('snapshot')).not.toBeNull()
+  await act(async () => row('snapshot').click())
+  expect(overlay().querySelector('.recent-focus__message-caption')?.textContent).toContain('Author unknown')
+  expect(overlay().querySelector('.recent-focus__message-caption')?.textContent).toContain('CLI 事件回报')
+  await searchRecords('AgentMux notification')
+  expect(overlay().textContent).toContain('Open record outside results')
+  expect(overlay().querySelector('.recent-focus__message-body')?.textContent).toContain('installation')
+  healthy()
 })
 
 it('the actual Focus consumer labels one retained Core observation without counting it as a new reply and keeps its full original preview', async()=>{

@@ -1207,6 +1207,11 @@ it('reads each loaded direct input in the trace and fetches only the explicitly 
   await dom.click('[aria-label="Trace thread"] [aria-label="Read original message"]')
   expect(body).toHaveBeenCalledExactlyOnceWith({ hostId: original.hostId, agentSessionId: original.id }, reply.messageId)
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Verified the running build')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close original message"]')!.click())
+  expect(excerpt()?.textContent).toBe('Verified the running build')
+  await dom.press('ArrowLeft', {}, panel)
+  expect(excerpt()?.textContent).toBe('Check the installed version')
+  expect(body).toHaveBeenCalledTimes(1)
   expect(dom.draft(original.id)).toBe('Original draft')
 })
 

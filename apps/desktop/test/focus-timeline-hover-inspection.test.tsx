@@ -13,6 +13,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import * as MessageContext from '../src/renderer/src/lib/focus-message-context'
+import * as RecordSummary from '../src/renderer/src/lib/focus-record-summary'
 import * as WorkClips from '../src/renderer/src/lib/focus-work-clips'
 import { deriveFocusProjectLanes } from '../src/renderer/src/lib/focus-project-lanes'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
@@ -27,7 +28,12 @@ const producer = _hygiene_fixtureData(JSON.parse(readFileSync('apps/desktop/scri
 }
 const dom = composerDOM(), NOW = producer.now, ID = producer.sessionId
 const BODY = producer.captured.items[0]!.content!
-const marker = (role = 'human') => dom.container.querySelector<HTMLButtonElement>(`.recent-focus__message[data-message-author="${role}"]`)!
+// The sender has its own human input. Only the recipient's captured records
+// have the shared body, and its native input is a separate unknown author.
+const recipientMarkers = `[data-focus-timeline-id="${ID}"] .recent-focus__message`
+const captured = { human: producer.captured.items[0]!, agent: producer.captured.items[1]!, unknown: producer.captured.items[2]! }
+const marker = (role: keyof typeof captured = 'human') => dom.container.querySelector<HTMLButtonElement>(
+  `${recipientMarkers}[data-message-raw-id="${captured[role].id}"][data-message-author="${role}"]`)!
 const preview = () => document.querySelector<HTMLElement>('.recent-focus__message-preview')
 const tooltip = () => document.querySelector<HTMLElement>('.recent-focus__message-preview[role="tooltip"]')
 const contextPreview = () => document.querySelector<HTMLElement>('.recent-focus__context-preview')
@@ -36,7 +42,7 @@ const enter = async (node: HTMLElement) => act(async () => node.dispatchEvent(ne
 const leave = async (node: HTMLElement, relatedTarget: EventTarget | null = null) => act(async () => node.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget })))
 const click = async (node: HTMLElement) => act(async () => node.click())
 const controls = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-focus-window-control]')].filter(node => node.tagName === 'BUTTON')
-let page: MockInstance<(input: { agentSessionId: string }) => Promise<AgentSessionHistoryPage>>, catalog: MockInstance<typeof api.sessions.historySources>, timeline: MockInstance<typeof api.sessions.timeline>, projector: MockInstance<typeof UserMessages.projectSessionUserMessages>, image: MockInstance<typeof api.ui.readPastedImage>
+let page: MockInstance<typeof api.sessions.historyPage>, catalog: MockInstance<typeof api.sessions.historySources>, timeline: MockInstance<typeof api.sessions.timeline>, projector: MockInstance<typeof UserMessages.projectSessionUserMessages>, image: MockInstance<typeof api.ui.readPastedImage>
 const onSelect = vi.fn()
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); vi.setSystemTime(NOW)
@@ -63,20 +69,11 @@ beforeEach(async () => {
   onSelect.mockClear()
   useAppStore.setState({ config: producer.config, sessions: producer.sessions, agentNames: producer.agentNames,
     timelines: { [ID]: producer.captured, [producer.senderId]: sender }, agentComposerDrafts: { [ID]: 'Keep this draft' }, agentFocus: { execution: { sessionId: ID, history: [] }, pmo: { sessionId: null } } })
-  const owner = await agentCardConversationFixture(control => source(control.agentSessionId))
-  // The shared Reader requests pages from the original Provider, bypassing the
-  // legacy sessions.historyPage endpoint. Keep the real public read and observation.
-  const client = owner.clientFor('local')
-  const provider = client.providers.get(producer.nativePage.source.providerId)
-  const read = vi.fn(async ({ agentSessionId }: { agentSessionId: string }): Promise<AgentSessionHistoryPage> =>
+  // The fixture routes Core's native page reader through this controlled leaf.
+  // The public conversation read, changes and observation stay on their real path.
+  page = vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) =>
     agentSessionId === ID ? producer.nativePage : { agentSessionId, source: source(agentSessionId), nextCursor: null, items: [] })
-  const cursor = 'focus-hover-record-cut'
-  client.providers.replace({ ...provider, readSessionHistoryPage: async input => {
-    if (!input.agentSessionId) throw new Error('Expected the original Session history')
-    const { source, items, nextCursor } = await read({ agentSessionId: input.agentSessionId })
-    return { source, items, nextCursor, changesCursor: cursor }
-  }, readConversationChanges: async ({ source }) => ({ source, cursor, items: [], more: false }) })
-  page = read
+  await agentCardConversationFixture(control => source(control.agentSessionId))
 })
 // Restoring real time happens after composerDOM unmount has cancelled local timers.
 afterEach(() => vi.useRealTimers())
@@ -159,7 +156,8 @@ it('cancels a fly-by and lets pointer cross to a passive quick summary without s
   await enter(target); await wait(181)
   expect(nearby).toHaveBeenCalledTimes(1)
   const quick = tooltip()!; expect(quick).not.toBeNull()
-  expect(quick.textContent).toContain(BODY); expect(quick.textContent).toContain('Recipient worker')
+  expect(quick.querySelector('.recent-focus__message-excerpt')?.textContent).toBe(BODY)
+  expect(quick.querySelector('.recent-focus__message-caption')?.textContent).toContain('Recipient worker')
   expect(quick.querySelectorAll('.log-turn, button, a, input, [tabindex]')).toHaveLength(0)
   expect(quick.querySelector('header strong')!.textContent).toBe('You')
   expect(quick.querySelectorAll('time')).toHaveLength(1)
@@ -200,6 +198,7 @@ it.for([4, 24])('only prepares the group that opens when crossing %i simultaneou
   const group = dom.container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!
   const size = Number(group.dataset.recordCount)
   expect(size).toBeGreaterThanOrEqual(count - 1)
+  const summarize = vi.spyOn(RecordSummary, 'focusReaderExcerpt')
   const nearby = vi.spyOn(MessageContext, 'focusMessageContext')
   const story = vi.spyOn(WorkClips, 'focusClipStory')
   const before = counts()
@@ -210,21 +209,56 @@ it.for([4, 24])('only prepares the group that opens when crossing %i simultaneou
   await enter(group); await wait(179)
   expect(nearby).not.toHaveBeenCalled()
   expect(story).not.toHaveBeenCalled()
-  expect(tooltip()).toBeNull()
+  expect(summarize).not.toHaveBeenCalled()
+  expect(preview()).toBeNull()
   await wait(2)
-  expect(story).toHaveBeenCalledTimes(1)
-  expect(story.mock.calls[0]![0]).toHaveLength(size)
-  expect(nearby).toHaveBeenCalledTimes(1)
-  expect(tooltip()!.querySelectorAll('[data-nearby-record="group"]')).toHaveLength(Math.min(12, size))
+  expect(story).not.toHaveBeenCalled()
+  expect(nearby).not.toHaveBeenCalled()
+  const list = () => document.getElementById(group.getAttribute('aria-controls')!)!
+  expect(list().getAttribute('role')).toBe('listbox')
+  const rows = list().querySelectorAll('[role="option"]')
+  expect(rows.length).toBeGreaterThan(1)
+  expect(rows.length).toBeLessThanOrEqual(Math.min(12, size))
+  expect(summarize).toHaveBeenCalled()
+  expect(new Set(summarize.mock.calls.map(([item]) => item.id)).size).toBeLessThanOrEqual(12)
+  const selected = () => document.getElementById(list().getAttribute('aria-activedescendant')!)!
+  expect(selected().getAttribute('aria-posinset')).toBe(String(size))
+  expect(selected().getAttribute('aria-setsize')).toBe(String(size))
+  expect(selected().textContent).toContain('Review input ' + (count - 1))
   expect(counts()).toEqual(before)
-  await leave(group); await wait(170)
-  expect(tooltip()).toBeNull()
+  const popover = preview()!
+  vi.spyOn(popover, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 110, 400, 290))
+  await act(async () => group.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, clientX: 480, clientY: 700 })))
+  for (let y = 660; y > 400; y -= 40) {
+    document.dispatchEvent(new PointerEvent('pointermove', { clientX: 480, clientY: y }))
+    await wait(64)
+    expect(preview()).toBe(popover)
+  }
+  await enter(popover); await wait(170)
+  expect(preview()).toBe(popover)
+  await leave(popover); await wait(170)
+  expect(preview()).toBeNull()
+  const press = (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
   await act(async () => group.focus())
-  expect(tooltip()!.dataset.eventKind).toBe('messages')
-  expect(story).toHaveBeenCalledTimes(2)
-  await click(group)
+  expect(preview()!.dataset.eventKind).toBe('messages')
+  await press('ArrowDown')
+  expect(document.activeElement).toBe(list())
+  expect(selected().getAttribute('aria-posinset')).toBe('1')
+  await press('Escape')
+  expect(document.activeElement).toBe(group)
+  expect(preview()).toBeNull()
+  await press('ArrowUp')
+  expect(document.activeElement).toBe(list())
+  expect(selected().textContent).toContain('Review input ' + (count - 2))
+  expect(counts()).toEqual(before)
+  await press('Enter')
   expect(preview()!.querySelector('[aria-label="Available conversation records"]')).not.toBeNull()
-  expect(story).toHaveBeenCalledTimes(2)
+  expect(preview()!.querySelector('[data-record-preview-id]')!.textContent).toContain('Review input ' + (count - 2))
+  await press('Escape')
+  expect(document.activeElement).toBe(group)
+  expect(preview()).toBeNull()
 })
 
 it('shows the configured author and both nearby voices without fetching or activating on hover', async () => {
@@ -282,9 +316,10 @@ it('pins the common body once, preserves DOM and selection while another marker 
 
 it('presents all three recorded speakers and uses explicit sender navigation only for an Agent', async () => {
   await render()
-  const markers = [...dom.container.querySelectorAll<HTMLButtonElement>('.recent-focus__message')]
+  const markers = [...dom.container.querySelectorAll<HTMLButtonElement>(recipientMarkers)]
+  expect(markers.map(node => node.dataset.messageRawId)).toEqual([...producer.captured.items.map(item => item.id), 'native-timed'])
   expect(markers.map(node => node.dataset.messageAuthor)).toEqual(['human', 'agent', 'unknown', 'unknown'])
-  for (const role of ['human', 'agent', 'unknown']) {
+  for (const role of ['human', 'agent', 'unknown'] as const) {
     const target = marker(role)
     await click(target); await wait(1); const node = preview()!
     expect(node.dataset.previewMessageId).toBe(target.dataset.messageId)

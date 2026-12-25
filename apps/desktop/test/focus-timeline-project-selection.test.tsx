@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as physicalDelay } from 'node:timers/promises'
 import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentSessionHistoryPage, type AgentTimelineSnapshot } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentConversationReadPage, type AgentSessionHistoryPage, type AgentTimelineSnapshot } from '@agentmux/core'
 import { fixtureData } from '../scripts/lib/fixture-values.mjs'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
@@ -14,6 +14,7 @@ import { FocusProjectLanes } from '../src/renderer/src/components/FocusProjectLa
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector, type FocusContext } from '../src/renderer/src/lib/focus-context'
+import type { SourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
 import { deriveFocusProjectLanes } from '../src/renderer/src/lib/focus-project-lanes'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
@@ -34,6 +35,31 @@ const contextPreview = () => document.querySelector<HTMLElement>('.recent-focus_
 const counts = () => [api.sessions.historySources, api.sessions.historyPage, api.sessions.timeline, api.conversation.readAgentConversation, api.ui.readPastedImage].map(fn => vi.mocked(fn).mock.calls.length)
 let contexts: FocusContext[]
 let conversation: { sync(reference: { hostId: string; agentSessionId: string }): Promise<void> }
+
+// The mounted reader returns a window ID. Its own fixture surface holds
+// the matching Core release token, including for subsequent change pages.
+function originalReading() {
+  const conversationReference = { hostId: 'local', agentSessionId: ID }
+  const views = new Map<string, string>()
+  const remember = <Page extends AgentConversationReadPage>(page: Page) => {
+    views.set(page.window.id, page.window.view ?? page.window.replay)
+    return page
+  }
+  const conversationPort: SourceConversationPort = {
+    readAgentConversation: (...args) => api.conversation.readAgentConversation(...args).then(remember),
+    readConversationChanges: (...args) => api.conversation.readConversationChanges(...args).then(remember),
+    observeConversation: api.conversation.observeConversation,
+    resource: input => api.sessions.historyResource(conversationReference, input),
+    async returnConversationWindow({ hostId, agentSessionId, viewId }) {
+      const view = views.get(viewId)
+      if (!view || hostId !== conversationReference.hostId || agentSessionId !== ID) throw Error('Unexpected original reading window')
+      views.delete(viewId)
+      await api.conversation.releaseConversationView({ hostId, agentSessionId, view })
+    }
+  }
+  return { conversationReference, conversationPort }
+}
+
 async function observed(check: () => void) {
   for (let attempt = 0; attempt < 100; attempt++) {
     await act(async () => {
@@ -149,7 +175,7 @@ it('a source Context name uses its original access selection and disclosure desp
   const source: FocusContext = { ...original, id: 'source-presentation', hostId: 'source-carrier', name: 'Original source task',
     access: { identity: { runtimeId: 'source-runtime', agentSessionId: ID }, locations: [], select: accessSelect, open() {}, refresh() {},
       session: producer.sessions.find(session => session.id === ID)!, timeline: producer.captured,
-      conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: { ...api.conversation, resource: vi.fn() } } }
+      ...originalReading() } }
   useAppStore.setState({ agentNames: { ...producer.agentNames, [source.id]: 'Wrong local alias' } })
   select.mockImplementation((_id, context) => context?.access?.select())
   await render([source, ...contexts], [], source.id)
@@ -202,7 +228,12 @@ it('an aggregate keeps each original record selectable within the fixed shared r
   await act(async () => group.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))); await wait(181)
   const summary = document.querySelector<HTMLElement>('.recent-focus__event-preview[data-event-kind="messages"]')!
   expect(summary).not.toBeNull(); expect(summary.textContent).toContain('2')
-  expect(summary.querySelector('button, [aria-label="Available conversation records"]')).toBeNull()
+  expect(summary.querySelector('[aria-label="Available conversation records"]')).toBeNull()
+  const rows = summary.querySelectorAll<HTMLElement>('[role="option"]')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.textContent).toContain('Aggregate original body 1')
+  expect(rows[1]!.querySelector('strong')?.textContent).toBe('Author unknown')
+  expect(rows[1]!.querySelector('span[dir]')?.textContent).toBe('Aggregate original body 2')
   expect(select).not.toHaveBeenCalled(); expect(counts()).toEqual(before)
   // Same mounted Timeline/port, new equivalent projection inputs. Rebuilding an
   // empty visit array must preserve the already-open passive group intent.
@@ -213,11 +244,15 @@ it('an aggregate keeps each original record selectable within the fixed shared r
   await act(async () => { group.blur(); group.focus() })
   expect(document.querySelector('.recent-focus__event-preview[data-event-kind="messages"]')).not.toBeNull()
   expect(select).not.toHaveBeenCalled(); expect(counts()).toEqual(before)
-  await click(group)
+  const option = document.getElementById(group.getAttribute('aria-controls')!)!.querySelector<HTMLElement>('[role="option"]')!
+  await click(option)
   expect(select).toHaveBeenLastCalledWith(ID, contexts.find(context => context.id === ID))
   const choices = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Available conversation records"] button')]
   expect(choices).toHaveLength(2)
   expect(new Set(choices.map(choice => choice.dataset.conversationRecordId)).size).toBe(2)
+  expect(choices[0]!.getAttribute('aria-pressed')).toBe('true')
+  expect(body().dataset.recordPreviewId).toBe(choices[0]!.dataset.conversationRecordId)
+  expect(body().textContent).toContain('Aggregate original body 1')
   for (const choice of choices) {
     await click(choice)
     expect(body().dataset.recordPreviewId).toBe(choice.dataset.conversationRecordId)
@@ -244,7 +279,7 @@ it('selecting an original readable source with unknown Session facts keeps its j
   const original = contexts.find(context => context.id === ID)!, accessSelect = vi.fn()
   const source: FocusContext = { ...original, id: 'unknown-source-presentation', hostId: 'original-carrier', name: 'Original readable source',
     access: { identity: { runtimeId: 'original-runtime', agentSessionId: ID }, locations: [], select: accessSelect, open() {}, refresh() {},
-      timeline: producer.captured, conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: { ...api.conversation, resource: vi.fn() } } }
+      timeline: producer.captured, ...originalReading() } }
   expect(source.access!.session).toBeUndefined()
   const rows = [source, ...contexts]
   useAppStore.setState({ agentFocus: { execution: { sessionId: source.id, history: [] }, pmo: { sessionId: null } } })
@@ -255,13 +290,19 @@ it('selecting an original readable source with unknown Session facts keeps its j
       currentSessionId={current} currentContext={rows.find(context => context.id === current)} lanes={deriveFocusProjectLanes(rows, producer.config)}
       onSelect={id => { select(id); recordFocus(id) }} onSelectContext={context => { select(context.id, context); context.access?.select(); recordFocus(context.id) }} /></>
   }
-  await dom.render(<Harness />); await observed(() => expect(message()).not.toBeNull())
+  // The unplaced historical record and the current Context can occupy
+  // different tracks. The local Context also shows a same-ID compact excerpt.
+  const originalMarker = () => dom.container.querySelector<HTMLElement>(
+    `[data-focus-timeline-id="${source.id}"] .recent-focus__message[data-message-raw-id="${producer.captured.items[0]!.id}"]:not([data-excerpt])`)
+  await dom.render(<Harness />)
+  await observed(() => expect(originalMarker()?.dataset.messageAuthor).toBe('human'))
   await click(dom.container.querySelector<HTMLButtonElement>('button')!); await wait()
-  const originalMarker = message()
-  await click(originalMarker); await wait()
+  const marker = originalMarker()!
+  await click(marker); await wait()
   expect(select).toHaveBeenLastCalledWith(source.id, source); expect(accessSelect).toHaveBeenCalledOnce()
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(source.id)
   const fixed = body(); expect(fixed).not.toBeNull()
+  expect(fixed.dataset.recordPreviewId).toBe(marker.dataset.messageId)
   await wait(201); expect(body()).toBe(fixed)
   expect(fixed.textContent).toContain('Same body from independently recorded authors')
 })
