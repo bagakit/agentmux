@@ -1960,6 +1960,47 @@ it.runIf(business)('loss of a namespace already confirmed by this Main is unknow
   expect(f.store.getState().tabs['target-tab']).toBeDefined()
 })
 
+it.runIf(business)('coordinates sibling Browser closes without reserving other Tabs or consuming a changed page', async () => {
+  const f = await fixture(), { addWorkbenchRegion } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const page = (id: string) => ({
+    kind: 'browser' as const, id, browserId: id, regionId: id, workspaceId: 'W', navigationId: 'original', profileId: null,
+    mode: 'normal' as const, driving: false, appLinkPrompt: null,
+    url: 'about:blank', title: '', loading: false, canGoBack: false, canGoForward: false, viewport: 'responsive' as const, error: null,
+    control: { owner: 'human' as const, activeOperationId: null, revision: 1, inputIsolation: 'inactive' as const, agent: null }
+  })
+  const current = f.store.getState(), tab = 'healthy-tab', other = 'target-tab'
+  let split = current.tabs[tab]!
+  for (const id of ['first', 'second', 'changed']) split = addWorkbenchRegion(split, 'healthy-region', 'right', page(id))!
+  f.store.setState({ tabs: { ...current.tabs, [tab]: split, [other]: addWorkbenchRegion(current.tabs[other]!, 'raw-region', 'right', page('independent'))! } })
+  const prepare = async (regionId: string, tabId = tab) => (await f.rpc.call('space.close.prepare', {
+    operationId: 'close-' + regionId, keepAgentSessions: false, target: { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId, regionId }
+  })).operation!
+  const apply = async (record: Core.SpaceCloseReceipt) => (await f.rpc.call('space.close.apply', {
+    operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan)
+  })).operation!
+  const first = await prepare('first'), second = await prepare('second'), changed = await prepare('changed'), independent = await prepare('independent', other)
+  const entered = deferred<void>(), release = deferred<void>()
+  f.browserClose.mockImplementationOnce(async () => { entered.resolve(); await release.promise })
+  const closing = apply(first)
+  await entered.promise
+  const sibling = apply(second), stale = apply(changed)
+  try {
+    expect((await apply(independent)).outcome).toBe('applied')
+    expect(f.browserClose.mock.calls.flat()).toEqual(['first', 'independent'])
+    const { tabs } = f.store.getState(), original = tabs[tab]!
+    f.store.setState({ tabs: { ...tabs, [tab]: { ...original, regions: { ...original.regions, changed: { ...page('changed'), navigationId: 'replacement' } } } } })
+  } finally { release.resolve() }
+  const results = await Promise.all([closing, sibling, stale])
+  expect(results.map(r => r.outcome)).toEqual(['applied', 'applied', 'unknown'])
+  expect(f.browserClose.mock.calls.flat()).toEqual(['first', 'independent', 'second'])
+  expect(f.stops).not.toHaveBeenCalled()
+  expect(Object.keys(f.store.getState().tabs[tab]!.regions).sort()).toEqual(['changed', 'healthy-region'])
+  expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+  f.reopenOwner()
+  expect((await apply(second)).outcome).toBe('applied')
+  expect(f.browserClose).toHaveBeenCalledTimes(3)
+})
+
 it.runIf(business)('Browser binding uses the original control owner and unknown binding requires an exact view-only decision without stopping an Agent', async () => {
   const f = await fixture(), { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs.js')
   const originalView = f.prepared(await f.cli('prepare', { operationId: 'keep-original-agent-before-page', target: { kind: 'tab-occurrence', displayWorkspaceId: 'W', groupId: 'G', tabId: 'healthy-tab' }, keepAgentSessions: true }))
