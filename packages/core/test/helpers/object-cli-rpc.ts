@@ -200,7 +200,7 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'settings.hosts.ls': [], 'settings.hosts.test': ['--help'], 'settings.workspaces.register': ['--input', input],
     'settings.browser-links.ls': [], 'settings.browser-links.forget': ['--help'],
     'system.doctor': [], 'system.endpoint': [], 'system.storage': ['--host', 'local', '--run', 'RUN'], 'system.crash-log.inspect': [], 'system.crash-log.reveal': [],
-    'system.metrics.get': [], 'system.metrics.watch': [], 'system.metrics.app-memory.inspect': []
+    'system.metrics.get': [], 'system.metrics.watch': [], 'system.metrics.app-memory.inspect': [], 'system.metrics.storage.inspect': []
   }
 }
 export function objectCliSeed(method: string, input: string): string[] {

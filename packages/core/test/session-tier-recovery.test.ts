@@ -1,10 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxFileAgentSessionStore, agentSessionRetirementRevision } from '../src/agent-session-store.js'
 import { readCapturedProcessHistory } from '../src/captured-history-contract.js'
+import { AgentMuxStorageRecovery, hashRecoveryFile, snapshotRecoveryFile } from '../src/storage-recovery.js'
+import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { holdSessionInputRestore, recoveryInputNamespace } from '../src/session-input-restoration.js'
+import { assertInlineSnapshot, inlineSnapshotRevision } from '../src/session-tier-recovery.js'
+import { isColdFrame } from '../src/captured-cold-file.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 
 const owned: string[] = []
@@ -80,6 +85,108 @@ it('hands off only closed process details, makes a standalone backup and returns
   expect((await f.store.tierRecord(warm)).frames).toBe(0)
   expect(await f.read()).toEqual(f.page)
   expect(await f.read(copy)).toEqual(f.page)
+})
+
+it('qualifies an imported offline database against its own cold details before publishing a standalone restore', async ({ onTestFinished }) => {
+  const f = await fixture()
+  await f.offload()
+  const sourcePath = join(f.root, 'offline.sqlite'), detached = join(f.root, 'detached')
+  await rename(f.file, sourcePath)
+  await rename(f.cold, detached)
+  const owner = new AgentMuxStorageRecovery(join(f.root, 'recovery'), 'tier-test', [sessionRecoverySource(f.store)])
+  onTestFinished(() => owner.dispose())
+  const { sha256 } = await hashRecoveryFile(sourcePath)
+  const { generationId, manifestHash } = await owner.importSessionBackup({ sourcePath, sha256 })
+  const request = { generationId, manifestHash, operationId: 'missing-original-segment' }
+  const preview = await owner.restorePreflight(request)
+  const result = await owner.restoreApply(request.operationId)
+  const gap = { state: 'unavailable', items: [{ memberId: 'database', state: 'unavailable', code: 'RECOVERY_SESSION_COLD_SEGMENT_UNAVAILABLE' }] }
+  expect(result).toMatchObject(gap)
+  expect(preview).toEqual(result)
+  await expect(stat(f.file)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  // A matching segment at the original target can complete the private candidate.
+  // Neither later publication nor cold reads may still depend on that file.
+  await rename(detached, f.cold)
+  const operationId = 'confirmed-original-segment'
+  expect((await owner.restorePreflight({ ...request, operationId })).state).toBe('prepared')
+  await rename(f.cold, detached)
+  expect((await owner.restoreApply(operationId)).state).toBe('complete')
+  expect(await f.read()).toEqual(f.page)
+  expect((await hashRecoveryFile(owner.blobPath(sha256))).sha256).toBe(sha256)
+  expect((await hashRecoveryFile(sourcePath)).sha256).toBe(sha256)
+})
+
+it('checks the entire signed SQLite rowid range, including a batch boundary above safe integers', async () => {
+  const f = await fixture()
+  await f.offload()
+  const locator = blocks(f.file).rows.find(({ item_json }) => item_json instanceof Uint8Array && isColdFrame(item_json))!.item_json!
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec('CREATE TABLE captured_record_versions(item_json TEXT NOT NULL)')
+    const put = db.prepare('INSERT INTO captured_record_versions(rowid,item_json) VALUES (?,?)')
+    const gap = { code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }
+    const last = (1n << 63n) - 1n
+    for (const rowid of [-(1n << 63n), 0n, last]) {
+      put.run(rowid, locator)
+      await expect(assertInlineSnapshot(db)).rejects.toMatchObject(gap)
+      db.exec('DELETE FROM captured_record_versions')
+    }
+    db.exec(`WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id<2047)
+      INSERT INTO captured_record_versions SELECT 'null' FROM ids`)
+    put.run(last - 1n, 'null')
+    put.run(last, locator)
+    await expect(assertInlineSnapshot(db)).rejects.toMatchObject(gap)
+    db.prepare('DELETE FROM captured_record_versions WHERE rowid=?').run(last - 1n)
+    db.prepare('UPDATE captured_record_versions SET item_json=? WHERE rowid=?').run('null', last)
+    await expect(assertInlineSnapshot(db)).resolves.toBeUndefined()
+  } finally { db.close() }
+})
+
+it('checks old prepared imports and orphan locators even after losing both the registry and directory', async ({ onTestFinished }) => {
+  const f = await fixture()
+  await f.offload()
+  const sourcePath = join(f.root, 'offline.sqlite'), directory = join(f.root, 'recovery')
+  await rename(f.file, sourcePath)
+  await rename(f.cold, join(f.root, 'detached'))
+  const db = new DatabaseSync(sourcePath)
+  try { db.exec('DROP TABLE captured_cold_segments') } finally { db.close() }
+  const { sha256 } = await hashRecoveryFile(sourcePath)
+  const legacy = sessionRecoverySource(f.store)
+  // Previous owners held pending inputs in a private copy, without resolving
+  // external frames. Persist that operation through the real preparation journal.
+  legacy.prepareRestore = async (members, output) => {
+    const member = members[0]!, file = join(output, 'database.sqlite')
+    await mkdir(output, { mode: 0o700 })
+    await snapshotRecoveryFile(member.file, file)
+    const candidate = new DatabaseSync(file)
+    try {
+      const incarnation = String(candidate.prepare('SELECT incarnation FROM identity').get()!.incarnation)
+      candidate.exec('BEGIN IMMEDIATE')
+      holdSessionInputRestore(candidate, recoveryInputNamespace(incarnation, member.operationId, member.sha256))
+      candidate.exec('COMMIT')
+    } finally { candidate.close() }
+    const digest = (await hashRecoveryFile(file)).sha256
+    expect(digest).not.toBe(member.sha256)
+    const stale = member.operationId === 'stale-preparation' ? { revision: inlineSnapshotRevision(member.sha256) } : {}
+    return { state: 'prepared', members: [{ ...member, file, sha256: digest, ...stale }] }
+  }
+  const previous = new AgentMuxStorageRecovery(directory, 'tier-test', [legacy])
+  const ids = ['old-preparation', 'stale-preparation']
+  const { generationId, manifestHash } = await previous.importSessionBackup({ sourcePath, sha256 })
+  const request = { generationId, manifestHash }
+  try {
+    for (const operationId of ids) expect((await previous.restorePreflight({ ...request, operationId })).state).toBe('prepared')
+  } finally { await previous.dispose() }
+  const owner = new AgentMuxStorageRecovery(directory, 'tier-test', [sessionRecoverySource(f.store)])
+  onTestFinished(() => owner.dispose())
+  for (const operationId of ids) expect(await owner.restoreApply(operationId)).toMatchObject({
+    state: 'unknown', items: [{ memberId: 'database', code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }]
+  })
+  expect(await owner.restorePreflight({ ...request, operationId: 'new-preparation' })).toMatchObject({
+    state: 'unavailable', items: [{ memberId: 'database', code: 'RECOVERY_SESSION_COLD_SEGMENT_UNAVAILABLE' }]
+  })
+  await expect(stat(f.file)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('keeps a missing segment retryable, refuses incomplete capture and clears only the original on deletion', async () => {

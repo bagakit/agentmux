@@ -120,6 +120,32 @@ it('repairs a damaged summary from its exact inline result and replays a legacy 
   expect((await reader.readCapturedHistory(id, query)).records[0]?.item).toEqual(finish.item)
 })
 
+it('reads a page of short live calls without parsing absent headers or compiling per call', async ({ onTestFinished, task }) => {
+  const { store, reader, db } = await fixture(onTestFinished)
+  await store.applyTimelineMutation(hook(99, 'finish'))
+  const calls = Array.from({ length: 12 }, (_, i) => hook(i, 'start'))
+  for (const call of calls) await store.applyTimelineMutation(call)
+  const expected = calls.map(call => capturedConversationProcessHeader(call.item)).reverse()
+  async function measure(limit: number) {
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      const page = await reader[readCapturedProcessHistory](id, { limit }, 64 * 1024)
+      const preparations = prepare.mock.calls.length
+      const absent = parse.mock.calls.filter(([value]) => value === 'null' || value === 'undefined').length
+      expect(page.records.map(row => 'processHeader' in row && row.processHeader)).toEqual(expected.slice(0, limit))
+      return { preparations, absent }
+    } finally { parse.mockRestore(); prepare.mockRestore() }
+  }
+  for (const table of ['present', 'missing']) {
+    if (table === 'missing') db.exec('DROP TABLE captured_process_headers')
+    const single = await measure(1), page = await measure(calls.length)
+    Object.assign(task.meta, { [table]: { single, page } })
+    expect.soft(page.absent).toBe(0)
+    expect.soft(page.preparations).toBe(single.preparations)
+  }
+})
+
 it('keeps live calls at their exact positions across budget misses, replays and completion', async ({ onTestFinished }) => {
   const { store, reader, header } = await fixture(onTestFinished)
   // Establish a projection table and keep an unrelated finished call available.

@@ -38,14 +38,16 @@ async function execute(file, args, env, label) {
 }
 const writer = 'apps/desktop/src/main/pasted-image-write.ts', ipc = 'apps/desktop/src/main/ipc.ts'
 const mutations = [
-  { id: 'sha-final-name', file: writer, from: 'const shortPath = join(directory, `paste-${objectId}.${extension}`)', to: 'const shortPath = legacyPath',
+  { id: 'sha-final-name', file: writer, from: 'const path = join(directory, `paste-${objectId}.${extension}`)', to: 'const path = legacyPath',
     expected: 'derives stable short Base58 names from the full hash and normalized extension' },
   { id: 'random-final-name', file: writer, from: "deriveObjectId('pasted-image.v1', JSON.stringify([sha256, extension]))", to: 'mintObjectId()',
     expected: 'derives stable short Base58 names from the full hash and normalized extension' },
   { id: 'legacy-reconciliation', file: writer, from: 'await link(legacyPath, path)', to: "await (await import('node:fs/promises')).copyFile(legacyPath, path, constants.COPYFILE_EXCL)",
     expected: 'returns a stable short reference linked to the matching legacy object without copying or changing old references' },
-  { id: 'retained-bytes', file: writer, from: 'await confirm(path, bytes)', to: '/* private mutant: trust filename */', expected: 'refuses changed retained bytes' },
-  { id: 'no-overwrite', file: writer, from: 'await link(temporary, path)', to: "await (await import('node:fs/promises')).rename(temporary, path)", expected: 'refuses changed retained bytes' },
+  { id: 'retained-bytes', file: writer, from: '!actual.subarray(0, offset).equals(bytes)', to: 'false', expected: 'refuses changed retained bytes without overwriting' },
+  { id: 'same-byte-retry', file: writer, from: 'if (!await confirmIfPresent(path, bytes)) {', to: 'if (true) {',
+    expected: 'confirms identical retained bytes with no temporary write' },
+  { id: 'no-overwrite', file: writer, from: 'await link(temporary, path)', to: "await (await import('node:fs/promises')).rename(temporary, path)", expected: 'refuses changed retained bytes that appear during publication' },
   { id: 'directory-confirmation', file: writer, from: 'await syncDirectory(directory)', to: '/* private mutant: omit publication sync */', expected: 'does not report success when directory synchronization is unconfirmed' },
   { id: 'legitimate-link-cleanup', file: writer, from: 'before.size !== after.size || before.mtimeMs !== after.mtimeMs',
     to: 'before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs', expected: 'accepts concurrent identical bytes when the original publisher removes its private hard link' },
@@ -83,7 +85,7 @@ export default {...base,cacheDir:${JSON.stringify(join(output, label + '-cache')
   const result = await execute(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config,
     '--reporter=default', '--reporter=json', '--outputFile.json=' + report], { ...process.env, NODE_ENV: 'test' }, label)
   const tests = JSON.parse(await readFile(report, 'utf8'))
-  assert.equal(tests.testResults.length, 2); assert.equal(tests.numTotalTests, 30); assert.equal(tests.numPendingTests, 0)
+  assert.equal(tests.testResults.length, 2); assert.equal(tests.numTotalTests, 33); assert.equal(tests.numPendingTests, 0)
   assert.equal(tests.numRuntimeErrorTestSuites ?? 0, 0)
   assert.doesNotMatch(result.log, /Unhandled Errors|Unhandled Rejection|Uncaught Exception/u)
   assert.doesNotMatch(result.log, /test timed out/iu, 'An individual test timeout cannot qualify RED')

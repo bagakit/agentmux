@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { deriveObjectId } from '@agentmux/core/object-id'
@@ -78,6 +78,45 @@ describe('original pasted image storage', () => {
     expect(await readdir(pastedDirectory(root))).toEqual([objectName(bytes)])
     const different = await savePastedImage(root, { bytes: Buffer.from('Another image'), extension: 'png' })
     expect(different.path).not.toBe(results[0]!.path)
+  })
+
+  it('confirms identical retained bytes with no temporary write, even when space has run out', async () => {
+    const root = await home(), input = { bytes, extension: 'png' }
+    const original = await savePastedImage(root, input)
+    const synced: string[] = []
+    io.beforeOpen = path => {
+      if (path.endsWith('.partial')) throw Object.assign(new Error('No space left'), { code: 'ENOSPC' })
+    }
+    io.beforeSync = async path => { synced.push(path) }
+    await expect(savePastedImage(root, input)).resolves.toEqual(original)
+    expect(synced).toEqual([original.path, pastedDirectory(root), dirname(pastedDirectory(root)), root])
+    io.beforeSync = async path => { if (path === pastedDirectory(root)) throw new Error('Sync failed') }
+    await expect(savePastedImage(root, input)).rejects.toThrow('unconfirmed')
+    expect(await readFile(original.path)).toEqual(bytes)
+  })
+
+  it('refuses changed retained bytes that appear during publication without overwriting the winner', async () => {
+    const root = await home(), directory = pastedDirectory(root), changed = Buffer.alloc(bytes.length, 3)
+    const destination = join(directory, objectName(bytes))
+    io.beforeSync = async path => {
+      if (path.endsWith('.partial')) await writeFile(destination, changed, { flag: 'wx' })
+    }
+    await expect(savePastedImage(root, { bytes, extension: 'png' })).rejects.toThrow('differs from the original bytes')
+    expect(await readFile(destination)).toEqual(changed)
+    expect(await readdir(directory)).toEqual([objectName(bytes)])
+  })
+
+  it('rejects a short name pointing at another file even when the target bytes match', async () => {
+    const root = await home(), directory = pastedDirectory(root), external = join(root, 'external.png')
+    await mkdir(directory, { recursive: true })
+    await writeFile(external, bytes)
+    await symlink(external, join(directory, objectName(bytes)))
+    const attempted: string[] = []
+    io.beforeOpen = path => { if (path.endsWith('.partial')) attempted.push(path) }
+    await expect(savePastedImage(root, { bytes, extension: 'png' })).rejects.toThrow('unconfirmed')
+    expect(attempted).toEqual([])
+    expect(await readFile(external)).toEqual(bytes)
+    expect(await readdir(directory)).toEqual([objectName(bytes)])
   })
 
   it('refuses changed retained bytes without overwriting or deleting the original object', async () => {

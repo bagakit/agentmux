@@ -638,7 +638,9 @@
     "headless-mesh-folder": "packages/core/test/headless-mesh-folder.test.ts",
     "host-migration-control": "packages/core/test/agentmux-cli-settings-hosts.test.ts",
     "headless-folder-save": "packages/core/test/headless-folder-save.test.ts",
-    "captured-process-compression": "packages/core/test/captured-process-compression.test.ts"
+    "captured-process-compression": "packages/core/test/captured-process-compression.test.ts",
+    "storage-scan": "packages/core/test/storage-scan.test.ts",
+    "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts"
   },
   "coverage": {
     "performance": [
@@ -910,7 +912,9 @@
       "session-compaction-check",
       "headless-mesh-folder",
       "headless-folder-save",
-      "captured-process-compression"
+      "captured-process-compression",
+      "storage-scan",
+      "storage-metrics-control"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -944,5 +948,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "3c52bf1a92d2958132ab0665a9302984822359784157cab55f755d9292939df7"
+  "revision": "41754820a2a0eac143918f261291cb21b253581dc90ba0916800904e448a8b9c"
 }
