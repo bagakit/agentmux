@@ -73,7 +73,8 @@ async function cli(args: string[], code = '', actor?: string): Promise<any> {
     const child = spawn(process.env.AGENTMUX_PROFILE_SURVEY_NODE!, [process.env.AGENTMUX_PROFILE_SURVEY_CLI!, '--endpoint', 'unix:' + desktopBusinessSocketPath(), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = '', stderr = ''
     child.stdout.on('data', data => { stdout += data }); child.stderr.on('data', data => { stderr += data })
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Private CLI observation did not complete')) }, 25000)
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Private CLI observation did not complete')) },
+      surveyEndpoint && args.includes('survey-initial') ? 80000 : 25000)
     child.once('error', error => { clearTimeout(timer); reject(error) })
     child.once('close', code => {
       clearTimeout(timer)
@@ -103,7 +104,8 @@ async function run() {
  if (selectedCase === 'survey-drag' && process.env.AGENTMUX_TEST_CODEX_BINARY && phase === 'first') {
   const home = join(directory, 'survey-native-home')
   await mkdir(home, { recursive: true, mode: 0o700 })
-  surveyEndpoint = await offlineEndpoint(home, surveyInputs, join(directory, 'legacy-workspace'))
+  surveyEndpoint = await offlineEndpoint(home, surveyInputs, join(directory, 'legacy-workspace'),
+   input => input.includes('Compare the four original pages.') ? 'Reviewed the original pages [2].' : 'Initial conversation ready.')
   const path = join(home, 'config.toml')
   await writeFile(path, privateCodexConfigArgs.filter(value => value !== '--config').join('\n') +
    '\ncheck_for_update_on_startup=false\n' + await readFile(path, 'utf8'))

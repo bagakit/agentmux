@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export async function offlineEndpoint(home: string, inputs: string[], workspace?: string) {
+export async function offlineEndpoint(home: string, inputs: string[], workspace?: string, replyFor?: (input: string) => string) {
   const sockets = new Set<import('node:net').Socket>()
   const requests: Record<string, unknown>[] = []
   const endpoint = createServer(async (request, response) => {
@@ -13,15 +13,16 @@ export async function offlineEndpoint(home: string, inputs: string[], workspace?
     if (!text.includes('PRIVATE_QUEUE') && !text.includes('<amux')) { response.setHeader('content-type', 'application/json'); response.end('{}'); return }
     requests.push(value)
     inputs.push(text)
+    const answer = replyFor?.(text) ?? 'PRIVATE_QUEUE_COMPLETE'
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     const event = (value: unknown) => response.write('data: ' + JSON.stringify(value) + '\n\n')
     const id = 'private-response-' + inputs.length, item = { type: 'message', id: 'private-answer-' + inputs.length, role: 'assistant', status: 'completed',
-      content: [{ type: 'output_text', text: 'PRIVATE_QUEUE_COMPLETE', annotations: [] }] }
+      content: [{ type: 'output_text', text: answer, annotations: [] }] }
     event({ type: 'response.created', response: { id, status: 'in_progress', output: [] } })
     event({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } })
     event({ type: 'response.content_part.added', output_index: 0, item_id: item.id, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } })
-    event({ type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: 'PRIVATE_QUEUE_COMPLETE' })
-    event({ type: 'response.output_text.done', output_index: 0, item_id: item.id, content_index: 0, text: 'PRIVATE_QUEUE_COMPLETE' })
+    event({ type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: answer })
+    event({ type: 'response.output_text.done', output_index: 0, item_id: item.id, content_index: 0, text: answer })
     event({ type: 'response.output_item.done', output_index: 0, item })
     event({ type: 'response.completed', response: { id, status: 'completed', output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }); response.end()
   })

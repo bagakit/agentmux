@@ -499,7 +499,23 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   }
   const labels = await evaluate(`[...document.querySelectorAll('${source} small')].map(n => n.textContent)`)
   assert.equal(new Set(labels).size, 4, 'Identical titles retain their original Survey labels')
-  await follow(1)
+  if (offlineInputs) {
+    // The initial conversation has a different reply. Check only this original request.
+    const citation = '.survey-derive-answer .survey-derive-citation'
+    const read = async () => {
+      if (await center(citation)) return true
+      const check = await center('.survey-derive-check button')
+      if (check && !await evaluate(`!!document.querySelector('.survey-derive-answer')`)) await clickAt(check)
+      return !!await until(() => center(citation), 1200)
+    }
+    assert.ok(await until(read, 12000), await evaluate(`document.querySelector('.survey-derive-receipt')?.textContent`))
+    const answer = await evaluate(`document.querySelector('.survey-derive-answer p')?.textContent`)
+    assert.equal(answer, 'Reviewed the original pages [2].')
+    assert.equal(await evaluate(`document.querySelector('${citation}').textContent`), '[2]')
+    receipt.surveyVerifiedReply = answer
+    await capture('derive-reply-light')
+    await clickAt(await center(citation))
+  } else await follow(1)
   assert.ok(await until(() => window.contentView.children.some(view => view instanceof WebContentsView &&
     view.getVisible() && view.webContents.getURL() === pageUrl + '?tab=three')), 'The second citation source selects the other original Tab')
   const otherSelection = (await state()).surveySelection
@@ -535,7 +551,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   await clickAt(await center(currentGroup))
   assert.ok(await until(async () => await evaluate(`document.querySelector('${currentGroup}')?.getAttribute('aria-expanded') === 'true'`) &&
     JSON.stringify(await groupOrder()) === JSON.stringify(original)))
-  assert.deepEqual((await state()).surveySelection, chosen)
+  assert.deepEqual((await state()).surveySelection, returned)
   await clickAt(await until(() => center(heading)), 4)
   await clickAt(await center(heading, 1), 8)
   const picked = () => evaluate(`document.querySelectorAll('.survey-list-group-toggle[aria-pressed="true"]').length`)
@@ -557,7 +573,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.deepEqual(await groupOrder(), groups)
   await clickAt(await center('[aria-label="Cancel group selection"]'))
   assert.equal(await picked(), 0)
-  assert.deepEqual((await state()).surveySelection, chosen)
+  assert.deepEqual((await state()).surveySelection, returned)
   await evaluate('profileSurveyNative.checkpoint()')
   await clickAt(await center('.survey-list-view button'))
   assert.ok(await until(async () => (await recentRows()).length === 3))
