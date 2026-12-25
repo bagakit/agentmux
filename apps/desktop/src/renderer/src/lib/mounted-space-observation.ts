@@ -38,6 +38,14 @@ export function observeSourceTabProjections(input: SourceObservation) {
     const source = tab.source
     if (!source || tab.id !== originalSourceTabProjectionId(source, source.tabId) || tab.workspaceId !== originalSourceWorkspaceId(source)) continue
     const key = spaceMountKey(source.reference), observed = input.mountedSpaceObservations?.[key], snapshot = observed?.snapshot
+    if (!snapshot && observed?.recovery) {
+      for (const surface of Object.values(tab.regions)) {
+        const ref = originalSourceProjectionAt(tab, tab.workspaceId, tab.id, surface.regionId)
+        const check = ref && observed.recovery.get(ref.regionId)
+        if (check === 'sourceTimeout' || check === 'sourceUnavailable')
+          mountedChecks.push({ tabId: tab.id, regionId: surface.regionId, check })
+      }
+    }
     if (!snapshot?.scope.space || observed?.reading || observed?.error || !acceptsMountedSnapshot(source, snapshot)) continue
     let index = indexes.get(key)
     if (!index) {

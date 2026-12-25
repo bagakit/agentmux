@@ -94,6 +94,7 @@ function nextAction(outcome, reason, check) {
   if (outcome === 'connectionFailure') return 'reconnectOriginalHost'
   if (outcome !== 'unknown') return 'keepOriginalSession'
   if (check === 'matchedAtRestore') return 'openOriginalSpaceForLiveCheck'
+  if (check === 'sourceUnavailable' || check === 'sourceTimeout') return 'checkOriginalSpace'
   if (check === 'runUnconfirmed') return 'verifyOriginalRun'
   if (check || reason === 'missingExecution') return 'inspectOriginalCreation'
   if (reason === 'localCatalogMiss') return 'inspectOriginalHistory'
@@ -228,7 +229,9 @@ export async function reportBindings(query = read, { details = false } = {}) {
     counts[outcome]++
     const { tabId, regionId, projection } = rows[index]
     const receipt = sourceReceipt(rows[index])
-    const check = receipt === 'position' ? restored?.get(position(tabId, regionId))?.check : undefined
+    const saved = restored?.get(position(tabId, regionId))?.check
+    const failed = saved === 'sourceTimeout' || saved === 'sourceUnavailable'
+    const check = (failed ? projection && observedTabs && !observedTabs.has(tabId) : receipt === 'position') ? saved : undefined
     const action = nextAction(outcome, unknownReason, check)
     report.actions[action] = (report.actions[action] ?? 0) + 1
     if (details) {

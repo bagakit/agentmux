@@ -72,10 +72,18 @@ async function members(target: SpaceMountRecord, snapshot: SpaceSnapshot, items:
   try { if (!signal.aborted) await done } finally { reader.dispose() }
 }
 
-async function readSaved({ target, regions }: Saved, signal: AbortSignal) {
+async function readSaved({ target, regions }: Saved, signal: AbortSignal, needed: () => boolean) {
   const { hostId, reference } = target
-  const snapshot = await api.spaceMounts.call('snapshot', { hostId, reference }, signal)
-  if (!acceptsMountedSnapshot(target, snapshot) || !snapshot.scope.space) return
+  const read = () => api.spaceMounts.call('snapshot', { hostId, reference }, signal)
+  // Route publication may follow Workbench hydration. Only a failed opening
+  // can consume this second chance. Both attempts share the original deadline.
+  const snapshot = await read().catch(async cause => {
+    if (signal.aborted || !needed() || !['MESH_LINK_UNAVAILABLE', 'CONTROL_UNAVAILABLE', 'RUNTIME_OWNER_CHANGED'].includes(cause?.code)) throw cause
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    if (signal.aborted || !needed()) throw cause
+    return read()
+  })
+  if (!needed() || !acceptsMountedSnapshot(target, snapshot) || !snapshot.scope.space) return
   const recovery: Checks = new Map(), runs: MountedSpaceRegion[] = [], requests: MountedSpaceRegion[] = []
   for (const item of mountedSpaceRegions(snapshot)) {
     const { region } = item, saved = regions.get(region.regionId)
@@ -115,9 +123,11 @@ export async function restoreMeshSources(get: () => AppState, publish: (patch: P
       }
       if (!needed()) continue
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)])
-      const result = await readSaved(source, deadline).catch(() => undefined)
-      if (result && !signal.aborted && needed())
-        publish({ mountedSpaceObservations: { ...get().mountedSpaceObservations, [key]: result } })
+      const result = await readSaved(source, deadline, needed).catch(() => undefined)
+      if (signal.aborted || !needed()) continue
+      const recovery: Checks = new Map()
+      if (!result) for (const id of source.regions.keys()) recovery.set(id, deadline.aborted ? 'sourceTimeout' : 'sourceUnavailable')
+      publish({ mountedSpaceObservations: { ...get().mountedSpaceObservations, [key]: result ?? { reading: false, recovery } } })
     }
   }
   await Promise.all([worker(), worker()])
