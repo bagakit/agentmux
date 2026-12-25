@@ -217,7 +217,8 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - `localCatalogMiss` 表示原位置和本机执行身份匹配，完整翻页后本机当前和退役目录均未列出该会话。保留原身份，不能据此认定已退役或永久丢失。
 - `missingExecution` 表示图中同一位置和会话的执行信息为空。不能据此指定执行主机。
 - `projectionWithoutConfiguredHost` 表示已观察到外部原位置，主机清单没有绑定该 Runtime 的条目。原空间仍可能经 Mesh 等路径可读，位置回执不能证明 Run 状态。
-- `other` 保留其余证据不足或冲突的情况。分页中断或涉及目标的本机目录错误都不能证明会话缺失。
+- `projectionWithoutCurrentReceipt` 表示外部原空间投影地址仍在，主机清单没有绑定该 Runtime 的条目，且本次返回的投影回执列表未列出该标签页。缺少当前回执不能证明原空间已离线、授权已失效或会话已结束。
+- `other` 保留其余证据不足或冲突的情况，包括未返回整份投影回执列表、主机清单缺失或对应条目有歧义。分页中断或涉及目标的本机目录错误都不能证明会话缺失。
 
 统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和四个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
 
