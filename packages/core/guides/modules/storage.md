@@ -47,6 +47,9 @@ files, intermediate reply bodies and native-only answers are outside coverage.
 `originalSession` is `locator-unavailable` when there is no saved locator.
 For `unchecked`, ask the original owner with
 `amux agent history record inspect --host ID --session ID --check-original-session`.
+When `originalSession` is `not-found`, `originalSessionGzip: "path-present"` indicates
+a readable regular file at the same path with `.gz` appended. The check does
+not read its contents, confirm its identity or authorize restoration.
 This history-only file cannot restore or resume a Session.
 Keep the original and complete recovery points for that purpose.
 Local file operations do not accept managed callers or RPC endpoints.

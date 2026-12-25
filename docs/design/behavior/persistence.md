@@ -197,7 +197,7 @@ Mote 浮窗独立恢复已保存的打开状态、位置与偏好。读取期间
 
 原始 Session 不在记录的位置时，保留 AgentMux 已保存的主干。用户可以[管理已关闭的记录](session-recovery.md#已关闭-session-的-agentmux-记录)，系统不替用户清除。用户在恢复列表主动筛选，或检查准确记录时，Core 才通过原 Host 和 Provider 按绑定核对原位置。只有位置可信、父目录可读且原文件确实找不到时，才标为“找不到原始 Session”。离线、权限不足、位置未登记、来源变化和不支持核对均不作缺失判定。该结果只说明本次核对时的原位置，不能证明用户已删除、其他位置不存在副本或原上下文可续接。检查不启动 Run，不读完整历史，不扩展删除范围。
 
-原用户可用 `amux agent history record inspect --host HOST --session SID --check-original-session` 检查原位置。对应的 `agent.history.record.inspect` 接受可选的 `checkOriginalSession: true`，结果中 `originalSession` 的 `not-found` 指原位置找不到，`path-present` 指原位置存在文件，`unconfirmed` 指核对未确认。字段缺席不代表已找到。未显式请求时不额外探测。
+原用户可用 `amux agent history record inspect --host HOST --session SID --check-original-session` 检查原位置。对应的 `agent.history.record.inspect` 接受可选的 `checkOriginalSession: true`，结果中 `originalSession` 的 `not-found` 指原位置找不到，`path-present` 指原位置存在文件，`unconfirmed` 指核对未确认。仅当原位置缺失且同目录原文件名加 `.gz` 是可读的普通文件时，另报 `originalSessionGzip: "path-present"`。这条线索不验证压缩内容或会话身份，不改变原位置缺失的判定，也不允许直接恢复。字段缺席不代表已找到。未显式请求时不额外探测。
 
 主库保留会话主干和必要的定位信息。只有同一会话、同一次工具调用的等价重复进度可在形成新版本前合并。跨输入、授权、失败、重试或完成边界时分别保留。独有过程可按会话分段压缩、追加和转冷。新段持久确认并能按原身份、顺序与版本读回后才能交接。中断时保留原工作面和[历史切点](../../architecture/conversation.md#captured-记录的存储与版本退休)。可重建的显示索引不能证明原文仍可恢复。
 
