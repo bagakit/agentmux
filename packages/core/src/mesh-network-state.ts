@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { MeshNetworkIdentity } from './mesh-network-identity.js'
+import type { MeshPeerLease } from './mesh-peer-owner.js'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
@@ -11,7 +12,7 @@ import { defaultMeshNetworkConfiguration, parseMeshNetworkConfiguration, meshCon
   type MeshNetworkSettings, type MeshOwner, type MeshSaveOperation } from './mesh-network.js'
 
 type State = { schema: 'agentmux.mesh-network.v1'; runtimeId: string; revision: string; configuration: MeshNetworkConfiguration; operationId: string | null }
-type Operation = { runtimeId: string; input: MeshNetworkParams['settings.mesh.configure']; result: MeshSaveOperation }
+type Operation = { runtimeId: string; requiredPeerId?: string; input: MeshNetworkParams['settings.mesh.configure']; result: MeshSaveOperation }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const failure = (message: string, code: string): never => { throw new AgentMuxError(message, code) }
 
@@ -25,6 +26,7 @@ export class MeshNetworkState {
   constructor(readonly options: { directory: string; owner: MeshOwner; signal?: AbortSignal; write?: typeof durableWriteFile;
     domain?: string; identity?: MeshNetworkIdentity;
     prepare?: () => Promise<void>
+    claimPeer?: () => Promise<MeshPeerLease>
     validate(configuration: MeshNetworkConfiguration): void | Promise<void>
     validateDeviceApproval?(approval: MeshDeviceApproval, saved: MeshNetworkConfiguration, proposed: MeshNetworkConfiguration): void
     adopt(state: { revision: string; configuration: MeshNetworkConfiguration }): void
@@ -70,6 +72,10 @@ export class MeshNetworkState {
     if (id && state.operationId === id && !original) failure('The saved Mesh configuration names an unavailable original operation. Restore that record; do not replay the save.', 'MESH_OPERATION_UNAVAILABLE')
     if (!observationOnly && original?.result.status === 'unknown' && state.operationId === id && state.revision === original.result.revision && isDeepStrictEqual(state.configuration, original.input.configuration)) {
       try {
+        // A crash after configuration replacement can precede the binding.
+        // Neither inspection nor an idempotent retry may claim that peer.
+        if (original.requiredPeerId !== undefined && !await this.identity.confirmsBinding(original.requiredPeerId, original.runtimeId))
+          return this.settings(state, original.result)
         // Reconfirm only the exact already replaced bytes, never reapply an old configuration.
         await current(); await this.write(this.file, state)
         const result = { ...original.result, status: 'confirmed' as const, updatedAt: Date.now() }; delete result.cause
@@ -88,6 +94,7 @@ export class MeshNetworkState {
   configure({ expectedRevision, operationId, configuration: supplied, deviceApproval }: MeshNetworkParams['settings.mesh.configure'], current: () => Promise<void>): Promise<{ settings: MeshNetworkSettings; diskDurability: 'confirmed' | 'unknown' }> {
     const input = { expectedRevision, operationId, configuration: supplied, ...(deviceApproval ? { deviceApproval } : {}) }
     let configurationDispatched = false
+    let peer: MeshPeerLease | undefined
     const work = this.tail.then(async () => {
       await current()
       const state = await this.state(), previous = await this.operation(input.operationId)
@@ -104,8 +111,12 @@ export class MeshNetworkState {
         validate!(deviceApproval, state.configuration, configuration)
       } : undefined
       verifyApproval?.()
-      await this.options.validate(configuration); await current(); await this.options.prepare?.()
-      const revision = mintObjectId(), operation: Operation = { runtimeId: this.options.owner.runtimeId, input: structuredClone(input), result: { operationId: input.operationId, expectedRevision: input.expectedRevision, revision, status: 'unknown', updatedAt: Date.now() } }
+      await this.options.validate(configuration); await current()
+      if (configuration.role !== 'disabled') peer = await this.options.claimPeer?.()
+      await this.options.prepare?.()
+      const revision = mintObjectId(), operation: Operation = { runtimeId: this.options.owner.runtimeId,
+        ...(peer && !deviceApproval ? { requiredPeerId: peer.peerId } : {}), input: structuredClone(input),
+        result: { operationId: input.operationId, expectedRevision: input.expectedRevision, revision, status: 'unknown', updatedAt: Date.now() } }
       const next: State = { ...state, revision, configuration, operationId: input.operationId }
       await mkdir(join(this.options.directory, 'mesh-network-operations'), { recursive: true, mode: 0o700 })
       await current()
@@ -114,6 +125,9 @@ export class MeshNetworkState {
       await this.write(this.operationPath(input.operationId), operation)
       try {
         await this.write(this.file, next)
+        // A confirmed explicit save can bind an older peer. Startup and
+        // inspecting an earlier operation never grant new durable ownership.
+        if (!deviceApproval) await peer?.bind()
         operation.result = { ...operation.result, status: 'confirmed', updatedAt: Date.now() }
         await this.write(this.operationPath(input.operationId), operation)
       } catch {
@@ -123,7 +137,7 @@ export class MeshNetworkState {
       this.stateObserved = true
       this.options.adopt({ revision, configuration })
       return { settings: this.settings(next, operation.result), diskDurability: 'confirmed' as const }
-    }).catch(error => { if (!configurationDispatched) throw meshConfigurationNotApplied(error); throw error })
+    }).finally(() => peer?.close()).catch(error => { if (!configurationDispatched) throw meshConfigurationNotApplied(error); throw error })
     this.tail = work.then(() => {}, () => {})
     return work
   }

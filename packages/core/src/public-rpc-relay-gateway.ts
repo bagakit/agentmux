@@ -11,7 +11,7 @@ import { createRelayGateway, parseRelayGatewayConfiguration, parseRelayMeshConfi
 import { AgentMuxError } from './errors.js'
 import { connectionOfferUrl, parseConnectionOffer } from '@agentmux/relay/offer'
 import { isDeepStrictEqual } from 'node:util'
-import { acquireMeshPeerOwner } from './mesh-peer-owner.js'
+import { acquireMeshPeerOwner, type MeshPeerLease } from './mesh-peer-owner.js'
 import { assertOriginalMeshJoinInput, MeshGroupStore, type MeshGroupAuthority } from './mesh-group-store.js'
 import { isMeshGroupMethod, type MeshGroupInspection, type MeshGroupMethod, type MeshGroupParams, type MeshGroupResults } from './mesh-group-rpc.js'
 import { MeshNetworkState } from './mesh-network-state.js'
@@ -91,6 +91,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private activeRevision: string | null = null
   private activeConfiguration: MeshNetworkConfiguration | undefined
   private peerOwner: Awaited<ReturnType<typeof acquireMeshPeerOwner>> | undefined
+  private publication: MeshPeerLease | undefined
   private activeIdentity: RelayMeshIdentity | undefined
   private joinFlight: { input: MeshGroupParams['mesh.group.join']; promise: Promise<import('./mesh-group-rpc.js').MeshGroupJoinResult> } | undefined
   private joinTimer: NodeJS.Timeout | undefined
@@ -121,7 +122,8 @@ export class CoreRelayGateway implements MeshNetworkPort {
         if (this.activeConfiguration?.role !== 'disabled' && this.activeConfiguration &&
             (this.activeConfiguration.networkId !== config.networkId || this.activeConfiguration.group?.authorityPublicKey !== config.group?.authorityPublicKey)) throw new AgentMuxError('A live network identity cannot change its network domain. Its current paths and Core remain available.', 'MESH_DOMAIN_MISMATCH')
       }
-    }, validateDeviceApproval: (approval, saved, proposed) => this.validateDeviceApproval(approval, saved, proposed),
+    }, claimPeer: () => this.settings!.identity.acquirePublication(meshState.owner.runtimeId),
+    validateDeviceApproval: (approval, saved, proposed) => this.validateDeviceApproval(approval, saved, proposed),
     adopt: state => this.adopt(state) })
   }
   localPeer(): { networkId: string; peerId: string } | undefined {
@@ -307,10 +309,14 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private async apply(state: { revision: string; configuration: MeshNetworkConfiguration }) {
     const config = state.configuration
     const group = this.groupAuthority(config)
-    const local = config.role === 'disabled' ? null : this.settings!.identity.publicIdentity()
-    const lease = group && local && !this.peerOwner ? await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, local.peerId,
-      local.publicKey === group.authorityPublicKey ? this.meshState!.owner.runtimeId : undefined) : undefined
+    let lease: typeof this.peerOwner
+    const publication = config.role !== 'disabled' && !this.publication
+      ? await this.settings!.identity.acquirePublication(this.meshState!.owner.runtimeId) : undefined
     try {
+      const local = this.settings!.identity.publicIdentity()
+      if (group && local && !this.peerOwner) lease = await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, local.peerId,
+        local.publicKey === group.authorityPublicKey ? this.meshState!.owner.runtimeId : undefined, false)
+      this.shutdown.signal.throwIfAborted()
       const identity = config.role === 'disabled' ? undefined : await this.settings!.identity.reserveEpoch()
       this.shutdown.signal.throwIfAborted()
       // Network forwarding never waits for the optional original RPC identity.
@@ -344,13 +350,18 @@ export class CoreRelayGateway implements MeshNetworkPort {
         this.shutdown.signal.throwIfAborted()
         this.activeIdentity = identity
         if (lease) this.peerOwner = lease
+        if (publication) this.publication = publication
+        if (!identity && this.publication) { await this.publication.close(); this.publication = undefined }
         if (!group && this.peerOwner) { await this.peerOwner.close(); this.peerOwner = undefined }
         this.activeRevision = state.revision; this.activeConfiguration = structuredClone(config); this.sourceKind = 'managed'
         this.applyState = { state: config.role === 'disabled' ? 'disabled' : 'active' }
         if (config.role !== 'disabled') this.refreshNodeProfile()
         if (config.role !== 'disabled' && this.localEndpoint) this.scheduleEndpoint(state.revision)
       } catch (error) { if (next?.owned && next.server !== this.activeListener?.server) { next.server.close(() => {}); this.listeners.delete(next.server) }; throw error }
-    } finally { if (lease && lease !== this.peerOwner) await lease.close() }
+    } finally {
+      if (publication && publication !== this.publication) await publication.close()
+      if (lease && lease !== this.peerOwner) await lease.close()
+    }
   }
   private scheduleEndpoint(revision: string): void {
     void this.endpoint().then(value => {
@@ -569,6 +580,14 @@ export class CoreRelayGateway implements MeshNetworkPort {
     }
     const saved = await this.settings!.inspect(undefined, current, true)
     if (method === 'mesh.group.inspect') return this.groupInspection(saved.configuration)
+    const publication = await this.settings!.identity.acquirePublication(this.meshState!.owner.runtimeId)
+    try { return await this.mutateGroup(method, input, current, saved) }
+    finally { await publication.close() }
+  }
+
+  private async mutateGroup(method: MeshGroupMethod, input: MeshGroupParams[MeshGroupMethod], current: () => Promise<void>,
+    saved: MeshNetworkResults['settings.mesh.inspect']): Promise<MeshGroupResults[MeshGroupMethod]> {
+    this.shutdown.signal.throwIfAborted()
     const identity = await this.settings!.identity.reserveEpoch()
     await current()
     this.shutdown.signal.throwIfAborted()
@@ -679,6 +698,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     const runtime = this.runtime; this.runtime = undefined
     await runtime?.stop()
     await this.peerOwner?.close(); this.peerOwner = undefined
+    await this.publication?.close(); this.publication = undefined
     await this.joinFlight?.promise.catch(() => {})
     await this.settings?.drainMutations()
     this.groups?.close()
