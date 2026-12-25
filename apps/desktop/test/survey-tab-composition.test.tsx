@@ -655,7 +655,7 @@ async function pickUpContent(element: HTMLElement) {
   })
 }
 
-async function dragPointer(element: HTMLElement, destination: { x: number; y: number }, during?: () => Promise<void>) {
+async function dragPointer(element: HTMLElement, destination: { x: number; y: number; onHover?(): void }, during?: () => Promise<void>) {
   const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
   const pointer = async (target: EventTarget, type: string, px: number, py: number) => act(async () => target.dispatchEvent(new PointerEvent(type,
     { bubbles: true, cancelable: true, pointerId: 5, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: px, clientY: py })))
@@ -663,14 +663,20 @@ async function dragPointer(element: HTMLElement, destination: { x: number; y: nu
   await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.getAttribute('data-dragging')).toBe('true'))
   await during?.()
   await new Promise(resolve => setTimeout(resolve, 30)); await pointer(document, 'pointermove', destination.x, destination.y)
+  destination.onHover?.()
   await new Promise(resolve => setTimeout(resolve, 30)); await pointer(document, 'pointerup', destination.x, destination.y)
   await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.hasAttribute('data-dragging')).toBe(false))
 }
 
-it('[drag-composition] actual PointerSensor drags an exact saved page onto another into one new independent research', async () => {
-  const native = await api.browser.create('target-page', 'https://target.example.test/', target.id)
+it.each([
+  ['https://target.example.test/', '', 'Combine · target.example.test'],
+  ['https://target.example.test/', 'Named page', 'Combine pages'],
+  ['https://source.example.test/second', 'Named page', 'Combine · #2'],
+  ['https://source.example.test/second?token=private', '', 'Combine · #2 · source.example.test']
+])('[drag-composition] actual PointerSensor drags an exact saved page onto another into one new independent research (%s %s)', async (address, title, cue) => {
+  const native = await api.browser.create('target-page', address, target.id)
   const current = useAppStore.getState(), targetTab = addWorkbenchRegion(current.tabs['target-tab']!, 'target-region', 'right', {
-    ...native, kind: 'browser', regionId: 'target-page', browserId: native.id, workspaceId: target.id })
+    ...native, title: title || native.title, kind: 'browser', regionId: 'target-page', browserId: native.id, workspaceId: target.id })
   useAppStore.setState({ tabs: { ...current.tabs, [targetTab.id]: targetTab }, surveyCollectedZones: { [zones.source]: true, [zones.target]: true },
     surveyPageReferences: [{ regionId: 'composition-page', browserId: 'composition-page' }, { regionId: 'target-page', browserId: 'target-page' }] })
   await checkpointSpatialWorkbench(); dragGeometry(); await dom.render(<App />)
@@ -679,7 +685,9 @@ it('[drag-composition] actual PointerSensor drags an exact saved page onto anoth
   const sourceButton = document.querySelector<HTMLElement>('[data-survey-page-region-id="composition-page"] [data-survey-content-key]')!
   const targetRow = document.querySelector<HTMLElement>('[data-survey-page-region-id="target-page"]')!, rect = targetRow.getBoundingClientRect()
   vi.mocked(api.spatial.commit).mockClear()
-  await dragPointer(sourceButton, { x: rect.left + 90, y: rect.top + rect.height / 2 })
+  await dragPointer(sourceButton, { x: rect.left + 90, y: rect.top + rect.height / 2, onHover() {
+    expect(targetRow.querySelector('.survey-compose-cue')?.textContent).toBe(cue)
+  } })
   await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]))
   const graph = (await core.read())!.graph, research = graph.zones.filter(zone => !before.zones.some(original => original.zoneId === zone.zoneId))
   expect(research).toHaveLength(1); const zone = research[0]!
