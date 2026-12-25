@@ -10,7 +10,7 @@ import { feishuReactions, type ReactionQuery } from './feishu-reactions.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
-import { openHistoryWindow } from './history.js'
+import { openHistoryWindow, openLiveWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { issue } from './collection-issue.js'
@@ -235,6 +235,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       return page.decode(await user.read(chats, { ...page.params, types: 'p2p,group' }, assertCurrent))
     },
     openWindow: openHistoryWindow,
+    openLiveWindow,
     async collectTopic(input, anchor, cursor, assertCurrent, signal) {
       const source = { ...input }
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()

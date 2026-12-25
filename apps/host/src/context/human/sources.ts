@@ -150,7 +150,7 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure(input: UserContextParamsMap['context.source'], validateWrite?: () => void,
+  configure(input: UserContextParamsMap['context.source'], prepareWrite?: () => string | undefined,
     origin?: UserContextParamsMap['context.background-source']): HumanSource & { existing?: true } {
     const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
@@ -163,7 +163,8 @@ export class PersonalSources {
       }
       // A duplicate add only reads the original. Check collection capability
       // for an actual change, in the same transaction and before any writes.
-      validateWrite?.()
+      const initialCursor = prepareWrite?.()
+      if (input.initialHistory && !initialCursor) sourceConflict()
       if (input.expectedRevision || input.expectedPolicy) this.row(source, input)
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,
@@ -172,11 +173,11 @@ export class PersonalSources {
         if (!cancelled.changes) sourceConflict()
       }
       db.prepare('INSERT OR IGNORE INTO channels(source) VALUES (?)').run(key)
-      db.prepare(`INSERT INTO personal_sources(source,enabled,retention,display_name,requires_confirmation) VALUES (?,?,?,?,0)
+      db.prepare(`INSERT INTO personal_sources(source,enabled,retention,display_name,requires_confirmation,cursor) VALUES (?,?,?,?,0,?)
         ON CONFLICT(source) DO UPDATE SET
           enabled=excluded.enabled,retention=excluded.retention,display_name=COALESCE(excluded.display_name,display_name),
           generation=generation+CASE WHEN enabled<>excluded.enabled OR retention<>excluded.retention THEN 1 ELSE 0 END,
-          requires_confirmation=0`).run(key,Number(enabled),retention,input.displayName ?? null)
+          requires_confirmation=0`).run(key,Number(enabled),retention,input.displayName ?? null,initialCursor ?? null)
       if (input.continuous!==undefined || !enabled) {
         const changed = enabled && input.continuous
           ? db.prepare('INSERT OR IGNORE INTO personal_checks VALUES (?,0)').run(key)

@@ -9,7 +9,7 @@ export function hasContextAuthor(event: Pick<ContextSignal, 'senderId' | 'kind' 
 }
 
 const originalCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation', 'document', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
-export const contextCapabilities = [...originalCapabilities, 'message-reactions', 'scheduled-history'] as const
+export const contextCapabilities = [...originalCapabilities, 'message-reactions', 'scheduled-history', 'all-history'] as const
 /** Older clients strictly validate their vocabulary. Send new tokens only to readers that accept them. */
 export function contextCapabilitiesForReader(capabilities: readonly ContextCapability[], accept?: readonly string[]) {
   return capabilities.filter(key => originalCapabilities.some(original => original === key) || accept?.includes(key))

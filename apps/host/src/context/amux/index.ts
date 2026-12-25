@@ -66,6 +66,12 @@ export class ContextMux implements UserContextPort {
       if (!settings.enabled) return
       const channel = this.adapters.channel(settings.source.adapterId, settings.continuous ? 'scheduled' : false)
       if (isDocumentOnlyChannel(channel.capabilities) && settings.retention !== 'metadata') denied()
+      if (settings.initialHistory === 'all') {
+        if (!this.adapters.capabilities(settings.source.adapterId)?.includes('all-history') || !channel.openLiveWindow) denied()
+        // Regular paging starts at the epoch and becomes incremental when exhausted.
+        // The connector constructs an opaque position locally. No account read on save.
+        return channel.openLiveWindow(settings.source, 0)
+      }
     }, origin)
     if (!saved.existing) this.checks.changed(saved)
     return this.describeSource(saved)

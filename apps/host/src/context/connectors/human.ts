@@ -55,6 +55,7 @@ function capabilities(channel: UserContextChannel): ContextCapability[] {
     if (isDiscovery(capability) && !supportsDiscovery(channel, capability)) result.delete(capability)
   }
   if (!supportsRange(channel)) result.delete('range')
+  if (!result.has('history') || typeof channel.openLiveWindow !== 'function') result.delete('all-history')
   if (!supportsTopic(channel)) result.delete('topic-history')
   if (!result.has('history')) result.delete('scheduled-history')
   if (!supportsReactions(channel)) result.delete('message-reactions')

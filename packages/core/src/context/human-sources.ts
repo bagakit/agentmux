@@ -64,7 +64,7 @@ export type HumanSourceParamsMap = {
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': { acceptCapabilities?: string[] }
   'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { acceptCapabilities?: string[]; includeCapabilities?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
-  'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
+  'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; initialHistory?: 'all'; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
@@ -109,7 +109,7 @@ const fields = {
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': ['acceptCapabilities'],
   'context.sources': ['after', 'source', 'includeCapabilities', 'acceptCapabilities', 'previews', 'order', 'rich'],
-  'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
+  'context.source': ['source', 'displayName', 'createOnly', 'initialHistory', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
   'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'presentation', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
@@ -199,6 +199,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if (method === 'context.source') {
         if ('displayName' in p && !isConversationName(p.displayName)) invalid(code)
         if ('createOnly' in p && (p.createOnly !== true || 'expectedRevision' in p || 'expectedPolicy' in p || 'cancelRange' in p)) invalid(code)
+        if ('initialHistory' in p && (p.initialHistory !== 'all' || p.createOnly !== true || p.enabled !== true)) invalid(code)
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
       }

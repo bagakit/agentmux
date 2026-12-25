@@ -8,18 +8,18 @@ function channel<const T extends { id: string; capabilities: readonly ContextCap
 
 const larkApi = channel({
   id: 'feishu',
-  capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'send', 'automation']
+  capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'all-history', 'edits', 'deletions', 'send', 'automation']
 })
 
 export const humanChannelDefinitions = Object.freeze({
   larkApi,
   larkCli: channel({
     id: 'feishu-cli',
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'on-demand', 'scheduled-history']
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'all-history', 'edits', 'deletions', 'on-demand', 'scheduled-history']
   }),
   slack: channel({
     id: 'slack',
-    capabilities: ['account', 'discover', 'history', 'message-reactions', 'range', 'edits', 'automation']
+    capabilities: ['account', 'discover', 'history', 'message-reactions', 'range', 'all-history', 'edits', 'automation']
   }),
   larkDocument: channel({
     id: 'feishu-docx', accountAdapterId: larkApi.id,
