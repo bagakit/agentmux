@@ -835,10 +835,25 @@ export async function inspectInstalledRuntimeImage(appPath, runtimeEnvironment) 
   }
 }
 
+// The installer can also reopen an older App. Check its own public parser locally
+// so a legacy reader still makes just one request with the original parameters.
+export function browserRestoreInspectionParams(sdk) {
+  try {
+    const request = sdk.parseAgentMuxControlRequest?.({ schemaVersion: sdk.AGENTMUX_CONTROL_SCHEMA_VERSION,
+      requestId: 'browser-restore-inspection', operation: 'inspect.client', browserRestore: true })
+    if (request?.browserRestore === true) return { browserRestore: true }
+  } catch (error) {
+    if (error.code !== 'INVALID_CONTROL_REQUEST') throw error
+  }
+  return {}
+}
+
 /** One public RPC read; no Renderer injection or lifecycle action. */
-export async function observeUiClient(appPath) {
+export async function observeUiClient(appPath, { browserRestore = false } = {}) {
   // The child relays one complete public RPC result, including the original workbench.
-  const { stdout } = await exec(process.execPath, [script, '--inspect-ui', join(appPath, coreRelative, 'dist/index.js')], {
+  const args = [script, '--inspect-ui', join(appPath, coreRelative, 'dist/index.js')]
+  if (browserRestore) args.push('--browser-restore')
+  const { stdout } = await exec(process.execPath, args, {
     maxBuffer: AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   })
   return parseDesktopClientObservation(JSON.parse(stdout))
@@ -1358,10 +1373,11 @@ if (process.argv[1] && resolve(process.argv[1]) === script) {
     const paths = await import(pathToFileURL(join(appPath, coreRelative, 'dist/runtime-paths.js')).href)
     process.stdout.write(JSON.stringify({ status: result.status, bundled: paths.ctxmuxArtifactSource().commit }))
   } else if (process.argv[2] === '--inspect-ui') {
-  const { connectAgentMuxRpc } = await import(pathToFileURL(process.argv[3]).href)
-  const client = await connectAgentMuxRpc()
+  const sdk = await import(pathToFileURL(process.argv[3]).href)
+  const params = process.argv[4] === '--browser-restore' ? browserRestoreInspectionParams(sdk) : {}
+  const client = await sdk.connectAgentMuxRpc()
   try {
-    const result = await client.call('app.inspect', {})
+    const result = await client.call('app.inspect', params)
     process.stdout.write(JSON.stringify(parseDesktopClientObservation(result.observation)))
   } finally { await client.dispose() }
 } else if (process.argv[2] === '--identity') {

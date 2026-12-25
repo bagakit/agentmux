@@ -1,3 +1,4 @@
+import { browserRestoreDigest, type BrowserRestoreOwner } from './browser-restore-digest.js'
 import { bindBrowserNativePageLifetime } from './browser-native-page-lifetime.js'
 import {
   prepareBrowserScreenshot,
@@ -187,6 +188,7 @@ type NativeChildClose = {
 
 type BrowserEntry = {
   id: string
+  restoreDigest?: string
   source?: import('@agentmux/core').AgentMuxBrowserSource
   nativeChild?: {
     opening?: import('../shared/contracts').BrowserNativeOpening
@@ -408,6 +410,7 @@ function offersFaviconScript(url: string): string {
 /** Metadata retained while a hidden Browser native owner is released. */
 type ReleasedBrowser = {
   id: string
+  restoreDigest?: string
   source?: import('@agentmux/core').AgentMuxBrowserSource
   /** Runtime-only child presentation metadata. Never retain an old native Close intent. */
   nativeChild?: { window: { width: number; height: number } }
@@ -426,7 +429,7 @@ type ReleasedBrowser = {
   cleanupOnly?: true
 }
 
-type BrowserCreationFacts = Pick<BrowserColdDescriptor, 'agent' | 'warning' | 'source' | 'capsule' | 'capsuleOrigin' | 'capsuleRemote' | 'capsuleOpenOperationIds' | 'capsuleObjectLink'> & { history?: BrowserHistory; restoredTitle?: string }
+type BrowserCreationFacts = Pick<BrowserColdDescriptor, 'agent' | 'warning' | 'source' | 'capsule' | 'capsuleOrigin' | 'capsuleRemote' | 'capsuleOpenOperationIds' | 'capsuleObjectLink'> & { history?: BrowserHistory; restoredTitle?: string; coldRestore?: true; restoreDigest?: string }
 
 type ClosingBrowserView = Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'storage' | 'requestedUrl' | 'viewport'> & { view: WebContentsView }
 const NATIVE_CLOSE_WARNING = 'Native page cleanup is unconfirmed. Its resource ownership is retained.'
@@ -1728,6 +1731,13 @@ export class BrowserViewManager {
     return [...pids]
   }
 
+  /** Only the current owner may attest its first cold navigation. No wake or page read. */
+  browserRestoreOwner(id: string): BrowserRestoreOwner | undefined {
+    const owner = this.entries.get(id) ?? this.releasedEntries.get(id)
+    if (!owner || ('cleanupOnly' in owner && owner.cleanupOnly)) return undefined
+    return { workspaceId: owner.workspaceId, mode: owner.storage.mode, profileId: owner.storage.profileId, digest: owner.restoreDigest }
+  }
+
   /** Existing native ownership wins over a cold resource read, including a failed read. */
   async ensure(id: string, resolveCold: () => Promise<BrowserColdDescriptor>, input?: Partial<BrowserRestoreInput>): Promise<BrowserSnapshot> {
     const binding = { ...(input?.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
@@ -1752,7 +1762,7 @@ export class BrowserViewManager {
     // create rechecks the original maps and registers synchronously before loadURL. Concurrent
     // visible and public consumers therefore share one owner without a pending registry.
     return await this.create(id, saved.url, saved.workspaceId, saved.profileId, saved.mode, saved.viewport, {
-      ...saved,
+      ...saved, coldRestore: true,
       ...(history ? { history } : {}),
       ...(saved.mode === 'normal' && saved.title ? { restoredTitle: saved.title } : {})
     })
@@ -2040,6 +2050,7 @@ export class BrowserViewManager {
     this.releasedEntries.delete(id)
     try {
       const snapshot = await this.createEntry(id, url, storage, viewport, released.workspaceId, released.inputShield, { agent: released.agent,
+        ...(released.restoreDigest ? { restoreDigest: released.restoreDigest } : {}),
         ...(released.source ? { source: released.source } : {}),
         ...(released.history ? { history: released.history } : {}),
         ...(released.agentWarning === undefined ? {} : { warning: released.agentWarning }) }, released.nativeChild)
@@ -2065,7 +2076,7 @@ export class BrowserViewManager {
     try {
       await this.prepareProfilePageEnvironment(entry, view)
       if (!this.owns(entry, view)) throw new Error('The original Browser changed during environment preparation. No navigation was sent to its replacement.')
-      void this.startNavigation(entry, url, true, saved?.history, referrer).catch(() => {})
+      void this.startNavigation(entry, url, saved?.coldRestore ? 'cold' : 'initial', saved?.history, referrer).catch(() => {})
       return this.snapshot(entry)
     } catch (error) {
       // The ordinary creation transaction has not delivered its resource yet.
@@ -2292,6 +2303,7 @@ export class BrowserViewManager {
     if (this.entries.has(id)) throw new Error(`Browser already exists: ${id}`)
     const entry: BrowserEntry = {
       id,
+      ...(saved?.restoreDigest ? { restoreDigest: saved.restoreDigest } : {}),
       ...(saved?.source ? { source: saved.source } : {}),
       ...(native ? { nativeChild: { window: { ...native.window } } } : {}),
       workspaceId,
@@ -2418,7 +2430,7 @@ export class BrowserViewManager {
   }
 
   /** Keep full navigation completion separate from first-document consumption. */
-  private startNavigation(entry: BrowserEntry, rawUrl: string, initial = false, history?: BrowserHistory, referrer?: Referrer): Promise<void> {
+  private startNavigation(entry: BrowserEntry, rawUrl: string, initial?: 'cold' | 'initial', history?: BrowserHistory, referrer?: Referrer): Promise<void> {
     const url = normalizeBrowserUrl(rawUrl)
     const restored = restorableHistory(history, url)
     entry.nativeChild?.closing?.settle(false)
@@ -2445,6 +2457,11 @@ export class BrowserViewManager {
     const navigation = restored
       ? view.webContents.navigationHistory.restore({ entries: restored.entries, index: restored.index })
       : referrer ? view.webContents.loadURL(url, { httpReferrer: referrer }) : view.webContents.loadURL(url)
+    // Record the target sent to Chromium, without waiting for the network. A
+    // redirect, later navigation or warm reacquisition cannot mint a new receipt.
+    if (initial === 'cold' && entry.storage.mode === 'normal' && !('capsule' in entry.storage)) {
+      entry.restoreDigest = browserRestoreDigest(entry.id, entry.workspaceId, entry.storage.profileId, url)
+    }
     const startedNavigationId = entry.navigationId
     const promise = navigation.catch((error) => {
       const failedNavigationId = document?.loadNavigationId ?? startedNavigationId
@@ -5630,6 +5647,7 @@ export class BrowserViewManager {
     // Native destruction is authoritative even if a separate resource's cleanup throws. Retain
     // only the existing metadata: a dead WebContents cannot supply a fresh live snapshot.
     const released: ReleasedBrowser = {
+      ...(entry.restoreDigest ? { restoreDigest: entry.restoreDigest } : {}),
       id: entry.id, workspaceId: entry.workspaceId, storage: entry.storage, requestedUrl: entry.requestedUrl, viewport: entry.viewport, agent: entry.agent, agentWarning: entry.agentWarning,
       ...(entry.source ? { source: entry.source } : {}),
       ...(attempt?.view === view && attempt.history ? { history: attempt.history } : {}),

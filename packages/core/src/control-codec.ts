@@ -518,9 +518,15 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
       : { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, input: parseFocusParams('focus.read', source.input), ...origin }
   }
   if (source.operation === 'inspect.client') {
-    settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'conversation'], 'INVALID_CONTROL_REQUEST')
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation,
-      ...(source.conversation === undefined ? {} : { conversation: parseConversationConsumerQuery(source.conversation) }) }
+    settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'conversation', 'browserRestore'], 'INVALID_CONTROL_REQUEST')
+    const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation } as const
+    if (source.browserRestore !== undefined) {
+      if (source.browserRestore !== true || source.conversation !== undefined) {
+        throw new AgentMuxError('Browser restore inspection requires browserRestore: true alone.', 'INVALID_CONTROL_REQUEST')
+      }
+      return { ...base, browserRestore: true }
+    }
+    return source.conversation === undefined ? base : { ...base, conversation: parseConversationConsumerQuery(source.conversation) }
   }
   if (source.operation === 'inspect.mote-context' || source.operation === 'inspect.notifications') {
     settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'includeRaw', 'maxBytes'], 'INVALID_CONTROL_REQUEST')

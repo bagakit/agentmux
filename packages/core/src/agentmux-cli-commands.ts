@@ -2118,9 +2118,11 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       const path = value(f, '--input')
       if (path === undefined) return {}
       const input = await readControlJsonInput(path, 'Client observation')
-      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'conversation')) invalid('Client observation JSON requires only conversation.')
-      return { conversation: parseConversationConsumerQuery((input as Record<string, unknown>).conversation) }
-    }, 'Without --input, returns the original workbench observation. JSON {conversation:{hostId,agentSessionId,expectedRunId?,consumerId?,records?}} inspects only already-mounted readers. Use source-qualified record references. Accepted and held frames, coverage, watch and exact membership remain separate facts. Inspection never opens, reads, retries, follows, sends or changes a Session/Run; absent consumers do not prove the Agent is unavailable.'),
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1) return invalid('Choose one of conversation or browserRestore.')
+      if ('browserRestore' in input && input.browserRestore === true) return { browserRestore: true }
+      if (!('conversation' in input)) return invalid('Use {browserRestore:true} or an exact conversation query.')
+      return { conversation: parseConversationConsumerQuery(input.conversation) }
+    }, 'Without --input, returns the original workbench observation. JSON {"browserRestore":true} requests main.browserRestoreDigests for ordinary Browser pages. A null value means Main observed a conflicting page binding. An absent entry supplies no evidence of a cold navigation. JSON {conversation:{hostId,agentSessionId,expectedRunId?,consumerId?,records?}} inspects only already-mounted readers. Use source-qualified record references. Accepted and held frames, coverage, watch and exact membership remain separate facts. Inspection never opens, reads, retries, follows, sends or changes a Session/Run; absent consumers do not prove the Agent is unavailable.'),
   command('app.scroll', '--window ID --document-generation ID --surface SURFACE --viewport main|thread --direction up|down',
     'Move one page in an already presented reading area without navigating or changing input.',
     { '--window': 'data', '--document-generation': 'data', '--surface': 'value', '--viewport': 'value', '--direction': 'value' },

@@ -1,6 +1,7 @@
 import { publishPackageArtifact } from '../../../scripts/package-artifact-publisher.mjs'
 import { privatePackageSmokeEnvironment, preservePackageSmokeFailure } from './package-smoke-context.mjs'
 import { bindingDiagnostics, bindingSummary } from './package-binding-diagnostics.mjs'
+import { browserRestoreDigest } from '../src/main/browser-restore-digest.ts'
 import { updateRoute } from '../src/shared/update-policy.ts'
 import { hashRuntimeArtifact } from './update-identity.mjs'
 import { spawn } from 'node:child_process'
@@ -760,7 +761,7 @@ async function relaunchInstalledApplication(appPath, environment = {}) {
 }
 
 // Tab/Region arrays are registries. Layout arrays retain their presentation order.
-function workbenchIdentity(workbench, { expectedAfterRestart = false, includeSurvey = true, includeSurveyPageReferences = true } = {}) {
+function workbenchIdentity(workbench, { browserRestoreDigests, expectedAfterRestart = false, includeSurvey = true, includeSurveyPageReferences = true } = {}) {
   const survey = workbench.survey && { ...workbench.survey }
   if (survey && !includeSurveyPageReferences) delete survey.pageReferences
   return { activeWorkspaceId: workbench.activeWorkspaceId, mainSurface: workbench.mainSurface, focus: workbench.focus,
@@ -778,6 +779,15 @@ function workbenchIdentity(workbench, { expectedAfterRestart = false, includeSur
       }
       if (region.kind === 'browser') {
         const { loading, error, navigationId, nativeOwner, title, ...descriptor } = region
+        // Compare only the incoming Main's cold receipt. Live navigation remains
+        // intact in the raw observation. A null conflict must differ from the
+        // expected digest, even at the same URL. Missing receipts compare URLs.
+        if (descriptor.mode === 'normal' && descriptor.profileId && browserRestoreDigests && Object.hasOwn(browserRestoreDigests, descriptor.browserId)) {
+          const { url, ...binding } = descriptor
+          return { ...binding, restoreDigest: expectedAfterRestart
+            ? browserRestoreDigest(binding.browserId, binding.workspaceId, binding.profileId, url)
+            : browserRestoreDigests[binding.browserId] }
+        }
         // Private pages retain their placement, but their URL must not survive restart.
         return expectedAfterRestart && descriptor.mode === 'private' ? { ...descriptor, url: 'about:blank' } : descriptor
       }
@@ -835,7 +845,9 @@ function observeSourceProjectionAdditions(tabs, receipts = []) {
 /** Actual loaded identity and complete Store topology, not process appearance. */
 async function qualifyUi(appPath, before, { outgoing = false, progress, settled }) {
   const { observeUiClient, requireOutgoingWorkbenchStorage } = await import('./package-runtime-upgrade.mjs')
-  const observation = await progress.inspect(() => observeUiClient(appPath))
+  const browserRestore = before?.workbench.tabs.some(tab => tab.regions.some(region =>
+    region.kind === 'browser' && region.mode === 'normal' && region.profileId)) ?? false
+  const observation = await progress.inspect(() => observeUiClient(appPath, { browserRestore }))
   let changedWorkbenchFields
   try {
     progress.checking('main-package-identity')
@@ -856,8 +868,9 @@ async function qualifyUi(appPath, before, { outgoing = false, progress, settled 
       // Missing older facts do not gain empty values or revoke the activated GUI. The final receipt stays unknown.
       const includeSurvey = before.workbench.survey !== undefined && observation.workbench.survey !== undefined
       const includeSurveyPageReferences = before.workbench.survey?.pageReferences !== undefined && observation.workbench.survey?.pageReferences !== undefined
-      const actual = workbenchIdentity(observation.workbench, { includeSurvey, includeSurveyPageReferences })
-      const expected = workbenchIdentity(before.workbench, { expectedAfterRestart: true, includeSurvey, includeSurveyPageReferences })
+      const comparison = { includeSurvey, includeSurveyPageReferences, browserRestoreDigests: observation.main.browserRestoreDigests }
+      const actual = workbenchIdentity(observation.workbench, comparison)
+      const expected = workbenchIdentity(before.workbench, { ...comparison, expectedAfterRestart: true })
       const appended = separateAppendedTabs(actual, expected)
       const restoredOriginal = appended?.original ?? actual
       changedWorkbenchFields = Object.keys(expected).filter(key => !isDeepStrictEqual(restoredOriginal[key], expected[key]))

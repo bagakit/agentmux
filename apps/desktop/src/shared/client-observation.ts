@@ -135,6 +135,8 @@ export const desktopClientObservationSchema = z.object({
   schema: z.literal('agentmux.desktop-client-observation.v1'),
   main: z.object({ pid: z.number().int().positive(), package: desktopPackageIdentitySchema.nullable(),
     renderer: desktopLoadedRendererSchema,
+    // Omitted means unobserved. Null means Main observed a conflicting Browser binding.
+    browserRestoreDigests: z.record(id, contentDigest.nullable()).optional(),
     // An absent observation is unknown. It never selects a guessed or configured fallback root.
     storage: desktopWorkbenchStorageObservationSchema.optional(),
     runtimes: z.array(z.object({ hostId: id, identity: z.object({ hostId: id, buildIdentity: id,

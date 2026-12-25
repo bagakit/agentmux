@@ -1043,6 +1043,7 @@ export async function registerIpc(args: {
     })
     if (request.operation === 'inspect.client') return await inspectDesktopClient(request, {
       pid: process.pid, package: args.loadedPackage ?? null,
+      browserRestoreOwner: browsers.browserRestoreOwner.bind(browsers),
       renderer: () => contents.isLoadingMainFrame() ? null : args.loadedRenderer?.() ?? null,
       generation: () => args.runtime.rendererGeneration(contents),
       storage: async () => ({ ...await observeWorkbenchUserState(workbenchUserState),

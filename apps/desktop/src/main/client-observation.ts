@@ -7,6 +7,7 @@ import {
   type DesktopClientObservation, type DesktopLoadedIdentity
 } from '../shared/client-observation.js'
 import { conversationConsumerObservationSchema, desktopConversationConsumerObservationSchema } from '../shared/conversation-consumer-observation.js'
+import type { BrowserRestoreOwner } from './browser-restore-digest.js'
 import type { WorkbenchUserStateStore } from './workbench-user-state.js'
 
 /** Read only through the original Main owner, exposing metadata and its historical writer receipt. */
@@ -45,6 +46,7 @@ export async function inspectDesktopClient(request: AgentMuxControlRequest, owne
   renderer(): DesktopLoadedRenderer | null
   generation(): number | null
   storage?(): Promise<DesktopClientObservation['main']['storage']>
+  browserRestoreOwner?(browserId: string): BrowserRestoreOwner | undefined
   runtimes(): DesktopClientObservation['main']['runtimes']
   execute(request: AgentMuxControlRequest): Promise<AgentMuxControlResult>
 }): Promise<AgentMuxControlResult> {
@@ -65,9 +67,25 @@ export async function inspectDesktopClient(request: AgentMuxControlRequest, owne
       main: { pid: owner.pid, package: owner.package, renderer, documentGeneration: generation } }) }
   }
   const workbench = desktopWorkbenchObservationSchema.parse(result.observation)
+  // Keep the default v1 response unchanged for older strict readers. Ask only about
+  // ordinary pages in this Renderer sample, without acquiring a hidden native view.
+  const receipts = new Map<string, string | null>()
+  if (request.operation === 'inspect.client' && request.browserRestore && owner.browserRestoreOwner) {
+    for (const tab of workbench.tabs) for (const region of tab.regions) {
+      if (region.kind !== 'browser' || region.mode !== 'normal' || !region.profileId) continue
+      const page = owner.browserRestoreOwner(region.browserId)
+      if (!page) continue
+      // A confirmed binding conflict must survive even when the Renderer still
+      // shows the old address or another projection of this Browser matches.
+      if (page.workspaceId !== region.workspaceId || page.mode !== region.mode || page.profileId !== region.profileId) {
+        receipts.set(region.browserId, null)
+      } else if (page.digest && !receipts.has(region.browserId)) receipts.set(region.browserId, page.digest)
+    }
+  }
   const observation = parseDesktopClientObservation({
     schema: 'agentmux.desktop-client-observation.v1',
-    main: { pid: owner.pid, package: owner.package, renderer, runtimes: owner.runtimes(), ...(storage ? { storage } : {}) }, workbench
+    main: { pid: owner.pid, package: owner.package, renderer, runtimes: owner.runtimes(),
+      ...(receipts.size ? { browserRestoreDigests: Object.fromEntries(receipts) } : {}), ...(storage ? { storage } : {}) }, workbench
   })
   return { operation: 'inspect.client', observation }
 }

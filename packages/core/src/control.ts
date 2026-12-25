@@ -288,7 +288,10 @@ export type AgentMuxArrangeMode =
 type RequestBase = { schemaVersion: typeof AGENTMUX_CONTROL_SCHEMA_VERSION; requestId: string }
 export type AgentMuxControlMetricsRequest = RequestBase & ({ operation: 'metrics.get' } | { operation: 'metrics.watch' } | { operation: 'metrics.app-memory.inspect' } | { operation: 'metrics.storage.inspect'; refresh?: boolean } | ({ operation: 'metrics.scene.capture' } & RendererSceneCaptureInput) | ({ operation: 'metrics.scene.inspect' } & RendererSceneInspectInput) | ({ operation: 'metrics.allocations.capture' } & RendererAllocationsInput) | ({ operation: 'metrics.cache.inspect' } & RendererCacheInput) | ({ operation: 'metrics.cache.reclaim' } & RendererCacheInput) | ({ operation: 'metrics.memory.inspect' } & RendererMemoryInput) | ({ operation: 'metrics.memory.workers.inspect' } & RendererWorkerMemoryInput) | ({ operation: 'metrics.heap.capture' } & RendererHeapSnapshotInput) | ({ operation: 'metrics.heap.inspect' } & RendererHeapSnapshotInspectInput) | ({ operation: 'metrics.animations.inspect' } & RendererAnimationsInput) | ({ operation: 'metrics.profile.capture' } & RendererV8ProfileInput) | ({ operation: 'metrics.trace.capture' } & RendererTraceInput))
 /** A host-owned, content-free client observation; the host owns its concrete schema. */
-export type AgentMuxControlInspectClientRequest = RequestBase & { operation: 'inspect.client'; conversation?: ConversationConsumerQuery }
+export type AgentMuxControlInspectClientRequest = RequestBase & { operation: 'inspect.client' } & (
+  | { conversation?: never; browserRestore?: true }
+  | { conversation: ConversationConsumerQuery; browserRestore?: never }
+)
 export type AgentMuxControlInspectMoteContextRequest = RequestBase & {
   operation: 'inspect.mote-context'; target: AgentMuxMoteContextEvidenceTarget; includeRaw: boolean; maxBytes: number
 }
