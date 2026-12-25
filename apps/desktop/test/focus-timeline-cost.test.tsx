@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { observeRulerWidth } from './helpers/focus-ruler-width'
 import { deferred } from './helpers/deferred'
 import { act, Profiler } from 'react'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
@@ -418,6 +419,7 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
 
 
 it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
+  const measure = observeRulerWidth()
   const roots: Array<Element | Document | null> = []
   const nodes = new Set<Element>()
   let notify!: IntersectionObserverCallback
@@ -439,12 +441,13 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
         status: 'complete' as const, title: key, createdAt: at, updatedAt: at,
         activityState: { run: control.run, state, stateEnteredAt: at, ...(previousObservationId && { previousObservationId }) } }
     }
+    const reply = (key: string, minutes: number) => ({
+      id: key, agentSessionId: id, kind: 'assistant_message' as const, source: 'native-hook' as const,
+      authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation',
+      createdAt: now - minutes * 60_000, updatedAt: now - minutes * 60_000, publicContent: 'confirmed' as const
+    })
     return [id, { agentSessionId: id, revision: 1,
-      items: [observation('a', 55, 'working'), {
-        id: 'reply', agentSessionId: id, kind: 'assistant_message' as const, source: 'native-hook' as const,
-        authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation',
-        createdAt: now - 48 * 60_000, updatedAt: now - 48 * 60_000, publicContent: 'confirmed' as const
-      }, observation('b', 41, 'done', 'a')] }]
+      items: [observation('a', 55, 'working'), reply('first', 48), ...(i % 2 ? [reply('last', 43)] : []), observation('b', 41, 'done', 'a')] }]
   }))
   useAppStore.setState({ ...initial, sessions, loading: false, config: composerConfig, timelines }, true)
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
@@ -458,6 +461,7 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
     ({ target, isIntersecting: i < visible }) as IntersectionObserverEntry), {} as IntersectionObserver))
   expect(roots.at(-1)).toBe(port())
   expect(nodes.size).toBe(24)
+  await act(async () => measure(1650))
   await mark(3)
   const clips = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__working--history')]
   const before = clips()
@@ -466,17 +470,57 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
   expect(parked.style.width).toBe('')
   const path = () => [...host.querySelectorAll('[data-band="working"]')].map(el => el.getAttribute('d')).join('')
   expect(renders.prepareMarker).toBeGreaterThan(0)
+  const ticks = () => [...host.querySelectorAll('[data-band="messages"]')].map(el => el.getAttribute('d')!.split('M').slice(1))
+  const markers = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__message')]
+  const initialTicks = ticks()
+  expect(initialTicks).toHaveLength(24)
+  expect(initialTicks.filter(group => group.length === 1)).toHaveLength(12)
+  expect(initialTicks.filter(group => group.length === 2)).toHaveLength(12)
+  const stops = markers()
+  expect(stops).toHaveLength(36)
   const initialPath = path()
   expect(initialPath).toBeTruthy()
   await updates(i => host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${i % 2 ? 'in' : 'out'} Focus timeline"]`)!.click(),
-    6, i => expect(path() === initialPath).toBe(i % 2 === 1))
+    6, i => {
+      expect(path() === initialPath).toBe(i % 2 === 1)
+      // Every row shares its first instant. Both one- and two-message
+      // tracks must follow the visible ruler while below the scrollport.
+      const projected = ticks()
+      expect(projected).toHaveLength(24)
+      expect(projected[0]![0] === initialTicks[0]![0]).toBe(i % 2 === 1)
+      expect(new Set(projected.map(group => group[0])).size).toBe(1)
+      expect(new Set(projected.flatMap(group => group.slice(1))).size).toBe(1)
+      const current = markers()
+      expect(current).toHaveLength(stops.length)
+      expect(current.every((node, index) => node === stops[index])).toBe(true)
+    })
   expect(renders.groupFocusTimeline ?? 0).toBe(0)
   expect(renders.TrackSurface).toBe(3 * 6)
   expect(renders.prepareMarker ?? 0).toBe(0)
+  // An actual regrouping changes Tab order even on parked rows.
+  await act(async () => measure(34))
+  expect(markers()).toHaveLength(24)
+  expect(ticks().every(group => group.length === 1)).toBe(true)
+  await act(async () => measure(1650))
+  expect(markers()).toHaveLength(stops.length)
+  expect(ticks()).toEqual(initialTicks)
   expect(clips().every((node, i) => node === before[i])).toBe(true)
   await act(async () => parked.focus())
   expect(document.activeElement).toBe(parked)
   expect(parked.style.width).not.toBe('')
+  const stop = markers().find(node => !node.dataset.recordCount)!
+  const at = stop.dataset.messageAt
+  await act(async () => stop.focus())
+  expect(document.activeElement).toBe(stop)
+  expect(stop.dataset.messageAt).toBe(at)
+  expect(stop.dataset.recordCount).toBe('1')
+  // Crossing the time window removes the stops, including on parked rows.
+  for (const direction of ['in', 'out']) {
+    for (let i = 0; i < 3; i++) {
+      await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${direction} Focus timeline"]`)!.click())
+    }
+    expect(markers()).toHaveLength(direction === 'in' ? 0 : stops.length)
+  }
   const old = port()
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Collapse focus history"]')!.click())
   expect(old.isConnected).toBe(false)

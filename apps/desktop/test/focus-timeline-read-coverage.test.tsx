@@ -87,30 +87,44 @@ it('updates only B projection on genuine B refresh and preserves original A bodi
 it('keeps complete accepted frames, exact pinned originals and the selection while reading another source', async () => {
   const h = await mounted(undefined, 2, { recordsBySource: i => Array.from({ length: 100 }, (_, n) => ({ id: `native-${i}-${n}`, body: `Source ${i} input ${n}`, at: NOW - HOUR })) })
   await h.render(); await h.selectSource(); await h.wait(() => expect(recordTotal()).toBe(101))
+  await h.settled('archived-0')
   const record = await scrollRecords(80)
   expect(record.dataset.recordSource).toBe('native')
+  const rawId = record.dataset.recordRawId!
+  expect(rawId).toMatch(/^native-0-\d+$/)
+  const original = 'Source 0 input ' + rawId.slice('native-0-'.length)
+  // The provider has not confirmed the input for use as a public excerpt.
+  expect(record.textContent).not.toContain(original)
   await act(async () => record.click()); const id = record.dataset.conversationRecordId!
   const body = document.querySelector('[data-input-preview-id]')!
   const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!
   const range = document.createRange(); range.selectNodeContents(text); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
   const selected = selection.toString(); expect(selected.length).toBeGreaterThan(0)
+  expect(body.textContent).toContain(original)
+  const before = h.page.mock.calls.length
   await h.selectSource('archived-1'); await h.wait(() => { expect(recordTotal()).toBe(100); expect(refresh().disabled).toBe(false) })
+  await h.settled('archived-1')
   const timeline = h.element.querySelector<HTMLElement>('.recent-focus')!
   expect(Number(timeline.dataset.nativeRecordCount)).toBe(200)
   expect(timeline.dataset.readSourceCount).toBe('2')
-  expect(h.page.mock.calls.map(([request]) => [request.agentSessionId, !!request.cursor])).toEqual([
-    ['archived-0', false], ['archived-1', false]
-  ])
+  // A source can be delivered in several pages. Reading B cannot reopen A.
+  expect(h.openings()).toEqual(['archived-0', 'archived-1'])
+  for (const [request] of h.page.mock.calls.slice(before)) {
+    expect(request).toMatchObject({ hostId: 'private-host', agentSessionId: 'archived-1' })
+  }
   expect(document.querySelector('[data-input-preview-id]')).toBe(body)
   expect(selection.toString()).toBe(selected)
   expect(body.getAttribute('data-record-preview-id')).toBe(id)
   // The fixed A body remains; the source chooser only changes B's read/list.
   expect(document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!.value).toBe(focusContextIdentityKey('private-host', 'archived-1'))
-  expect(body.textContent).toContain(record.textContent!.match(/Source 0 input \d+/)![0])
+  expect(body.textContent).toContain(original)
   expect(document.querySelector('.recent-focus__message-caption')?.textContent).not.toContain('archived-1')
   expect(h.markers().flatMap(n => JSON.parse(n.dataset.messageIds!))).toContain(id)
   expect(h.inputs().length).toBeGreaterThan(0)
-  expect(h.inputs().every(n => n.textContent?.includes('Source 1 input'))).toBe(true)
+  for (const input of h.inputs()) {
+    expect(input.dataset.recordRawId).toMatch(/^native-1-\d+$/)
+    expect(input.textContent).not.toContain('Source 1 input')
+  }
   h.noRuntime()
 })
 
@@ -142,7 +156,13 @@ it('enforces aggregate UTF8 bytes using real multibyte public-reader records acr
   expect(Number(section.dataset.readBytes)).toBeLessThanOrEqual(12 * 1024 * 1024)
   expect(Number(section.dataset.nativeRecordCount)).toBeLessThan(14)
   expect(section.dataset.readingTrimmed).toBe('true')
-  expect(h.inputs()[0]?.textContent).toContain('真实记录')
+  const record = h.inputs()[0]!
+  expect(record.dataset.recordRawId).toBe('bytes-13')
+  expect(record.textContent).not.toContain('真实记录')
+  await act(async () => record.click())
+  const original = document.querySelector<HTMLElement>('[data-input-preview-id]')!
+  expect(original.dataset.recordPreviewId).toBe(record.dataset.conversationRecordId)
+  expect(original.textContent).toContain('真实记录')
   h.noRuntime()
 })
 
@@ -166,12 +186,16 @@ it('pauses hidden scopes while retaining accepted A and ignores a real late B pa
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve }); let read = false
   h.page.mockImplementation(async request => { const page = await h.port.readAgentConversation(request); read = true; await gate; return page })
   await h.selectSource('archived-1'); await h.wait(() => expect(read).toBe(true))
+  expect(h.rawIds()).toEqual(['one', 'captured'])
   const accepted = h.markers(), reads = h.page.mock.calls.length
+  const ids = accepted.map(node => node.dataset.messageId)
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
   await act(async () => { release(); await gate })
-  expect(h.markers()).toEqual(accepted)
-  expect(h.rawIds()).toEqual(['one', 'captured'])
+  // Hidden rows retain native buttons and identity, deferring the rich view.
+  const hidden = h.markers()
+  expect(hidden.map(node => node.dataset.messageId)).toEqual(ids)
+  hidden.forEach((node, i) => expect(node).toBe(accepted[i]))
   expect(h.element.querySelector('.recent-focus')!.getAttribute('data-read-source-count')).toBe('1')
   expect(h.page.mock.calls).toHaveLength(reads)
   expect((await h.client.sessionHistorySources()).map(source => source.agentSessionId)).toEqual(['archived-0', 'archived-1'])

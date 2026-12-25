@@ -16,7 +16,7 @@ const observed = new Map([
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
-  'rebuild-marker': ['FocusTrackMessages.tsx', 'if (prior && sameMembers(', 'if (false && prior && sameMembers('],
+  'rebuild-marker': ['FocusTrackMessages.tsx', 'prior && sameMembers(', 'false && prior && sameMembers('],
   'repaint-parked': ['RecentFocusTimeline.tsx', 'if (!before.skipped ||', 'if (true || !before.skipped ||'],
   'stale-scrollport': ['RecentFocusTimeline.tsx', 'if (!rows.size) {', 'if (false) {'],
   'regroup-current-detail': ['RecentFocusTimeline.tsx', 'previous?.grouping === grouping ?', 'false ?'],

@@ -1,3 +1,4 @@
+import { observeRulerWidth } from './helpers/focus-ruler-width'
 import { fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
@@ -200,26 +201,6 @@ describe('Recent Focus timeline', () => {
     await act(async () => clips[1]!.click())
     expect(onSelect).toHaveBeenCalledWith('one')
   })
-
-  function observeRulerWidth() {
-    let measure: (width: number) => void
-    vi.stubGlobal('ResizeObserver', class {
-      private targets = new Set<Element>()
-      constructor(private callback: ResizeObserverCallback) {}
-      observe(target: Element) {
-        this.targets.add(target)
-        if (target.matches('.recent-focus__time-scale')) measure = width => {
-          const entries = [...this.targets].map(node => ({
-            target: node, borderBoxSize: [{ inlineSize: node === target ? width : 48, blockSize: 18 }]
-          })) as unknown as ResizeObserverEntry[]
-          this.callback(entries, this as unknown as ResizeObserver)
-        }
-      }
-      unobserve(target: Element) { this.targets.delete(target) }
-      disconnect() { this.targets.clear() }
-    })
-    return (width: number) => measure(width)
-  }
 
   it.each(['history', 'current', 'film'])('adds a distinct earlier prompt only when the reply has room (%s)', async kind => {
     const measure = observeRulerWidth()
