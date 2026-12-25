@@ -30,6 +30,14 @@ The deadline bounds a hang. Verification still requires the exact product, versi
 
 The App and standalone runtime Core reuse the dependency graph owner in `scripts/package-dependencies.mjs`, including physical peer contexts. The App's Core graph includes installed dependencies and the Linux x64 native optionals selected by the lockfile for portable extraction. Main roots keep their own installed dependency scope. The planner resolves roots and sibling slots before copying, preserves shared peer objects, and rejects a candidate whose graph cannot be represented correctly. Host-native execution evidence does not qualify another target's native dependencies.
 
+### Host startup
+
+The [Desktop payload](../../apps/desktop/scripts/runtime-application-payload.mjs) and [portable Host](../../apps/host/scripts/portable-host.mjs) keep the same executable, argument list and entry path. During assembly the [Host file plan](../../apps/host/scripts/host-startup.mjs) places the original compiled program beside that entry and compresses Core JavaScript sources from the selected delivery into one file. All three files participate in the delivered artifact identity. The standalone Core, CLI and developer checkout retain their original files.
+
+The [entry loader](../../apps/host/scripts/host-startup-loader.mjs) verifies the selected Core location and compressed file digest. Node resolves each module normally. A temporary load hook supplies source only for matching ESM URLs, retaining module identity and relative resource paths. CommonJS, JSON and native modules keep their normal loaders. If acceleration is unavailable, Node loads the original files. The hook is removed when the program import settles. A program failure propagates without a second launch.
+
+For cold starts compare the same build with an isolated Store and Runtime. Record synchronous file opens, CPU time, first endpoint publication and the original owner reply. Distinguish direct Core files from nested dependencies. A process ID alone cannot confirm readiness.
+
 ### Standalone Linux distribution
 
 To build the self-contained Linux x64 archive, build Core first. Then run `node scripts/linux-release/build.mjs --out DIR` from `packages/core`. The [release builder](../../packages/core/scripts/linux-release/build.mjs) produces a tarball and its SHA-256 file. Hand off the exact distribution paths in the CLI result's `artifacts` field. The CLI uses the [shared retention policy](../guides/macos-packaging.md#产物的自动收尾). Calling `buildLinuxRelease()` directly only writes the requested output. The [Core install guide](../../packages/core/README.md#免装-node-的-linux-x64-发布包) covers target requirements and startup.
