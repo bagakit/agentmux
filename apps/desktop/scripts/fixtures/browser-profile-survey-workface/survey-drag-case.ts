@@ -343,7 +343,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.ok(position)
     await capture('actions-' + theme)
     await clickAt(position)
-    assert.ok(await until(() => center('.confirmation-dialog')))
+    assert.ok(await until(() => center(action === 'Derive with Agent…' ? '.survey-derive-panel' : '.confirmation-dialog')))
   }
   await batchMenu('New list group…', 'new-group')
   await capture('new-list-group-dark')
@@ -372,41 +372,90 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.ok(documentView)
   await documentView.webContents.executeJavaScript('document.body.hidden = true')
   await batchMenu('Derive with Agent…', 'light')
-  const preview = '.survey-batch-dialog .survey-batch-list > li'
+  const preview = '.survey-derive-list > li'
+  const inspector = '.survey-derive-workspace:not([hidden])'
+  const originalBrowser = documentView.webContents.id
+  const threeColumns = () => evaluate(`(() => {
+    const [list, page, panel] = ['.survey-navigation', '.survey-page-content', '${inspector}'].map(s => document.querySelector(s)?.getBoundingClientRect())
+    return !!(page && list && panel && list.width > 0 && page.width >= 320 && panel.width >= 310 &&
+      list.right <= page.left + 1 && page.right <= panel.left + 1)
+  })()`)
+  assert.ok(await until(threeColumns), 'The three columns share the original Survey window without overlap')
+  assert.ok(await until(() => {
+    const current = nativePage()
+    return current?.webContents.id === originalBrowser && current.getBounds().width <= 660
+  }), 'The same live Browser fits the middle column')
   assert.ok(await until(() => evaluate(`document.querySelectorAll('${preview}').length === 4`)))
   // Check each individual read, not a shared timeout for the batch or the first excerpt only.
   for (let index = 0; index < 4; index++) {
     const row = await until(() => evaluate(`(() => {
       const item = document.querySelectorAll('${preview}')[${index}]
-      const text = item?.querySelector('p')?.textContent
+      const text = item?.querySelector('.survey-derive-issue, .survey-derive-excerpt')?.textContent
       return text && { text, original: item.textContent.includes('?tab=two') }
     })()`), 6000)
     assert.ok(row, 'Every page should report its own read result')
     assert.match(row.text, row.original ? /No readable page text/ : /Website workface/)
   }
-  const readyExcerpts = () => evaluate(`[...document.querySelectorAll('${preview} p')].filter(n => n.textContent.includes('Website workface')).length`)
+  const readyExcerpts = () => evaluate(`[...document.querySelectorAll('${preview} .survey-derive-excerpt')].filter(n => n.textContent.includes('Website workface')).length`)
   assert.equal(await readyExcerpts(), 3)
-  const retry = '.survey-derive-recovery button[aria-label^="Retry "]'
+  const retry = '.survey-derive-recovery [data-retry-page]'
   await evaluate(`document.querySelector('${retry}').scrollIntoView({ block: 'center' })`)
   await capture('derive-retry-light')
   await documentView.webContents.executeJavaScript('document.body.hidden = false')
   await clickAt(await center(retry))
   assert.ok(await until(async () => await readyExcerpts() === 4), 'Retry recovers only the unavailable page')
   assert.deepEqual((await state()).surveySelection, chosen)
-  await evaluate(`document.querySelector('.survey-batch-list').scrollTop = 0`)
+  await evaluate(`document.querySelector('.survey-derive-editor').scrollTop = 0`)
   await capture('derive-light')
   await clickAt(await center('[aria-label="Existing Agent"]'))
   const recipient = '[role="option"][data-value=' + JSON.stringify(JSON.stringify(['local', receipt.surveyRecipient])) + ']'
   const chosenRecipient = await until(() => center(recipient))
   assert.ok(chosenRecipient, await evaluate(`document.querySelector('.selection-field__menu')?.textContent`))
   await clickAt(chosenRecipient)
-  await evaluate(`document.querySelector('.survey-batch-list').scrollTop = 99999`)
-  await mouse('mouseMoved', await center('.survey-batch-list'), false)
-  assert.ok(await evaluate(`[...document.querySelectorAll('.survey-batch-dialog button')].some(n => n.textContent === 'Send to Agent' && !n.disabled)`))
+  const sendButton = '.survey-derive-panel [aria-label="Send to Agent"]'
+  assert.ok(await until(() => evaluate(`!!document.querySelector('${sendButton}:enabled')`)))
+  const note = '.survey-derive-panel [aria-label="Additional instructions"]'
+  await evaluate(`document.querySelector('${note}').scrollIntoView({block:'center'})`)
+  await clickAt(await center(note))
+  await contents.debugger.sendCommand('Input.insertText', { text: 'Compare the four original pages.' })
+  assert.ok(await until(() => evaluate(`document.querySelector('${note}').value === 'Compare the four original pages.'`)))
   await capture('derive-ready-light')
-  // Only the isolated test Agent created by this case can be a recipient.
+  const details = preview + ' summary'
+  await clickAt(await center(details))
+  assert.ok(await until(() => evaluate(`document.querySelector('${preview} details')?.open`)))
+  await capture('derive-expanded-light')
+  await clickAt(await center(details))
+  const hide = '[aria-label="Hide Derive"]'
+  const history = '[aria-label="Review Derive tasks"]'
+  await clickAt(await center(hide))
+  assert.ok(await until(() => evaluate(`!document.querySelector('${inspector}')`)))
+  assert.ok(await until(() => nativePage()?.webContents.id === originalBrowser))
+  await clickAt(await center(history))
+  assert.ok(await until(threeColumns))
+  assert.equal(await evaluate(`document.querySelector('${note}').value`), 'Compare the four original pages.')
+  assert.equal(await readyExcerpts(), 4)
   assert.ok(await evaluate(`document.querySelector('.existing-agent-field')?.textContent.includes(${JSON.stringify(receipt.surveyRecipient)})`))
-  await clickAt(await center('.survey-batch-dialog .confirmation-dialog__actions button', 1))
+  window.setContentSize(800, 600)
+  await evaluate('profileSurveyNative.appearance("dark")')
+  assert.ok(await until(() => evaluate(`document.querySelector('.survey-page-content').hidden && document.querySelector('${sendButton}').getBoundingClientRect().bottom <= innerHeight`)))
+  assert.ok(await until(() => !nativePage()), 'The original native Browser cannot intercept the compact editor')
+  await capture('derive-compact-dark')
+  window.setContentSize(1180, 800)
+  assert.ok(await until(threeColumns))
+  assert.ok(await until(() => nativePage()?.webContents.id === originalBrowser))
+  await evaluate(`document.querySelector('.survey-derive-editor').scrollTop = 0`)
+  await capture('derive-wide-dark')
+  // BrowserWindow.capturePage captures the renderer under a separate WebContentsView.
+  // Capture the same mounted native document independently as well.
+  const middle = nativePage()!
+  const browserPixels = await middle.webContents.capturePage()
+  const nativeFile = 'first-survey-drag-derive-native.png'
+  await writeFile(join(directory, nativeFile), browserPixels.toPNG())
+  receipt.deriveNative = { file: nativeFile, content: middle.webContents.id, bounds: middle.getBounds() }
+  await evaluate('profileSurveyNative.appearance("light")')
+  await clickAt(await center(sendButton))
+  assert.ok(await until(() => evaluate(`document.querySelectorAll('.survey-derive-receipt .survey-derive-source').length === 4`)),
+    await evaluate(`document.querySelector('${inspector}')?.textContent`))
   const delivery = () => evaluate(`profileSurveyNative.surveyDelivery(${JSON.stringify(receipt.surveyRecipient)})`)
   if (offlineInputs) {
     const messages = () => offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta') && text.includes('?tab='))
@@ -434,10 +483,43 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     const record = await readFile(join(directory, 'native-records', 'rollout-' + receipt.surveyRecipient + '.jsonl'), 'utf8')
     assert.ok(!record.includes('Website workface'))
   }
+  const status = () => evaluate(`document.querySelector('.survey-derive-receipt [data-delivery]')?.dataset.delivery`)
+  receipt.surveyDeriveState = await status()
+  if (offlineInputs) assert.ok(['submitted', 'accepted'].includes(receipt.surveyDeriveState), receipt.surveyDeriveState)
+  else assert.equal(receipt.surveyDeriveState, 'waiting')
+  assert.ok(await evaluate(`document.querySelector('.survey-derive-receipt')?.textContent.includes(${JSON.stringify(receipt.surveyRecipient)})`))
+  await capture('derive-receipt-light')
+  await clickAt(await center(hide))
+  await clickAt(await center(history))
+  assert.ok(await until(status))
+  const source = '.survey-derive-source'
+  const follow = async (index: number) => {
+    await evaluate(`document.querySelectorAll('${source}')[${index}].scrollIntoView({ block:'center' })`)
+    await clickAt(await center(source, index))
+  }
+  const labels = await evaluate(`[...document.querySelectorAll('${source} small')].map(n => n.textContent)`)
+  assert.equal(new Set(labels).size, 4, 'Identical titles retain their original Survey labels')
+  await follow(1)
+  assert.ok(await until(() => window.contentView.children.some(view => view instanceof WebContentsView &&
+    view.getVisible() && view.webContents.getURL() === pageUrl + '?tab=three')), 'The second citation source selects the other original Tab')
+  const otherSelection = (await state()).surveySelection
+  assert.equal(otherSelection.active.tabId, identity.tabs[2])
+  await follow(0)
+  assert.ok(await until(() => nativePage()?.webContents.id === originalBrowser))
+  // Visiting another Tab keeps its last Region in this Zone. The batch selection is independent.
+  const returned = (await state()).surveySelection
+  assert.deepEqual(returned.active, chosen.active)
+  assert.equal(returned.zoneId, chosen.zoneId)
+  assert.deepEqual(returned.selection, [
+    ...chosen.selection.filter((item: { tabId: string }) => item.tabId !== chosen.active.tabId && item.tabId !== otherSelection.active.tabId),
+    otherSelection.active, chosen.active
+  ])
+  receipt.surveySourceVisits = [otherSelection.active, returned.active]
+  await clickAt(await center(hide))
   assert.equal(await checked(), 4)
   await clickAt(await center('[aria-label="Cancel content selection"]'))
   assert.equal(await checked(), 0)
-  assert.deepEqual((await state()).surveySelection, chosen)
+  assert.deepEqual((await state()).surveySelection, returned)
   await evaluate(`profileSurveyNative.prepareSurveyGroups(${JSON.stringify([identity.zoneId, composed.zoneId])})`)
   await clickAt(await center('.survey-list-view button', 1))
   assert.ok(await until(() => evaluate(`!!document.querySelector('.survey-list-ungrouped')`)))
@@ -489,7 +571,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.deepEqual(await groupOrder(), groups, 'Manual organization is independent of recent presentation')
   await settledRows('recent-groups-light')
   await evaluate('profileSurveyNative.checkpoint()')
-  receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: chosen, pages, composed, groups, recentRows: await recentRows() }
+  receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
   await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
   assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))

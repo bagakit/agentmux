@@ -91,6 +91,7 @@ async function destinationList(label: 'Destination research' | 'Research locatio
   })
 }
 
+let originalNavigation: string
 beforeEach(async () => {
   localStorage.clear(); suppressObservation = false
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -112,6 +113,7 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => core.commit(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => core.subscribe(value => { if (!suppressObservation) listener(value) }))
   const native = await api.browser.create('composition-page', 'https://source.example.test/', resource.id)
+  originalNavigation = native.navigationId
   // Keep the owner's title. Replaying the same snapshot must not cause a write during a drag.
   let tab = createWorkbenchTab('composition-tab', { ...native, regionId: 'composition-page', kind: 'browser', workspaceId: resource.id,
     browserId: native.id })
@@ -2932,6 +2934,8 @@ it('[drag-composition] a single movement to an adjacent page both activates and 
 
 async function batchPair() {
   const { from, to } = await dragPagePair()
+  // Wait for the App to reattach its original page before freezing a selection.
+  await act(async () => vi.dynamicImportSettled())
   await modifiedClick(from, { metaKey: true })
   await modifiedClick(to.querySelector<HTMLElement>('[data-survey-content-key]')!, { shiftKey: true })
   await menu('Actions for selected content')
@@ -2962,12 +2966,18 @@ it('[survey-batch] Browser Derive filters declarations, previews links and submi
     { ...action, id: 'single', label: 'One page only', inputConditions: { scope: 'excerpts', browser: true, maxItems: 1 } }] } } })
   vi.spyOn(api.browser, 'readPageSummary').mockResolvedValue('Original text')
   await batchPair(); await click(named('Derive with Agent…'))
-  expect(document.querySelector('.survey-batch-dialog')?.textContent).toContain('Original text')
+  expect(document.querySelector('.survey-derive-panel')?.textContent).toContain('Original text')
+  expect(document.querySelector('.survey-derive-panel')!.closest('[role=dialog]')).toBeNull()
+  expect(document.querySelector('.survey-derive-panel')!.closest('.survey-content')).toBeTruthy()
+  await click(named('Hide Derive'))
+  expect(document.querySelector<HTMLElement>('.survey-derive-workspace')?.hidden).toBe(true)
+  await click(named('Review Derive tasks'))
+  expect(api.browser.readPageSummary).toHaveBeenCalledTimes(2)
   await menu('Derive action')
   expect([...document.querySelectorAll<HTMLElement>('.selection-field__menu [role="option"]')].map(node => node.dataset.value))
     .toEqual(['reply-summary', 'custom:compare-pages'])
   await click(document.querySelector<HTMLElement>('[data-value="custom:compare-pages"]')!)
-  expect(document.querySelector('.survey-batch-dialog')?.textContent).not.toContain('Original text')
+  expect(document.querySelector('.survey-derive-panel')?.textContent).not.toContain('Original text')
   await chooseField(named('Existing Agent'), JSON.stringify(['local', session.id]))
   expect(send).not.toHaveBeenCalled()
   await click(named('Send to Agent'))
@@ -2978,6 +2988,12 @@ it('[survey-batch] Browser Derive filters declarations, previews links and submi
   expect(prompt).toContain('https://source.example.test/')
   expect(prompt).toContain('https://target.example.test/')
   expect(prompt).not.toContain('Original text')
+  expect(document.querySelector('.survey-derive-receipt')?.textContent).toContain(action.label)
+  expect(document.querySelectorAll('.survey-derive-source')).toHaveLength(2)
+  await click(named('Hide Derive'))
+  await click(named('Review Derive tasks'))
+  expect(document.querySelector('.survey-derive-receipt [data-delivery]')?.getAttribute('data-delivery')).toBe('unconfirmed')
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it.each(['bookmark', 'changed', 'close'])('[survey-batch] %s keeps failed or changed pages and stops on unconfirmed durability', async mode => {
@@ -2995,7 +3011,11 @@ it.each(['bookmark', 'changed', 'close'])('[survey-batch] %s keeps failed or cha
   await batchPair()
   const original = source()
   await click(named(mode === 'close' ? 'Close selected…' : 'Bookmark and close…'))
-  const position = document.querySelector<HTMLElement>('.survey-batch-dialog [aria-label^="Location for "]')!
+  const position = await vi.waitFor(() => {
+    const field = document.querySelector<HTMLElement>('.survey-batch-dialog [aria-label^="Location for "]')
+    expect(field).not.toBeNull()
+    return field!
+  })
   await chooseField(position, JSON.stringify([resource.id, 'source-group']))
   expect(save).not.toHaveBeenCalled()
   expect(close).not.toHaveBeenCalled()
@@ -3176,6 +3196,45 @@ async function navigateOriginalPage() {
     ...tab.regions, [page.regionId]: { ...page, navigationId: 'changed-in-background', url: 'https://later.example.test/' }
   } } } })))
 }
+
+it('[survey-derive] the open draft and its receipt stay in the originating Profile, independently of selection', async () => {
+  const send = vi.fn(() => true)
+  useAppStore.setState({ send })
+  const read = vi.spyOn(api.browser, 'readPageSummary').mockResolvedValue('Text only in the original environment')
+  const tab = source(), page = tab.regions['composition-page']!
+  if (page.kind !== 'browser') throw new Error('An open document is required')
+  useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: { ...tab, regions: {
+    ...tab.regions, [page.regionId]: { ...page, navigationId: originalNavigation }
+  } } } }))
+  const { change } = await surveyProfilePair()
+  const pick = () => modifiedClick(document.querySelector<HTMLElement>('.survey-page-list [data-survey-content-key]')!, { metaKey: true })
+  const panel = () => document.querySelector('.survey-derive-panel')
+  await pick()
+  await click(named('Derive selected pages'))
+  expect(panel()?.textContent).toContain('Text only in the original environment')
+  await chooseField(named('Existing Agent'), JSON.stringify(['local', session.id]))
+  await change('other')
+  expect(panel()).toBeNull()
+  expect(named('Review Derive tasks')).toBeUndefined()
+  expect(document.body.textContent).not.toContain('Text only in the original environment')
+  await pick()
+  await change('default')
+  expect(panel()?.textContent).toContain('Text only in the original environment')
+  await click(named('Cancel content selection'))
+  expect(panel()).toBeTruthy()
+  await click(named('Send to Agent'))
+  expect(document.querySelectorAll('.survey-derive-source')).toHaveLength(1)
+  await change('other')
+  expect(document.querySelector('.survey-derive-receipt')).toBeNull()
+  expect(named('Review Derive tasks')).toBeUndefined()
+  await change('default')
+  expect(document.querySelector('.survey-derive-receipt')?.textContent).toContain('Text only in the original environment')
+  await click(document.querySelector<HTMLElement>('.survey-derive-source')!)
+  expect(document.querySelector('.survey-derive-references [role="status"]')).toBeNull()
+  expect(useAppStore.getState().surveyZoneSelection).toMatchObject({ kind: 'page', regionId: 'composition-page' })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledTimes(1)
+})
 
 it('[survey-profile] switching via the picker isolates both directions and never copies a hidden selection', async () => {
   const { clipboard, change } = await surveyProfilePair()
