@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
@@ -14,6 +15,7 @@ import { surveyPageKey } from '../lib/survey-page-organization'
 import type { SurveyPageHint } from '../lib/survey-page-labels'
 import { TaskShortcuts, useTaskBatches } from './SurveyTaskBatch'
 import { SurveyTaskList, type TaskFilters } from './SurveyTaskList'
+import { taskIdentities, TaskIdentity } from './SurveyTaskIdentity'
 import { TaskNameEditor, TaskNameState, useTaskNameState } from './SurveyTaskName'
 import { SurveyDerivePanel } from './SurveyDerivePanel'
 import { SurveyDeriveSources } from './SurveyDeriveSources'
@@ -41,7 +43,7 @@ export type Task = { id: string; scope: string; createdAt: number; title?: strin
   { draft?: never; draftId: string; submission: SurveyDeriveSubmission; record?: never } |
   { draft?: never; submission?: never; record: SurveyDeriveRecord }
 )
-type Selection = { scope: string; id: string }
+type Selection = { scope: string; id: string; focus?: 'search' | 'from-list' | 'row' | 'direct' | undefined }
 
 export function useSurveyDerive(scope: string, profileLabel: string, pageHints: ReadonlyMap<string, SurveyPageHint>,
   profileId: string | undefined, visible: boolean) {
@@ -63,18 +65,23 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
       items.push({ id, scope, record, createdAt: record.createdAt, title: record.title })
     return items.sort((a, b) => b.createdAt - a.createdAt)
   }, [tasks, scope, savedTasks, history.status])
+  const identities = useMemo(() => taskIdentities(local), [local])
   const selected = current?.scope === scope ? current.id : undefined
   const active = local.find(task => task.id === selected)
   const listing = selected === 'history'
   const previous = last.current.get(scope)
-  function show(id: string | null) {
+  function show(id: string | null, focus?: Selection['focus']) {
     if (id && id !== 'history') last.current.set(scope, id)
-    select(id ? { scope, id } : undefined)
+    select(id ? { scope, id, focus } : undefined)
   }
-  function start(sources: readonly SurveyCompositionSource[]) {
+  function findTasks() {
+    show('history', 'search')
+  }
+  function start(sources: readonly SurveyCompositionSource[], keyboard = false) {
+    const focus = keyboard ? 'direct' : undefined
     const pages = batchPages(sources)
     const held = local.find(task => task.draft && sameDraft(task.draft, pages))
-    if (held) { show(held.id); return }
+    if (held) { show(held.id, focus); return }
     const pageLabels = new Map<string, string>()
     for (const { regionId, page } of pages) {
       const label = pageHints.get(surveyPageKey({ regionId, browserId: page.browserId }))?.label
@@ -82,7 +89,7 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
     }
     const task = { id: 'draft-' + ++next.current, scope, createdAt: Date.now(), draft: { sources, pageLabels } }
     setTasks(all => [task, ...all])
-    show(task.id)
+    show(task.id, focus)
   }
   function drop(ids: Set<string>) {
     for (const id of ids) {
@@ -128,7 +135,7 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
     setTasks(all => all.map(task => task.scope === scope && task.submission && task.draftId === id
       ? { ...task, submission: { ...task.submission, issue } } : task))
   }
-  return { scope, local, active, tasks, start, show, savedTasks, manage, remove, savedNameConflict, rename, submitted, rejected, history, listing, previous,
+  return { scope, local, identities, active, current, tasks, start, show, findTasks, savedTasks, manage, remove, savedNameConflict, rename, submitted, rejected, history, listing, previous,
     open: !!active || listing, profileLabel, positions: positions.current }
 }
 
@@ -152,9 +159,11 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
       <DeriveIcon size={15} />{!collapsed && <span>{held ? 'Resume draft' : 'Derive · ' + pageCount(count) + '…'}</span>}
     </button> : null}
     {(total > 0 || problem) && <button type="button" title="Review Derive tasks" aria-label="Review Derive tasks"
-      aria-expanded={expanded} data-warning={!!problem} onClick={() => {
+      aria-expanded={expanded} data-warning={!!problem} onClick={event => {
         resume()
-        work.show(!expanded && total === 1 && work.savedTasks.get(work.local[0]!.id)?.organization !== 'archived' && !work.history.failed ? work.local[0]!.id : 'history')
+        const only = !expanded && total === 1 && !work.history.failed ? work.local[0] : undefined
+        if (only && work.savedTasks.get(only.id)?.organization !== 'archived') work.show(only.id, event.detail ? undefined : 'direct')
+        else work.show('history', event.detail ? undefined : 'search')
       }}>
       <HistoryIcon size={15} />{!collapsed && <span>Tasks {total}{problem ? ' !' : ''}</span>}
     </button>}
@@ -174,6 +183,7 @@ export function SurveyDeriveReceipt({ submission, record, onPage, remove, footer
     <div className="survey-receipt-head">
       <div className="survey-task-heading">
         <h3>{task?.title ?? item.label}</h3>
+        {task && <TaskIdentity label={work?.identities.get(task.id)} />}
         {task && work && <TaskNameEditor work={work} task={task} />}
       </div>
       {task?.title && <span>{item.label}</span>}
@@ -262,6 +272,29 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
     node.scrollTop = positions.get(scrollKey) ?? 0
     return () => { positions.set(scrollKey, node.scrollTop) }
   }, [scrollKey, positions])
+  const focused = useRef<Selection | undefined>(undefined)
+  const origin = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const request = work.current
+    if (focused.current === request) return
+    focused.current = request
+    const root = panel.current
+    if (!visible || !root || !request?.focus || request.scope !== work.scope) {
+      origin.current = null
+      return
+    }
+    const source = root.ownerDocument.activeElement
+    if (source && !root.contains(source) && source.closest('.survey-navigation')) origin.current = source as HTMLElement
+    if (request.focus === 'search' || request.focus === 'row') {
+      const row = request.focus === 'row' && root.querySelector<HTMLElement>('.survey-task[aria-current="true"]')
+      if (row) row.focus()
+      else root.querySelector<HTMLInputElement>('.survey-task-controls input')?.focus()
+    } else if (active?.draft) {
+      const first = root.querySelector<HTMLElement>('.survey-derive-panel :is(button:not(:disabled), select:not(:disabled), textarea)')
+      if (first) first.focus()
+      else root.focus()
+    } else root.focus({ preventScroll: true })
+  }, [work.current, visible, work.scope, active?.draft])
   if (!work.open && !work.tasks.length) return null
   const saved = active && work.savedTasks.get(active.id)
   const footer = active && <>
@@ -273,16 +306,23 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
       </div>}
     <ReceiptActions key={active.id} work={work} task={active} />
   </>
-  return <TaskNameState.Provider value={names}><aside ref={panel} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
+  return <TaskNameState.Provider value={names}><aside ref={panel} tabIndex={-1} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && event.currentTarget.contains(event.target as Node)) {
-        event.preventDefault(); event.stopPropagation(); work.show(null)
+      if (event.key === 'Escape' && !event.defaultPrevented && !isImeOwnedKeyboardEvent(event) && event.currentTarget.contains(event.target as Node)) {
+        event.preventDefault(); event.stopPropagation()
+        if (event.repeat) return
+        if (work.current?.focus === 'from-list') work.show('history', 'row')
+        else {
+          origin.current?.focus({ preventScroll: true })
+          work.show(null)
+        }
       }
     }}>
     <header>
       <DeriveIcon size={17} /><strong title={active?.draft ? active.title : undefined}>{listing ? 'Derive tasks' : active?.draft && active.title || 'Derive'}</strong>
+      {active?.draft && <TaskIdentity label={work.identities.get(active.id)} />}
       {!listing && <button type="button" className="survey-tab-view" aria-label="Choose Derive task"
-        onClick={() => work.show('history')}><HistoryIcon size={14} /> Tasks {work.local.length}</button>}
+        onClick={event => work.show('history', event.detail ? undefined : 'row')}><HistoryIcon size={14} /> Tasks {work.local.length}</button>}
       {active?.draft && <button type="button" className="survey-tab-view" onClick={() => work.remove(active)}>Discard draft</button>}
       <button type="button" className="survey-icon-button" aria-label="Hide Derive" title="Hide Derive · Keep this task"
         onClick={() => work.show(null)}><CloseIcon size={15} /></button>
