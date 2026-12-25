@@ -17,17 +17,18 @@ examples:
 ## recall
 
 ~~~text
-Look up a requested record or a missing decision the task depends on. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. If unsure, deliver what's valid in all cases now, including any safe interim step.
-For [inspect], reuse the MEMORY.md resource or get it via amux file stat --input -. Use amux knowledge memory with includeContent:"entry" only for the relevant scope. Use the returned current line as the original.
+Look up a requested record or a missing decision the task depends on. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. If unsure, deliver what holds across cases now, including safe interim steps.
+For [inspect], reuse the MEMORY.md resource or get it via amux file stat --input -. Use amux knowledge memory with includeContent:"entry" only for the relevant scope. Use the current line returned.
 
-Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
+What would pass your check but fail in use? Test material gaps safely. Keep only lessons that change future work.
+Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns at source. If ambiguous, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
 
 ## lookup
 
 ~~~text
 Check permission to read, disclose and save separately. Follow only links relevant to the request or an open decision.
-What could the available records all miss? Work back from the requested result. If a gap changes the action, check the smallest independent source for that outcome on the actual target. Skip redundant summaries. Continue unaffected work.
+What could the available records all miss? If it changes the action, safely test the intended use within permission or check the smallest independent source on the actual target. Continue unaffected work. Say which claim remains open.
 
 Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
@@ -39,9 +40,9 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ## maintain
 
 ~~~text
-Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
+Did a fix or rollback expose a check that passed despite an error? Only if future work changes, leave one short line in the authorized original note. Say what slipped through and how to catch it next time. Link the method version, first delivery before reminders, change and verified outcome. Skip routine logs. New scope or missed steps alone need no new rule.
 
-Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For failures worth revisiting or success that relied on a fix, rollback or workaround, link shareable originals there: method version, first delivery before reminders, what changed and the verified outcome. Link a recurring log once. Say what each source can establish. Name new evidence files by subject and origin.
+Keep the condition that changes the decision and its exceptions. Preserve source, date, scope and evidence links. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
 ~~~
 
 ## extract
