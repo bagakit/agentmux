@@ -1,4 +1,5 @@
 /** Browser-safe SDK for a consumer of the original semantic Host. No local Runtime owner. */
+export { connectHostedHistoryReader } from './hosted-history-reader.js'
 export { connectHostedAgentMux } from './hosted-client.js'
 export { AGENTMUX_HOSTED_METHODS } from './hosted-client-contract.js'
 export { isHostedAgentSessionSummary, hostedPromptAdmissionSummary } from './hosted-session-summary.js'

@@ -779,6 +779,10 @@ export class AgentMuxRpcService {
     const p = rpcRecord(params, AGENTMUX_HOSTED_RPC_FIELDS[method as AgentMuxHostedRuntimeMethod])
     if (!this.ports.hostedRuntime) throw new AgentMuxError('The borrowed Runtime Host business owner is unavailable. Existing Runs are retained.', 'CONTROL_UNAVAILABLE')
     const owner = await this.ports.hostedRuntime()
+    if (method === 'runtime.history-watch' && context.transport === 'relay' && context.principal.kind === 'device') {
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+    }
     // Hosted call/subscribe dispatch precedes the ordinary service fence gate.
     // A business/consumer fence does not replace this explicit wire target.
     if (context.runtimeFence) owner.assertFence(context.runtimeFence)

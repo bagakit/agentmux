@@ -317,6 +317,12 @@ export class AgentMuxHostedRuntimeService {
         { kind: 'user', id: rpcString(context.principal.id, 'Transport principal') })) }
     }
     const invocation = input as unknown as AgentMuxHostedInvocation
+    const historyRead = context.transport === 'relay' && context.principal?.kind === 'device' &&
+      (invocation.method === 'sessionHistorySources' || invocation.method === 'sessionHistoryPage' || invocation.method === 'sessionTimeline')
+    if (historyRead) {
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted(); this.assertFence(p.fence)
+    }
     if (invocation.method === 'maintainHostExecutorHooks' || invocation.method === 'maintainHostProviderHooks') {
       const [target, update] = invocation.args
       if (invocation.args.length < 1 || invocation.args.length > 2 || (update !== undefined && typeof update !== 'boolean')) {
@@ -627,7 +633,7 @@ export class AgentMuxHostedRuntimeService {
     if (invocation.method === 'inspectAgentCreation') value = parseCreationInspection(value, invocation.args[0] as string | { createOperationId: string; agentSessionId?: string })
     if (invocation.method === 'resolveAgentCreation') value = parseCreationInspection(value, parseCreationResolveInput(invocation.args[0]))
     if (invocation.method === 'continueAgentCreation') value = parseCreationContinueReceipt(value, invocation.args[0])
-    if (invocation.method === 'sessionHistoryResource') {
+    if (historyRead || invocation.method === 'sessionHistoryResource') {
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
     }
     await recordActivity('confirmed')
@@ -785,8 +791,10 @@ export class AgentMuxHostedRuntimeService {
         if (stopped) releaseObserver(value)
         return value
       })
-      try { observer = await observe(trackedOpening, context.signal) }
-      catch (error) { stop(); throw error }
+      try {
+        observer = await observe(trackedOpening, context.signal)
+        if (method === 'runtime.history-watch') this.assertFence(p.fence)
+      } catch (error) { stop(); throw error }
       if (stopped || this.consumers.get(id) !== original || context.signal?.aborted) {
         releaseObserver(observer); throw new AgentMuxError('History consumer closed while its native observer was acquired.', 'CONTROL_CANCELLED')
       }
