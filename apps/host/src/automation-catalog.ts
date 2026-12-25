@@ -205,13 +205,18 @@ export class AutomationCatalog {
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
             const row = timingRow(record, asOf, timing, lookup, titles)
+            const calendar = query.window && row.ref.kind === 'schedule'
+            // A held input can precede the first tick. Select on the saved pause
+            // before paging, while projecting occurrences only for the returned page.
+            if (calendar && record.status === 'paused' && record.pause?.reason === 'input-unconfirmed')
+              row.inputUnconfirmed = true
             if (missingName && matchesAutomationQuery(scopeFilter, row)) {
               coverage.push({ source: 'agent-names', state: 'partial', issue: 'agent-names-unconfirmed' })
               lookup = undefined
             }
             missingName = false
             const candidate: Candidate = { position: '0:' + String(ordinal).padStart(16, '0'), row }
-            if (query.window && row.ref.kind === 'schedule') candidate.project = window => {
+            if (calendar) candidate.project = window => {
               const work = record.moteWork
               const assignment = work && work.kind !== 'internal' ? { kind: work.kind } : undefined
               try {
@@ -220,8 +225,7 @@ export class AutomationCatalog {
                 return { occurrences,
                   ...(assignment && { assignment: publishedAt !== undefined && occurrences.some(item =>
                     item.kind === 'last-accepted' && item.at === publishedAt) ? { ...assignment, publishedAt } : assignment }),
-                  forecastBlocked: !canForecastSchedule(record),
-                  ...(record.status === 'paused' && record.pause?.reason === 'input-unconfirmed' && { inputUnconfirmed: true as const }) }
+                  forecastBlocked: !canForecastSchedule(record) }
               } catch {
                 // A calendar can become unreadable after admission. Retain the
                 // rule itself and distinguish missing evidence from an empty window.

@@ -23,8 +23,8 @@ function Sigil({ row }: { row: Row }) {
 }
 
 export function CheckHeading({ group }: { group: CheckGroup }) {
-  return <h3 className="aw-check-group">
-    <Icon name={symbols[group.kind]} size={16} />
+  return <h3 className="aw-check-group" data-tone={group.kind === 'review' ? 'warn' : undefined}>
+    <Icon name={group.kind === 'review' ? 'status.warning' : symbols[group.kind]} size={16} />
     {group.title} <small>{group.count}</small>
   </h3>
 }
@@ -48,8 +48,8 @@ export const RuleButton = memo(function RuleButton({
   const tone = attention ? 'warn' : row.last?.kind === 'delivered' ? 'good' : 'neutral'
   const kind = kindOf(row)
   const type = types[kind]
-  // An event can deliver a message or only record it. Its group alone cannot distinguish these.
-  const showType = !supervised || kind === 'event' || kind === 'recording'
+  // The mixed review and event groups do not identify the rule's purpose.
+  const showType = !supervised || attention || kind === 'event' || kind === 'recording'
   const link = renderAgentLink?.(row)
   const target = link ?? (renderAgentLink && <span className="aw-rule-target" title={row.target.label}>
     <Icon name={row.target.kind === 'mote' ? 'object.mote' : row.target.kind === 'thread' ? 'object.conversation'
@@ -165,6 +165,10 @@ export function RuleDetail({
           {decision(row)}
           {row.last && ' · ' + stamp(row.last.at, now)}
         </p>
+        {row.last?.kind === 'unknown' && !issue && (
+          <p>{t('Check the original record before retrying. The action may have taken effect.',
+            '请先核对原记录再决定是否重试。上次操作可能已经生效。')}</p>
+        )}
         {row.last?.reasonCode && <small>{row.last.reasonCode}</small>}
         {row.last?.occurrenceRef && <small className="aw-receipt">{t('Reference', '记录标识')} · {row.last.occurrenceRef}</small>}
         <Button onClick={onManage}>

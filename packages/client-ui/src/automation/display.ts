@@ -1,4 +1,4 @@
-import { automationRuleKey, isAutomationAttention, type Query, type Row } from '@agentmux/automation'
+import { automationRuleKey, isAutomationAttention as needsReview, type Query, type Row } from '@agentmux/automation'
 import type { SemanticIconId } from '../theme/icon-catalog.js'
 
 /** Never infer a decision or deadline from a label, a host name or an old receipt. */
@@ -69,10 +69,7 @@ export function hasTime(row: Row): row is Row & { nextEligibleAt: number } {
     row.nextEligibleAt !== undefined
   )
 }
-/** The calendar projection may carry an unresolved input before any recorded tick. */
-export function needsReview(row: Row) {
-  return !!row.inputUnconfirmed || isAutomationAttention(row)
-}
+export { needsReview }
 
 export function views(rows: readonly Row[], now: number) {
   return {
@@ -116,6 +113,9 @@ export function presentation(locale = 'en', timeZone?: string) {
     ['unknown', t('Unconfirmed', '结果未确认')],
     ['recorded', t('Recorded', '已记录')],
     ['blocked', t('Blocked', '受阻')],
+    ['pending', t('Pending', '待处理')],
+    ['completed', t('Turn ended', '回合已结束')],
+    ['cancelled', t('Cancelled', '已取消')],
   ])
   const day = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
   const dayKey = (at: number) => day.format(at)

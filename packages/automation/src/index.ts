@@ -128,7 +128,8 @@ function matchesWindow({ ref, occurrences, forecastBlocked, inputUnconfirmed, as
 }
 
 export function isAutomationAttention(row: Row): boolean {
-  return row.issue !== undefined || row.state === 'unknown' || !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
+  return !!row.inputUnconfirmed || row.issue !== undefined || row.state === 'unknown' ||
+    !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
 }
 
 /** The same predicate selects source rows and validates results before rendering. */

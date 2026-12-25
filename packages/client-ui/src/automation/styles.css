@@ -313,7 +313,7 @@
   font-size:var(--aw-body); font-weight:610; color:var(--text);
 }
 .aw-check-heading + .aw-check-group { margin-block-start:var(--sp-1) }
-.aw-check-group svg { color:var(--green-text) }
+.aw-check-group:not([data-tone=warn]) svg { color:var(--green-text) }
 .aw-check-group small { color:var(--aw-muted); font-weight:500 }
 .aw-receipt { display:block; color:var(--aw-muted); font-size:var(--aw-small) }
 .aw-receipt { margin-block:4px }

@@ -1,5 +1,5 @@
 import type { Row } from '@agentmux/automation'
-import { hasTime, kindOf, type Display, type Kind } from './display.js'
+import { hasTime, kindOf, needsReview, type Display, type Kind } from './display.js'
 
 /** Project only known next checks. Never extrapolate a recurrence or create synthetic occurrences. */
 export function agenda(rows: readonly Row[], now: number, display: Display) {
@@ -27,15 +27,17 @@ export function agenda(rows: readonly Row[], now: number, display: Display) {
 }
 
 export type CheckGroup = {
-  kind: Exclude<Kind, 'schedule' | 'recording'>
+  kind: 'review' | Exclude<Kind, 'schedule' | 'recording'>
   title: string
   count: number
 }
 
-/** Group by purpose, keeping paused checks and event triggers out of the timed agenda. */
+/** Each non-calendar rule has exactly one place. Keep the review queue
+ * in source order so a later page cannot jump ahead based on a future check. */
 export function supervision(rows: readonly Row[], display: Display) {
   const { t } = display
   const groups = new Map<CheckGroup['kind'], { title: string; items: Row[] }>([
+    ['review', { title: t('Review first', '优先核对'), items: [] }],
     ['goal', { title: t('Goal supervision', '目标监督'), items: [] }],
     ['progress', { title: t('Continuous progress', '持续推进'), items: [] }],
     ['heartbeat', { title: t('Mote heartbeats', 'Mote 心跳'), items: [] }],
@@ -44,11 +46,13 @@ export function supervision(rows: readonly Row[], display: Display) {
   ])
   for (const row of rows) {
     const kind = kindOf(row)
-    if (kind !== 'schedule') groups.get(kind === 'recording' ? 'event' : kind)!.items.push(row)
+    if (kind === 'schedule') continue
+    const group = needsReview(row) ? 'review' : kind === 'recording' ? 'event' : kind
+    groups.get(group)!.items.push(row)
   }
   const headings = new Map<Row, CheckGroup>()
   const ordered = Array.from(groups).flatMap(([kind, { title, items }]) => {
-    items.sort((a, b) => (hasTime(a) ? a.nextEligibleAt : Infinity) - (hasTime(b) ? b.nextEligibleAt : Infinity))
+    if (kind !== 'review') items.sort((a, b) => (hasTime(a) ? a.nextEligibleAt : Infinity) - (hasTime(b) ? b.nextEligibleAt : Infinity))
     if (items[0]) headings.set(items[0], { title, kind, count: items.length })
     return items
   })
