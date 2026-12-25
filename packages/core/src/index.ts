@@ -346,6 +346,7 @@ export * from './storage-restore.js'
 export * from './storage-recovery-maintenance.js'
 export { inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic, localDiagnosticFailure } from './local-runtime-diagnostic.js'
 export { inspectRuntimeAddress } from './runtime-address.js'
+export { inspectUpgradeAuthority, assertUpgradeAuthority, type UpgradeAuthoritySnapshot } from './upgrade-authority.js'
 export { inspectInstalledRuntimeAddress } from './runtime-address-initialization.js'
 
 export { normalizeAgentSession, normalizeInteractionOperationReceipt, normalizeSessionHistoryMetadata, parseAgentCreationFact, parseAgentCreationSpatialIntent, normalizeAgentInteractionRequest } from './agent-session-codec.js'

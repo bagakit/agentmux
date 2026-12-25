@@ -199,6 +199,15 @@ export function verifyHostRouteExecutionAuthorization(value: HostRouteExecutionA
 
 /** One Runtime's lazy signing identity and explicit immutable source pins; no message queue lives here. */
 export class AgentMuxCreationAuthority {
+  /** An empty profile has no Runtime against which an existing pin could be validated. */
+  static async assertNoUnboundSources(stateDirectory: string): Promise<void> {
+    for (const directory of ['agent-creation-trusted-sources', 'agent-message-trusted-sources']) {
+      const names = await readdir(join(stateDirectory, directory)).catch(error => { if (absent(error)) return []; throw error })
+      if (names.some(name => name.endsWith('.json')))
+        failure('Existing source approvals need their original Runtime.', 'UPGRADE_AUTHORITY_UNCONFIRMED')
+    }
+  }
+
   private readonly identityPath: string
   private readonly trustDirectory: string
   private readonly messageTrustDirectory: string
