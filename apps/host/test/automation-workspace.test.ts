@@ -809,6 +809,59 @@ it('names historical rules only from the original local execution Session and de
   expect((await f.list()).rows).toEqual(rows)
 })
 
+it('reports incomplete searches only when an unreadable name could affect the result', async () => {
+  const f = await namedAutomation([arrangement('loop', { agentSessionId: 'receiver' })])
+  const query = '发布助手的LOOP任务-01'
+  const search = () => f.service.call('automation.list', { ...all, query }, user)
+  const unavailable = () => f.readNames.mockRejectedValueOnce(new Error('Unconfirmed Session names'))
+  unavailable()
+  const partial = await search()
+  expect(partial.rows).toEqual([])
+  expect(partial.coverage).toContainEqual({ source: 'agent-names', state: 'partial', issue: 'agent-names-unconfirmed' })
+  unavailable()
+  const fallback = (await f.list()).rows[0]!
+  expect(fallback.title).toBe('Every 1 min')
+  expect(fallback.actions).toContain('rename')
+  for (const filter of [{ view: 'latest' }, { view: 'attention' }, { scope: { kind: 'mote', id: automationHomeRef('elsewhere') } }] as const) {
+    unavailable()
+    const unrelated = await f.service.call('automation.list', { ...all, ...filter, query }, user)
+    expect(unrelated.rows).toEqual([])
+    expect(unrelated.coverage.some(item => item.source === 'agent-names')).toBe(false)
+  }
+  const fresh = await search()
+  expect(fresh.rows[0]?.title).toBe(query)
+  expect(fresh.coverage.some(item => item.source === 'agent-names')).toBe(false)
+  await f.service.call('automation.rename', rename(fresh.rows[0]!, '核对发布', 'confirmed'), user)
+  unavailable()
+  const renamed = await f.list()
+  expect(renamed.rows[0]?.title).toBe('核对发布')
+  expect(renamed.coverage).toEqual(fresh.coverage)
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+it('checks the name used by the transaction after authorization without coupling saved titles to layout changes', async () => {
+  const f = await namedAutomation([arrangement('loop', { agentSessionId: 'receiver' })])
+  const original = (await f.list()).rows[0]!
+  const changeDuringAuthorization = (revision: number, id = 'receiver') => {
+    f.readNames.mockClear()
+    let changed = false
+    return { ...user, assertCurrent: async () => {
+      if (changed || !f.readNames.mock.calls.length) return
+      changed = true
+      await f.label(id, '接收者 ' + revision, revision)
+    } }
+  }
+  await expect(f.service.call('automation.rename', rename(original, '过期草稿', 'race'), changeDuringAuthorization(1)))
+    .rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  const fresh = (await f.list()).rows[0]!
+  expect(fresh.title).toBe('接收者 1的LOOP任务-01')
+  await f.service.call('automation.rename', rename(fresh, '第一次命名', 'first'), changeDuringAuthorization(0, 'other'))
+  const saved = (await f.list()).rows[0]!
+  await f.service.call('automation.rename', rename(saved, '发布核对', 'second'), changeDuringAuthorization(2))
+  expect((await f.list()).rows[0]?.title).toBe('发布核对')
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
 it('rechecks the public Session name inside the writer queue and keeps a manual rename across later changes', async () => {
   const f = await namedAutomation([arrangement('loop', { agentSessionId: 'receiver' })])
   const saved = await f.store.load()

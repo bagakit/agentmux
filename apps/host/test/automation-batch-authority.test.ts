@@ -300,6 +300,61 @@ it('controls the same Agent after confirmed succession without granting the pred
   expect(core.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it.each(['progress', 'legacy'] as const)('retains a renamed %s loop across handoff, restart and return without extending authority', async kind => {
+  const { core, owner, target, previous, adopt, agentId, other } = await succession()
+  const loop: ContinuousProgressLoop = { ...progressLoop('loop'), ...previous }
+  if (kind === 'legacy') delete loop.targetAgentId
+  const f = await open([loop], { root: core.root, owner })
+  const [initial] = (await f.list()).rows
+  expect(initial!.ref.kind).toBe(kind)
+  const request = { ref: initial!.ref, basis: initial!.basis, expectedTitle: initial!.title, title: 'Inspect release', operationId: 'rename' }
+  const receipt = await f.service.call('automation.rename', request, user)
+  const sourceSessionId = kind === 'legacy' ? target.agentSessionId : 'successor'
+  if (kind === 'progress') await adopt()
+  const recipientSessionId = 'other'
+  const advance = { assertCurrent: async () => {} }
+  await expect(f.manager.takeoverAutomation({ sourceSessionId, recipientSessionId, operationId: 'handoff' }, advance))
+    .resolves.toMatchObject({ arrangementIds: ['loop'] })
+  const [moved] = (await f.list()).rows
+  expect(moved).toMatchObject({ title: request.title, ref: { kind: 'progress', loopId: 'loop', agentId: other.agentId } })
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], { root: core.root, owner })
+  expect((await reopened.list()).rows).toEqual([moved])
+  const edit = (input: typeof request) => reopened.service.call('automation.rename', input, user)
+  expect(await edit(request)).toEqual(receipt)
+  await expect(edit({ ...request, ref: moved!.ref })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const second = { ref: moved!.ref, basis: moved!.basis, expectedTitle: request.title, title: 'Record release', operationId: 'second' }
+  await expect(edit({ ...second, ref: initial!.ref })).rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  await edit(second)
+  await reopened.manager.takeoverAutomation({ sourceSessionId: recipientSessionId, recipientSessionId: sourceSessionId,
+    operationId: 'return' }, advance)
+  expect((await reopened.list()).rows).toMatchObject([{ title: second.title, ref: { kind: 'progress', loopId: 'loop', agentId } }])
+  expect(core.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('reads only an exact pre-release owner title until a stable loop title supersedes it', async () => {
+  const f = await open([progressLoop('original'), progressLoop('other')])
+  await f.store.writeBatch(db => {
+    db.exec('CREATE TABLE automation_titles (ref TEXT PRIMARY KEY, title TEXT NOT NULL)')
+    const save = db.prepare('INSERT INTO automation_titles VALUES (?, ?)')
+    save.run(JSON.stringify(['local', 'progress', 'agent-original', 'original']), 'Existing')
+    save.run(JSON.stringify(['local', 'progress', 'agent-original', 'other']), 'Different owner')
+  })
+  const [row, other] = (await f.list()).rows
+  expect(row!.title).toBe('Existing')
+  expect(other!.title).not.toBe('Different owner')
+  const edit = { ref: row!.ref, basis: row!.basis, expectedTitle: row!.title, title: 'Updated', operationId: 'update' }
+  await f.service.call('automation.rename', edit, user)
+  expect((await f.list()).rows[0]!.title).toBe(edit.title)
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], { root: f.root })
+  expect((await reopened.list()).rows[0]!.title).toBe(edit.title)
+  await expect(reopened.service.call('automation.rename', { ...edit, operationId: 'stale' }, user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+})
+
 it('keeps a batch pause and a simultaneous transfer on the same loop after Session succession', async () => {
   const { core, owner, previous, adopt, other } = await succession()
   const f = await open([{ ...progressLoop('loop'), ...previous }], { root: core.root, owner })

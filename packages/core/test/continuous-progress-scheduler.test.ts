@@ -107,6 +107,39 @@ describe('ContinuousProgressScheduler', () => {
     expect(positions(restored)).toEqual([undefined, undefined, 1])
   })
 
+  it('renumbers each affected group once after a handoff, including rules appended before the first read', () => {
+    const s = new ContinuousProgressScheduler()
+    const base = { hostId: 'local', agentSessionId: 'one', providerId: 'generic', workspacePath: fixturePath('w'),
+      intervalMs: 1000, everyMs: 60_000, prompt: 'Private input', nextCheckAt: 100, status: 'active' as const }
+    const row = (loopId: string, targetAgentId: string) => ({ ...base, loopId, targetAgentId })
+    const moving = Array.from({ length: 64 }, (_, i) => row('moved-' + i, 'source'))
+    const records = [...moving, row('stays', 'source'), row('existing', 'recipient'), row('unrelated', 'other')]
+    s.restore(records)
+    const append = (targetAgentId: string) => s.createSchedule({ ...base, targetAgentId, operationId: 'add-' + targetAgentId, nextDue: 100 })
+    const writes = vi.spyOn(Map.prototype, 'set')
+    const changes = (id: string) => writes.mock.calls.filter(([key]) => key === id).length
+    try {
+      for (const record of moving) s.replace(record.loopId, { ...record, targetAgentId: 'recipient' })
+      const next = append('recipient'), remaining = append('source')
+      expect(changes('stays') + changes('existing')).toBe(0)
+      expect(s.automationNameIndex(next.loopId)).toBe(moving.length + 2)
+      expect(s.automationNameIndex('existing')).toBe(moving.length + 1)
+      expect(moving.map(loop => s.automationNameIndex(loop.loopId))).toEqual(moving.map((_, i) => i + 1))
+      expect(changes('stays')).toBe(0)
+      expect(s.automationNameIndex(remaining.loopId)).toBe(2)
+      expect(s.automationNameIndex('stays')).toBe(1)
+      expect(changes('existing')).toBeLessThanOrEqual(1)
+      expect(changes('stays')).toBeLessThanOrEqual(1)
+      expect(changes('unrelated')).toBe(0)
+      s.replace('stays', row('stays', 'recipient'))
+      s.restore(records)
+      writes.mockClear()
+      expect(s.automationNameIndex('existing')).toBe(1)
+      expect(s.automationNameIndex('stays')).toBe(moving.length + 1)
+      expect(changes('stays') + changes('existing')).toBe(0)
+    } finally { writes.mockRestore() }
+  })
+
   it.each([1, 1024])('looks up a name and claims a tick without visiting %i other positions', count => {
     const s = new ContinuousProgressScheduler({ id: () => 'tick' })
     const base = { hostId: 'local', agentSessionId: 'one', providerId: 'generic', workspacePath: fixturePath('w'),

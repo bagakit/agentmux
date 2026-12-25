@@ -13,6 +13,95 @@ const loop = (id: string, status: ContinuousProgressLoop['status'] = 'active'): 
 })
 
 describe('ContinuousProgressLoopStore', () => {
+  it('keeps the first save order when a later creation commits before the original retry', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+    const a = loop('A'), b = loop('B'), c = loop('C')
+    try {
+      await store.claimWriter()
+      await store.save([loop('seed')])
+      const db = new DatabaseSync(path)
+      try {
+        db.exec('BEGIN IMMEDIATE')
+        await expect(store.save([a])).rejects.toThrow(/locked|busy/i)
+        await expect(store.save([b])).rejects.toThrow(/locked|busy/i)
+        await expect(store.save([a])).rejects.toThrow(/locked|busy/i)
+        expect(await store.flush()).toEqual(['A', 'B'])
+      } finally { db.close() }
+      await store.save([c])
+      expect(await store.load()).toEqual([loop('seed'), c])
+      await store.save([b])
+      await store.save([a])
+      await store.save([{ ...b, nextCheckAt: 200 }])
+      expect(await store.flush()).toEqual([])
+      await store.releaseWriter()
+      expect(await new ContinuousProgressLoopStore(path).load()).toEqual([loop('seed'), a, { ...b, nextCheckAt: 200 }, c])
+    } finally { await store.releaseWriter(); await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('restores the original order after inserted rows roll back and retry in reverse', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+    const seed = loop('seed'), a = loop('A'), b = loop('B'), c = loop('C')
+    try {
+      await store.claimWriter()
+      await store.save([seed])
+      const failure = new Error('batch confirmation failed')
+      await expect(store.save([a, b], [], undefined, db => {
+        expect(store.readArrangement(db, a.loopId)).toEqual(a)
+        expect(store.readArrangement(db, b.loopId)).toEqual(b)
+        throw failure
+      })).rejects.toBe(failure)
+      expect(await store.load()).toEqual([seed])
+      await store.save([c])
+      await store.save([b])
+      expect(await store.flush()).toEqual([a.loopId])
+      await store.save([a])
+      expect(await store.flush()).toEqual([])
+      await store.releaseWriter()
+      expect(await new ContinuousProgressLoopStore(path).load()).toEqual([seed, a, b, c])
+    } finally { await store.releaseWriter(); await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it.each(['empty', 'legacy'])('reserves first save order before opening a database (%s source)', async source => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+    try {
+      const originals = source === 'legacy' ? [loop('original')] : []
+      if (originals.length) await writeFile(path, JSON.stringify(originals))
+      expect(await store.load()).toEqual(originals)
+      await writeFile(path + '.identity', '')
+      await expect(store.save([loop('A')])).rejects.toThrow('identity is unconfirmed')
+      await rm(path + '.identity')
+      await store.save([loop('B')])
+      await store.save([loop('A')])
+      expect(await new ContinuousProgressLoopStore(path).load()).toEqual([...originals, loop('A'), loop('B')])
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('appends after existing gaps and refreshes the upper bound when reclaiming a writer', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+    const next = new ContinuousProgressLoopStore(path)
+    try {
+      await store.claimWriter()
+      await store.save([loop('first')])
+      await store.releaseWriter()
+      const db = new DatabaseSync(path)
+      try { db.exec('UPDATE arrangements SET position=20') } finally { db.close() }
+      await next.claimWriter()
+      await next.save([loop('second')])
+      await next.releaseWriter()
+      await store.claimWriter()
+      await store.save([loop('third')])
+      expect(await store.load()).toEqual([loop('first'), loop('second'), loop('third')])
+    } finally {
+      await next.releaseWriter()
+      await store.releaseWriter()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('imports the exact saved order once and commits only the changed rows', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
     try {

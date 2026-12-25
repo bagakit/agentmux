@@ -154,6 +154,7 @@ it.each(['SCHEDULE_REVISION_CONFLICT', 'CONTROL_REQUEST_CONFLICT'])(
     expect(input().value).toBe('My draft')
     await key('Enter')
     expect(write).toHaveBeenCalledOnce()
+    expect(text('.aw-rename-review')).toBe('Keep my draft')
     await dom.click('.aw-rename-review')
     expect(input().value).toBe('My draft')
     await key('Enter')

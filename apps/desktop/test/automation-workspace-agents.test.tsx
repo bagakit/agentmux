@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { Row } from '@agentmux/automation'
+import { nameTargetKey } from '@agentmux/core/spatial-graph'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { AutomationOverview } from '../src/renderer/src/components/automation/AutomationOverview'
@@ -14,6 +15,7 @@ import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-met
 import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-presentation'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import { useAppStore } from '../src/renderer/src/store'
+import { deferred } from './helpers/deferred'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM({ agentInformation: true })
@@ -123,6 +125,75 @@ function firstInput(agentSessionId: string, text: string) {
     source: 'native-hook' as const, content: text, createdAt: 1, updatedAt: 1
   }] }
 }
+
+function acknowledgeName(id: string, value: string | null, nameRevision: number) {
+  useAppStore.setState(state => {
+    const target = { kind: 'agent-session', id }
+    const agentNames = { ...state.agentNames }
+    if (value) agentNames[id] = value
+    else delete agentNames[id]
+    return { agentNames, nameLabels: { ...state.nameLabels,
+      [nameTargetKey(target)]: { target, value, nameRevision, operationId: 'edit-' + nameRevision, source: 'manual' } } }
+  })
+}
+
+it('refreshes only the original local rule titles after a confirmed Agent name changes', async () => {
+  const id = 'receiver'
+  const peer = { id: 'studio', kind: 'ssh' as const, label: 'Studio', hostname: 'studio' }
+  useAppStore.setState({ sessions: [composerSession(id)], config: { ...composerConfig, hosts: [...composerConfig.hosts, peer] },
+    hostTransports: { studio: { state: 'connected', runtimeId: 'peer', transport: 'ssh', fallback: false, observedAt: 1, establishedAt: 1 } } })
+  acknowledgeName(id, 'Editor', 1)
+  const task = { ...rule('durable', id), targetHostId: 'local' }
+  const explicit = { ...rule('explicit', id), title: 'Saved label' }
+  const otherHost = { ...rule('elsewhere', 'outside'), targetHostId: 'studio' }
+  let title = 'Editor的LOOP任务-01'
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const list = vi.spyOn(api.automation, 'workspace').mockImplementation(async host => ({
+    rows: host === 'local' ? [{ ...task, title }, explicit, otherHost] : [rule('remote', id)], asOf: 1, coverage: []
+  }))
+  await dom.render(<AutomationOverview onBack={undefined} onClose={vi.fn()} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
+  await dom.click('.aw-rule[title^="Editor的LOOP任务-01"]')
+  list.mockClear()
+  await act(async () => {
+    acknowledgeName('outside', 'Studio', 1)
+    acknowledgeName('not-listed', 'Unrelated', 1)
+    acknowledgeName(id, 'Editor', 2)
+    useAppStore.setState({ timelines: { [id]: firstInput(id, 'New activity') } })
+  })
+  expect(list).not.toHaveBeenCalled()
+  title = 'Publisher的LOOP任务-01'
+  await act(async () => acknowledgeName(id, 'Publisher', 3))
+  expect(dom.container.querySelector('.aw-detail .automation-agent')?.textContent).toContain('Publisher')
+  expect(dom.container.querySelector('.aw-detail h2')?.textContent).toBe(title)
+  expect(dom.container.querySelector('.aw-rule[title^="Saved label"]')).toBeTruthy()
+  expect(list.mock.calls.map(([host, method]) => [host, method])).toEqual([['local', 'automation.list']])
+  title = 'Every 1 min'
+  await act(async () => acknowledgeName(id, null, 4))
+  expect(dom.container.querySelector('.aw-detail h2')?.textContent).toBe(title)
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('rechecks a label changed during pagination against the saved Session, not its successor', async () => {
+  const first = rule('first', 'elsewhere')
+  const second = { ...rule('second', 'original'), targetHostId: 'local', currentAgentSessionId: 'successor' }
+  const pending = deferred<{ rows: Row[]; asOf: number; coverage: [] }>()
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const list = vi.spyOn(api.automation, 'workspace')
+    .mockResolvedValueOnce({ rows: [first], asOf: 1, coverage: [], nextCursor: 'before' })
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ rows: [first], asOf: 2, coverage: [], nextCursor: 'after' })
+    .mockResolvedValueOnce({ rows: [{ ...second, title: 'Updated' }], asOf: 2, coverage: [] })
+  await dom.render(<AutomationOverview onBack={undefined} onClose={vi.fn()} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-calendar-more button')
+  await act(async () => acknowledgeName('original', 'Renamed', 1))
+  expect(list).toHaveBeenCalledTimes(2)
+  await act(async () => pending.resolve({ rows: [second], asOf: 1, coverage: [] }))
+  await dom.click('.aw-tabs [data-view=all]')
+  expect(dom.container.querySelector('.aw-rule[title^="Updated"]')).toBeTruthy()
+  await act(async () => acknowledgeName('successor', 'New receiver', 1))
+  expect(list.mock.calls.map(([, , input]) => 'cursor' in input ? input.cursor : undefined)).toEqual([undefined, 'before', undefined, 'after'])
+})
 
 it.each([1, 100, 1000])('projects only changed subjects beside %i other receivers', count => {
   let peerReads = 0, workspaceReads = 0

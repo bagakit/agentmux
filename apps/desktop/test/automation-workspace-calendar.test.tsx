@@ -57,10 +57,17 @@ function withPeer(connected: boolean) {
 
 it('retains the complete numbered title in the week cell, hover, accessible description and selected detail', async () => {
   const title = '发布助手的LOOP任务-102'
-  await open(() => page([schedule('loop', title, from + 11 * hour)]))
+  const loop = schedule('loop', title, from + 11 * hour)
+  loop.target.label = '发布助手'
+  const review = schedule('review', `核对发布 ${fixtureDay(20820)}`, from + 12 * hour)
+  await open(() => page([loop, review]))
+  const custom = dom.container.querySelector<HTMLElement>(`[data-calendar-hour="${fixtureDay(20815)}:12"] strong`)!
+  expect(custom.title).toBe(review.title)
+  expect(custom.hasAttribute('data-repeat-target')).toBe(false)
   const cell = `[data-calendar-hour="${fixtureDay(20815)}:11"]`
   const button = dom.container.querySelector(cell)!
   expect(button.querySelector('strong bdi')?.textContent).toBe(title)
+  expect(button.querySelector('strong')?.hasAttribute('data-repeat-target')).toBe(true)
   expect(button.querySelector('strong')?.title).toBe(title)
   expect(button.getAttribute('aria-description')).toContain(title)
   await dom.click(cell)
@@ -251,6 +258,15 @@ it('retains missing coverage from an earlier page until that source is read agai
   expect(text('.team-calendar__legend')).toContain('Loaded only · 2 planned')
   await dom.click('.aw-coverage')
   expect(document.body.textContent).toContain('subscription-read-unconfirmed')
+})
+
+it('explains missing search matches while retaining the available timing rule', async () => {
+  const partial = page([schedule('one', `Daily · ${fixtureClock(10, 45)}`, from + 3 * hour)])
+  partial.coverage.push({ source: 'agent-names', state: 'partial', issue: 'agent-names-unconfirmed' })
+  await open(() => partial)
+  expect(text('.team-calendar')).toContain(`Daily · ${fixtureClock(10, 45)}`)
+  await dom.click('.aw-coverage')
+  expect(document.body.textContent).toContain('Agent names · Partial · Refresh to search by the latest names.')
 })
 
 it('still serves the original rules on older peers without inventing a recurring calendar', async () => {

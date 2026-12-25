@@ -10,10 +10,11 @@ it('keeps the complete task type and number within the public title limit', () =
   const title = automationDefaultName(loop, '🔧'.repeat(80), 100)
   expect(title).toBe('🔧'.repeat(79 - Array.from(suffix).length) + '…' + suffix)
   expect(automationDefaultName(loop, '  发布助手  ', 2)).toBe('发布助手的LOOP任务-02')
+  expect(automationDefaultName(loop, '~发布助手', 1)).toBe('~发布助手的LOOP任务-01')
   expect(automationDefaultName(loop, '发布助手', undefined)).toBeUndefined()
   expect(automationDefaultName({ ...loop, displayTitle: '核对发布说明' }, '发布助手', 1)).toBeUndefined()
   for (const label of [loop.loopId, loop.targetAgentId, loop.agentSessionId, loop.workspacePath,
-    'file:///private/path', '~/workspace', 'C:\\private', 'a\nb', '  ']) {
+    'file:///private/path', '~/workspace', 'C:\\private', '\\\\server\\team\\project', '..\\project', 'a\nb', '  ']) {
     expect(automationDefaultName(loop, label, 1)).toBeUndefined()
   }
 })
