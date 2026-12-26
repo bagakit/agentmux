@@ -17,11 +17,12 @@ examples:
 ## recall
 
 ~~~text
-Answer self-contained tasks without history. For a requested record or a missing decision the task depends on, follow relevant links. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. Deliver safe parts now.
+Answer self-contained tasks without history. Look up a requested record or a missing decision the task depends on. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. Deliver safe parts now.
 For [inspect], use amux knowledge memory with includeContent:"entry" only for the relevant scope. Require current and content. Get missing MEMORY.md identity via amux file stat --input -.
 
-What would pass your check but fail in use? Test safely. Would the saved method repeat this mistake? Fix it at source if authorized.
-Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Clarify ambiguous subjects. If future work changes, update the authorized original now. For lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
+What would pass your check but fail in use? Test safely.
+Will the next case need a different rule? If so, update the authorized original now, even when this answer needs no lookup.
+Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. Keep one-offs and proposals out of standing guidance. Clarify ambiguous subjects. For lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
 
 ## lookup
@@ -32,7 +33,7 @@ What could the available records all miss? If it changes the action, safely test
 
 Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
-For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to amux knowledge memory --input - within read authority. Use the exact scopeRef. For index reuse the full MEMORY.md resource or get it via amux file stat --input - (zoneId, path, expectedResource, spaceId if needed). If unavailable, read the original index. Require current with content. Core already checked entryRevision and rechecked the index. For ENTRY_NOT_ISOLATED or unregistered notes check the original decision and exceptions by subject. Use includeContent:true only when necessary and authorized for the whole note. If navigation fails search only the relevant topic. Never substitute a superseded draft.
+For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to amux knowledge memory --input - within read authority. Use the exact scopeRef. For index reuse the full MEMORY.md resource or get it via amux file stat --input - (zoneId, path, expectedResource, spaceId if needed). If unavailable, read the original index. Require current with content. For that result, Core already checked entryRevision and rechecked the index. On CHANGED_ORIGINAL, use no rules from that copy. Continue from independent sources. For ENTRY_NOT_ISOLATED or unregistered notes check the original decision and exceptions by subject. Use includeContent:true only when necessary and authorized for the whole note. If navigation fails search only the relevant topic. Never substitute a superseded draft.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only if a decisive fact remains unavailable.
 ~~~
@@ -42,7 +43,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ~~~text
 After rework, repeated friction or a verified win, check what a successor would do from the original. If the next decision would change, update the authorized method and its short index once. Give the missed check, when it applies and when to skip it. Link the version, first delivery, correction or rollback and verified outcome. Skip routine logs and lessons already clear in the work.
 
-A replacement note must work without the chat or the earlier note. Give the full current instruction, including unchanged values, IDs with aliases and outstanding actions. Keep the condition that changes the decision, scope, effective date, exceptions, open questions and dated source link. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
+A replacement note must work without the chat or the earlier note. Link each rule to its subject and each pending action to its required values. Keep unchanged settings and ID mappings. Keep the condition that changes the decision, scope, effective date, exceptions, open questions and dated source link. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
 ~~~
 
 ## extract
