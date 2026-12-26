@@ -1,7 +1,7 @@
 import companions from '@agentmux/client-ui/brand/illustrations/goals/goals-companions-header.png'
 import type { GoalTicketFinding } from '@agentmux/demand/goal-grounding'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { alignmentConfirmationIssue, goalConclusion, goalReviewFacts, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
 import { currentGoalConfirmationNotice, type GoalConfirmationRecipient } from '@agentmux/demand/goal-patrol'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -50,7 +50,7 @@ export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange
   return failure ? <div className="goals-service" role="status" data-goal-acknowledgement-failure>{failure.attempt.kind === 'confirm' ? 'Goal confirmation' : 'Result acceptance'} is unconfirmed. Your goal and current work are kept. <span>{failure.message}</span><Button type="button" variant="primary" disabled={pending} onClick={() => void reload()}>Reload current proposal</Button>{reloadError ? <span>Reload failed: {reloadError}</span> : null}</div> : null
 }
 
-export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; onRevealAttempt?: RevealAttempt; findings?: ReadonlyMap<string, GoalTicketFinding> | undefined; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: RequestGoalVerification; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
+export function GoalAlignment({ demand, reportTools, findings, onRevealAttempt, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; reportTools?: ReactNode; onRevealAttempt?: RevealAttempt; findings?: ReadonlyMap<string, GoalTicketFinding> | undefined; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: RequestGoalVerification; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
   const confirmDemandGoal = useAppStore((state) => state.confirmDemandGoal)
   const acceptDemandResult = useAppStore((state) => state.acceptDemandResult)
   const recipient = useGoalDiscussionRecipient(demand.id)
@@ -127,8 +127,8 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   const pendingCheck = useAppStore(state => Boolean(state.goalDiscussionRequests[goalDiscussionRequestKey(demand.id, 'grounding')]))
   const resultRequest = verification && demand.closeoutHandoff && !prioritizeEvidence ? <details className="goal-separate-check">
     <summary>{navigator.language.startsWith('zh')
-      ? pendingCheck ? '另一次核验 · 送达待确认' : '单独核验（不授予结案权限）'
-      : pendingCheck ? 'Separate verification · Delivery unconfirmed' : 'Separate verification without permission to close'}</summary>
+      ? pendingCheck ? '另一次单独核验 · 尚无回执' : '单独核验（不授予结案权限）'
+      : pendingCheck ? 'Other request · Awaiting a separate verification receipt' : 'Separate verification without permission to close'}</summary>
     {verification}
   </details> : verification
   const unknownDecision = grounding?.unknownDecision
@@ -136,16 +136,18 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   const needsDecision = step === 'awaiting-acceptance'
   const delegatedResult = accepted && demand.closures?.some(closure => closure.by.kind === 'agent' &&
     closure.result?.submissionId === grounding?.submissionId && closure.result?.acceptedAt === grounding?.acceptedAt)
-  const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
+  const zh = navigator.language.startsWith('zh')
+  const reportCaption = zh && accepted ? unknownDecision ? '已结案，部分结果未核实' : hasGaps ? '已验收，仍有缺口' : delegatedResult ? 'Mote 已核验' : '本轮已验收'
+    : accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
     delegatedResult ? 'Verified by Mote' : 'Accepted by you'
     : stale ? 'Report needs updating' : step === 'awaiting-decision' ? 'Decision needed'
     : step === 'mote-verifying' ? 'Mote verifying' : step === 'handoff-unconfirmed' ? 'Handoff unconfirmed'
-    : canCloseWithUnknown ? 'Evidence needed' : checkScope ? 'Scope to check' : needsDecision ? 'Ready for your review' : 'Agent report · Not accepted yet'
+    : canCloseWithUnknown ? 'Evidence needed' : checkScope ? 'Scope to check' : needsDecision ? zh ? '等待你验收' : 'Ready for your review' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
   const reportActions = !grounding || canCloseWithUnknown ? null : <>
     {!accepted && !stale && resultExplanation ? <p className="goals-condition">{resultExplanation}</p> : null}
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
-    {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
+    {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? zh ? '目标已结束，成果和原记录均已保留。' : 'Goal finished · Results and original work are kept.' : zh ? '结果已验收，目标仍在进行。' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
       {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' && (needsDecision || accepted || !step) ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={!closeoutFirst && focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
@@ -195,7 +197,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
       <ThemeStatusUnknownIcon size={13} aria-hidden="true" />{unchecked.length} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}
     </button> : null}
     {ticketEvidence ? <span>{ticketEvidence} with Ticket evidence only</span> : null}
-    {met.length > ticketEvidence ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met.length - ticketEvidence} reported met</span> : null}
+    {met.length > ticketEvidence ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met.length - ticketEvidence}{zh ? ' 项报告达标' : ' reported met'}</span> : null}
   </p> : null
   const summary = grounding ? <p className="goals-proposal goal-review__summary" data-goal-result-summary>{grounding.summary}</p> : null
   const spotlight = canCloseWithUnknown && Boolean(demand.plan)
@@ -216,7 +218,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
         <img src={companions} alt="" />
       </div>
       <div className="goal-review__lead">
-        <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal result</h2><span className="goal-review__status">{reportCaption}</span></div>
+        <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />{zh ? stale ? '以往成果' : '本轮成果' : 'Goal result'}</h2><span className="goal-review__status">{reportCaption}</span></div>
         {stale ? <p className="goals-condition">This report checked goal v{grounding.alignmentRevision}. The previous acceptance does not apply to goal v{alignment!.revision}.</p>
           : checkScope ? <>
             <h3>Check the full goal</h3>
@@ -224,6 +226,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
           </> : spotlight ? <h3>{demand.planState?.total && demand.planState.done === demand.planState.total
             ? 'All Tickets passed. The goal still needs verification.' : 'Verify the goal before finishing.'}</h3> : summary}
         {!checkScope ? counts : null}
+        {reportTools}
       </div>
       {canCloseWithUnknown || checkScope ? <div className="goal-review__request" data-goal-evidence-next={canCloseWithUnknown || undefined}>
         <div className="goal-review__request-action">
@@ -245,7 +248,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     </section> : null}
     {demand.status === 'in_review' && !canCloseWithUnknown ? reportActions : null}
     <details className={`goal-review__disclosure${stale ? ' goals-previous-report' : ''}`}>
-      <summary>{stale ? `Previous report · v${grounding.alignmentRevision}` : currentReport && !alignment!.confirmedAt ? 'Review success criteria' : 'Criteria and evidence'}</summary>
+      <summary>{stale ? `Previous report · v${grounding.alignmentRevision}` : currentReport && !alignment!.confirmedAt ? 'Review success criteria' : zh ? '验收标准与证据' : 'Criteria and evidence'}</summary>
       <div className="goal-review__body">
         {spotlight || checkScope ? summary : null}
         {currentReport ? <p className="goals-proposal" data-goal-summary>{alignment!.summary}</p> : stale ? <p className="goals-proposal">{grounding.summary}</p> : null}

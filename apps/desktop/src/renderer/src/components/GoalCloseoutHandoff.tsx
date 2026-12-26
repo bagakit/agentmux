@@ -73,12 +73,12 @@ function SavedHandoff({ handoff, name, pending, error, onHandoff }: {
     ? delivered ? zh ? '原核验请求已送达。' : 'Original request delivered.' : zh ? '原核验请求的送达情况尚未确认。' : 'Delivery of the original request is unconfirmed.'
     : delivered
     ? stopped ? zh ? '已送达，但会话已停止。打开原对话查看进展或选择其他负责人。' : 'Delivered, but the session stopped. Check the conversation or choose another owner.'
-      : zh ? '已送达，无需重发。可以查看原对话了解进展。' : 'Delivered. Check the conversation for progress. No need to resend.'
+      : zh ? '无需重发。可在原对话查看进展。' : 'No need to resend. Follow progress in the original conversation.'
     : pending ? zh ? '正在核对原请求和接收状态…' : 'Checking the original request and recipient…'
     : observed.status === 'retired' ? zh ? '原会话已关闭。可核对是否送达，或另选负责人检查原工作。' : 'The conversation is closed. Check delivery or choose another owner to inspect the work.'
     : error ? zh ? '未能确认交接。请查看原对话，或再次核对同一请求。' : 'Could not confirm delivery. Open the conversation or check this request again.'
-    : zh ? '先核对送达情况。仅在确认未送达时续接原会话，交由对方核验并在通过后结束目标。'
-      : 'Checks delivery first. If unsent, resumes the original conversation so the reviewer can verify the work and close the goal.'
+    : zh ? '确认未送达才恢复原对话，请对方核验成果，通过后结束目标。'
+      : 'If the request never arrived, resume the original conversation so the reviewer can verify and finish the goal.'
   const open = () => requestAgentConversationFloatingOpen(handoff.agentSessionId, handoff.hostId)
   return <div className="goal-handoff" data-goal-closeout-handoff={handoff.delivery} data-recipient-state={observed.status}>
     <div className="goal-outcome__person">

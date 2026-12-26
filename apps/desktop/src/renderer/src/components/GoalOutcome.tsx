@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { goalConclusion, isCurrentGroundingAccepted, type DemandGrounding } from '@agentmux/demand/goals'
+import { isCurrentGroundingAccepted, type DemandGrounding } from '@agentmux/demand/goals'
 import type { DemandRecord } from '../lib/global-demand-board'
 import { goalSupervisorPresentationHosts } from '../lib/goal-agent-selection'
 import { useGoalAgentPresentation } from '../lib/goal-discussion-recipient'
@@ -24,7 +24,7 @@ function PreviousReports({ reports }: { reports: DemandGrounding[] }) {
 }
 
 /** Read the responsibility owner even for a Goal without a single dispatch. */
-function GoalOwner({ goal }: { goal: DemandRecord }) {
+export function GoalOwner({ goal }: { goal: DemandRecord }) {
   const zh = navigator.language.startsWith('zh')
   const active = useWorkbenchPresentationActive()
   const hosts = goalSupervisorPresentationHosts(goal)
@@ -56,14 +56,13 @@ function firstEvidence(report: DemandGrounding) {
   }
 }
 
-export function GoalOutcome({ goal, reportAction, onReport, onBrief, onHistory }: {
-  goal: DemandRecord; reportAction: string | undefined; onReport(): void; onBrief(): void; onHistory(): void
+export function GoalOutcome({ goal, embedded, reportAction, onReport, onBrief, onHistory }: {
+  goal: DemandRecord; embedded: boolean; reportAction: string | undefined; onReport(): void; onBrief(): void; onHistory(): void
 }) {
   const zh = navigator.language.startsWith('zh')
   const { grounding, alignment } = goal
   const current = grounding && alignment && grounding.alignmentRevision === alignment.revision
   const accepted = isCurrentGroundingAccepted(alignment, grounding)
-  const conclusion = goalConclusion(goal)
   const previous = useMemo(() => {
     const entries = goal.activities
     if (entries) for (let index = entries.length - 1; index >= 0; index--) {
@@ -81,7 +80,7 @@ export function GoalOutcome({ goal, reportAction, onReport, onBrief, onHistory }
   return <section className="goal-outcome" aria-label={zh ? '成果' : 'Results'}>
     <div className="goal-outcome__result">
       <div className="goal-outcome__line">
-        <strong>{label}</strong>
+        {!embedded && <strong>{label}</strong>}
         {!current && alignment?.confirmedAt != null && <span>{zh ? '目标已确认' : 'Goal confirmed'}</span>}
         {grounding && <Button type="button" variant="secondary" onClick={onReport} data-goal-open-report>
           {reportAction ?? (current ? zh ? '查看报告和证据' : 'Report and evidence' : zh ? '查看旧报告' : 'Previous report')}
@@ -90,7 +89,7 @@ export function GoalOutcome({ goal, reportAction, onReport, onBrief, onHistory }
           {zh ? '查看完整说明' : 'Read full brief'}
         </Button>}
       </div>
-      {current && <p className="goal-outcome__excerpt">{grounding.summary}</p>}
+      {!embedded && current && <p className="goal-outcome__excerpt">{grounding.summary}</p>}
       {grounding && evidence && <GoalEvidence key={grounding.submissionId} evidence={[evidence]} criterion={zh ? '本轮报告' : 'current report'} />}
       {goal.acceptedResults?.length ? <PreviousReports reports={goal.acceptedResults} /> : null}
       {!current && note && <div className="goal-outcome__record">
@@ -102,6 +101,5 @@ export function GoalOutcome({ goal, reportAction, onReport, onBrief, onHistory }
         {zh ? '查看过往记录' : 'Review earlier activity'}
       </Button> : null}
     </div>
-    {!conclusion.closed && <GoalOwner goal={goal} />}
   </section>
 }

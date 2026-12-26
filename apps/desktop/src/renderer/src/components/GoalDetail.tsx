@@ -6,7 +6,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { GoalDecision } from './GoalDecision'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { deriveObjectId } from '@agentmux/identity'
-import { goalConclusion, goalWorkEnded } from '@agentmux/demand/goals'
+import { goalConclusion, goalWorkEnded, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import { demandPatrolByRequest } from '@agentmux/demand/goal-patrol'
 import { demandExecutionReferences } from '@agentmux/demand/responsibility'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
@@ -19,7 +19,7 @@ import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { GoalCommonProperties, GoalProperties } from './GoalProperties'
 import { GoalWorkArea } from './GoalWorkArea'
 import { GoalReviewer } from './GoalCloseoutHandoff'
-import { GoalOutcome } from './GoalOutcome'
+import { GoalOutcome, GoalOwner } from './GoalOutcome'
 import { GoalIntent } from './GoalIntent'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { goalAgentPresentation, type GoalAgentRole } from '../lib/goal-agent-selection'
@@ -92,9 +92,11 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   } | { kind: 'coordination'; reveal: GoalCoordinationReveal; restoreFocus: () => void } | null>(null)
   const readingJump = useRef<{ top: number; target: HTMLElement } | null>(null)
   const fact = useMemo(() => goalNextStepFact(demand, retainedStart), [demand, retainedStart])
-  // Promote the original report only when it owns the next action. Keep the same
-  // keyed readers mounted across a change of priority (including open review drafts).
-  const resultsFirst = Boolean(demand.plan && demand.grounding && (fact.action === 'review-results' || fact.action === 'verify-scope'))
+  // Keep the original keyed review (and any open drafts) mounted as priority changes.
+  const resultsFirst = Boolean(demand.grounding && demand.alignment?.revision === demand.grounding.alignmentRevision &&
+    (fact.action === 'review-results' || fact.action === 'verify-scope' ||
+      !demand.plan?.nodes.length && isCurrentGroundingAccepted(demand.alignment, demand.grounding)))
+  const definitionInBrief = !demand.plan && !demand.grounding
   const firstSection = resultsFirst ? 'results' : demand.plan?.nodes.length ? 'plan' : 'overview'
   const [readingSection, setReadingSection] = useState<GoalReadingSection>(firstSection)
   const refreshDemand = useAppStore(state => state.refreshDemand)
@@ -408,7 +410,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const currentDelegation = currentWork?.kind === 'delegation'
     ? demand.delegations?.find(attempt => attempt.operationId === currentWork.operationId) : undefined
   const graph = <GoalPlanGraph demand={demand} projection={projection} reveal={planReveal} currentDelegation={currentDelegation} onOpenGoalWork={currentWork ? () => revealOriginalWork(currentWork) : undefined} onOpenTimelineRecord={revealTimelineRecord}
-      resultLink={resultsFirst ? <button type="button" className="goal-review-link" onClick={() => revealGoalReview(false)}>
+      resultLink={resultsFirst && demand.plan ? <button type="button" className="goal-review-link" onClick={() => revealGoalReview(false)}>
         <ThemeNavigationForwardIcon size={13} aria-hidden="true" />Goal result · {fact.text}
       </button> : null}
       planningLink={!finished ? <Button type="button" onClick={revealPlanningControls}>{demand.plan?.nodes.length ? 'Plan actions' : 'Plan with Supervisor'}<SupervisorPaneIcon size={14} aria-hidden="true" /></Button> : null}
@@ -422,28 +424,37 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
       {graph}
     </details>}
   </div>
+  const zh = navigator.language.startsWith('zh')
+  const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
+  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision'
+    : fact.action === 'handoff' && demand.closeoutHandoff ? demand.closeoutHandoff.delivery === 'confirmed'
+      ? zh ? '交接请求已送达' : 'Handoff delivered'
+      : zh ? '需要你核对交接是否送达' : 'Your turn · Delivery unconfirmed'
+    : fact.text
+  const decision = demand.decisionRequests?.at(-1)
+  const missingDoneReport = demand.status === 'done' && !demand.grounding
+  const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
+  const reportAction = !readReport || acknowledgementFeedback.failure ? undefined
+    : fact.action === 'review-results' ? zh ? '审阅报告和证据' : 'Review results'
+    : fact.action === 'verify-scope' ? zh ? '核对报告范围' : 'Check coverage'
+    : !demand.alignment ? zh ? '查看以往结果' : 'Read results' : undefined
+  const outcome = <GoalOutcome embedded={resultsFirst} goal={demand} reportAction={reportAction}
+    onBrief={() => { setFullBrief(true); revealWork(overviewRef.current) }}
+    onReport={() => {
+      const report = currentReport()
+      const details = report?.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
+      if (details) details.open = true
+      revealGoalReview(false)
+    }}
+    onHistory={() => revealWork(activityRef.current)} />
   const definition = <div key="results" ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
     {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
-    <GoalAlignment findings={findings} onRevealAttempt={revealAttempt} emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
+    <GoalAlignment reportTools={resultsFirst && outcome} findings={findings} onRevealAttempt={revealAttempt} emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
       feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
       demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
       closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
     <GoalClosure key={demand.id} goal={demand} />
   </div>
-  const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
-  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision'
-    : fact.action === 'handoff' && demand.closeoutHandoff ? demand.closeoutHandoff.delivery === 'confirmed'
-      ? navigator.language.startsWith('zh') ? '核验请求已送达' : 'Verification request delivered'
-      : navigator.language.startsWith('zh') ? '需要你核对是否送达' : 'Check whether the request arrived'
-    : fact.text
-  const decision = demand.decisionRequests?.at(-1)
-  const missingDoneReport = demand.status === 'done' && !demand.grounding
-  const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
-  const zh = navigator.language.startsWith('zh')
-  const reportAction = !readReport || resultsFirst || acknowledgementFeedback.failure ? undefined
-    : fact.action === 'review-results' ? zh ? '审阅报告和证据' : 'Review results'
-    : fact.action === 'verify-scope' ? zh ? '核对报告范围' : 'Check coverage'
-    : !demand.alignment ? zh ? '查看以往结果' : 'Read results' : undefined
   const readDefinition = fact.action === 'clarify' || Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">
@@ -510,8 +521,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             </div>
             <div className="goals-detail__actions">
               {deliveries.length ? <span className="goals-detail__pending-review">{deliveries.length} awaiting review</span> : null}
-              {resultsFirst ? <Button type="button" onClick={() => revealWork(planRef.current)}>View plan<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
-              {resultsFirst && hasActivity ? <Button type="button" onClick={() => revealWork(activityRef.current)}>Latest activity</Button> : null}
+              {resultsFirst && demand.plan ? <Button type="button" onClick={() => revealWork(planRef.current)}>View plan<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
+              {resultsFirst && demand.plan && hasActivity ? <Button type="button" onClick={() => revealWork(activityRef.current)}>Latest activity</Button> : null}
               {onlyDelivery ? <Button variant="primary" onClick={event => revealAttempt(onlyDelivery.node.id, onlyDelivery.delegation.operationId, event.currentTarget, true)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button>
                 : deliveries.length > 1 ? <Menu.Root modal={false}>
                   <Menu.Trigger asChild><Button variant="primary" ref={deliveryMenuTrigger}>Choose delivery<ThemeNavigationDisclosureIcon size={13} aria-hidden="true" /></Button></Menu.Trigger>
@@ -534,26 +545,23 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
           {decision && <GoalDecision key={JSON.stringify([demand.id, decision.id])} demand={demand} request={decision} />}
-          <GoalOutcome goal={demand} reportAction={reportAction}
-            onBrief={() => { setFullBrief(true); revealWork(overviewRef.current) }}
-            onReport={() => {
-              const report = currentReport()
-              const details = report?.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
-              if (details) details.open = true
-              revealGoalReview(false)
-            }}
-            onHistory={() => revealWork(activityRef.current)} />
-          {!closeoutAction && demand.closeoutHandoff && !finished && <GoalReviewer handoff={demand.closeoutHandoff} />}
-          {chooseSupervisor ? <div className="goal-handoff-options" data-assignment={fact.action === 'assign' || undefined}>
-            <Button type="button" variant={fact.action === 'assign' ? 'primary' : 'secondary'} className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</Button>
-            {fact.action === 'assign' ? <span className="goals-caption">The selected Supervisor checks existing work and coordinates the remaining tasks.</span> : null}
-            {closeoutAction}
-          </div> : closeoutAction}
-          {closeoutAction && demand.closeoutHandoff && !finished && !chooseSupervisor ? <details className="goal-owner-change">
-            <summary>{navigator.language.startsWith('zh') ? '另选负责人' : 'Choose another owner'}</summary>
-            <p className="goals-caption">{navigator.language.startsWith('zh') ? '确认后，新负责人会检查原工作。原核验请求与结案权限不会转交。' : 'After confirmation, the new owner checks existing work. The original request and permission to close stay with the reviewer.'}</p>
-            <Button type="button" onClick={() => setInspectorRole('assign-and-request')}>{navigator.language.startsWith('zh') ? '选择负责人' : 'Select owner'}</Button>
-          </details> : null}
+          <div className="goal-summary" data-handoff={Boolean(!resultsFirst && closeoutAction && demand.closeoutHandoff) || undefined}>
+            {!resultsFirst && outcome}
+            <div className="goal-summary__responsibility">
+              {!goalConclusion(demand).closed && <GoalOwner goal={demand} />}
+              {!closeoutAction && demand.closeoutHandoff && !finished && <GoalReviewer handoff={demand.closeoutHandoff} />}
+              {chooseSupervisor ? <div className="goal-handoff-options" data-assignment={fact.action === 'assign' || undefined}>
+                <Button type="button" variant={fact.action === 'assign' ? 'primary' : 'secondary'} className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</Button>
+                {fact.action === 'assign' ? <span className="goals-caption">The selected Supervisor checks existing work and coordinates the remaining tasks.</span> : null}
+                {closeoutAction}
+              </div> : closeoutAction}
+              {closeoutAction && demand.closeoutHandoff && !finished && !chooseSupervisor ? <details className="goal-owner-change">
+                <summary>{navigator.language.startsWith('zh') ? '另选负责人' : 'Choose another owner'}</summary>
+                <p className="goals-caption">{navigator.language.startsWith('zh') ? '确认后，新负责人会检查原工作。原核验请求与结案权限不会转交。' : 'After confirmation, the new owner checks existing work. The original request and permission to close stay with the reviewer.'}</p>
+                <Button type="button" onClick={() => setInspectorRole('assign-and-request')}>{navigator.language.startsWith('zh') ? '选择负责人' : 'Select owner'}</Button>
+              </details> : null}
+            </div>
+          </div>
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
@@ -575,9 +583,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             {moteError?.mode === 'open' ? requestFeedback : null}
             {descriptionDirty ? <span className="goals-caption">Unsaved draft</span> : null}
             <div className="goals-intent-body goals-detail__brief" aria-label="Goal brief">{intent(demand.plan ? 3 : 6)}{saveFeedback}</div>
-            {!demand.plan && definition}
+            {definitionInBrief && definition}
           </section>
-          {demand.plan && !resultsFirst && definition}
+          {!definitionInBrief && !resultsFirst && definition}
           {hasExecution ? <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !deliveries.length && !closeoutAction} onRevealResults={() => revealGoalReview(false)} /> : null}
           {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
             {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}
