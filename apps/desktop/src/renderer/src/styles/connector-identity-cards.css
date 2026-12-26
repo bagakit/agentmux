@@ -48,3 +48,10 @@
 .connector-identity-removals > div { min-width: 0; padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .connector-identity-removals > div > code { color: var(--text-2); font: var(--fs-meta)/1.6 var(--font-mono); overflow-wrap: anywhere; }
 .connector-identity-removals .connector-identity-removal { margin-top: 0; padding-top: var(--sp-2); border: 0; }
+.connector-setup[data-connection-editor] { container: bot-editor / inline-size; }
+.connector-setup__mark img { border-radius: var(--radius); }
+.connector-setup__heading p { overflow-wrap: anywhere; }
+@container bot-editor (min-width: 460px) {
+  .connector-setup > .connector-identity-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .connector-setup > .connector-identity-facts--scoped > div:nth-child(3) { grid-column: 1 / -1; }
+}

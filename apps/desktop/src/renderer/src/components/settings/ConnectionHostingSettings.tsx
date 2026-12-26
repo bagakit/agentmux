@@ -8,8 +8,8 @@ import type { SettingsNavigationRequest } from '../SettingsNavigation'
 import { selectManualConnectionOwner, useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { selectConnectorServiceObservation } from '../../lib/connector-service-observation'
-import { useConnectionSettingsPort } from '../../lib/connection-settings-port'
-import { botTaskSelectionKey, readBotTaskLocator, restoredManagementTask } from '../../lib/bot-task-selection'
+import { connectionOrigin, initialConnectionHost, sameBotHost } from '../../lib/connection-settings-recovery'
+import { manualConnectionScope } from '../../lib/manual-connection-intent'
 import { ChannelHeaderControl } from './ChannelHeaderControl'
 import { ConnectorServiceControl } from './ConnectorServiceControl'
 import { ExternalConnectionsSettings } from './ExternalConnectionsSettings'
@@ -22,13 +22,8 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
   const channel = props.channel ?? 'lark', hosts = useAppStore(state => state.config?.hosts)
   const intents = useAppStore(state => state.manualConnectionIntents)
   const requestedHost = props.navigationRequest?.hostId
-  const origin = props.navigationRequest?.botOrigin ?? props.navigationRequest?.channelOrigin ?? props.navigationRequest?.moteConnectionOrigin
-  const [target, setTarget] = useState<ConnectionHostingTarget | null | undefined>(() => {
-    if (origin) return origin.hostingTarget ?? null
-    if (requestedHost) return undefined
-    const state = useAppStore.getState(), retained = channel === 'lark' ? restoredManagementTask(state.botTaskSelections) ?? readBotTaskLocator(state.botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })]) : null
-    return retained ? retained.hostingTarget : Object.hasOwn(state.manualConnectionSelections, channel) ? state.manualConnectionSelections[channel] : undefined
-  })
+  const origin = connectionOrigin(props.navigationRequest)
+  const [target, setTarget] = useState(() => initialConnectionHost(channel, useAppStore.getState(), props.navigationRequest))
   const globalService = useAppStore(state => selectConnectorServiceObservation(state.connectorServiceObservation, target))
   const globalSummary = !globalService?.state || globalService.issue ? 'sync unconfirmed' : globalService.state.enabled ? 'sync on' : 'sync off'
   const [navigation, setNavigation] = useState(props.navigationRequest)
@@ -53,7 +48,7 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
     return () => abort.abort()
   }, [request, props.active, channel])
   const unresolved = request ?? (failedHost || requestedHost || 'local')
-  const key = JSON.stringify([channel, target]), connections = useConnectionSettingsPort(target ?? null)
+  const key = manualConnectionScope(channel, target ?? null)
   return <div className="settings-pane-stack channel-settings">
     <div className="channel-environment">
     <section className="channel-hosting" data-connection-hosting>
@@ -69,7 +64,7 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
           {hosts?.filter(host => host.id !== 'local').map(host => <option key={host.id} value={'host:' + host.id}>{host.label}</option>)}
         </NativeSelect>
       </label>
-      {Object.values(intents).filter(item => item.channel === channel && item.pending && JSON.stringify(item.target) !== JSON.stringify(target)).map(item => <button key={item.pending!.operationId + JSON.stringify(item.target)} className="small-button" onClick={() => {
+      {Object.values(intents).filter(item => item.channel === channel && item.pending && item.target !== target && !sameBotHost(item.target, target)).map(item => <button key={item.pending!.operationId + JSON.stringify(item.target)} className="small-button" onClick={() => {
         setRequest(null); setFailedHost(''); selectManualConnectionOwner(channel, item.target); setTarget(item.target); setIssue('')
       }}>{item.target ? 'Resume original save' : 'Review original save'} · {item.target ? hosts?.find(host => host.id === item.target!.hostId)?.label ?? item.target.hostId : 'Host not recorded'}</button>)}
       {target ? <details className="connector-diagnostics"><summary>Hosting details</summary><p className="settings-group-note">This Host runs your bots in the background and stores their credentials and profiles. Your Agents can run elsewhere.</p><p><code>{target.hostId}</code> · <code>{target.runtimeId}</code></p></details> : null}
@@ -86,7 +81,7 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
       </details>
     </div> : null}
     </div>
-    {target !== undefined ? <ExternalConnectionsSettings key={key} {...props} connections={connections} hostingTarget={target} onOpenOriginalHost={original => { setRequest(null); setFailedHost(''); selectManualConnectionOwner(channel, original); setTarget(original); setIssue('') }} /> : null}
+    {target !== undefined ? <ExternalConnectionsSettings key={key} {...props} hostingTarget={target} onOpenOriginalHost={original => { setRequest(null); setFailedHost(''); selectManualConnectionOwner(channel, original); setTarget(original); setIssue('') }} /> : null}
     <ChannelHeaderControl key={props.platform.adapterId} platform={props.platform} />
   </div>
 }

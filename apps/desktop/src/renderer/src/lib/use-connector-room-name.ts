@@ -13,12 +13,14 @@ export const connectorProfileGroupKey = ({ connection, hostingTarget }: Connecto
   JSON.stringify([hostingKey(hostingTarget), connection.connectionId, connection.application.domain, connection.application.appId, connection.application.issuer ?? null])
 
 // Only outstanding requests are shared. Completed observations remain in the Channel owner.
-const refreshes = new Map<string, Promise<ChannelMetadataResult>>()
-export function refreshConnectorProfile(input: ChannelMetadataInput, hostingTarget?: ConnectionHostingTarget) {
-  const key = JSON.stringify([hostingTarget ?? 'local', input.connectionId, input.expectedConnectionRevision, channelMetadataSubjectKey(input.subject)])
+const refreshSources = new WeakMap<typeof api.connections.call, Map<string, Promise<ChannelMetadataResult>>>()
+export function refreshConnectorProfile(input: ChannelMetadataInput, hostingTarget?: ConnectionHostingTarget, call = api.connections.call) {
+  const refreshes = refreshSources.get(call) ?? new Map<string, Promise<ChannelMetadataResult>>()
+  refreshSources.set(call, refreshes)
+  const key = JSON.stringify([hostingKey(hostingTarget), input.connectionId, input.expectedConnectionRevision, channelMetadataSubjectKey(input.subject)])
   const existing = refreshes.get(key)
   if (existing) return existing
-  const pending = api.connections.call('connection.metadata.refresh', input, hostingTarget)
+  const pending = call('connection.metadata.refresh', input, hostingTarget)
   refreshes.set(key, pending)
   void pending.finally(() => { if (refreshes.get(key) === pending) refreshes.delete(key) }).catch(() => {})
   return pending

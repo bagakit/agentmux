@@ -1,7 +1,6 @@
 import { useContext, useState, type ReactElement } from 'react'
 import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
-import { useSavedBots } from './useSavedBots'
-import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
+import type { useSavedBots } from './useSavedBots'
 import { SearchInput } from '@agentmux/client-ui/input'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -17,15 +16,13 @@ const ConnectionIcon = semanticIconComponent('object.connection')
 const NextIcon = semanticIconComponent('navigation.forward')
 
 /** A view of the original library. Selection passes the exact record to its existing owner. */
-export function ConnectionBotList({ records, readings, listIssue, onManage, source, active = true }: {
-  source?: ConnectionSettingsPort['call']
-  active?: boolean
-  records: ConnectionRecord[]; readings: MoteIdentityReadings | null; listIssue: string
+export function ConnectionBotList({ bots, readings, listIssue, onManage }: {
+  bots: ReturnType<typeof useSavedBots>
+  readings: MoteIdentityReadings | null; listIssue: string
   onManage(record: ConnectionRecord): void
 }) {
   const navigation = useContext(SettingsNavigation)
-  const bots = useSavedBots(records, source, active)
-  if (!records.length) return listIssue ? null : <div className="connector-library-empty">
+  if (!bots.length) return listIssue ? null : <div className="connector-library-empty">
     <ConnectionIcon size={22} />
     <p>After setup, connect a bot to an Agent’s conversation. A Mote is optional.</p>
   </div>

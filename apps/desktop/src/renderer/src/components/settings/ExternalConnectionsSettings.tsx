@@ -25,9 +25,12 @@ import { ConnectionIdentityRemoval, RetainedIdentityRemovals } from './Connectio
 import { ConnectionRequestTrace } from './ConnectionRequestTrace'
 import { ConnectionManagementSetup } from './ConnectionManagementSetup'
 import { MoteConnectionPanel } from '../MoteConnectionIdentity'
-import { botTaskSelectionKey, managementTaskScope, readBotTaskLocator, restoredManagementTask } from '../../lib/bot-task-selection'
+import { botTaskSelectionKey, managementTaskScope } from '../../lib/bot-task-selection'
+import { connectionOrigin, initialConnectionPage, sameBotHost } from '../../lib/connection-settings-recovery'
 import { MoteIdentityCards, useMoteIdentityReadings } from './MoteIdentityCards'
 import { isLegacyLarkConnection, originalLegacyRecord, verifyLegacyRename } from './legacy-lark-connection'
+import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
+import { useSavedBots } from './useSavedBots'
 import { ConnectionBotList } from './ConnectionBotList'
 import type { SettingsModule } from './settings-catalog'
 import '../../styles/connector-experience.css'
@@ -44,32 +47,17 @@ const EditIcon = semanticIconComponent('action.edit')
 const platform = (domain: string) => domain === 'open.feishu.cn' ? 'Feishu' : domain === 'open.larksuite.com' ? 'Lark' : Object.values(manualConnectionPlatforms).find(item => item.domain === domain)?.title ?? domain
 
 export function ExternalConnectionsSettings({ active, onClose, navigationRequest, platformIcon: PlatformIcon = GroupIcon, channel = 'lark', connections: suppliedConnections, hostingTarget, onOpenOriginalHost }: { active: boolean; onClose?: (() => void) | undefined; navigationRequest?: SettingsNavigationRequest | undefined; platformIcon?: SettingsModule['icon']; channel?: string; connections?: ConnectionSettingsPort; hostingTarget: ConnectionHostingTarget | null; onOpenOriginalHost?: ((target: ConnectionHostingTarget) => void) | undefined }) {
-  const manual = manualConnectionPlatform(channel), ownerKey = JSON.stringify(hostingTarget)
+  const manual = manualConnectionPlatform(channel)
   const pair = manual && 'tokenPair' in manual ? manual.tokenPair : undefined
   const connections = useConnectionSettingsPort(hostingTarget, suppliedConnections)
   const manualOnly = !!manual, localMoteCatalog = hostingTarget?.hostId === 'local', intentKey = manualConnectionScope(channel, hostingTarget)
-  const state = useAppStore.getState(), savedManagement = restoredManagementTask(state.botTaskSelections)
-  const ownManagement = savedManagement && JSON.stringify(savedManagement.hostingTarget) === ownerKey ? savedManagement : null
-  const savedEnrollment = readBotTaskLocator(state.botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
-  const ownEnrollment = savedEnrollment && JSON.stringify(savedEnrollment.hostingTarget) === ownerKey ? savedEnrollment : null
-  const intent = state.manualConnectionIntents[intentKey], remembered = intent?.draft
+  const [page] = useState(() => initialConnectionPage(channel, hostingTarget, useAppStore.getState(), navigationRequest))
+  const initial = useRef(page.draft)
   const pending = useAppStore(state => state.manualConnectionIntents[intentKey]?.pending)
   const navigation = useContext(SettingsNavigation), origin = navigationRequest?.channelOrigin
   const moteOrigin = navigationRequest?.moteConnectionOrigin
-  // A manual hosting switch keeps the Agent return route, but must not replay
-  // its application selection on a different Host or Runtime.
-  const direct = navigationRequest?.botOrigin ?? origin
-  const sameTarget = direct?.hostingTarget && hostingTarget && direct.hostingTarget.hostId === hostingTarget.hostId &&
-    direct.hostingTarget.runtimeId === hostingTarget.runtimeId
-  const applicationOrigin = sameTarget ? direct : moteOrigin?.connection ? moteOrigin : undefined
-  // A passive saved-bot page can coexist with its setup. Never displace an edit or a pending save.
-  const setup = ownManagement?.scope
-  const sameSavedBot = setup && remembered?.view === 'saved' &&
-    remembered.selectedConnectionId === setup.connectionId && remembered.selectedAdapterId === setup.adapterId &&
-    sameConnectionApplication(remembered, setup)
-  const resume = !manualOnly && !moteOrigin && !applicationOrigin && !intent?.pending &&
-    (!remembered || remembered.view === 'library' || sameSavedBot)
-  const initial = useRef(resume && (ownManagement || ownEnrollment) ? undefined : remembered)
+  const requested = connectionOrigin(navigationRequest)
+  const applicationOrigin = sameBotHost(requested?.hostingTarget, hostingTarget) ? requested : undefined
   const [routeIssue, setRouteIssue] = useState('')
   const originalAgent = useAppStore(state => {
     if (!active || !origin) return undefined
@@ -95,10 +83,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const platformRecords = useMemo(() => records.filter(acceptsRecord), [records, adapterId, channel])
   const [listIssue, setListIssue] = useState('')
   const [listSource, setListSource] = useState<ConnectionSettingsPort>()
-  const [restoration, setRestoration] = useState(() => resume ? ownManagement : null)
+  const [restoration, setRestoration] = useState(page.management)
   const [restoreReading, setRestoreReading] = useState({ pending: !!restoration, issue: '' }), [restoreAttempt, setRestoreAttempt] = useState(0)
-  const [view, setView] = useState<'loading' | 'library' | 'enrollment' | 'new' | 'saved' | 'edit' | 'management' | 'mote' | 'motes'>(() =>
-    initial.current?.view ?? (restoration ? 'management' : resume && ownEnrollment ? 'enrollment' : 'loading'))
+  const [view, setView] = useState<'loading' | 'library' | 'enrollment' | 'new' | 'saved' | 'edit' | 'management' | 'mote' | 'motes'>(page.view)
   const [moteSelection, setMoteSelection] = useState<{ origin: MoteConnectionSettingsOrigin; create: boolean; suggestedConnection?: ConnectionRecord } | null>(null)
   // The pane stays mounted while another section is shown, so drafts survive; a typed secret is private
   // material and never outlives leaving, it is asked for again on return.
@@ -153,7 +140,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const clearManagementRoute = () => { setRestoration(null); if (!manualOnly) setBotTaskSelection({ kind: 'management-route' }, null) }
   useEffect(() => {
     if (!active || !restoration || selected) return
-    if (!restoration.hostingTarget || JSON.stringify(restoration.hostingTarget) !== ownerKey) { setRestoreReading({ pending: false, issue: 'The original setup belongs to another or unrecorded Host. Its request is kept.' }); return }
+    if (!sameBotHost(restoration.hostingTarget, hostingTarget)) { setRestoreReading({ pending: false, issue: 'The original setup belongs to another or unrecorded Host. Its request is kept.' }); return }
     let cancelled = false
     const source = connectionSource, target = restoration.scope
     setRestoreReading({ pending: true, issue: '' })
@@ -184,7 +171,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, selectedAdapterId: record.config.adapterId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } }, confirmedOperationId)
       .catch(error => setIssue(`The application save is confirmed. This App could not retain the saved view. ${presentError(error)}`))
     setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); clearSecret(); setSaveNotice(notice); setIssue('')
-    if (freshMoteSetup && moteOrigin?.connect && moteOrigin.target && JSON.stringify(moteOrigin.hostingTarget) === ownerKey) {
+    if (freshMoteSetup && moteOrigin?.connect && moteOrigin.target && sameBotHost(moteOrigin.hostingTarget, hostingTarget)) {
       setMoteSelection({ origin: moteOrigin, create: false, suggestedConnection: record })
       setView('mote')
     } else setView('saved')
@@ -332,8 +319,13 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     reading.current++
     setRecords(records => records.map(record => record.config.connectionId === observed.config.connectionId && sameConnectionApplication(record.config.application, observed.config.application) && record.revision <= observed.revision ? observed : record))
   }
-  const current = view === 'enrollment' ? JSON.stringify(enrollment.originalTarget) === ownerKey ? enrolled?.connection ?? null : null : selected && (platformRecords.find(record => record.config.adapterId === selected.config.adapterId && record.config.connectionId === selected.config.connectionId &&
+  const current = view === 'enrollment' ? sameBotHost(enrollment.originalTarget, hostingTarget) ? enrolled?.connection ?? null : null : selected && (platformRecords.find(record => record.config.adapterId === selected.config.adapterId && record.config.connectionId === selected.config.connectionId &&
     sameConnectionApplication(record.config.application, selected.config.application)) ?? selected)
+  const visibleBots = useMemo(() => view === 'library' ? platformRecords : view === 'saved' && current ? [current] : [],
+    [view, platformRecords, current])
+  const bots = useSavedBots(visibleBots, connections.call, active && listSource === connections &&
+    (!applicationOrigin?.connection || appliedRoute.current === navigationRequest || !!routeIssue))
+  const bot = view === 'saved' ? bots[0] : undefined
   const legacy = current && isLegacyLarkConnection(current.config) ? current : null
   const management = useConnectionManagementSetup(current, !legacy && !manualOnly && active && (view === 'saved' || view === 'management' || view === 'enrollment' && !!enrolled || view === 'mote' && !!continuation), view === 'management', hostingTarget)
   const continuationSupport = management.catalog?.value?.support
@@ -346,7 +338,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   }, [active, continuation, current, canContinueEnrollment])
   function routeMoteBot(record: ConnectionRecord, original: ConnectionHostingTarget, source?: ConnectionSetupEnrollmentSource) {
     const { connectionId, adapterId: requested, application } = record.config
-    if (requested === adapterId && JSON.stringify(original) === ownerKey) return false
+    if (requested === adapterId && sameBotHost(original, hostingTarget)) return false
     const origin = moteSelection?.origin ?? moteOrigin
     const page = navigation?.channelPresentation(application, requested)
     if (!page || !origin || !navigation) {
@@ -364,59 +356,43 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     setRecords(previous => [...previous.filter(item => item.config.connectionId !== record.config.connectionId), record])
     setContinuation({ connectionId: record.config.connectionId, source })
   }
+  // One navigation consumes one exact application, including a Mote setup handoff.
   useEffect(() => {
-    if (!active || !moteOrigin || appliedRoute.current === navigationRequest || moteOrigin.connection) return
-    if (moteOrigin.connect && JSON.stringify(moteOrigin.hostingTarget) === ownerKey) {
-      if (pending) {
-        setRouteIssue('Check the original application save before starting another one.')
-        return
-      }
-      existing()
-    } else if (!moteOrigin.section) openMote(moteOrigin)
-  }, [active, navigationRequest, ownerKey, pending])
-  const appliedContinuation = useRef<SettingsNavigationRequest | undefined>(undefined)
-  useEffect(() => {
-    const setup = navigationRequest?.moteConnectionOrigin?.setup
-    if (!active || !setup || appliedContinuation.current === navigationRequest) return
-    if (pending) { setRouteIssue('Check the current original save before opening another application. Your draft and original request are kept.'); return }
-    const ref = moteOrigin?.connection
-    const record = records.find(item => item.config.connectionId === setup.connectionId && (!ref ||
-      ref.connectionId === setup.connectionId && item.config.adapterId === ref.adapterId && sameConnectionApplication(item.config.application, ref.application)))
-    if (!record) return
-    appliedContinuation.current = navigationRequest
-    continueMoteSetup(record, setup.source, navigationRequest?.moteConnectionOrigin?.hostingTarget ?? null)
-  }, [active, navigationRequest, records, pending])
-  useEffect(() => {
-    if (!active || appliedRoute.current === navigationRequest || !applicationOrigin?.connection) return
-    const connection = applicationOrigin.connection
-    if (view === 'edit' && navigationRequest?.botOrigin && sameTarget && selected &&
-        selected.config.adapterId === connection.adapterId && selected.config.connectionId === connection.connectionId &&
-        sameConnectionApplication(selected.config.application, connection.application)) {
-      appliedRoute.current = navigationRequest
-      setRouteIssue('')
+    if (!active || !navigationRequest || appliedRoute.current === navigationRequest || !requested) return
+    if (!applicationOrigin) {
+      if (moteOrigin) setRouteIssue('Choose the original hosting Host to manage this Mote’s saved bot.')
       return
     }
+    const connection = applicationOrigin.connection
     if (pending) { setRouteIssue('Check the current original save before opening another application. Your draft and original request are kept.'); return }
     if (view === 'new' || view === 'edit') {
-      setRouteIssue('Your draft is kept. Finish it or return to the bot list before choosing a saved bot.')
+      if (view === 'edit' && navigationRequest.botOrigin && connection && selected &&
+          selected.config.adapterId === connection.adapterId && selected.config.connectionId === connection.connectionId &&
+          sameConnectionApplication(selected.config.application, connection.application)) {
+        appliedRoute.current = navigationRequest
+        setRouteIssue('')
+      } else setRouteIssue('Your draft is kept. Finish it or return to the bot list before choosing a saved bot.')
       return
     }
-    if (moteOrigin && JSON.stringify(moteOrigin.hostingTarget) !== ownerKey) {
-      setRouteIssue('Choose the original hosting Host to manage this Mote’s saved bot.')
+    if (!connection) {
+      if (moteOrigin?.connect) existing()
+      else if (moteOrigin && !moteOrigin.section) openMote(moteOrigin)
       return
     }
     const record = platformRecords.find(record => record.config.connectionId === connection.connectionId && record.config.adapterId === connection.adapterId &&
       sameConnectionApplication(record.config.application, connection.application))
-    if (!record || isLegacyLarkConnection(record.config) && !navigationRequest?.botOrigin) {
-      if (view !== 'loading') setRouteIssue(`The requested application is not confirmed here: ${connection.application.domain} · ${connection.application.appId} · ${connection.connectionId}. Refresh the bot list to read this exact identity again. Your existing draft and results are kept.`)
+    if (!record || isLegacyLarkConnection(record.config) && !navigationRequest.botOrigin) {
+      if (view !== 'loading') setRouteIssue(`The requested application is not confirmed here: ${connection.application.domain} · ${connection.application.appId} · ${connection.connectionId}. Refresh the bot list to retry.`)
       return
     }
     if (moteOrigin) setMoteSelection({ origin: moteOrigin, create: false })
-    appliedRoute.current = navigationRequest; edit(record); setView('saved')
-  }, [active, navigationRequest, records, view, selected])
+    edit(record)
+    setView('saved')
+    if (moteOrigin?.setup?.connectionId === connection.connectionId) setContinuation(moteOrigin.setup)
+  }, [active, navigationRequest, applicationOrigin, platformRecords, view, selected, pending])
   const manageOriginal = async (record: ConnectionRecord, original: ConnectionHostingTarget | null) => {
     if (!original) { setIssue('The original bot Host is not recorded. The original result is kept.'); return }
-    if (JSON.stringify(original) === ownerKey) { saved(record, 'The original bot is saved.'); return }
+    if (sameBotHost(original, hostingTarget)) { saved(record, 'The original bot is saved.'); return }
     try {
       await retainManualConnectionIntent({ channel, target: original, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, selectedAdapterId: record.config.adapterId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } })
       if (onOpenOriginalHost) onOpenOriginalHost(original)
@@ -428,13 +404,13 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     queryReactions?.waiting !== selected.config.queryReactions?.waiting || queryReactions?.delivered !== selected.config.queryReactions?.delivered ||
     (queryReactions?.clearAfterReply ?? true) !== (selected.config.queryReactions?.clearAfterReply ?? true)
   const restoringLegacy = !selected && legacyRename
-  const originalLocator = restoration ?? readBotTaskLocator(useAppStore.getState().botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
+  const originalLocator = page.unconfirmed
   if (!hostingTarget) return <section className="connector-setup" data-owner-unconfirmed>
     <h3>Original bot Host not recorded</h3><p className="settings-group-note">The original request and draft are kept. Checking another Host cannot confirm this result. Choose a Host above to manage its bots separately.</p>
     {originalLocator ? <p>Original request · <code>{originalLocator.operationId}</code></p> : null}
     {pending ? <dl className="connector-identity"><div><dt>Original save</dt><dd><code>{pending.operationId}</code></dd></div><div><dt>Application</dt><dd><code>{pending.connection.application.appId}</code></dd></div></dl> : null}
     {initial.current ? <details className="connector-diagnostics"><summary>Saved draft</summary><dl className="connector-identity"><div><dt>Name</dt><dd>{initial.current.label}</dd></div><div><dt>Application</dt><dd><code>{initial.current.appId}</code></dd></div><div><dt>Platform</dt><dd>{initial.current.domain}</dd></div></dl></details> : null}
-    {originalLocator ? <ConnectionRequestTrace hostingTarget={null} source={{ kind: restoration ? 'setup' : 'enrollment', operationId: originalLocator.operationId }} /> : null}
+    {originalLocator ? <ConnectionRequestTrace hostingTarget={null} source={originalLocator} /> : null}
   </section>
   const listFeedback = listIssue ? <div className="connector-list-feedback" data-connection-list-issue>
     <p role="status" className="connector-check-feedback">Saved bots could not be refreshed. Existing bots and setup results are kept.</p>
@@ -471,8 +447,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       <section className="connector-saved-identities" aria-label="Saved bots">
         <header><span className="connector-identity-count">{listIssue && !platformRecords.length ? 'Saved bot count unknown' : `${platformRecords.length} saved ${platformRecords.length === 1 ? 'bot' : 'bots'}`}</span><button className="small-button" onClick={() => { void read(); setLibraryRevision(value => value + 1) }}><RefreshIcon size={14} />Refresh</button></header>
         {saveNotice ? <p className="settings-group-note" role="status">{saveNotice}</p> : null}
-        <ConnectionBotList records={platformRecords} source={connections.call} active={active && listSource === connections &&
-          (!applicationOrigin?.connection || appliedRoute.current === navigationRequest || !!routeIssue)} readings={localMoteCatalog ? identities : null} listIssue={listIssue} onManage={record => { setMoteSelection(null); edit(record); setView('saved') }} />
+        <ConnectionBotList bots={bots} readings={localMoteCatalog ? identities : null} listIssue={listIssue} onManage={record => { setMoteSelection(null); edit(record); setView('saved') }} />
         {listFeedback}
       </section>
       {localMoteCatalog ? <button type="button" className="connector-mote-entry" data-mote-directory onClick={() => { returnMote.current = null; setView('motes') }}>
@@ -490,7 +465,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       <Button type="button" className="connector-back" onClick={library}><BackIcon size={14} />Back to bots</Button>
       <header><h3>Original bot setup</h3><p>Read the saved application and its selected original request.</p></header>
       <dl className="connector-identity"><div><dt>App ID</dt><dd><code>{restoration.scope.appId}</code></dd></div><div><dt>Original request</dt><dd><code>{restoration.operationId}</code></dd></div></dl>
-      {restoreReading.pending ? <p role="status" data-management-activity aria-busy="true"><LoadingIcon size={14} animation="spin" /> Reading the original saved application…</p> : <><p role="status" className="connector-check-feedback">{restoreReading.issue}</p>{restoration.hostingTarget && JSON.stringify(restoration.hostingTarget) === ownerKey ? <button className="small-button" onClick={() => setRestoreAttempt(value => value + 1)}>Read original application again</button> : null}</>}
+      {restoreReading.pending ? <p role="status" data-management-activity aria-busy="true"><LoadingIcon size={14} animation="spin" /> Reading the original saved application…</p> : <><p role="status" className="connector-check-feedback">{restoreReading.issue}</p>{sameBotHost(restoration.hostingTarget, hostingTarget) ? <button className="small-button" onClick={() => setRestoreAttempt(value => value + 1)}>Read original application again</button> : null}</>}
       <ConnectionRequestTrace hostingTarget={restoration.hostingTarget} source={{ kind: 'setup', operationId: restoration.operationId }} />
     </section> : null}
     {restoringLegacy && !pending && (editing || view === 'saved') ? <section className="connector-setup">
@@ -574,10 +549,17 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       </> : legacy ? <div className="connector-editor-actions">
         <button type="button" className="small-button" disabled={busy} onClick={() => edit(legacy)}><EditIcon size={14} />Edit name</button>
       </div> : current ? <>
-        <header className="connector-setup__heading"><span className="connector-setup__mark"><PlatformIcon size={22} /></span><div><h3 className="connector-editor-title">{current.config.label}</h3><p>{platform(current.config.application.domain)} bot application</p></div></header>
+        <header className="connector-setup__heading">
+          <span className="connector-setup__mark">
+            <ChannelProfileAvatar key={bot?.avatar?.key} url={bot?.avatar?.url} size={40}><PlatformIcon size={22} /></ChannelProfileAvatar>
+          </span>
+          <div><h3 className="connector-editor-title">{bot?.title ?? current.config.label}</h3>
+            <p>{platform(current.config.application.domain)} bot application{bot?.detail && ' · ' + bot.detail}</p>
+          </div>
+        </header>
         {!localMoteCatalog ? <dl className="connector-identity"><div><dt>Application ID</dt><dd><code>{current.config.application.appId}</code></dd></div></dl> : <ConnectionIdentityFacts record={current} readings={identities} />}
         <ApplicationMemberAccess key={JSON.stringify([hostingTarget, current.config.connectionId, current.config.application, current.revision])} record={current} hostingTarget={hostingTarget} active={active} intent={draft()} />
-        <ChannelMetadataPanel connections={connections} key={JSON.stringify([ownerKey, current.config.connectionId, current.config.application])} connection={current} active={active} />
+        <ChannelMetadataPanel connections={connections} key={JSON.stringify([intentKey, current.config.connectionId, current.config.application, current.revision])} connection={current} active={active} />
         {saveNotice ? <p className="settings-group-note" role="status">{saveNotice}</p> : null}
         {!manualOnly && (management.selectedId || management.supported || management.choices.length || management.catalog?.issue) ? <div className="connector-next-step"><div><strong>Bot setup</strong><p>Account, messages, permissions and publishing.</p></div><button className="primary-button" data-management-open onClick={() => { setView('management') }}>Manage setup</button></div> : null}
         {manualOnly ? <ConnectionSetupResult hostingTarget={hostingTarget} connections={connections} record={current} active={active} onObserved={observedConnection} /> : <details className="connector-optional"><summary>Connection status and checks</summary><ConnectionSetupResult hostingTarget={hostingTarget} connections={connections} record={current} active={active} onObserved={observedConnection} /></details>}
