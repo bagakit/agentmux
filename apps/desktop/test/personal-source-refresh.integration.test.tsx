@@ -91,18 +91,29 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
     expect(historyCalls()).toHaveLength(before + 1)
     expect(channel.reads()).toBe(3)
 
-    // Drop one collection notice after the Host has committed. A chat address
-    // must recover the local preview and body even while the reader stays open.
+    // The same event can announce progress or completion. Stay disconnected
+    // until the original Host confirms a new, completed scheduled check.
+    const status = async () => (await rpc.call('context.sources', { source, includeCheckStatus: true })).sources[0]?.checkStatus
+    const previous = (await status())?.lastSuccessAt
+    expect(previous).toBeDefined()
     let missed = false
     const send = desktop.sender.send.getMockImplementation()!
     desktop.sender.send.mockImplementation((name, value) => {
       if (name === USER_CONTEXT_EVENT) { missed = true; return }
       send(name, value)
     })
-    channel.save('Saved while disconnected', Date.now() + 5_000)
-    await tick(60_000)
-    await until(() => missed)
-    desktop.sender.send.mockImplementation(send)
+    try {
+      channel.save('Saved while disconnected', Date.now() + 5_000)
+      await tick(60_000)
+      await until(() => missed && channel.reads() === 4)
+      let check = await status()
+      for (let i = 0; i < 100 && (check?.startedAt !== undefined || (check?.lastSuccessAt ?? 0) <= previous!); i++) {
+        await tick(40)
+        check = await status()
+      }
+      expect(check?.startedAt).toBeUndefined()
+      expect(check?.lastSuccessAt).toBeGreaterThan(previous!)
+    } finally { desktop.sender.send.mockImplementation(send) }
     await tick(120)
     expect(body()).not.toContain('Saved while disconnected')
     const chat = parseAmuxObjectLink((await rpc.call('context.link', { source })).url)
