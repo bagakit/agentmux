@@ -252,7 +252,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - `observation.recovery` 是可选的连接级观察。群诊断与 `space.mote.chat.diagnose` 的 `connection.recovery` 读取同一结果。缺失表示没有独立观察。
   - `scan` 为 `observed` 或 `unavailable`。后一种不返回 `pending`。
   - `pending` 表示扫描看到待处理工作，包含退避中的核对与群记录修补。只有从头到尾未发现工作才能报告无积压。此项不表示投递结果。
-  - `dispatchFailed` 表示本轮接收器仍有原派发调用失败，其他消息的成功不会清除这些失败。具体回执按原入站查询。
+  - `authorizationBlocked` 可选，表示本轮接收器观察到原绑定不可用、原授权已修订或原作者无权输入的未解决入站数。按原入站去重，有此类拒绝时才返回正整数。缺字段不证明授权有效。
+  - `dispatchFailed` 表示本轮接收器仍有上述明确授权拒绝以外的原派发调用失败。两种观察可同时出现。其他消息成功不清除原问题，具体回执按原入站查询。
 - `receiver.state=ended` 的依据是该接收器的结束回执。回执内的 `reason` 和已有的 `nextAttemptAt` 可独立于实时探测读取。已结束的接收器不能以旧的成功记录声称传输或收件仍就绪。
 - `capabilities` 表示已注册 adapter 实现了群发现、建群、加入链接或接收器恢复，不代表平台权限已经生效；缺失时为未知。`initialSetup` 只投影受管初始化流程的原结果，不代表当前平台就绪。
 - `connection.delete` 在准确修订上删除一个本地身份。远端应用和不可变回执保留，被删除的连接不会为了读取旧缓存而重建。
