@@ -1,9 +1,10 @@
-import { mkdtemp, lstat, readFile, realpath, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdtemp, lstat, open, realpath, rm, statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
+import { CONTEXT_RESOURCE_CHUNK_LIMIT, CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
-import { resourceUnavailable } from './message-resource.js'
+import { previewTooLarge, resourceReaders, resourceUnavailable } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { feishuReactions, type ReactionQuery } from './feishu-reactions.js'
@@ -11,7 +12,7 @@ import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
-import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
+import { accountChanged, larkCli, loginRequired, stagingQuota, unconfirmed } from './lark-cli.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { issue } from './collection-issue.js'
 
@@ -22,20 +23,49 @@ const sourceInvalid = () => new AgentMuxError(
   'Select a verified Lark CLI user profile and an exact chat ID.', 'FEISHU_CLI_SOURCE_INVALID')
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
+// The native CLI requires a private file before it returns a receipt. Bound
+// automatic staging by both remaining source quota and physical disk headroom.
+async function availableStaging(folder: string, requested: number) {
+  const disk = await statfs(folder).catch(() => { throw unconfirmed() })
+  const limit = Math.min(requested, disk.bavail * disk.bsize - 512 * 1024 * 1024)
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw stagingQuota()
+  return limit
+}
+
 // Some CLI versions report the path after resolving an extension. Only a
 // single regular file in this operation's private directory can be returned.
-async function readDownload(folder: string, data: unknown) {
+async function* readDownload(folder: string, data: unknown, inline: boolean, stagingBytes?: number) {
   const receipt = isRecord(data) ? data : {}
   const path = 'saved_path' in receipt ? receipt.saved_path : 'resource.bin'
   if (typeof path !== 'string' || !path || path.includes('\0')) return resourceUnavailable()
   const saved = resolve(folder, path)
-  if (dirname(saved) !== folder && dirname(saved) !== await realpath(folder)) return resourceUnavailable()
+  if (dirname(saved) !== folder && dirname(saved) !== await realpath(folder).catch(resourceUnavailable)) return resourceUnavailable()
   const file = join(folder, basename(saved))
-  const info = await lstat(file)
-  if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > CONTEXT_RESOURCE_LIMIT ||
-      'size_bytes' in receipt && receipt.size_bytes !== info.size) return resourceUnavailable()
-  const bytes = await readFile(file)
-  return bytes.length === info.size ? bytes : resourceUnavailable()
+  const before = await lstat(file).catch(resourceUnavailable)
+  if (!before.isFile() || before.nlink !== 1 || !before.size || !Number.isSafeInteger(before.size) ||
+      'size_bytes' in receipt && receipt.size_bytes !== before.size) return resourceUnavailable()
+  if (stagingBytes !== undefined && before.size > stagingBytes) throw stagingQuota()
+  if (inline && before.size > CONTEXT_RESOURCE_LIMIT) previewTooLarge()
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(resourceUnavailable)
+  try {
+    async function verifyFile() {
+      const info = await handle.stat().catch(resourceUnavailable)
+      if (!info.isFile() || info.nlink !== 1 || info.dev !== before.dev || info.ino !== before.ino ||
+          info.size !== before.size || info.ctimeMs !== before.ctimeMs) resourceUnavailable()
+    }
+    await verifyFile()
+    let remaining = before.size
+    while (remaining > 0) {
+      const bytes = Buffer.allocUnsafe(Math.min(remaining, CONTEXT_RESOURCE_CHUNK_LIMIT))
+      const { bytesRead } = await handle.read(bytes).catch(resourceUnavailable)
+      if (!bytesRead) return resourceUnavailable()
+      remaining -= bytesRead
+      yield bytes.subarray(0, bytesRead)
+    }
+    await verifyFile()
+  } finally {
+    await handle.close().catch(resourceUnavailable)
+  }
 }
 
 function parseAccount(id: string) {
@@ -129,22 +159,25 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   if (identity.open_id !== self.openId) throw accountChanged()
   return {
     accountId: self.accountId,
-    async resource(event: ContextSignal, key: string, current: () => Promise<void>) {
+    async *resource(event: ContextSignal, key: string, current: () => Promise<void>, inline: boolean, staging?: { maxBytes: number }) {
       const type = feishuResourceType(event, key)
       const folder = await mkdtemp(join(tmpdir(), 'amux-message-')).catch(resourceUnavailable)
       try {
+        const stagingBytes = staging && await availableStaging(folder, staging.maxBytes)
         await current()
         check()
         const reply = await cli.run(['im', '+messages-resources-download', '--as', 'user', '--profile', self.profile,
           '--json', '--message-id', event.id, '--file-key', key, '--type', type, '--output', 'resource.bin'],
-          undefined, 16_384, 30_000, folder)
+          undefined, 16_384, 30_000, { folder, inline, ...(stagingBytes && { stagingBytes }) })
         if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user') return resourceUnavailable()
         if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
         check()
         await current()
-        const bytes = await readDownload(folder, reply.data).catch(resourceUnavailable)
+        for await (const bytes of readDownload(folder, reply.data, inline, stagingBytes)) {
+          check()
+          yield bytes
+        }
         check()
-        return bytes
       } finally {
         await rm(folder, { recursive: true, force: true }).catch(resourceUnavailable)
       }
@@ -181,10 +214,11 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     messagePresentation: feishuMessagePresentation,
     structuredParts: true,
     resourceKeys: feishuResourceKeys,
-    async resource(source, event, key, current, signal) {
+    ...resourceReaders(async function* (source, event, key, current, signal, inline, staging) {
+      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
       const user = await verify(selection(source.accountId), signal)
-      return user.resource(event, key, current)
-    },
+      yield* user.resource(event, key, current, inline, staging)
+    }),
     capabilities,
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {

@@ -1,5 +1,5 @@
 import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
-import { readMessageResource, resourceUnavailable } from './message-resource.js'
+import { resourceUnavailable } from './message-resource.js'
 
 const fileId = /^F[A-Z0-9]+$/u
 const entities = (value: string) => value.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
@@ -84,8 +84,7 @@ export function checkSlackResource(event: ContextSignal, id: string) {
 }
 
 /** Only a private file path confirmed by Slack for this exact team and file can receive the bearer token. */
-export async function downloadSlackFile(file: Record<string, unknown>, team: string, id: string,
-  token: string, current: () => Promise<void>, signal?: AbortSignal) {
+export function slackFileUrl(file: Record<string, unknown>, team: string, id: string) {
   const address = file.url_private_download ?? file.url_private
   const url = typeof address === 'string' && URL.parse(address)
   const prefix = '/files-pri/' + team + '-' + id + '/'
@@ -93,12 +92,5 @@ export async function downloadSlackFile(file: Record<string, unknown>, team: str
       !url || url.origin !== 'https://files.slack.com' || url.username || url.password ||
       !url.pathname.startsWith(prefix) || !/^(?:download\/)?[^/]+$/u.test(url.pathname.slice(prefix.length)) ||
       /%(?:2f|5c)/iu.test(url.pathname)) return resourceUnavailable()
-  await current()
-  const timeout = AbortSignal.timeout(30_000)
-  try {
-    const response = await fetch('https://files.slack.com' + url.pathname, {
-      redirect:'error', headers:{authorization:'Bearer ' + token}, signal:signal ? AbortSignal.any([signal,timeout]) : timeout
-    })
-    return await readMessageResource(response)
-  } catch { return resourceUnavailable() }
+  return 'https://files.slack.com' + url.pathname
 }

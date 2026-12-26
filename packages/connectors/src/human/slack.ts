@@ -4,7 +4,8 @@ import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
-import { checkSlackResource, downloadSlackFile, slackFileLabel, slackMessageParts } from './slack-content.js'
+import { fetchMessageResource, resourceReaders, resourceUnavailable } from './message-resource.js'
+import { checkSlackResource, slackFileUrl, slackFileLabel, slackMessageParts } from './slack-content.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { slackReactions } from './slack-reactions.js'
@@ -224,7 +225,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
   return {
     adapterId,
     messageParts: slackMessageParts,
-    async resource(source, event, id, current, signal) {
+    ...resourceReaders(async function* (source, event, id, current, signal, inline, staging) {
       checkSource(source)
       checkSlackResource(event,id)
       const scope = 'files.info:' + source.accountId.split(':')[0]
@@ -232,8 +233,16 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       const {token,team} = await authenticate(source.accountId,signal)
       await current()
       const data = await read(scope,token,signal,new URLSearchParams({file:id}),'files.info')
-      return downloadSlackFile(object(data.file),team,id,token,current,signal)
-    },
+      const file = object(data.file)
+      const url = slackFileUrl(file, team, id)
+      // Old messages only retain a filename. A display hint cannot authorize
+      // background capture of a document renamed to look like a photo.
+      if (staging?.purpose === 'media-archive' &&
+          (typeof file.mimetype !== 'string' || !/^(?:image|video)\/[a-z0-9][a-z0-9.+_-]*$/iu.test(file.mimetype)))
+        return resourceUnavailable()
+      await current()
+      yield* fetchMessageResource(url, token, signal, inline, typeof file.size === 'number' ? file.size : undefined)
+    }),
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
     selfSenderId(accountId) { return accountIdFor(slackAccount, accountId) ? accountId.split(':')[1] : undefined },
     capabilities,

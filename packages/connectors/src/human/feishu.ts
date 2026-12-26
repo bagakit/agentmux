@@ -1,5 +1,5 @@
 import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
-import { readMessageResource } from './message-resource.js'
+import { fetchMessageResource, resourceReaders } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { feishuReactions } from './feishu-reactions.js'
@@ -112,17 +112,12 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     messagePresentation: feishuMessagePresentation,
     structuredParts: true,
     resourceKeys: feishuResourceKeys,
-    async resource(source, event, key, current, signal) {
+    ...resourceReaders(async function* (source, event, key, current, signal, inline) {
       const type = feishuResourceType(event, key)
       const token = await authenticate(source, directory, signal)
       await current()
-      const timeout = AbortSignal.timeout(30_000)
-      const response = await fetch(origin + messages + '/' + event.id + '/resources/' + key + '?type=' + type, {
-        redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        headers: { authorization: 'Bearer ' + token }
-      })
-      return readMessageResource(response)
-    },
+      yield* fetchMessageResource(origin + messages + '/' + event.id + '/resources/' + key + '?type=' + type, token, signal, inline)
+    }),
     capabilities,
     selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {
