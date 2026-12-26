@@ -53,6 +53,8 @@ try {
   await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)
   await rejectMutation(/\w+\.prepareMarkdownPngCopy\(block\(\), signal\)/, 'Promise.resolve(async () => true)', /Rejected image write offers image retry/)
   await rejectMutation('fillText("AMUX",', 'fillText("",', /One AMUX signature per exported block/)
+  await rejectMutation(/\.copy\((node\d*)\.source\)/, '.copy($1.kind === "code" ? "truncated" : $1.source)', /code copies only the original fence contents/)
+  await rejectMutation(/\.copy\((node\d*)\.source\)/, '.copy($1.kind === "mermaid" ? "truncated" : $1.source)', /diagram copies only the original fence contents/)
   const current = probe('current')
   assert.equal(current.status,0,current.stderr)
   console.log('Restored candidate:',current.stdout.trim())

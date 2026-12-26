@@ -35,7 +35,7 @@ const diagram = [
   '  classDef output fill:#d9e9e8,stroke:#4c7370,color:#244442;',
   '  class A,D stage;', '  class B check;', '  class C output;', '```'
 ].join('\n')
-const samples: Record<string,string> = { table, code, diagram,
+const samples: Record<string,string> = { table, code, diagram, combined: [code,diagram].join('\n\n'),
   comparison: [
     '| 操作 | 应发送 | 实际发送 | macOS |',
     '| --- | --- | --- | --- |',
@@ -52,7 +52,7 @@ const samples: Record<string,string> = { table, code, diagram,
   ].join('\n'),
   wide: '| Left | Center | Right | Last field |\n| :--- | :---: | ---: | :--- |\n| Start | A cell with enough descriptive text to wrap and still preserve its final symbol Ω | 19,284 | 最后一列 |',
   long: ['```text', ...Array.from({length:75}, (_,i) => i === 74 ? 'final_line_75' : i === 3 ? 'extended_line_' + 'abcdefghijklmnop'.repeat(13) + '_right_edge' : 'line_' + (i+1)), '```'].join('\n') }
-const heading = {table:'Publication schedule', comparison:'遥控器按键测试', code:'Print palette', diagram:'Review flow'} as Record<string,string>
+const heading = {table:'Publication schedule', comparison:'遥控器按键测试', code:'Print palette', diagram:'Review flow', combined:'发布流程'} as Record<string,string>
 const root = createRoot(document.getElementById('root')!)
 mountThemeRuntime(window, { appAppearance: 'light' })
 const painted: {text:string;x:number;y:number}[] = [], fillText = CanvasRenderingContext2D.prototype.fillText
@@ -67,5 +67,6 @@ function show(kind: string, unrelated = 0) {
       speaker={{role:'agent', id:'reader-session'}} content={'Other message ' + i + '\n\n| Item | Result |\n| --- | --- |\n| Other | Ready |'} />)}
   </main></DesktopClientUiProvider>)
 }
-Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison } })
+const source = (kind: string) => samples[kind]!.split('\n').slice(1,-1).join('\n')
+Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison, source } })
 show('table')

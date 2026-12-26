@@ -47,6 +47,67 @@ it('copies one actual conversation code block without the surrounding prose, lan
   expect(host.querySelector('b')).toBeNull()
 })
 
+async function chooseImage() {
+  const arrow = host.querySelector<HTMLButtonElement>('[aria-label="更多复制格式"]')!
+  await act(async () => { arrow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  const options = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')]
+  expect(options).toHaveLength(2)
+  expect(options[0]!.textContent).toContain('默认')
+  expect(options[1]!.textContent).toContain('复制为图片')
+  await act(async () => options[1]!.click())
+}
+
+it.each([
+  ['ts', '复制代码', '  const html = "<b>literal</b>"\n\tconsole.log(html)', 'code'],
+  ['mermaid', '复制 Mermaid 源码', 'flowchart LR\n  A --> B', 'mermaid']
+])('shares source and image actions for %s while keeping preview separate', async (language, label, source, kind) => {
+  const write = vi.fn(async () => true)
+  const prepare = vi.fn(async () => write)
+  const preview = vi.fn()
+  const adapter = { ...platform, previewMarkdownPng: preview, prepareMarkdownPngCopy: prepare }
+  const content = ['Before', '', '```'+language, source, '```', '', 'After'].join('\n')
+  await render(<AgentMarkdown content={content} exportBlocks />, adapter)
+  const primary = host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+  await act(async () => primary.click())
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(source, expect.any(Function))
+  expect(prepare).not.toHaveBeenCalled()
+  await chooseImage()
+  expect(prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind, source }), expect.anything())
+  expect(write).toHaveBeenCalledOnce()
+  expect(preview).not.toHaveBeenCalled()
+  await act(async () => primary.click())
+  expect(copyText).toHaveBeenCalledTimes(2)
+  expect(copyText).toHaveBeenLastCalledWith(source, expect.any(Function))
+  const download = host.querySelector<HTMLButtonElement>('.md-png-action')!
+  await act(async () => download.click())
+  expect(preview).toHaveBeenCalledExactlyOnceWith({ trigger: download, block: expect.objectContaining({ kind, source }) })
+  expect(write).toHaveBeenCalledOnce()
+  await render(<AgentMarkdown content={content} exportBlocks readOnly />, adapter)
+  expect(host.querySelector('.md-block-actions')).toBeNull()
+})
+
+it('keeps the original diagram source copyable after a failed image render and cancels stale retries', async () => {
+  const source = 'graph LR; A-->B'
+  let finish!: (write: () => Promise<boolean>) => void
+  const write = vi.fn(async () => true)
+  const prepare = vi.fn<NonNullable<ClientUiPlatform['prepareMarkdownPngCopy']>>()
+    .mockRejectedValueOnce(new Error('Diagram unavailable'))
+    .mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const adapter = { ...platform, previewMarkdownPng: vi.fn(), prepareMarkdownPngCopy: prepare }
+  const show = (language: string) => render(<MarkdownCodeBlock code={source} language={language} previewPng={adapter.previewMarkdownPng} />, adapter)
+  await show('mermaid')
+  await chooseImage()
+  expect(host.querySelector('[role=status]')?.textContent).toBe('重试图片')
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="复制 Mermaid 源码"]')!.click())
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(source, expect.any(Function))
+  await chooseImage()
+  await show('text')
+  expect(prepare.mock.calls[1]![1].aborted).toBe(true)
+  await act(async () => finish(write))
+  expect(write).not.toHaveBeenCalled()
+  expect(host.querySelector('[data-copy-state]')?.getAttribute('data-copy-state')).toBe('idle')
+})
+
 it('preserves the complete supplied code string and the actual adapter receiver', async () => {
   const source = '\n\t  <tag>\n\n'
   let receiver: unknown

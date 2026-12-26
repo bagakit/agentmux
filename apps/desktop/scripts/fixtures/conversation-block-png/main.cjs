@@ -61,9 +61,10 @@ app.whenReady().then(async () => {
         for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
           {type,key,code:key,windowsVirtualKeyCode,...(type==='keyDown' && key==='Enter' ? {text:'\r'} : {})})
       }
-      const openFormats = async () => {
-        await click(formats)
-        await wait(`${menu}?.querySelectorAll("[role=menuitem]").length === 3`, 'Markdown, image and spreadsheet options')
+      const openFormats = async (count = 3, index = 0) => {
+        await click(formats, index)
+        await wait(`!!${menu}?.querySelector("[role=menuitem]")`, 'Formats menu is open')
+        assert.equal(await run(`${menu}.querySelectorAll("[role=menuitem]").length`), count, 'Only tables offer spreadsheet copy')
       }
       await run('pngScene.show("comparison")')
       await wait('document.querySelectorAll(".md-table").length === 2', 'Two tables in the same reply')
@@ -82,7 +83,7 @@ app.whenReady().then(async () => {
       }
       await click(copy)
       await wait(`${copyState} === "failed"`, 'failed clipboard receipt must allow retry')
-      assert.ok(await run(`document.querySelector('.md-table-feedback button').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
+      assert.ok(await run(`document.querySelector('.md-block-feedback button').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
       await capture('copy-failed')
       await click(copy)
       await wait(`${copyState} === "copied"`, 'successful clipboard receipt')
@@ -105,7 +106,7 @@ app.whenReady().then(async () => {
       win.setContentSize(390, 720)
       const scroller = 'document.querySelector(".md-table-scroll")'
       await wait(`${scroller}.hasAttribute('data-scroll-end')`, 'Narrow table should have its own keyboard scrolling')
-      assert.ok(await run(`document.querySelector(".md-table-actions").getBoundingClientRect().bottom <= ${scroller}.getBoundingClientRect().top`), 'Narrow controls leave the full width to the table')
+      assert.ok(await run(`document.querySelector(".md-block-actions").getBoundingClientRect().bottom <= ${scroller}.getBoundingClientRect().top`), 'Narrow controls leave the full width to the table')
       await capture('narrow-light')
       await run(`document.querySelector('${formats}').focus()`)
       await key('ArrowDown',40)
@@ -130,9 +131,20 @@ app.whenReady().then(async () => {
       report.tableCopy = { attempts: writes.length, retry: true, keyboard: true, scrolled: true }
       win.setContentSize(1080, 760)
       await run('pngScene.updateThemeSelection({appAppearance:"light"})')
+      const sourceButton = '.md-code-toolbar [data-copy-state]'
+      const sourceState = `document.querySelector('${sourceButton}')?.dataset.copyState`
+      report.blockCopy = {}
+      const copySource = async (subject) => {
+        const before = writes.length
+        await click(sourceButton)
+        await wait(`${sourceState} === 'copied' && document.querySelector('.md-block-feedback').textContent === '已复制源码'`, 'Source clipboard receipt')
+        assert.equal(writes.length,before+1)
+        assert.equal(writes[before], await run(`pngScene.source("${subject}")`), subject+' copies only the original fence contents')
+      }
       const findButton = `[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Copy PNG')`
       const readings = {table:'Complete',code:'printTheme',diagram:null,wide:'最后一列',long:'final_line_75'}
       for (subject of [...Object.keys(readings),'table']) {
+        directPng = undefined
         const unrelated = subject === 'table' && baselineBytes ? 48 : 0
         await run(`pngScene.show(${JSON.stringify(subject)},${unrelated});pngScene.painted.length=0`)
         const kind = {long:'code',wide:'table'}[subject] ?? subject
@@ -142,17 +154,43 @@ app.whenReady().then(async () => {
         if(subject==='diagram') await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth','real Mermaid source must render')
         await delay(100)
         assert.equal(await run('pngScene.painted.length'),0,'No offscreen PNG text layout for unrelated messages or before action')
+        if (subject==='code' || subject==='diagram') {
+          assert.equal(await run(`document.querySelectorAll('${sourceButton}').length`),1,'Code and Mermaid have one primary source action')
+          const originalWrites = imageWrites, originalSaves = saves
+          await capture(subject+'-before')
+          await copySource(subject)
+          await openFormats(2)
+          assert.ok(await run(`${menu}.innerText.includes("默认") && ${menu}.innerText.includes("复制为图片") && !${menu}.innerText.includes("TSV")`))
+          assert.equal(await run('pngScene.painted.length'),0,'Copying source or opening formats does not allocate PNG layout')
+          await capture(subject+'-formats')
+          if (subject==='diagram') failRender=true
+          await click('[role=menuitem]',1)
+          if (subject==='diagram') {
+            await wait(`${sourceState} === 'failed'`, 'A diagram rendering error must allow image retry')
+            assert.equal(imageWrites,originalWrites)
+            await capture('diagram-retry')
+            await click('.md-block-feedback button')
+          }
+          await wait(`!${menu} && ${sourceState} === 'copied' && document.querySelector('.md-block-feedback').textContent === '已复制图片'`, 'Direct image receipt')
+          assert.equal(imageWrites,originalWrites+1)
+          assert.equal(saves,originalSaves)
+          assert.ok(await run('!document.querySelector("dialog")'), 'Image menu bypasses preview')
+          directPng = Buffer.from(copied.dataUrl.split(',')[1],'base64')
+          await capture(subject+'-copied')
+          await copySource(subject)
+          await run('pngScene.painted.length=0')
+        }
         if(subject==='table' && !unrelated) {
           await capture('conversation-before')
           await openFormats()
           await click('[role=menuitem]',1)
           await wait(`!${menu} && ['copied','failed'].includes(${copyState})`, 'Image receipt')
           assert.equal(await run(copyState),'failed','Rejected image write offers image retry')
-          assert.equal(await run('document.querySelector(".md-table-feedback button").textContent'),'重试图片')
+          assert.equal(await run('document.querySelector(".md-block-feedback button").textContent'),'重试图片')
           await capture('image-failed')
           if (mode === 'current') {
             await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
-            await run(`document.querySelector(".md-table-copy").addEventListener("animationstart", event => {
+            await run(`document.querySelector(".md-block-copy").addEventListener("animationstart", event => {
               const confirmation = event.target.getAnimations().find(animation=>animation.animationName==='conversation-copy-confirm')
               if (confirmation) {
                 confirmation.pause()
@@ -161,7 +199,7 @@ app.whenReady().then(async () => {
               }
             })`)
           }
-          await click('.md-table-feedback button')
+          await click('.md-block-feedback button')
           await wait(`${copyState} === 'copied'`, 'Retry delivers the same format')
           if (mode === 'current') {
             await wait('!!pngScene.confirmation', 'Actual success animation reaches its midpoint')
@@ -203,9 +241,10 @@ app.whenReady().then(async () => {
         await click('dialog [aria-label="Save PNG"]')
         await wait('document.querySelector("dialog").innerText.includes("PNG saved")','authoritative file receipt')
         const bytes = await readFile(join(out,subject+'.png')), size=nativeImage.createFromBuffer(bytes).getSize()
-        if (subject==='table' && !unrelated) {
-          assert.ok(directPng.equals(bytes), 'Image menu and preview share the same PNG bytes')
-          report.directImage = {bytes:directPng.length, retried:true, preview:false}
+        if (directPng) {
+          assert.ok(directPng.equals(bytes), subject+' image menu and preview share the same PNG bytes')
+          report.blockCopy[subject] = {bytes:directPng.length, retried:subject!=='code', preview:false}
+          if (subject==='table') report.directImage = report.blockCopy.table
         }
         assert.ok(size.width>=600 && size.height>=100,'decoded PNG dimensions')
         await run(`(${findButton}).click()`)
@@ -235,6 +274,26 @@ app.whenReady().then(async () => {
         await wait('!document.querySelector("dialog")','return to original message')
         assert.equal(await run('document.activeElement.getAttribute("aria-label")'),`Export ${kind} as PNG`)
       }
+      win.setContentSize(390,720)
+      await run('pngScene.updateThemeSelection({appAppearance:"dark"});pngScene.show("combined")')
+      await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth && !!document.querySelector(".md-block-code .hljs-keyword")', 'Both blocks on the same narrow workface')
+      await wait(`document.querySelectorAll('${sourceButton}').length === 2`, 'Independent copy actions')
+      await capture('combined-before-narrow')
+      const codeScroller = 'document.querySelector(".md-block-code")'
+      await run(`${codeScroller}.scrollLeft=${codeScroller}.scrollWidth`)
+      await wait(`${codeScroller}.scrollLeft>0 && document.body.scrollWidth<=innerWidth`, 'Only the long code scrolls')
+      await capture('combined-narrow-dark')
+      await copySource('code')
+      await run(`document.querySelectorAll('${formats}')[1].focus()`)
+      await key('ArrowDown',40)
+      await wait('document.activeElement.getAttribute("role")==="menuitem" && document.activeElement.textContent.includes("Mermaid")', 'Keyboard opens Mermaid source')
+      await key('ArrowDown',40)
+      await wait('document.activeElement.textContent.includes("PNG")', 'Keyboard reaches image option')
+      await capture('combined-formats-narrow')
+      await key('Enter',13)
+      await wait(`!${menu} && document.querySelectorAll('${sourceButton}')[1].dataset.copyState==='copied'`, 'Keyboard directly copies second image')
+      assert.ok(await run(`document.activeElement===document.querySelectorAll('${formats}')[1] && ${codeScroller}.scrollLeft>0 && !document.querySelector("dialog")`), 'Focus and code scroll position retained')
+      await capture('combined-copied-narrow')
       await writeFile(join(out,'receipt.json'),JSON.stringify(report,null,2))
       console.log(JSON.stringify(report))
     renderer.dispose(); win.destroy(); app.exit(0)
