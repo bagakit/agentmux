@@ -7,7 +7,7 @@ import { currentAgentSemanticStatus, nativeActivitySourceConflicted } from '@age
 import { projectRunProcessStatus, runExitFacts } from '@agentmux/core/run-status'
 import { projectConversationSummary } from '@agentmux/core/conversation'
 import { resolveAgentPresentationName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
-import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
+import { focusConversationReading, latestFocusActivityId } from '@agentmux/client-ui/conversation-recap'
 import { focusRecoveryState, focusTaskPresentation } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
 import { orderFocusPresentation, resolveFocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
@@ -240,17 +240,13 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
         : projectRunProcessStatus({ state: exact.run.state, source: 'run-process', observedAt: exact.run.observedAt, ...runExitFacts(exact.run) })
         : { state: 'disconnected' as const, source: 'run-process' as const, observedAt: 0 }
       const records = timeline ? projectConversationSummary({ agentSessionId, timeline }) : []
-      const latest = records.filter(record => record.role === 'message' || record.role === 'observation').at(-1)
-      const latestItem = timeline?.items.filter(item => item.kind !== 'lifecycle').at(-1)
-      const result = Boolean(!conflicted && latest && (latest.role === 'observation' || latest.author?.kind === 'agent') && latest.rawId === latestItem?.id
-        && latest.original.kind === 'captured' && latest.original.item.status === 'complete' &&
-        (!latest.original.item.turnOutcome || latest.original.item.turnOutcome.status === 'completed') && latest.content.trim())
+      const { currentResult, recap } = focusConversationReading(records, latestFocusActivityId(timeline?.items))
+      const result = !conflicted && currentResult
       const facts = { kind: 'agent' as const, status: statusFact, processState: exact?.run.state ?? 'interrupted' as const,
         runUnobserved: !exact, pendingInteraction: original ? agentInteractionActiveRequest(original.pendingInteraction) : undefined,
         currentActivity: original?.currentActivity, semanticStatus: original?.semanticStatus, retainedTaskIdle: original?.retainedTaskIdle }
       const presentation = focusTaskPresentation(facts, exact?.observation, result)
       const recovery = original ? focusRecoveryState(agentSessionId, original.run.runId, facts.processState, !exact, original.continuity) : undefined
-      const recap = launcherTimelineRecap(records)
       const projectRoot = resource ? configuration.workspaces.find(workspace => workspace.hostId === resource.hostId && workspace.path === (resource.repoPath ?? resource.path)) ?? resource : undefined
       const boundOwner = objectOwner ?? (!projectRoot && ownerSpaces.length === 1 ? ownerSpaces[0] : undefined)
       const projectGroup = objects.length > 1 ? undefined : originalObject?.group ?? (boundOwner ? { key: boundOwner.spaceId, projectId: boundOwner.projectId ?? boundOwner.spaceId,

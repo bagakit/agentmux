@@ -1,4 +1,4 @@
-import type { AgentSessionHistoryPage, AgentProviderSessionHistoryPage } from '@agentmux/core'
+import type { AgentSessionHistoryPage, AgentProviderSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 import { projectConversationRecords, type AgentConversationRecord } from '@agentmux/core/conversation'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { sessionUserMessageText } from '@agentmux/core/session-user-messages'
@@ -26,17 +26,26 @@ function excerpt(text: string | undefined): Pick<LauncherRecap, 'text' | 'displa
     reading: { text: reading, truncated: false } }
 }
 
-/** A recap is a labelled excerpt of observed conversation, never an invented summary. */
-export function launcherTimelineRecap(records: readonly Pick<AgentConversationRecord, 'role' | 'author' | 'content'>[]): LauncherRecap | null {
+type RecapRecord = Pick<AgentConversationRecord, 'role' | 'kind' | 'content'>
+
+// The sender of an input can be another Agent. Direction belongs to the record.
+function recapSource(record: RecapRecord) {
+  if (record.role === 'observation') return 'Last reply observation'
+  return record.kind === 'assistant-message' ? 'Last assistant message' : 'Last prompt'
+}
+
+/** Resume prefers a reply. Focus follows the conversation across turn boundaries. */
+export function launcherTimelineRecap(records: readonly RecapRecord[]): LauncherRecap | null {
   let sawReply = false
   let prompt: string | undefined
   for (let index = records.length - 1; index >= 0; index--) {
     const record = records[index]!
     if (record.role !== 'message' && record.role !== 'observation') continue
-    if (record.role === 'observation' || record.author?.kind === 'agent') {
+    const source = recapSource(record)
+    if (source !== 'Last prompt') {
       sawReply = true
       const text = excerpt(record.content)
-      if (text) return { ...text, source: record.role === 'observation' ? 'Last reply observation' : 'Last assistant message', origin: 'timeline' }
+      if (text) return { ...text, source, origin: 'timeline' }
     } else if (!sawReply && prompt === undefined && /\S/u.test(record.content ?? '')) {
       prompt = record.content
     }
@@ -46,12 +55,42 @@ export function launcherTimelineRecap(records: readonly Pick<AgentConversationRe
   return text ? { ...text, source: 'Last prompt', origin: 'timeline' } : null
 }
 
+export function latestFocusActivityId(items: readonly Pick<AgentTimelineItem, 'kind' | 'id'>[] | undefined) {
+  if (!items) return
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (item.kind !== 'lifecycle') return item.id
+  }
+}
+
+type FocusRecord = Pick<AgentConversationRecord, 'role' | 'kind' | 'content' | 'rawId' | 'original'>
+
+/** A recent excerpt may still be useful after a tool runs, but is no longer a current result. */
+export function focusConversationReading(records: readonly FocusRecord[], latestId?: string) {
+  let latest: FocusRecord | undefined
+  let recap: LauncherRecap | null = null
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index]!
+    if (record.role !== 'message' && record.role !== 'observation') continue
+    latest ??= record
+    const text = excerpt(record.content)
+    if (!text) continue
+    recap = { ...text, source: recapSource(record), origin: 'timeline' }
+    break
+  }
+  const source = latest && recapSource(latest)
+  const currentResult = Boolean(latest && source !== 'Last prompt' && (latestId === undefined || latest.rawId === latestId) &&
+    latest.original.kind === 'captured' && latest.original.item.status === 'complete' &&
+    (!latest.original.item.turnOutcome || latest.original.item.turnOutcome.status === 'completed') && latest.content.trim())
+  return { latest, source, recap, currentResult }
+}
+
 export function launcherNativeRecap(page: AgentSessionHistoryPage): LauncherRecap | null {
   const records = projectConversationRecords({ agentSessionId: page.agentSessionId, historyPage: page })
   for (const record of [...records].reverse()) {
     if (record.role !== 'message' && record.role !== 'interaction') continue
     const text = excerpt(record.input ? sessionUserMessageText(record.input.contentParts, record.input.questionAnswers) : record.content)
-    if (text) return { ...text, source: record.author?.kind === 'agent' ? 'Last assistant message' : 'Last prompt', origin: 'native' }
+    if (text) return { ...text, source: recapSource(record), origin: 'native' }
   }
   return null
 }

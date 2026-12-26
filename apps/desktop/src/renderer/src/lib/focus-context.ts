@@ -22,7 +22,7 @@ import { nameTargetKey } from '@agentmux/core/spatial-graph'
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { sessionRecentActivity } from './session-recency'
 import { agentStateEnteredAt } from './agent-state-time'
-import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
+import { focusConversationReading, latestFocusActivityId, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { originalTimelineTimes, timelineBelongsToHost, timelineSummaryItems } from './captured-timeline-presentation'
 import { activitySourceConflict, observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
@@ -266,27 +266,30 @@ function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, pre
     if (timeline) conversationFactsByTimeline.set(timeline, held)
     return held
   }
-  let latestId: string | undefined
-  if (items) {
-    for (let index = items.length - 1; index >= 0; index--) {
-      const item = items[index]!
-      if (item.kind === 'lifecycle') continue
-      latestId = item.id
-      break
-    }
-  }
   const records = timeline ? focusSummaryRecords(timeline) : []
-  const { recap, latest } = focusRecordFacts(records, latestId)
+  const { recap, latest } = focusRecordFacts(records, latestFocusActivityId(items))
   const firstPrompt = firstPromptFromTimeline(timeline)
   const facts: FocusConversationFacts = { items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,
     recap, latest, ...(firstPrompt === null ? {} : { firstPrompt }) }
   if (timeline) conversationFactsByTimeline.set(timeline, facts)
   return facts
 }
-function focusSummaryRecords(timeline: AgentTimelineSnapshot) {
-  const display = timelineSummaryItems(timeline)
-  return projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline:
-    display === timeline.items ? timeline : { ...timeline, items: display ?? [] } })
+// The card and its Recent Focus track consume the same ordered messages.
+// Keep process payloads out of both readers, even on compact timelines.
+const summariesByItems = new WeakMap<AgentTimelineSnapshot['items'], {
+  stamp: FocusTimelineStamp; records: ReturnType<typeof projectConversationSummary>
+}>()
+function focusMessages(timeline: AgentTimelineSnapshot) {
+  return timeline.items.filter(item => item.kind === 'user_message' || item.kind === 'assistant_message')
+}
+function focusSummaryRecords(timeline: AgentTimelineSnapshot, messages?: AgentTimelineSnapshot['items']) {
+  const held = summariesByItems.get(timeline.items)
+  if (held && sameTimelineStamp(held.stamp, timeline)) return held.records
+  const source = { ...timeline, items: messages ?? focusMessages(timeline) }
+  source.items = timelineSummaryItems(source) ?? source.items
+  const records = projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline: source })
+  summariesByItems.set(timeline.items, { stamp: focusTimelineStamp(timeline), records })
+  return records
 }
 // Unopened tracks share one compact projection for captions, speakers and receipts.
 // Track changes are local. Unrelated directory and preview reads pay no clip cost.
@@ -300,14 +303,14 @@ export function createFocusClipSelector(framesFor?: FocusFrameSource) {
     stamp = focusTimelineStamp(timeline)
     // Process events cannot become captions. Keep their potentially large
     // payloads out of conversation projection, even when a tool streams updates.
-    const messages = timeline?.items.filter(item => item.kind === 'user_message' || item.kind === 'assistant_message')
+    const messages = timeline && focusMessages(timeline)
     // Compare original immutable items before expanding compact excerpts.
     // Unrelated lifecycle and tool updates must not rebuild any speaker.
     lastMessages = messages
     if (messages && previousItems && before && before.agentSessionId === stamp.agentSessionId &&
         before.sourceHostId === stamp.sourceHostId && before.streamEpoch === stamp.streamEpoch &&
         previousItems.length === messages.length && messages.every((item, i) => item === previousItems[i])) return previous
-    const records = timeline && messages?.length ? focusSummaryRecords({ ...timeline, items: messages }) : []
+    const records = timeline && messages?.length ? focusSummaryRecords(timeline, messages) : []
     const next = timeline && records.length ? focusClipCues(records, timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
     const eligible = new Set(next.map(cue => cue.recordId))
     const bubbles: ConversationRecord[] = []
@@ -337,20 +340,16 @@ const conversationFactsByRecords = new WeakMap<object, { latestId: string | unde
 export function focusRecordFacts(records: readonly Pick<AgentConversationRecord, 'role' | 'author' | 'content' | 'kind' | 'rawId' | 'original'>[], latestId?: string): FocusRecordFacts {
   const held = conversationFactsByRecords.get(records)
   if (held && held.latestId === latestId) return held.facts
-  const latestRecord = records.filter(record => record.role === 'message' || record.role === 'observation').at(-1)
-  const recap = launcherTimelineRecap(records)
+  const { latest: latestRecord, source, recap, currentResult } = focusConversationReading(records, latestId)
   const text = latestRecord?.content ? clampStep(latestRecord.content.replace(/\s+/g, ' ').trim(), 'head', 140) : ''
-  const label = latestRecord?.role === 'observation' ? COLLECTED_REPLY_TITLE : latestRecord?.author?.kind === 'agent' ? 'Response' : 'Prompt'
+  const label = source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : source === 'Last assistant message' ? 'Response' : 'Prompt'
   const prompt = records.find(record => record.original.kind === 'captured' && record.original.item.kind === 'user_message' || record.kind === 'user-message')
   let firstPrompt: string | null = null
   if (prompt?.original.kind === 'captured') firstPrompt = directoryPromptText(prompt.original.item)
   else if (prompt?.original.kind === 'native' && !prompt.original.item.contentParts.some(part =>
     part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed')) firstPrompt = prompt.content
   const facts: FocusRecordFacts = { recap, ...(firstPrompt ? { firstPrompt } : {}), latest: latestRecord?.content ? { detail: `${label} · ${text}`, text,
-    currentResult: Boolean((latestRecord.role === 'observation' || latestRecord.role === 'message' && latestRecord.author?.kind === 'agent') &&
-      (latestId === undefined || latestRecord.rawId === latestId) && latestRecord.original.kind === 'captured' && latestRecord.original.item.status === 'complete' &&
-      (!latestRecord.original.item.turnOutcome || latestRecord.original.item.turnOutcome.status === 'completed') && latestRecord.content.trim()),
-    matchesRecap: Boolean(recap && latestRecord.content.trim() && (recap.source === 'Last reply observation' ? latestRecord.role === 'observation' : latestRecord.role === 'message' && (recap.source === 'Last assistant message') === (latestRecord.author?.kind === 'agent'))) } : null }
+    currentResult, matchesRecap: Boolean(recap && latestRecord.content.trim() && recap.source === source) } : null }
   conversationFactsByRecords.set(records, { latestId, facts })
   return facts
 }
@@ -450,8 +449,6 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
     } else if (state === 'running') detail = session.kind === 'agent' ? 'Run is alive · No current work signal' : 'Terminal context · No task signal'
     else if (state === 'done') detail = 'Ready for another prompt · No result observed'
   }
-  // The latest non-lifecycle record can only be the recap's record if its kind matches
-  // the helper's chosen kind and it is nonempty. A newer prompt is a different fact.
   const detailIsRecap = Boolean(detailIsMessage && latest?.matchesRecap)
   const displayState = presentation.state
   const retainedRunIds = [...new Set(items.flatMap(item => item.activityState ? [item.activityState.run.runId] : []))]
