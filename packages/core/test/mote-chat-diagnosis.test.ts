@@ -59,6 +59,22 @@ it('keeps readiness, original preparation and Core receipt observations separate
   expect(parseMoteChatResult(method, value, input).incoming).toBeNull()
 })
 
+it('accepts legacy connections and only the redacted receiver lifecycle', () => {
+  const value = diagnosis()
+  const connection = { ...value.connection!, transport: { state: 'unknown', reason: 'not-started' } }
+  const read = (receiver: unknown) => parseMoteChatResult(method, { ...value, connection: { ...connection, receiver } }, input)
+  expect(parseMoteChatResult(method, { ...value, connection }, input).connection).toEqual(connection)
+  for (const receiver of [{ state: 'ready' }, { state: 'starting' }, { state: 'recovering', nextAttemptAt: 1234 },
+    { state: 'ended', reason: 'native-unavailable', nextAttemptAt: 4567 }]) {
+    expect(read(receiver).connection?.receiver).toEqual(receiver)
+  }
+  for (const receiver of [null, {}, { state: 'failed' }, { state: 'ready', ref: 'private-control-reference' },
+    { state: 'ended', reason: 'private-sdk-error' }, { state: 'recovering', nextAttemptAt: -1 },
+    { state: 'recovering', nextAttemptAt: 0.5 }, { state: 'recovering', nextAttemptAt: 'private' }]) {
+    expect(() => read(receiver)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+})
+
 it('binds an opted-in group refusal source to the original intake, application and rejection', () => {
   const request = { ...input, conversationKind: 'group', includeSource: true } as const
   expect(parseMoteChatParams(method, request)).toEqual(request)

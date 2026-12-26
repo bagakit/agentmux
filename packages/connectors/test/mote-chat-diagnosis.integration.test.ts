@@ -3,9 +3,64 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import * as core from '@agentmux/core'
 import { moteChatDiagnosisKey } from '@agentmux/core/mote-chat'
-import type { ConnectionDelivery, ConnectionDeliveryResultMap } from '@agentmux/core/connections'
+import type { ConnectionDelivery } from '@agentmux/core/connections'
 import { MoteChatStore } from '../src/mote-chat-store.js'
+import { FeishuAdapter } from '../src/adapters/feishu/index.js'
+import { feishuConfig, feishuSdkTransport } from './fixtures/feishu.js'
 import { moteChatJourneyFixture as fixture } from './fixtures/mote-chat-journey.js'
+
+function receiverFixture(wire: ReturnType<typeof feishuSdkTransport>) {
+  const native = { adapter: new FeishuAdapter({ http: wire.http }), application: feishuConfig.application, credential: 'fixture-credential' }
+  return fixture(1, 60_000, 'headless', false, 'grok', undefined, undefined, 'feishu', 'local', native, false)
+}
+
+it.each(['startup', 'rejected'])('reports a failed receiver independently of a ready Mote through RPC and CLI (%s)', async failure => {
+  const wire = feishuSdkTransport(), request = wire.request.getMockImplementation()!
+  wire.request.mockImplementation(async input => {
+    if (failure === 'startup' && input.url?.endsWith('/bot/v3/info')) throw new Error('PRIVATE_START_FAILURE')
+    if (input.url?.endsWith('/callback/ws/endpoint')) return { code: 514, data: {}, msg: 'PRIVATE_ENDPOINT_FAILURE' }
+    return request(input)
+  })
+  const f = await receiverFixture(wire)
+  const current = async () => (await f.sdk.call('connection.inspect', { connectionId: 'original-bot' })).connection!
+  const transport = { state: 'unavailable', reason: 'check-failed' }
+  await vi.waitFor(async () => expect((await current()).observation.transport).toEqual(transport))
+  const original = await current()
+  const input = { target: f.target }
+  const report = await f.sdk.call('space.mote.chat.diagnose', input)
+  expect(report).toMatchObject({ readiness: { state: 'ready', code: null }, service: { enabled: true }, adapterService: { enabled: true },
+    connection: { enabled: true, revision: original.revision, transport, intake: { state: 'unknown', reason: 'not-started' } },
+    issues: ['receiver-unavailable'] })
+  if (failure === 'rejected') {
+    expect(original.receiver?.state).toBe('ended')
+    expect(report.connection?.receiver).toEqual({ state: 'ended', reason: 'native-rejected' })
+    expect(JSON.stringify(report)).not.toContain(original.receiver!.ref)
+  } else expect(report.connection).not.toHaveProperty('receiver')
+  expect(JSON.stringify(report)).not.toMatch(/PRIVATE_|fixture-credential/)
+  expect(await f.cli('diagnose', input)).toEqual(report)
+  expect((await current()).receiver).toEqual(original.receiver)
+  expect(f.start).not.toHaveBeenCalled()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('shows a recovering receiver schedule without declaring a failure or restarting the socket', async () => {
+  const wire = feishuSdkTransport(), f = await receiverFixture(wire)
+  const current = async () => (await f.sdk.call('connection.inspect', { connectionId: 'original-bot' })).connection!
+  await vi.waitFor(async () => expect((await current()).receiver?.state).toBe('ready'))
+  const original = (await current()).receiver!, socket = wire.sockets[0]!, connected = socket.getConnectionStatus()
+  const nextAttemptAt = Date.now() + 60_000
+  const status = vi.spyOn(socket, 'getConnectionStatus').mockReturnValue({ ...connected, state: 'reconnecting', nextConnectTime: nextAttemptAt })
+  const report = await f.cli('diagnose', { target: f.target })
+  expect(report.connection.receiver).toEqual({ state: 'recovering', nextAttemptAt })
+  expect(report.connection.transport.state).toBe('unknown')
+  expect(report.issues).toEqual([])
+  status.mockRestore()
+  const restored = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
+  expect(restored.connection?.receiver).toEqual({ state: 'ready' })
+  expect(restored.issues).toEqual([])
+  expect((await current()).receiver).toEqual(original)
+  expect(wire.sockets).toHaveLength(1)
+})
 
 it('reads each refused Mote group source only on the original trusted diagnostic path', async () => {
   const f = await fixture(0, 60_000, 'headless', false, 'grok', undefined, 'bound')
@@ -71,11 +126,12 @@ it('diagnoses the exact recovery carrier of a creator input after a crash', asyn
   expect(carrier).not.toBe(original.run.runId)
   expect(receipt.key.expectedRun).toEqual(original.run)
   expect((await f.sdk.call('space.mote.chat.diagnose', { target: f.target })).incoming?.rows[0]?.reply).toEqual({ state: 'not-started' })
-  const status = f.inner.kernel.status.bind(f.inner.kernel)
-  vi.spyOn(f.inner.kernel, 'status').mockImplementation(async (runId: string) => {
-    const run = await status(runId)
+  const status = f.inner.kernel.status
+  if (typeof status !== 'function') throw Error('The original runtime has no status reader')
+  f.inner.kernel.status = async (runId: string) => {
+    const run = await status.call(f.inner.kernel, runId)
     return runId === carrier ? { ...run, state: { type: 'exited', code: 1, signal: null } } : run
-  })
+  }
 
   const report = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
   expect(report.incoming?.rows[0]).toMatchObject({ key: moteChatDiagnosisKey(f.target, record.ingressId), state: 'claimed',
@@ -95,8 +151,10 @@ it('reads frozen runtime and one bounded generation publication window through t
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   expect(await f.wire.post(f.message('second'))).toBe(202); const second = await f.claimed('second')
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledTimes(2))
-  const store = new MoteChatStore(f.services.database!), admission = store.admissionByIngress(first.ingressId)!, generation = store.generation(admission.generationId)!, binding = generation.binding!
-  expect(store.admissionByIngress(second.ingressId)?.generationId).toBe(admission.generationId)
+  const store = new MoteChatStore(f.services.database!), admission = store.admissionByIngress(first.ingressId)
+  if (!admission || admission.kind === 'main') throw Error('Expected a dedicated chat generation')
+  const generation = store.generation(admission.generationId)!, binding = generation.binding!
+  expect(store.admissionByIngress(second.ingressId)).toMatchObject({ generationId: admission.generationId })
   const originalList = f.services.publication!.list.bind(f.services.publication!)
   let mode: 'original' | 'source-failure' | 'effects' | 'unavailable' = 'original'
   const list = vi.spyOn(f.services.publication!, 'list').mockImplementation(async input => {
@@ -112,7 +170,7 @@ it('reads frozen runtime and one bounded generation publication window through t
       target: { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, effect: 'upsert', fragment: { ordinal: 0, count: 1 },
       state: 'unknown', reason: 'effect-unconfirmed', receipt: { state: 'unknown', reason: 'effect-unconfirmed' } }
     const { reason: _reason, ...confirmed } = base
-    const page: ConnectionDeliveryResultMap['connection.delivery.ls'] = { ...original, deliveries: [base,
+    const page: Awaited<ReturnType<typeof originalList>> = { ...original, deliveries: [base,
       { ...confirmed, operationId: 'PRIVATE_CONFIRMED', state: 'confirmed', mapping: { messageId: 'PRIVATE_PLATFORM_ID' }, receipt: { state: 'confirmed', mapping: { messageId: 'PRIVATE_PLATFORM_ID' } } },
       { ...base, operationId: 'PRIVATE_FEEDBACK', reference: { ...base.reference, source: { kind: 'ingress', ingressId: first.ingressId } }, queryFeedback: { stage: 'received', ingressId: first.ingressId, messageId: first.externalMessageId } }], next: null,
       effectObservation: { state: 'unknown', reason: 'effect-unconfirmed' } }
@@ -173,7 +231,9 @@ it('diagnoses retained private preparation through authenticated CLI without gra
     .toMatchObject({ state: 'received', code: 'MOTE_CHAT_EXECUTOR_UNAVAILABLE' }))
   const record = (await f.records()).find(r => r.externalMessageId === 'message/retained-guest')!
   const store = new MoteChatStore(f.services.database!)
-  const admission = store.admissionByIngress(record.ingressId)!, generation = store.generation(admission.generationId)!
+  const admission = store.admissionByIngress(record.ingressId)
+  if (!admission || admission.kind === 'main') throw Error('Expected a reserved chat generation')
+  const generation = store.generation(admission.generationId)!
   const report = await f.cli('diagnose', { target: f.target }, f.credentials(0))
   expect(report.publications.find((row: { intakeKeys: string[] }) => row.intakeKeys.includes(moteChatDiagnosisKey(f.target, record.ingressId))))
     .toMatchObject({ preparedProviderId: null })
@@ -249,7 +309,8 @@ it('bounds direct-intake diagnosis independently of group traffic and keeps unkn
   expect(JSON.stringify(opaque)).not.toMatch(/PRIVATE_ARBITRARY_ERROR|secret body|file path/u)
   for (let index = 0; index < 7; index++) {
     expect(await f.wire.post(f.message(`guest-${index}`, f.guest))).toBe(202)
-    expect(await f.wire.post({ ...f.message(`group-${index}`), nativeKind: 'group', roomKey: 'unrelated-group' })).toBe(202)
+    const groupMessage = { ...f.message(`group-${index}`), nativeKind: 'group', roomKey: 'unrelated-group' }
+    expect(await f.wire.post(groupMessage)).toBe(202)
   }
   await vi.waitFor(async () => expect((await f.records()).filter(r => r.code === 'MOTE_CHAT_QUOTA_EXHAUSTED')).toHaveLength(7))
   const report = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
