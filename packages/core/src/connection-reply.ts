@@ -7,7 +7,10 @@ import { rpcRecord } from './rpc-data.js'
 export type ConnectionReplyReference = { sourceMessageId: string; operationId: string; ingressId?: string }
 export type ConnectionReplyInspect = ConnectionReplyReference & { includePresentation?: true }
 export type ConnectionReplyMention = { kind: 'requester' } | { kind: 'user'; userId: string }
-export type ConnectionReplyInput = ConnectionReplyReference & ({ body: string; mention?: ConnectionReplyMention } | { body?: never; mention: ConnectionReplyMention })
+export type ConnectionReplyInput = ConnectionReplyReference & {
+  /** Optional bounded observation after private admission. Never part of the operation identity. */
+  waitMs?: number
+} & ({ body: string; mention?: ConnectionReplyMention } | { body?: never; mention: ConnectionReplyMention })
 export type ConnectionReplyReceipt = ConnectionReplyReference & {
   deliveryOperationIds: string[]
   /** Readable observations. A retained ID without an observation is unconfirmed. */
@@ -29,6 +32,12 @@ export const isConnectionReplyMethod = (value: unknown): value is ConnectionRepl
 
 const REFERENCE = ['sourceMessageId', 'operationId']
 const exactId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)
+export function connectionReplyWait(value: unknown): { waitMs?: number } {
+  if (value === undefined) return {}
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 30_000)
+    throw new AgentMuxError('Reply waitMs must be an integer from 1 to 30000.', 'INVALID_CONTROL_REQUEST')
+  return { waitMs: value }
+}
 export function parseConnectionReplyMention(value: unknown, code = 'INVALID_CONTROL_REQUEST'): ConnectionReplyMention {
   const p = rpcRecord(value, ['kind', 'userId'], code)
   if (p.kind === 'requester' && p.userId === undefined) return { kind: 'requester' }
@@ -40,7 +49,7 @@ export function parseConnectionReplyInput(method: 'connection.reply.inspect', va
 export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyInspect
 export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyInspect {
   const send = method === 'connection.reply'
-  const p = rpcRecord(value, send ? [...REFERENCE, 'ingressId', 'body', 'mention'] : [...REFERENCE, 'ingressId', 'includePresentation'], 'INVALID_CONTROL_REQUEST')
+  const p = rpcRecord(value, send ? [...REFERENCE, 'ingressId', 'body', 'mention', 'waitMs'] : [...REFERENCE, 'ingressId', 'includePresentation'], 'INVALID_CONTROL_REQUEST')
   // Reply operations retain the original owner's literal IDs, including those
   // already saved through the old command.
   if (!exactId(p.sourceMessageId) || typeof p.operationId !== 'string' || !p.operationId.trim() ||
@@ -52,8 +61,9 @@ export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: 
   }
   const reference = { sourceMessageId: p.sourceMessageId, operationId: p.operationId, ...(typeof p.ingressId === 'string' ? { ingressId: p.ingressId } : {}) }
   if (!send) return { ...reference, ...(p.includePresentation === true ? { includePresentation: true } : {}) }
+  const reply = { ...reference, ...connectionReplyWait(p.waitMs) }
   const mention = p.mention === undefined ? undefined : parseConnectionReplyMention(p.mention)
-  return typeof p.body === 'string' ? { ...reference, body: p.body, ...(mention ? { mention } : {}) } : { ...reference, mention: mention! }
+  return typeof p.body === 'string' ? { ...reply, body: p.body, ...(mention ? { mention } : {}) } : { ...reply, mention: mention! }
 }
 
 export function parseConnectionReplyResult(value: unknown, input: ConnectionReplyReference): ConnectionReplyReceipt {

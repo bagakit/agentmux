@@ -86,7 +86,7 @@ export type MoteChatAllocate = {
   total: number
 }
 export type MoteChatReplyReference = { ingressId: string; route: 'original-owner' | 'unconfirmed' }
-export type MoteChatReplyInput = Pick<MoteChatReplyReference, 'ingressId'> & { operationId: string; body: string; sourceMessageId?: string; mention?: import('../connection-reply.js').ConnectionReplyMention }
+export type MoteChatReplyInput = Pick<MoteChatReplyReference, 'ingressId'> & { operationId: string; body: string; sourceMessageId?: string; waitMs?: number; mention?: import('../connection-reply.js').ConnectionReplyMention }
 export type MoteChatReplyOperation = { operationId: string; action: 'reply'; target: MoteChatTarget; ingressId: string; deliveryOperationIds: string[]; binding: import('../room-binding-contract.js').RoomBinding }
 export type MoteChatReplyResult = { operation: MoteChatReplyOperation; deliveries: ConnectionDelivery[] }
 /** Shared by explicit reply history and the body-free intake diagnosis. */

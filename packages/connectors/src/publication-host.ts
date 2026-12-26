@@ -1239,6 +1239,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   close(): void {
     if (this.closed) return
     this.closed = true; clearInterval(this.timer)
+    this.store.releaseReplyWaiters()
     this.speakerLifetime.abort(); this.portraitReads.clear()
     for (const lane of this.lanes.values()) this.stopLane(lane)
     this.lanes.clear()

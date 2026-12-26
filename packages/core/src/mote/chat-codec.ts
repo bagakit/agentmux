@@ -2,7 +2,7 @@ import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMoteConnectionValues, parseMotePreferencesTarget, sameMotePreferencesTarget } from './preferences.js'
 import { parseConnectionDelivery } from '../connection-delivery-codec.js'
-import { parseConnectionReplyMention } from '../connection-reply.js'
+import { connectionReplyWait, parseConnectionReplyMention } from '../connection-reply.js'
 import { parseConnectionActor, parseRoomBinding } from '../room-binding-codec.js'
 import { parseMoteChatDiagnosis } from './chat-diagnosis.js'
 import { MOTE_GROUP_REPLY_MODES, isMoteChatReplyStatus, moteChatGroupLaneKey, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatReplyEntry, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
@@ -169,9 +169,9 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { ...scope, save: { operationId: text(save.operationId, code), expectedRevision: revision(save.expectedRevision, code), mode: parseMoteGroupReplyMode(save.mode, code) } } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.reply') {
-    const p = fields(value, ['operationId', 'ingressId', 'body', 'sourceMessageId', 'mention'], ['operationId', 'ingressId', 'body'], code)
+    const p = fields(value, ['operationId', 'ingressId', 'body', 'sourceMessageId', 'mention', 'waitMs'], ['operationId', 'ingressId', 'body'], code)
     if (typeof p.body !== 'string' || !p.body.trim()) fail(code)
-    return { operationId: text(p.operationId, code), ingressId: text(p.ingressId, code), body: p.body, ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }), ...(p.mention === undefined ? {} : { mention: parseConnectionReplyMention(p.mention, code) }) } as MoteChatParamsMap[M]
+    return { operationId: text(p.operationId, code), ingressId: text(p.ingressId, code), body: p.body, ...connectionReplyWait(p.waitMs), ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }), ...(p.mention === undefined ? {} : { mention: parseConnectionReplyMention(p.mention, code) }) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.diagnose') {
     const p = fields(value, ['target', 'conversationKind', 'includeSource'], ['target'], code)

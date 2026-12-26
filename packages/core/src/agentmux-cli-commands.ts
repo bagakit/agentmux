@@ -2282,14 +2282,14 @@ finish: add {ticket,draft,preserve?}. draft is {path,expectedResource,expectedRe
   })),
   { ...empty('settings.appearance.watch', 'Observe the original client appearance snapshot and later changes; cancel only this reader.'), stream: true,
     details: 'Opening contains the current owner sourceId and revision. Later snapshots are newer values from that owner; they are observations, not configuration writes. Disconnect preserves the last confirmed theme; reopen to read the current owner.' },
-  command('connection.reply', '--source MID --operation-id ID [--text TEXT] [--mention-back | --mention USER_ID]', 'Reply to an original external message with this Session’s exact reply authority.',
-    { '--source': 'data', ...OP, '--text': 'data', '--mention-back': 'boolean', '--mention': 'data' }, f => {
+  command('connection.reply', '--source MID --operation-id ID [--text TEXT] [--mention-back | --mention USER_ID] [--wait-ms N]', 'Reply to an original external message with this Session’s exact reply authority.',
+    { '--source': 'data', ...OP, '--text': 'data', '--mention-back': 'boolean', '--mention': 'data', '--wait-ms': 'value' }, f => {
       const requester = f.booleans.has('--mention-back'), userId = value(f, '--mention')
       if (requester && userId !== undefined) invalid('Use either --mention-back or --mention.')
       const body = value(f, '--text')
-      return parseConnectionParams('connection.reply', { sourceMessageId: id(f, '--source', true), operationId: id(f, '--operation-id'), ...(body === undefined ? {} : { body }),
+      return parseConnectionParams('connection.reply', { ...numbers(f, { '--wait-ms': 'waitMs' }), sourceMessageId: id(f, '--source', true), operationId: id(f, '--operation-id'), ...(body === undefined ? {} : { body }),
         ...(requester ? { mention: { kind: 'requester' } } : userId === undefined ? {} : { mention: { kind: 'user', userId } }) })
-    }, 'Use the original input MID. Private reply takes --text and may mention only its requester. In a shared chat, request one optional mention before writing the final response in the Agent conversation. Omit --text there. Inspect with the same MID and operation ID. The delivery address shows the requested native effects; its confirmed mapping shows observed platform effects.'),
+    }, 'Use the original input MID. Private reply takes --text and may mention only its requester. By default it returns after admission. --wait-ms 1–30000 waits for the original private delivery receipts. Only confirmed receipts for all fragments prove delivery. On timeout keep the same MID and operation ID. Shared mentions return immediately. In a shared chat, request one optional mention before writing the final response in the Agent conversation. Omit --text there. Inspect with the same MID and operation ID. The delivery address shows the requested native effects; its confirmed mapping shows observed platform effects.'),
   command('connection.reply.inspect', '--source MID --operation-id ID [--presentation]', 'Read the original external reply without resending. Add --presentation to read recorded avatar stages.',
     { '--source': 'data', '--presentation': 'boolean', ...OP }, f => parseConnectionParams('connection.reply.inspect',
       { sourceMessageId: id(f, '--source', true), operationId: id(f, '--operation-id'), ...(f.booleans.has('--presentation') ? { includePresentation: true } : {}) })),

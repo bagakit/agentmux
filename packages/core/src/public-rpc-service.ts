@@ -1541,7 +1541,8 @@ export class AgentMuxRpcService {
     }
     if (method === 'connection.reply' && (!('body' in input) || input.body === undefined)) throw new AgentMuxError('An explicit private reply requires its text.', 'INVALID_CONTROL_REQUEST')
     const result = await this.callOriginalMoteReply(method === 'connection.reply' ? 'space.mote.chat.reply' : 'space.mote.chat.inspect',
-      'body' in input && input.body !== undefined ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body, ...(input.mention ? { mention: input.mention } : {}) }
+      'body' in input && input.body !== undefined ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body,
+        ...(input.waitMs === undefined ? {} : { waitMs: input.waitMs }), ...(input.mention ? { mention: input.mention } : {}) }
         : { operationId: input.operationId, ...('includePresentation' in input && input.includePresentation ? { includePresentation: true } : {}) },
       context, source)
     if (result.operation?.action !== 'reply') throw source.mismatch()

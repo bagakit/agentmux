@@ -289,6 +289,7 @@ const rateLimitAvailable = (alias: string) => `NOT EXISTS (
 /** Connector-owned publication facts, not another Agent history or lifecycle. Borrows the Host database. */
 export class PublicationStore {
   private readonly decisionWrite: StatementSync
+  private readonly replyWaiters = new Map<string, Set<(settled?: PublicationOperation) => void>>()
 
   constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>,
     private readonly quietGroupResponse?: (bindingId: string, text: string) => string | undefined,
@@ -679,6 +680,43 @@ export class PublicationStore {
   }
   pendingInputOnlyFeedback(): PublicationOperation[] {
     return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ${inputOnlyFeedbackOpen} ORDER BY ordinal`).all().map(row => this.read(row)!)
+  }
+  /** Subscribe synchronously from the original admission snapshot. Only the
+   * committed settlement wakes its readers. No observer drives the Outbox. */
+  waitForReply(deliveries: readonly ConnectionDelivery[], waitMs: number, signal?: AbortSignal): Promise<void> | undefined {
+    if (signal?.aborted || deliveries.some(d => ['not-applied', 'cancelled', 'superseded'].includes(d.state))) return
+    const ids = deliveries.filter(d => d.receipt?.state !== 'confirmed').map(d => d.operationId)
+    if (!ids.length) return
+    const pending = new Set(ids)
+    return new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', finish)
+        for (const id of ids) {
+          const observers = this.replyWaiters.get(id)
+          observers?.delete(observe)
+          if (!observers?.size) this.replyWaiters.delete(id)
+        }
+        resolve()
+      }
+      const observe = (settled?: PublicationOperation) => {
+        if (settled && settled.receipt?.state === 'confirmed') {
+          pending.delete(settled.operationId)
+          if (pending.size) return
+        } else if (settled && !['not-applied', 'cancelled', 'superseded'].includes(settled.state)) return
+        finish()
+      }
+      const timer = setTimeout(finish, waitMs)
+      signal?.addEventListener('abort', finish, { once: true })
+      for (const id of ids) {
+        let observers = this.replyWaiters.get(id)
+        if (!observers) this.replyWaiters.set(id, observers = new Set())
+        observers.add(observe)
+      }
+    })
+  }
+  releaseReplyWaiters(): void {
+    for (const observers of this.replyWaiters.values()) for (const observe of observers) observe()
   }
   pendingMoteReplies(): PublicationOperation[] {
     return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} AND ordinal IN (SELECT MIN(ordinal) FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} GROUP BY projection_id) ORDER BY ordinal`).all().map(row => this.read(row)!)
@@ -2198,7 +2236,7 @@ export class PublicationStore {
   }
   settle(operationId: string, attempt: number, value: PublicationReceipt, advice?: PublicationRateLimitAdvice): PublicationOperation {
     const result = parseReceipt(value)
-    return this.transaction(() => {
+    const committed = this.transaction(() => {
       const original = this.inspect(operationId)
       if (!original) throw new AgentMuxError('The original publication operation is unknown.', 'UNKNOWN_PUBLICATION_OPERATION')
       const dispatch = this.database.prepare('SELECT receipt_json FROM connector_publication_attempt WHERE operation_id=? AND attempt=?').get(operationId, attempt)
@@ -2258,6 +2296,9 @@ export class PublicationStore {
       }
       return settled
     })
+    const observers = this.replyWaiters.get(operationId)
+    if (observers) for (const observe of observers) observe(committed)
+    return committed
   }
   attempts(operationId: string): Array<{ attempt: number; receipt: PublicationReceipt | null }> {
     return this.database.prepare('SELECT attempt,receipt_json FROM connector_publication_attempt WHERE operation_id=? ORDER BY attempt').all(operationId).map(row => ({ attempt: Number(row.attempt), receipt: row.receipt_json ? parseReceipt(JSON.parse(String(row.receipt_json))) : null }))

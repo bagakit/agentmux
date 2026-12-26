@@ -351,19 +351,40 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     }
   }
   async reply(value: MoteChatReplyInput, context: MoteChatCallContext) {
-    const input = parseMoteChatParams('space.mote.chat.reply', value); await context.assertCurrent?.()
+    // Observation time is not part of a saved reply's intent, including a
+    // retry of an operation written before bounded waiting was supported.
+    const { waitMs, ...input } = parseMoteChatParams('space.mote.chat.reply', value)
+    await context.assertCurrent?.()
     const intent = encode({ method: 'reply', input, actor: context.actor, hostId: context.agentHostId })
+    const unavailable = () => fail('MOTE_CHAT_STORAGE_UNCONFIRMED', 'The original reply observation changed. Inspect the same operation ID.')
     const inspectOriginal = () => {
       const original = this.originalOperation(input.operationId, intent)
       if (!original) return null
       if (original.action !== 'reply') return fail('MOTE_CHAT_OPERATION_CONFLICT', 'This operation already belongs to another original intent.')
-      const source = this.store.reply(original.operationId)?.source
-      if (!source) return fail('MOTE_CHAT_STORAGE_UNCONFIRMED', 'The original reply source could not be read. Keep this operation ID and inspect it.')
-      this.assertReplyCaller(source, context)
-      return { operation: original, deliveries: this.replyDeliveries(original) }
+      const saved = this.store.reply(original.operationId)
+      if (!saved?.source || !Array.isArray(saved.payloads) || saved.source.ingressId !== input.ingressId || original.ingressId !== input.ingressId ||
+        original.operationId !== input.operationId || saved.payloads.length !== original.deliveryOperationIds.length) return unavailable()
+      this.assertReplyCaller(saved.source, context)
+      return { operation: original, deliveries: this.replyDeliveries(original, false, saved) }
+    }
+    const finish = async (result: NonNullable<ReturnType<typeof inspectOriginal>>) => {
+      const admitted = parseMoteChatResult('space.mote.chat.reply', result, input)
+      if (waitMs === undefined || admitted.deliveries.length !== admitted.operation.deliveryOperationIds.length) return admitted
+      context.signal?.throwIfAborted()
+      const store = this.options.publication?.()?.store
+      const observation = store?.waitForReply(admitted.deliveries, waitMs, context.signal)
+      if (!observation) return admitted
+      await observation
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      if (this.options.publication?.()?.store !== store) return unavailable()
+      const current = inspectOriginal()
+      if (!current || !same(current.operation, admitted.operation)) return unavailable()
+      return parseMoteChatResult('space.mote.chat.reply', current, input)
     }
     const original = inspectOriginal()
-    if (original) return parseMoteChatResult('space.mote.chat.reply', original, input)
+    if (original) return finish(original)
     const source = this.replySource(this.intake().readMessage(input.ingressId))
     this.assertReplyCaller(source, context, true)
     const delivery = await this.intake().inspect({ ingressId: input.ingressId })
@@ -391,7 +412,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       return { operation, deliveries: this.replyDeliveries(operation) }
     })
     publication.wakeNotices()
-    return parseMoteChatResult('space.mote.chat.reply', result, input)
+    return finish(result)
   }
   async diagnose(value: MoteChatDiagnosisInput, context?: MoteChatCallContext) {
     const input = parseMoteChatParams('space.mote.chat.diagnose', value)
