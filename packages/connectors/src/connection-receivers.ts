@@ -44,7 +44,7 @@ const RECOVERY_BATCH = 25
 const notTested = { state: 'unknown', reason: 'not-tested' } as const
 const notStarted = { state: 'unknown', reason: 'not-started' } as const
 const failedStartup = (reason: NonNullable<ConnectionObservation['transport']['reason']>): ConnectionReceiverStages => ({
-  authentication: reason === 'check-failed' ? notTested : { state: 'unavailable', reason },
+  authentication: reason === 'check-failed' || reason === 'adapter-unavailable' ? notTested : { state: 'unavailable', reason },
   transport: { state: 'unavailable', reason }
 })
 
@@ -210,7 +210,11 @@ export class ConnectionReceivers {
       } finally {
         if (lane.receiver !== receiver) closeReceiver(receiver)
       }
-    } catch { if (!lane.abort.signal.aborted && !observed) lane.startup = failedStartup('check-failed') }
+    } catch (error) {
+      // Failure to load the registered leaf precedes any platform authentication.
+      if (!lane.abort.signal.aborted && !observed) lane.startup = failedStartup(
+        error instanceof AgentMuxError && error.code === 'CONNECTION_ADAPTER_UNAVAILABLE' ? 'adapter-unavailable' : 'check-failed')
+    }
     finally { lane.opening = false }
   }
   private defer(lane: Lane, ingressId: string): void {
