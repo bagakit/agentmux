@@ -41,7 +41,10 @@ describe('设置搜索', () => {
     expect(all.length, '空查询应返回全部 section').toBeGreaterThan(1)
     expect(visibleSettingsSections('tmux').map((section) => section.id)).toEqual(['general'])
     expect(visibleSettingsSections('worktree').map((section) => section.id)).toEqual(['space'])
-    expect(visibleSettingsSections('copy').map(section => section.id)).toEqual(['general', 'capsule'])
+    expect(visibleSettingsSections('copy').map(section => section.id)).toEqual(['general', 'inapp-conversation', 'capsule'])
+    for (const keyword of ['图片模板', '视觉模版', 'Image template']) {
+      expect(visibleSettingsSections(keyword).map(section => section.id)).toEqual(['inapp-conversation'])
+    }
     for (const keyword of ['clipboard', 'tilde', '~', 'absolute']) {
       expect(visibleSettingsSections(keyword).map((section) => section.id)).toEqual(['general'])
     }

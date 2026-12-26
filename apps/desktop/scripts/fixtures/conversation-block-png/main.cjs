@@ -339,6 +339,56 @@ app.whenReady().then(async () => {
       await wait(`!${menu} && document.querySelectorAll('${sourceButton}')[1].dataset.copyState==='copied'`, 'Keyboard directly copies second image')
       assert.ok(await run(`document.activeElement===document.querySelectorAll('${actions}')[1] && ${codeScroller}.scrollLeft>0 && !document.querySelector("dialog")`), 'Focus and code scroll position retained')
       await capture('combined-copied-narrow')
+      if (mode === 'current' || mode === 'templates') {
+        win.setContentSize(880,480)
+        const styles = {}
+        for (const [template, icon] of [['aurora','qingzhuan'],['sunrise','qingzhuan'],['paper','qingzhuan'],['paper','classic']]) {
+          await run(`pngScene.updateThemeSelection({appAppearance:'${template==='sunrise'?'dark':'light'}'}); pngScene.settings('${icon}')`)
+          const choice = '[data-settings-field="image-template"] input[value="'+template+'"]'
+          await wait('document.querySelectorAll(".conversation-templates img").length===3 && [...document.querySelectorAll(".conversation-templates img")].every(e=>e.naturalWidth>0)', 'Three real template previews')
+          await click(choice)
+          await wait(`document.querySelector('${choice}').checked`, 'Template selected')
+          if (icon==='qingzhuan') {
+            if (template === 'paper') win.setContentSize(390,620)
+            await capture('settings-'+template)
+          }
+          win.setContentSize(1080,760)
+          for (const kind of icon==='classic' ? ['timing'] : ['timing','code','diagram']) {
+            await run(`pngScene.show('${kind}');pngScene.painted.length=0`)
+            await wait(`!!document.querySelector('${actions}')`,'Active template consumer')
+            if (kind==='code') await wait('!!document.querySelector(".md-block-code .hljs-keyword")','Syntax coloring ready')
+            if (kind==='diagram') await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth','Mermaid ready')
+            const before = imageWrites
+            await openActions(kind==='timing' ? 4 : 3)
+            await click('[role=menuitem]',1)
+            await wait('!!document.querySelector(".md-block-actions [data-copy-state=copied]")','Template image copied')
+            assert.equal(imageWrites, before+1)
+            const bytes = Buffer.from(copied.dataUrl.split(',')[1],'base64')
+            const name = template+'-'+kind+(icon==='classic' ? '-classic' : '')
+            if (mode === 'current') await writeFile(join(out,name+'.png'),bytes)
+            if (kind==='timing') {
+              const text = await run('pngScene.painted.map(p=>p.text).join("")')
+              assert.ok(text.includes('首轮及各轮间等待') && text.includes('92.400 秒'), 'Original table text and last value')
+              assert.equal(await run('pngScene.painted.filter(p=>p.text==="AMUX").length'),1)
+              if (icon==='classic') assert.ok(!bytes.equals(styles.paper), 'Changing the App icon changes the signature')
+              else {
+                assert.ok(!Object.values(styles).some(other=>bytes.equals(other)), 'Different templates change the exported pixels')
+                styles[template] = bytes
+                subject = name+'-saved'
+                await openActions()
+                await click('[role=menuitem]',3)
+                await wait(`!!(${findButton}) && !(${findButton}).disabled`, 'Template preview ready')
+                await click('dialog [aria-label="Save PNG"]')
+                await wait('document.querySelector("dialog").innerText.includes("PNG saved")','Template saved')
+                assert.ok(bytes.equals(await readFile(join(out,subject+'.png'))),'Copy and save use the same selected template')
+                await click('dialog .image-annotation-editor__cancel')
+                await wait('!document.querySelector("dialog")','Template preview dismissed')
+              }
+            }
+          }
+        }
+        report.templates = Object.keys(styles)
+      }
       await writeFile(join(out,'receipt.json'),JSON.stringify(report,null,2))
       console.log(JSON.stringify(report))
     renderer.dispose(); win.destroy(); app.exit(0)

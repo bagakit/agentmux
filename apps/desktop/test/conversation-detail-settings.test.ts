@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '../../../packages/core/src/control-host.js'
@@ -22,11 +22,24 @@ it('discovers, writes, observes and reopens the same reading choice through the 
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const cli = (args: string[]) => runCompiledObjectCli(['settings', ...args], objectCliEnvironment(directory))
+  // Cold-start migrations can add a Scratch workspace. Reopen a copy so those
+  // migrations never rewrite the live owner's file behind its back.
+  async function reopen() {
+    const path = join(directory, 'reopened.json')
+    await copyFile(f.store.filePath, path)
+    return new ConfigStore(path).get()
+  }
   const reader = await rpc.subscribe('settings.appearance.watch', {}, {
     onInitial: value => snapshots.push(value.observation), onEvent: event => { if (event.type === 'snapshot') snapshots.push(event.data) }
   })
   try {
     const original = await f.bytes()
+    const template = 'appearance.conversationImageTemplate'
+    const templates = await cli(['inspect', template])
+    expect(templates.code, templates.stderr).toBe(0)
+    expect(JSON.parse(templates.stdout).result.entries).toEqual([expect.objectContaining({
+      key: template, enum: ['aurora', 'sunrise', 'paper'], default: 'aurora', value: 'aurora'
+    })])
     const found = await cli(['inspect', 'appearance.conversationDetailLevel'])
     expect(found.code, found.stderr).toBe(0)
     expect(JSON.parse(found.stdout).result.entries).toEqual([expect.objectContaining({ key: 'appearance.conversationDetailLevel',
@@ -37,11 +50,18 @@ it('discovers, writes, observes and reopens the same reading choice through the 
       const result = await cli(['set', 'appearance.conversationDetailLevel', value])
       expect(result.code, result.stderr || result.stdout).toBe(0)
       expect(JSON.parse(result.stdout).result.entry.value).toBe(value)
-      expect((await new ConfigStore(f.store.filePath).get()).appearance.conversationDetailLevel).toBe(value)
+      expect((await reopen()).appearance.conversationDetailLevel).toBe(value)
       for (let i = 0; i < 100 && snapshots.at(-1)?.values.conversationDetailLevel !== value; i++) await new Promise(done => setTimeout(done, 5))
       expect(snapshots.at(-1)?.values.conversationDetailLevel, 'actual-appearance-reader-follows-detail-only-edits').toBe(value)
     }
+    const written = await cli(['set', template, 'sunrise'])
+    expect(written.code, written.stderr).toBe(0)
+    expect(JSON.parse(written.stdout).result.entry.value).toBe('sunrise')
+    expect((await reopen()).appearance.conversationImageTemplate).toBe('sunrise')
+    await rpc.call('settings.set', { key: template, value: 'paper' })
+    expect((await reopen()).appearance.conversationImageTemplate).toBe('paper')
     const bytes = await f.bytes()
+    expect((await cli(['set', template, 'unknown'])).code).not.toBe(0)
     expect((await cli(['set', 'appearance.conversationDetailLevel', 'title-impostor'])).code).not.toBe(0)
     expect(await f.bytes()).toBe(bytes)
     expect(new Set(operations)).toEqual(new Set(['settings.get', 'settings.set']))

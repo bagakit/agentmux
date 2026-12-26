@@ -1,3 +1,7 @@
+import { ConversationImageTemplates } from '../../../src/renderer/src/components/settings/ConversationImageTemplates'
+import { useAppStore } from '../../../src/renderer/src/store'
+import type { AppConfig } from '../../../src/shared/contracts'
+import '../../../src/renderer/src/components/settings/conversation-settings.css'
 import { createRoot } from 'react-dom/client'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { ConversationMessage } from '../../../../../packages/client-ui/src/components/ConversationMessage'
@@ -39,7 +43,12 @@ const labeledEdge = (direction: string, label: string) => [
   '```mermaid', 'flowchart ' + direction, '  A[Draft] -->|' + label + '| B[Publish]',
   '  linkStyle 0 stroke:#ff00ff,stroke-width:4px', '```'
 ].join('\n')
-const samples: Record<string,string> = { table, code, diagram, combined: [code,diagram].join('\n\n'),
+const timing = [
+  '| 阶段 | 耗时 |', '| :--- | ---: |',
+  '| 输入记录到原生接收 | 2.445 秒 |', '| 14 次前置工具调用 | 21.202 秒 |', '| 首轮及各轮间等待 | 66.853 秒 |',
+  '| 发起回复到入队 | 1.900 秒 |', '| 合计 | 92.400 秒 |'
+].join('\n')
+const samples: Record<string,string> = { timing, table, code, diagram, combined: [code,diagram].join('\n\n'),
   horizontal: labeledEdge('LR', 'Approved'), vertical: labeledEdge('TD', '审核通过'),
   comparison: [
     '| 操作 | 应发送 | 实际发送 | macOS |',
@@ -72,6 +81,16 @@ function show(kind: string, unrelated = 0) {
       speaker={{role:'agent', id:'reader-session'}} content={'Other message ' + i + '\n\n| Item | Result |\n| --- | --- |\n| Other | Ready |'} />)}
   </main></DesktopClientUiProvider>)
 }
+// Isolate the style input. ConfigOwner persistence and the full settings pane are exercised in the settings suite.
+function settings(icon: 'qingzhuan' | 'classic' = 'qingzhuan') {
+  const appearance = { ...useAppStore.getState().config?.appearance, appIcon: icon }
+  useAppStore.setState({ config: { appearance } as AppConfig })
+  root.render(<main className="conversation-settings"><ConversationImageTemplates active icon={icon}
+    value={appearance.conversationImageTemplate} onChange={conversationImageTemplate => {
+      useAppStore.setState({ config: { appearance: { ...appearance, conversationImageTemplate } } as AppConfig })
+      settings(icon)
+    }} /></main>)
+}
 const source = (kind: string) => samples[kind]!.split('\n').slice(1,-1).join('\n')
 // In each two-node fixture the line passes through the middle of the label.
 // Sample the decoded thumbnail, including the composited fill and SVG opacity.
@@ -95,5 +114,5 @@ function edgeInk(horizontal: boolean) {
   }
   return ink
 }
-Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison, source, edgeInk } })
+Object.assign(window, { pngScene:{ show, settings, painted, updateThemeSelection, comparison: samples.comparison, source, edgeInk } })
 show('table')

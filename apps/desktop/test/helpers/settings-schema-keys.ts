@@ -21,7 +21,7 @@ export async function scalarSettingsSchemaKeys(sourceFile: string | URL = new UR
     // Opaque persisted values with one editable public setting. The schema accepts
     // historical payloads; callers still see one setting at the original key.
     if (['appearance.conversationDetailLevel', 'appearance.conversationShowSendReceipts',
-      'appearance.conversationConfirmedSendReceipt', 'focus.projects', 'focus.zonePresentations',
+      'appearance.conversationConfirmedSendReceipt', 'appearance.conversationImageTemplate', 'focus.projects', 'focus.zonePresentations',
       'goals.freshness', 'goals.loop'].includes(prefix)) return [prefix]
     if (prefix === 'goalsCommonActions') return [`${prefix}.collapsed`]
     if (ts.isIdentifier(expression)) {
