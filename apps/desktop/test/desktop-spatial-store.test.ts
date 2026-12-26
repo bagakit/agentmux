@@ -118,9 +118,9 @@ it('cold restore drops only detached private mirrors with exact local retirement
     protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
   vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner });
   const gate = deferred<void>();
-  const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, agentSessionId) => ({
-    kind: 'retired-agent', hostId, agentSessionId, source: 'user', observedAt: 42,
-    run: { runId: ['stopped', 'legacy'].includes(agentSessionId) ? 'run-' + agentSessionId : 'another-run' }
+  const inspection = vi.spyOn(api.sessions, 'inspectStop').mockImplementation(async ({ agentSessionId, run }) => ({
+    agentSessionId, expectedRun: run, phase: ['stopped', 'legacy'].includes(agentSessionId) ? 'retired' : 'unconfirmed',
+    retiredAt: 42, observedAt: 55, canRetry: false
   }));
   let reopen = false;
   const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => {
@@ -163,7 +163,9 @@ it('cold restore drops only detached private mirrors with exact local retirement
   expect(live.mountedSpaceInputs).toEqual(mountedSpaceInputs);
   expect((await store.read())!.graph.tabs).toEqual(graph.tabs);
   expect(read.mock.calls.map(([item]) => item.agentSessionId).sort()).toEqual(['active', 'changed', 'foreign-run', 'legacy', 'legacy', 'mounted', 'other-host', 'queued', 'reopened', 'reopened', 'reopening', 'retired', 'retired', 'stopped', 'stopped', 'unknown']);
-  expect(creation.mock.calls).toEqual([['local', 'stopped'], ['local', 'legacy'], ['local', 'foreign-run']]);
+  expect(inspection.mock.calls).toEqual(['stopped', 'legacy', 'foreign-run'].map(agentSessionId => [
+    { kind: 'agent', hostId: 'local', agentSessionId, run: { runId: 'run-' + agentSessionId } }
+  ]));
 });
 function aliasSession() {
   const session = agent('original-pane-alias');
@@ -726,3 +728,105 @@ describe('a stalled workface save in the actual Store', () => {
     } finally { vi.useRealTimers() }
   })
 })
+it('finishes a deferred retirement check when both original readers settle and folds a concurrent refresh into that check', async () => {
+  const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+  await store.commit({ expectedRevision: 0, graph });
+  const tab = mirror('waiting'), { reference } = tab.source, key = spaceMountKey(reference);
+  const target = { reference, hostId: 'local', zoneId: 'selected', workspaceId: 'elsewhere' };
+  const owner = { availability: 'connected' as const, runtimeId: reference.runtimeId, ownerInstanceId: 'first',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
+  const opening = { reference, source: owner, revision: 1 };
+  const gate = deferred<void>();
+  vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner });
+  let retried = false;
+  const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => {
+    if (!retried) { retried = true; await gate.promise; throw Error('Initial observation unavailable') }
+    return { reference, issue: null, source: { agentSessionId: reference.agentSessionId, hostId: 'local',
+      state: 'retired', retiredAt: 42, history: { providerId: 'codex', executorId: 'codex', workspacePath: project.path,
+        createdAt: 1, creation: { createOperationId: 'waiting', initialPrompt: 'confirmed', createdRun: { runId: 'run-waiting' } } } } };
+  });
+  useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: {} },
+    mountedSpaceInputs: { [key]: { target, drafts: {} } } });
+  const state = useAppStore.getState;
+  state().observeSpaceMount(target, { reading: true });
+  state().observeSpaceMountSessions(target, { begin: true });
+  disposers.push(await state().initialize());
+  expect(state().tabs[tab.id]).toBeDefined();
+  const snapshot = { ...opening, scope: { space: null, bindings: [], zones: [], tabs: [], regions: [] } };
+  state().observeSpaceMount(target, { reading: false, snapshot });
+  expect(read).not.toHaveBeenCalled();
+  state().observeSpaceMountSessions(target, { opening });
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await state().refreshSpatialState();
+  expect(read).toHaveBeenCalledOnce();
+  gate.resolve();
+  await vi.waitFor(() => expect(state().tabs[tab.id]).toBeUndefined());
+  expect(read).toHaveBeenCalledTimes(3);
+  const saved = useAppStore.persist.getOptions().partialize!(state());
+  expect(saved.restoredWorkbench?.tabs[tab.id]).toBeUndefined();
+  expect(saved.mountedSpaceInputs).toEqual({ [key]: { target, drafts: {} } });
+});
+
+
+it('rechecks only on local readiness and ignores a retired result after the workbench is disposed', async () => {
+  const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+  await store.commit({ expectedRevision: 0, graph });
+  const tab = mirror('disconnected'), { reference } = tab.source;
+  const owner = { availability: 'connected', runtimeId: reference.runtimeId, ownerInstanceId: 'original-owner',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
+  const readOwner = vi.spyOn(api.spatial, 'owner').mockRejectedValueOnce(Error('offline')).mockResolvedValue({ owner });
+  const pending = deferred<void>();
+  const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => {
+    await pending.promise;
+    return { reference, issue: null, source: { agentSessionId: reference.agentSessionId, hostId: 'local', state: 'retired', retiredAt: 42 } };
+  });
+  const inspection = vi.spyOn(api.sessions, 'inspectStop');
+  const state = useAppStore.getState;
+  useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: {} },
+    mountedSpaceInputs: { [spaceMountKey(reference)]: { target: { reference, hostId: 'local', zoneId: 'zone', workspaceId: 'folder' }, drafts: {} } } });
+  const dispose = await state().initialize();
+  disposers.push(dispose);
+  await vi.waitFor(() => expect(readOwner).toHaveBeenCalledOnce());
+  const ready = (hostId: string) => state().applyEvent({ type: 'core', hostId, event: {
+    type: 'session-observation-state', observation: { state: 'ready', hasSnapshot: true }, evidence: { source: 'agentmux', observedAt: Date.now() }
+  } });
+  ready('remote');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(readOwner).toHaveBeenCalledOnce();
+  ready('local');
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  disposers.pop()!();
+  pending.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(inspection).not.toHaveBeenCalled();
+  expect(state().tabs[tab.id]).toBeDefined();
+});
+
+it('discards retirement evidence when a layout save overlaps the final owner check and the original reopens', async () => {
+  const store = await fixture(), work = workbench('Original');
+  await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(work, []) });
+  const tab = mirror('reopening'), { reference } = tab.source;
+  const owner = { availability: 'connected', runtimeId: reference.runtimeId, ownerInstanceId: 'original-owner',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
+  let reopening = false;
+  vi.spyOn(api.spatial, 'owner').mockImplementation(async expected => {
+    if (expected && !reopening) {
+      const second = createWorkbenchTab('second', { regionId: 'second-region', kind: 'file', workspaceId: 'resource', path: 'second.md' });
+      useAppStore.setState(state => ({ tabs: { ...state.tabs, second }, layouts: { resource: createWorkspaceLayout('group', ['file', 'second']) } }));
+      reopening = true;
+    }
+    return { owner };
+  });
+  const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => ({
+    reference, issue: null, source: { agentSessionId: reference.agentSessionId, hostId: 'local', state: 'retired', retiredAt: 42,
+      ...(reopening && { pendingReopen: {} }),
+      history: { providerId: 'codex', executorId: 'codex', workspacePath: project.path, createdAt: 1,
+        creation: { createOperationId: 'reopening', initialPrompt: 'confirmed', createdRun: { runId: 'run-reopening' } } } }
+  }));
+  useAppStore.setState({ ...work, restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: {} },
+    mountedSpaceInputs: { [spaceMountKey(reference)]: { target: { reference, hostId: 'local', zoneId: 'zone', workspaceId: 'folder' }, drafts: {} } } });
+  disposers.push(await useAppStore.getState().initialize());
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  expect((await store.read())!.graph.tabs.map(item => item.tabId)).toContain('second');
+  expect(useAppStore.getState().tabs[tab.id]).toBeDefined();
+});
