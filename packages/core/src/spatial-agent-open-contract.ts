@@ -106,6 +106,8 @@ export function isHeadlessSpatialAgentOpen(request: { operation: string; content
 }
 /** Spatial intent only. Creation, input and Run facts remain with the original Core Session. */
 export type AgentMuxSpatialAgentOpenRecord = {
+  /** Last Source checkpoint. Neither value authorizes dispatch or proves a Core Start. */
+  localDispatch?: 'placed' | 'claimed'
   forkSource?: import('./agent-fork.js').AgentMuxAgentForkSource
   derivation?: import('./agent-child-relation.js').AgentMuxAgentDerivation
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance

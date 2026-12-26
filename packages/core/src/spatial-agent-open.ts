@@ -11,6 +11,20 @@ import { addTabOrThrow, createWorkspaceLayout, createWorkbenchViewLayout, splitW
 import { AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, parseMoteMainCreationIntent, pendingMoteMainCreation, spatialAgentOpenRecord, spatialAgentOpenDocument, spatialAgentAssociationRecord, type AgentMuxSpatialAgentAssociationRequest, type AgentMuxSpatialAgentAssociationRecord, type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from './spatial-agent-open-contract.js'
 export * from './spatial-agent-open-contract.js'
 
+/**
+ * A Source checkpoint is evidence of progress only. Surface it alongside the
+ * original inspection error, without promoting a missing Session to a failure.
+ */
+export function localAgentDispatchIssue(record: AgentMuxSpatialAgentOpenRecord): import('./space-control.js').AgentMuxSpatialIssue | null {
+  if (record.executionBinding || record.takeover || record.execution.hostId !== 'local') return null
+  const checkpoint = record.localDispatch === 'claimed'
+    ? { code: 'AGENT_OPEN_DISPATCH_CLAIMED', message: 'The original local dispatch was claimed. Execution and the first input remain unconfirmed.' }
+    : record.localDispatch === 'placed'
+      ? { code: 'AGENT_OPEN_PLACEMENT_RECORDED', message: 'The retained checkpoint confirms only placement. It does not establish whether execution was requested.' }
+      : { code: 'AGENT_OPEN_DISPATCH_UNKNOWN', message: 'The original placement has no confirmed local dispatch checkpoint. Execution is unknown.' }
+  return { ...checkpoint, step: 'creation', recovery: 'Inspect the same operation on its original Runtime. Do not repeat creation or the first input.' }
+}
+
 export function spatialAgentOpenDigest(request: AgentMuxSpatialAgentOpenRequest): string {
   return agentCreationIntentDigest({ operation: request.operation, content: request.content, destination: request.destination,
     focus: request.focus, callerAgentSessionId: request.caller?.agentSessionId ?? null, ...(request.moteMain ? { moteMain: request.moteMain } : {}) })
@@ -50,6 +64,7 @@ function spatialAgentOpenDestination(graph: AgentMuxSpatialGraph, request: Agent
 }
 /** Admission and topology are one graph mutation; no Runtime operation occurs here. */
 export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { request: AgentMuxSpatialAgentOpenRequest;
+  localDispatch?: true;
   forkExecutorId?: string;
   derivation?: AgentMuxSpatialAgentOpenRecord['derivation'];
   agentSessionId: string; takeover?: { preparation: AgentTakeoverPreparation; requestDigest: string; sourceAgentMuxNote?: string; optionalContext?: AgentMuxSpatialAgentOpenRecord['takeoverOptionalContext'] }; execution: AgentMuxSpatialAgentOpenRecord['execution']; placement?: AgentMuxSpatialAgentOpenRecord['placement'];
@@ -125,7 +140,11 @@ export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { requ
     runId: null, execution: { hostId: input.execution.hostId, cwd: input.execution.workspacePath,
       ...(input.execution.runtimeId ? { runtimeId: input.execution.runtimeId } : {}) } })
   next.resources['region:' + address.regionId] = structuredClone(input.regionResource)
-  const record: AgentMuxSpatialAgentOpenRecord = { executorId, requestId: input.request.requestId, digest, agentSessionId: input.agentSessionId,
+  if (input.localDispatch && (input.takeover || input.executionBinding || input.execution.hostId !== 'local' ||
+      !input.execution.runtimeId || !input.execution.executorRevision ||
+      input.placement && input.placement.runtimeId !== input.execution.runtimeId))
+    throw new AgentMuxError('The original local execution target is unconfirmed.', 'SPACE_RESOURCE_CHANGED')
+  const record: AgentMuxSpatialAgentOpenRecord = { ...(input.localDispatch ? { localDispatch: 'placed' } : {}), executorId, requestId: input.request.requestId, digest, agentSessionId: input.agentSessionId,
     ...(fork ? { forkSource: structuredClone(fork.source) } : {}),
     ...(input.derivation ? { derivation: structuredClone(input.derivation) } : {}),
     address, execution: structuredClone(input.execution), ...(input.takeover && content.kind === 'new-agent' ? { takeover: parseAgentTakeoverProvenance({ ...input.takeover.preparation, destination: { ...input.takeover.preparation.destination, address } }), takeoverRequestDigest: input.takeover.requestDigest, takeoverContent: structuredClone(content), ...(input.takeover.sourceAgentMuxNote === undefined ? {} : { takeoverSourceAgentMuxNote: input.takeover.sourceAgentMuxNote }), ...(input.takeover.optionalContext === undefined ? {} : { takeoverOptionalContext: structuredClone(input.takeover.optionalContext) }) } : {}), ...(input.placement ? { placement: structuredClone(input.placement) } : {}),

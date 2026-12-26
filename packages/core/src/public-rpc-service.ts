@@ -4608,12 +4608,13 @@ export class AgentMuxRpcService {
         } }
       }
       const originalSpatialState = independentSpatial && originalSpatialRequest?.operation === 'agent.open' ? await this.spatial.readForLayout() : null
-      if (independentSpatial && originalSpatialRequest?.operation === 'agent.open') independentSpatial =
+      const retainedSpatialLaunch = originalSpatialRequest?.operation === 'agent.open' && originalSpatialState &&
+        spatialAgentOpenRecord(originalSpatialState.graph, originalSpatialRequest.requestId)
+      // A later Zone move cannot transfer an admitted operation to another creator.
+      if (independentSpatial && !retainedSpatialLaunch && originalSpatialRequest?.operation === 'agent.open') independentSpatial =
         originalSpatialRequest.content.kind === 'takeover-agent' || isLocalSpatialDerivation(originalSpatialRequest, originalSpatialState?.graph) || isHeadlessSpatialAgentOpen(backgroundCandidate!, originalSpatialState?.graph) || isSpatialAgentAssociation(originalSpatialRequest)
       if (context.handsonPlacement && method === 'agent.open' && !independentSpatial)
         throw new AgentMuxError('The selected Handson Project has no confirmed background creation on this owner. Its original Thread request is retained.', 'MOTE_HANDSON_PROJECT_UNCONFIRMED')
-      const retainedSpatialLaunch = originalSpatialRequest?.operation === 'agent.open' && originalSpatialState &&
-        spatialAgentOpenRecord(originalSpatialState.graph, originalSpatialRequest.requestId)
       if (originalSpatialRequest && isSpatialAgentAssociation(originalSpatialRequest) && !this.ports.callOriginalCore &&
           !(originalSpatialState && spatialAgentAssociationRecord(originalSpatialState.graph, originalSpatialRequest.requestId)) &&
           this.ports.spatialAgentControl?.describe?.().externalAssociation !== 1) throw new AgentMuxError(

@@ -8,6 +8,12 @@ import { spatialAgentOpenDigest, spatialAgentOpenRecord, spatialAgentFact,
   type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from '@agentmux/core/spatial-state'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 
+export type AgentOpenObservation = { request?: AgentMuxSpatialAgentOpenRequest } & (
+  | { mode: 'inspect' | 'replay'; graph: AgentMuxSpatialState['graph'] }
+  | { mode: 'admitted' }
+  | { mode: 'uncertain'; issue: unknown }
+)
+
 type NewAgentRequest = Omit<AgentMuxSpatialAgentOpenRequest, 'content'> & {
   content: Extract<AgentMuxSpatialAgentOpenRequest['content'], { kind: 'new-agent' }>
 }
@@ -27,7 +33,7 @@ export function selectedSpatialExecutor(inventory: AgentMuxHostExecutorInventory
 export async function openSpatialAgentTarget(options: {
   spatial: AgentMuxSpatialStateStore
   runtime(): AgentMuxHeadlessRuntime
-  reconcile(record: AgentMuxSpatialAgentOpenRecord, context: AgentMuxRpcCallContext, issue?: unknown, originalRequest?: AgentMuxSpatialAgentOpenRequest): Promise<AgentMuxSpaceMutationReport>
+  reconcile(record: AgentMuxSpatialAgentOpenRecord, context: AgentMuxRpcCallContext, observation: AgentOpenObservation): Promise<AgentMuxSpaceMutationReport>
   descriptor(record: Pick<AgentMuxSpatialAgentOpenRecord, 'agentSessionId' | 'execution' | 'placement'>, phase: 'launching' | 'attached'): import('@agentmux/core/spatial-state').SpatialJson
   admitAgentOpen?: AgentMuxSpatialStateStore['admitAgentOpen']
   agentMuxContext?(request: AgentMuxSpatialAgentOpenRequest): Promise<string | undefined>
@@ -40,8 +46,11 @@ export async function openSpatialAgentTarget(options: {
   const previous = spatialAgentOpenRecord(state.graph, request.requestId)
   if (previous && previous.digest !== spatialAgentOpenDigest(request)) throw new AgentMuxError('This operation belongs to another original spatial creation intent.', 'SPACE_REQUEST_CONFLICT')
   if (previous) {
-    const observed = await options.reconcile(previous, context, undefined, request)
-    if (observed.outcome === 'opened' || observed.outcome === 'retired') return { operation: 'agent.open' as const, ...observed }
+    const observed = await options.reconcile(previous, context, { mode: 'replay', graph: state.graph, request })
+    // Only a frozen Coordinator or Takeover invocation may continue. A local
+    // placement alone must never be replayed from current launch context.
+    if (observed.outcome === 'opened' || observed.outcome === 'retired' ||
+        previous.execution.hostId === 'local' && !previous.executionBinding && !previous.takeover) return { operation: 'agent.open' as const, ...observed }
   }
   context.signal?.throwIfAborted(); await context.assertCurrent?.()
   const { spaceId, zoneId, tabId, regionId } = request.destination
@@ -117,7 +126,7 @@ export async function openSpatialAgentTarget(options: {
     if (!execution.runtimeId || !execution.executorRevision) throw new AgentMuxError('The original target admission has no confirmed execution identity. Keep its request; no new target was chosen.', 'SPATIAL_CREATION_UNCONFIRMED')
     const admit = () => (options.admitAgentOpen ?? options.spatial.admitAgentOpen.bind(options.spatial))({ request, agentSessionId, placement, execution,
       ...(context.agentTakeover ? { takeover: { preparation: context.agentTakeover.preparation, requestDigest: context.agentTakeover.requestDigest, ...(note === undefined ? {} : { sourceAgentMuxNote: note }) } } : {}),
-      ...(binding ? { executionBinding: binding } : {}), regionResource: options.descriptor({ agentSessionId, execution, placement }, 'launching') })
+      ...(binding ? { executionBinding: binding } : context.agentTakeover ? {} : { localDispatch: true }), regionResource: options.descriptor({ agentSessionId, execution, placement }, 'launching') })
     // Takeover can persist its spatial intent before the Coordinator acknowledges
     // the binding. Recheck the complete saved launch through the same Admit.
     const needsBindingAdmission = !retained && (!previous || Boolean(previous.takeover))
@@ -139,6 +148,9 @@ export async function openSpatialAgentTarget(options: {
     }
     context.signal?.throwIfAborted(); await context.assertCurrent?.()
     const admission = frozenAdmission ?? await admit()
+    let record = admission.record
+    if (!admission.admitted && !binding && !record.takeover)
+      return response = { operation: 'agent.open' as const, ...await options.reconcile(record, context, { mode: 'replay', graph: admission.state.graph, request }) }
     try {
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
       if (binding) await runtime.executionBindings.continueOriginal(binding, context)
@@ -151,10 +163,16 @@ export async function openSpatialAgentTarget(options: {
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         const create = { ...agent, spatialIntent: { tabId: admission.record.address.tabId, regionId: admission.record.address.regionId, executionWorkspaceId: placement.workspaceId } }
         if (admission.record.takeover) await runtime.client.createSpatialHostAgentWithDelivery(create, options.spatial)
-        else await host.client.createHostAgentWithDelivery(create)
+        else {
+          if (!admission.claimLocalDispatch) throw new AgentMuxError('The original dispatch claim is unavailable.', 'SPATIAL_CREATION_UNCONFIRMED')
+          record = await admission.claimLocalDispatch(runtime.ownerIdentity().runtimeId)
+          context.signal?.throwIfAborted(); await context.assertCurrent?.()
+          await host.client.createHostAgentWithDelivery(create)
+        }
       }
-      return response = { operation: 'agent.open' as const, ...await options.reconcile(admission.record, context, undefined, request) }
-    } catch (error) { return response = { operation: 'agent.open' as const, ...await options.reconcile(admission.record, context, error, request) } }
+      return response = { operation: 'agent.open' as const, ...await options.reconcile(record, context,
+        admission.admitted ? { mode: 'admitted', request } : { mode: 'replay', graph: admission.state.graph, request }) }
+    } catch (error) { return response = { operation: 'agent.open' as const, ...await options.reconcile(record, context, { mode: 'uncertain', issue: error, request }) } }
   } finally {
     try { await host.dispose?.() }
     catch (error) {

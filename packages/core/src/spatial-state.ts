@@ -58,9 +58,13 @@ const spatialFileStamp = (file: { dev: bigint; ino: bigint; size: bigint; mtimeN
   [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':');
 const spatialAgentKey = (agent: { hostId: string; agentSessionId: string }) => JSON.stringify([agent.hostId, agent.agentSessionId]);
 /** Read the original location using the same ownership check as the settlement write. */
-export function originalAgentOpenRegion(graph: AgentMuxSpatialGraph, record: NonNullable<ReturnType<typeof spatialAgentOpenRecord>>) {
+export function originalAgentOpenRegion(graph: AgentMuxSpatialGraph, record: NonNullable<ReturnType<typeof spatialAgentOpenRecord>>, runId?: string) {
   const region = graph.regions.find(region => region.regionId === record.address.regionId && region.tabId === record.address.tabId);
   if (!region || region.kind !== 'agent' || region.agentSessionId !== record.agentSessionId) return null;
+  // A late creation receipt cannot take over a different occurrence of this SID
+  // or replace a Run already advanced by the Session owner.
+  if (region.creationOperationId !== undefined && region.creationOperationId !== record.requestId ||
+      runId !== undefined && region.runId !== null && region.runId !== runId) return null;
   if (record.execution.runtimeId && (region.execution?.runtimeId !== record.execution.runtimeId ||
       region.execution.hostId !== record.execution.hostId || region.execution.cwd !== record.execution.workspacePath)) return null;
   return region;
@@ -650,11 +654,43 @@ export class AgentMuxSpatialStateStore {
   async admitAgentOpen(input: Parameters<typeof admitSpatialAgentOpen>[1], assertCurrent?: (admission: ReturnType<typeof admitSpatialAgentOpen>) => Promise<void>) {
     return this.locked(async () => {
       const current = await this.requiredState(), admission = admitSpatialAgentOpen(current.graph, input);
-      if (!admission.admitted) return { ...admission, state: projectSpatialState(current) };
+      if (!admission.admitted) return { ...admission, state: projectSpatialState(current), claimLocalDispatch: undefined };
       await assertCurrent?.(admission);
       const state = await this.writeLocked(current, parseAgentMuxSpatialGraph(admission.graph));
-      return { ...admission, state: projectSpatialState(state) };
+      const claimLocalDispatch = admission.record.localDispatch === 'placed'
+        ? this.localDispatchClaim(structuredClone(admission.record)) : undefined;
+      return { ...admission, state: projectSpatialState(state), claimLocalDispatch };
     });
+  }
+  /**
+   * Only the invocation that published the placement gets this one-shot capability.
+   * A restored graph (including a previous "placed" image) cannot recreate it.
+   * The lock ends before any provider/Host call. A lost write ACK consumes the claim.
+   */
+  private localDispatchClaim(expected: NonNullable<ReturnType<typeof spatialAgentOpenRecord>>) {
+    let claimed = false;
+    return async (runtimeId: string | undefined) => {
+      if (claimed) throw new AgentMuxError('Inspect the original dispatch. Its claim was already used.', 'SPATIAL_CREATION_UNCONFIRMED');
+      claimed = true;
+      return this.locked(async () => {
+        const current = await this.requiredState(), graph = current.graph;
+        const original = spatialAgentOpenRecord(graph, expected.requestId);
+        const region = original && originalAgentOpenRegion(graph, original);
+        const placement = expected.placement ?? expected.execution;
+        const zone = graph.zones.find(entry => entry.zoneId === expected.address.zoneId);
+        if (!original || runtimeId !== expected.execution.runtimeId || !isDeepStrictEqual(original, expected) ||
+            !region || region.creationOperationId !== expected.requestId || region.runId !== null ||
+            !zone || zone.hostId !== placement.hostId || zone.workspaceId !== placement.workspaceId ||
+            zone.directoryPath !== placement.workspacePath ||
+            !graph.bindings.some(entry => entry.spaceId === expected.address.spaceId && entry.zoneId === expected.address.zoneId))
+          throw new AgentMuxError('The reserved project or Agent changed before dispatch. Inspect the original operation.', 'SPACE_TARGET_CHANGED');
+        original.localDispatch = 'claimed';
+        const next = structuredClone(graph);
+        spatialAgentOpenDocument(next).requests[expected.requestId] = original;
+        await this.writeLocked(current, next);
+        return original;
+      });
+    };
   }
   async associateAgentOpen(request: Parameters<typeof admitSpatialAgentAssociation>[1], sourceRuntimeId: string, assertCurrent: () => Promise<void>) {
     return this.locked(async () => {
@@ -762,8 +798,9 @@ export class AgentMuxSpatialStateStore {
     return this.locked(async () => {
       const current = await this.requiredState(), record = spatialAgentOpenRecord(current.graph, requestId);
       if (!record || record.agentSessionId !== session.agentSessionId) throw new AgentMuxError('The original creation receipt names another reserved Session.', 'SPATIAL_CREATION_UNCONFIRMED');
-      const graph = structuredClone(current.graph), region = originalAgentOpenRegion(graph, record);
-      if (!region) return { state: projectSpatialState(current), attached: false };
+      const graph = structuredClone(current.graph), region = originalAgentOpenRegion(graph, record, session.run.runId);
+      if (!region)
+        return { state: projectSpatialState(current), attached: false };
       const descriptor = graph.resources['region:' + region.regionId];
       if (region.runId === session.run.runId && JSON.stringify(descriptor) === JSON.stringify(regionResource)) return { state: projectSpatialState(current), attached: true };
       region.runId = session.run.runId; graph.resources['region:' + region.regionId] = structuredClone(regionResource);
