@@ -236,7 +236,7 @@ it('attaches an explicitly selected mention to the one native final publication 
   const exact = ['--source', mid, '--operation-id', 'original-group-mention']
   expect(await command([...exact, '--text', 'Second body', '--mention-back'])).toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_SHARED_BODY' } })
   expect(await command([...exact, '--mention', 'ou_unrelated'])).toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE' } })
-  expect(await command([...exact, '--mention', f.namedMember])).toMatchObject({ ok: true, result: { publication: 'awaiting-final', deliveryOperationIds: [] } })
+  expect(await command([...exact, '--mention', f.namedMember, '--wait-ms', '30000'])).toMatchObject({ ok: true, result: { publication: 'awaiting-final', deliveryOperationIds: [] } })
   await expect.poll(() => f.sends.length).toBe(1)
   await f.native('valid')
   const answer = async (id: string, nativeTurn: string, text: string) => {

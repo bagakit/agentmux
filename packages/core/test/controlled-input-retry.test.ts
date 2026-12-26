@@ -247,6 +247,35 @@ it.each(['live', 'reopened'] as const)('projects the external channel body and e
   expect(h.nativeWrites).toHaveBeenCalledOnce()
 })
 
+it('retains only the accepted native turn for an exact channel echo after reopening', async () => {
+  const h = await fixture('native', 0, 'direct')
+  h.setMode('accept')
+  const receipt = await h.submit(), admission = receipt.admission!.admission!
+  if (admission.transport !== 'native') throw new Error('Expected original native admission')
+  const { turnId, plan: { clientCorrelation } } = admission.native
+  expect(turnId).toBe('original-native-turn')
+  const user = (id: string, turn: string, clientId?: string) => ({ type: 'event_msg', payload: {
+    type: 'item_completed', thread_id: 'original-native', turn_id: turn,
+    item: { type: 'UserMessage', id, client_id: clientId, content: [{ type: 'text', text: admission.intent!.prompt }] }
+  } })
+  await writeFile(join(h.root, 'original.jsonl'), [
+    { type: 'session_meta', payload: { id: 'original-native', cwd: h.root, history_mode: 'paginated' } },
+    user('exact', turnId!, clientCorrelation), user('wrong-turn', 'other-turn', clientCorrelation),
+    user('different-token', turnId!, createNativeInputCorrelation(h.key)), user('text-only', turnId!)
+  ].map(row => JSON.stringify(row) + '\n').join(''))
+  await h.reopen()
+  const page = await h.client.sessionHistoryPage(h.key.agentSessionId)
+  const rows = page.items.filter(item => item.kind === 'user-message')
+  expect(rows).toHaveLength(4)
+  const exact = rows.filter(item => item.conversation?.nativeInput?.turnId !== undefined)
+  expect(exact.map(item => item.conversation)).toMatchObject([{ adoptedInput: { key: h.key },
+    nativeInput: { semanticItemId: 'exact', turnId, clientCorrelation } }])
+  for (const row of rows.filter(item => item !== exact[0])) expect(row.conversation).toMatchObject({
+    adoptedInput: { key: h.key }, nativeInput: { textMessage: true, messageId: h.key.messageId }
+  })
+  expect(h.nativeWrites).toHaveBeenCalledOnce()
+})
+
 it.each(['original', 'missing', 'different', 'duplicate'] as const)(
   'settles an adopted external message only with one frozen queue correlation (%s)', async evidence => {
   const h = await fixture('queue')
