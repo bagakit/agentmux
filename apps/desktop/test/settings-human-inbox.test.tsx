@@ -90,6 +90,55 @@ it.each([
   expect(calls).toEqual(['context.sources', 'context.history'])
 })
 
+it('distinguishes the automatic check from a failed date import and a local reader outage', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const lastSuccessAt = Date.now()
+  const nextAt = lastSuccessAt + 60_000
+  const checkStatus = { lastSuccessAt, received: 2, written: 1, more: false, nextAt }
+  const item = { ...base, source: first, continuous: true, coverage: 'partial' as const, collectedAt: lastSuccessAt - 30_000,
+    range: { from: 1, to: 100 }, issue: 'Date window unavailable' }
+  sources = [{ ...item, checkStatus }]
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  const timing = () => dom.container.querySelector('.hi-timing')?.textContent
+  expect(timing()).toContain('Background · Checked')
+  expect(log()).toContain('Date window unavailable')
+  await dom.click('.hi-identity')
+  expect(log()).toContain('Last successful automatic check ' + new Date(lastSuccessAt).toLocaleString())
+  expect(log()).not.toContain('Last successful check')
+  expect(log()).toContain('Date backfill · Date window unavailable')
+  expect(log()).toContain('Next check scheduled for ' + new Date(nextAt).toLocaleString())
+  expect(log()).toContain('2 received · 1 new or updated')
+  const [notify, state] = watch.mock.calls[0]!
+  const pending = Promise.withResolvers<UserContextResultMap['context.sources']>()
+  directory.mockReturnValueOnce(pending.promise)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await act(async () => state('unavailable'))
+    expect(log()).toContain('Reconnecting to local history')
+    expect(timing()).toContain('Status unknown')
+    expect(log()).not.toContain('Next check scheduled')
+    await act(async () => { state('ready'); await vi.advanceTimersByTimeAsync(200) })
+    expect(timing()).toContain('Status unknown')
+    await act(async () => pending.resolve({ sources: [{ ...item, checkStatus: { startedAt: nextAt } }], next: null }))
+    expect(timing()).toContain('Background · Checking')
+    expect(log()).toContain('Checking since ' + new Date(nextAt).toLocaleString())
+    const later = lastSuccessAt + 10_000
+    sources = [{ ...item, collectedAt: later, checkStatus: { ...checkStatus, issue: 'Channel rate limited' } }]
+    for (let i = 0; i < 100; i++) notify({ kind: 'collection', source: first })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(timing()).toContain('Background · Check failed')
+    expect(log()).toContain('Channel rate limited')
+    expect(log()).toContain('Last successful check ' + new Date(later).toLocaleString())
+    expect(log()).toContain('Last successful automatic check ' + new Date(lastSuccessAt).toLocaleString())
+    expect(log()).toContain('Date window unavailable')
+    expect(log()).not.toContain('Reconnecting')
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000) })
+    expect(directory).toHaveBeenCalledTimes(3)
+    expect(collect).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it('reads only the displayed account, fetches a bounded page on demand and shows the recorded Hook batch', async () => {
   history.mockResolvedValueOnce({ source: first, next: 14, events: [{ ...latest, truncated: true, hooks: [receipt] }] })
     .mockResolvedValueOnce({ source: first, next: null, events: [
@@ -522,7 +571,7 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
   history.mockResolvedValueOnce({ source: first, events: [latest, old], next: old.sequence })
     .mockResolvedValueOnce({ source: first, events: [{ ...old, sequence: 999, id: 'peer', text: 'Same instant' }], next: null })
   await dom.render(<HumanInbox />)
-  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:'structured', includeCapabilities: true })
+  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:'structured', includeCapabilities: true, includeCheckStatus: true })
   expect(rail()[0]?.title).toContain(first.accountId)
   await act(async () => rail()[0]!.click())
   await click('Earlier messages')
@@ -542,6 +591,7 @@ it('negotiates rich and sent fields on the first directory read and does not swi
     .mockRejectedValueOnce(unsupported)
   await dom.render(<HumanInbox />)
   expect(directory.mock.calls.map(([query]) => query)).toEqual([
+    { previews: true, order: 'sent', rich: 'structured', includeCapabilities: true, includeCheckStatus: true },
     { previews: true, order: 'sent', rich: 'structured', includeCapabilities: true },
     { previews: true, order: 'sent', rich: 'structured' },
     { previews: true, order: 'sent', rich: 'detailed' },
@@ -684,7 +734,7 @@ it('refreshes a selected conversation beyond the first directory page and discar
   directory.mockImplementation(async ({ source }) => source ? { sources: [updated], next: null } : page)
   history.mockResolvedValueOnce({ source: second, events: [incoming], next: null })
   await dom.click('[aria-label="Refresh conversations"]')
-  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:'structured', includeCapabilities: true })
+  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:'structured', includeCapabilities: true, includeCheckStatus: true })
   expect(rail()).toHaveLength(2)
   expect(rail()[0]?.getAttribute('aria-current')).toBe('true')
   expect(rail()[0]?.textContent).toContain(incoming.text)
@@ -855,9 +905,10 @@ it.each(['clear','stop','hide'])('stops after an in-flight local directory page 
 it.each([
   {rich:'structured', attempts:['structured']},
   {rich:'structured', attempts:['structured','structured']},
-  {rich:'detailed', attempts:['structured','structured','detailed']},
-  {rich:'styled', attempts:['structured','structured','detailed','styled']},
-  {rich:true, attempts:['structured','structured','detailed','styled',true]}
+  {rich:'structured', attempts:['structured','structured','structured']},
+  {rich:'detailed', attempts:['structured','structured','structured','detailed']},
+  {rich:'styled', attempts:['structured','structured','structured','detailed','styled']},
+  {rich:true, attempts:['structured','structured','structured','detailed','styled',true]}
 ] as const)('reuses the negotiated $rich format on subsequent pages, history and expanded messages', async ({rich,attempts}) => {
   const item = { ...base, source: first, canReadRichHistory: rich }
   for (const format of attempts.slice(0,-1)) directory.mockRejectedValueOnce(Object.assign(Error('Unsupported ' + format), { code:'INVALID_CONTROL_REQUEST' }))
@@ -867,7 +918,8 @@ it.each([
   await dom.render(<HumanInbox />)
   await click('Load more conversations')
   expect(directory.mock.calls.map(([query]) => query.rich)).toEqual([...attempts,rich])
-  expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich, ...(attempts.length === 1 && { includeCapabilities:true }) })
+  expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich,
+    ...(attempts.length <= 2 && { includeCapabilities:true }), ...(attempts.length === 1 && { includeCheckStatus:true }) })
   await act(async () => rail()[0]!.click())
   expect(history).toHaveBeenCalledExactlyOnceWith({ source: first, recent: true, order: 'sent', bodies: true, limit: 20, rich, checkpoint:true,
     ...(rich === 'structured' && { reactions: true, presentation: 'identified' }) })
@@ -881,7 +933,7 @@ it('reads a styled source without assuming reference support from the initial st
   sources = [{ ...base, source:first, canReadRichHistory:'styled' }]
   history.mockResolvedValueOnce({ source:first, events:[{...latest,parentId:'outside'}], next:null })
   await dom.render(<HumanInbox />)
-  expect(directory).toHaveBeenCalledExactlyOnceWith({ previews:true, order:'sent', rich:'structured', includeCapabilities:true })
+  expect(directory).toHaveBeenCalledExactlyOnceWith({ previews:true, order:'sent', rich:'structured', includeCapabilities:true, includeCheckStatus:true })
   await act(async () => rail()[0]!.click())
   await dom.click('.hi-quote')
   expect(history).toHaveBeenCalledExactlyOnceWith({ source:first, recent:true, bodies:true, order:'sent', checkpoint:true, limit:20, rich:'styled' })
@@ -890,11 +942,12 @@ it('reads a styled source without assuming reference support from the initial st
 
 it('preserves the accepted directory format and loaded conversations on an invalid continuation', async () => {
   const rejected = Object.assign(Error('Invalid cursor'), { code:'INVALID_CONTROL_REQUEST' })
-  directory.mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockResolvedValueOnce({ sources:[{ ...base, source:first, canReadRichHistory:'styled' }], next:first })
+  directory.mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected)
+    .mockResolvedValueOnce({ sources:[{ ...base, source:first, canReadRichHistory:'styled' }], next:first })
     .mockRejectedValueOnce(rejected)
   await dom.render(<HumanInbox />)
   await click('Load more conversations')
-  expect(directory.mock.calls.map(([query]) => query.rich)).toEqual(['structured','structured','detailed','styled','styled'])
+  expect(directory.mock.calls.map(([query]) => query.rich)).toEqual(['structured','structured','structured','detailed','styled','styled'])
   expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich:'styled' })
   expect(rail()).toHaveLength(1)
   expect(dom.container.textContent).toContain('Invalid cursor')

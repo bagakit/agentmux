@@ -34,7 +34,7 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
   const socketPath = join(bridge.directory, 'private.sock')
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const owner = new ContextMux({ path: join(bridge.directory, 'private.sqlite'), profile: vi.fn(), authorize: vi.fn() })
-  const server = new AgentMuxControlServer({ socketPath, userContext: owner })
+  let server = new AgentMuxControlServer({ socketPath, userContext: owner })
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
   async function tick(ms: number) {
     await act(async () => { await vi.advanceTimersByTimeAsync(ms); await settle(10) })
@@ -132,11 +132,53 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
       expect(body()).toContain('Deleted message')
     } finally { releaseHumanLink(direct) }
     expect(historyCalls()).toHaveLength(prior + 1)
-    await rpc.call('context.source', { ...policy, continuous: false, expectedRevision: direct.item.revision })
-    await tick(65_000)
-    expect(channel.reads()).toBe(4)
-    channel.expectIncremental()
     expect(bridge.invoke.mock.calls.filter(([method]) => method === 'userContext:watch')).toHaveLength(1)
+
+    // Remove the actual local RPC endpoint, keeping the owner and the original
+    // open chat. No link, refresh click or new collection can repair the gap.
+    const timing = () => container.querySelector('.hi-timing')?.textContent ?? ''
+    const room = container.querySelector('.hi-room')
+    expect(timing()).toContain('Background · Checked')
+    await act(async () => server.stop())
+    await until(() => !!room?.textContent?.includes('Reconnecting to local history'))
+    expect(timing()).toContain('Status unknown')
+    expect(body()).toContain('Saved while disconnected')
+    const beforeReconnect = historyCalls().length
+    const ownerPage = async () => (await owner.call('context.sources', { source, previews: true, includeCheckStatus: true },
+      { assertCurrent: async () => {} })).sources[0]!
+    const saved = await ownerPage()
+    channel.save('Collected during local outage', Date.now() + 1_500)
+    await tick(5_000)
+    await until(() => channel.reads() === 5)
+    let offline = await ownerPage()
+    for (let i = 0; i < 100 && offline.checkStatus?.startedAt !== undefined; i++) {
+      await tick(40)
+      offline = await ownerPage()
+    }
+    expect(offline.latest?.text).toBe('Collected during local outage')
+    expect(offline.checkStatus?.lastSuccessAt).toBeGreaterThan(saved.checkStatus!.lastSuccessAt!)
+    expect(body()).not.toContain('Collected during local outage')
+    expect(historyCalls()).toHaveLength(beforeReconnect)
+    server = new AgentMuxControlServer({ socketPath, userContext: owner })
+    await server.start()
+    // A subsequent scheduled page also emits a change. It must not be able
+    // to conceal missing catch-up on the new watch's initial frame.
+    const nextAt = offline.checkStatus!.nextAt!
+    expect(nextAt).toBeGreaterThan(Date.now())
+    await until(() => Date.now() + 20 >= nextAt ||
+      body().includes('Collected during local outage') && timing().includes('Background · Checked'))
+    expect(body()).toContain('Collected during local outage')
+    expect(timing()).toContain('Background · Checked')
+    expect(channel.reads()).toBe(5)
+    expect(container.querySelector('.hi-room')).toBe(room)
+    expect(room?.textContent).not.toContain('Reconnecting')
+    expect(container.querySelector('.hi-preview')?.textContent).toContain('Collected during local outage')
+    expect(historyCalls()).toHaveLength(beforeReconnect + 1)
+    expect(bridge.invoke.mock.calls.filter(([method]) => method === 'userContext:watch').length).toBeGreaterThan(1)
+    await rpc.call('context.source', { ...policy, continuous: false, expectedRevision: offline.revision })
+    await tick(65_000)
+    expect(channel.reads()).toBe(5)
+    channel.expectIncremental()
     expect(bridge.invoke.mock.calls.filter(([, method]) => method === 'context.collect')).toHaveLength(1)
   } finally {
     await act(async () => root.unmount())
