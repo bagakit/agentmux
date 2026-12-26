@@ -2,7 +2,13 @@ import { isDesktopSurface, type AgentMuxDesktopSurface } from './desktop-focus-c
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 
-export type AppPageAction = 'focus' | 'capture' | 'scroll'
+export const APP_PAGE_ACTIONS = ['focus', 'scroll', 'capture'] as const
+export type AppPageAction = typeof APP_PAGE_ACTIONS[number]
+export type HumanContextPageDefaults = Partial<Record<AppPageAction, boolean>>
+export const HUMAN_CONTEXT_PAGE_KEY = 'humanContext.agentPage'
+export function isPageDefaultWrite(method: string, key: unknown) {
+  return method === 'settings.set' && typeof key === 'string' && key.startsWith(HUMAN_CONTEXT_PAGE_KEY + '.')
+}
 export type AppPageGrantRequest = {
   operationId: string; agentSessionId: string; runId: string
   windowId: string; documentGeneration: string; surface: AgentMuxDesktopSurface

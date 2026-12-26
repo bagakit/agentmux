@@ -45,10 +45,11 @@ export const contextSharingSettingsModule = {
 
 export const contextAccessSettingsModule = {
   id: 'context-access', group: 'human-context', archetype: 'console',
-  title: 'Access & Permissions', description: 'Set reading limits for a Mote and review requests to send as you.',
+  title: 'Access & Permissions', description: 'Manage local Agent page access, Mote reading limits and requests to send as you.',
   icon: semanticIconComponent('object.connection-code'),
   keywords: 'human context permissions grant revoke access privacy share disclosure approvals 访问权限 读取权限 个人 授权 访问 撤销 披露 批准',
-  savedSummary: () => 'Read access and one-time approvals',
+  searchTargets: [{ id: 'agent-page', title: 'Local Agent page access', keywords: 'focus scroll screenshot capture 定位 翻页 截图' }],
+  savedSummary: () => 'Page access, sharing and approvals',
   Pane: props => <MoteSourcesPane {...props} view="access" />
 } as const satisfies SettingsModule
 

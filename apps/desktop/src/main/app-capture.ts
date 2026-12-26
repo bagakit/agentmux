@@ -87,11 +87,11 @@ export class AppCaptureSource {
         grant.windowId !== target.windowId || grant.documentGeneration !== target.documentGeneration ||
         grant.surface !== target.surface || !page?.ready || page.surface !== grant.surface || settings ||
         this.windows.windowForDocument() !== window || this.layers(window).length)) {
-      throw new AgentMuxError('The granted page is covered, changed or unconfirmed. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+      throw new AgentMuxError('The requested page is covered, changed or unconfirmed. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
     }
     if ((action === 'scroll' || requiresAppPagePermission(page?.surface) || settings?.personal) && !grant &&
         (context.actor.kind !== 'user' || !context.originalLocalUser)) {
-      throw new AgentMuxError('This page action requires the original local user or an exact grant. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+      throw new AgentMuxError('Use the exact page surface, window and document for a page action. Only the original local user can capture personal settings or the whole private window. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
     }
     await context.assertCurrent?.()
     if (this.windows.windowForDocument(target) !== window) unavailable('The observed window document changed.')
@@ -126,7 +126,7 @@ export class AppCaptureSource {
   /** One admission per operation. The returned reader is private to this screenshot or recording. */
   async prepare(raw: AppCaptureTarget, context: AppCaptureContext, durationMs?: number) {
     if (durationMs !== undefined && context.authorizedPage) {
-      throw new AgentMuxError('A screenshot grant cannot authorize a recording.', 'CONTROL_PERMISSION_DENIED')
+      throw new AgentMuxError('Screenshot access does not include recording.', 'CONTROL_PERMISSION_DENIED')
     }
     const target = parseAppCaptureTarget(raw), window = this.windows.windowForDocument(target)
     context.signal?.throwIfAborted()
@@ -134,7 +134,7 @@ export class AppCaptureSource {
     context.signal?.throwIfAborted()
     const page = context.authorizedPage ? original[0] : null
     const area = page ? await measurePage(window, page) : null
-    if (context.authorizedPage && !area) unavailable('The granted page is covered or its visible bounds are unknown. Uncover it and request a new screenshot.')
+    if (context.authorizedPage && !area) unavailable('The requested page is covered or its visible bounds are unknown. Uncover it and request a new screenshot.')
     if (target.region) await this.crop(window, target)
     context.signal?.throwIfAborted()
     const delivery = await this.announce(durationMs === undefined
@@ -156,9 +156,9 @@ export class AppCaptureSource {
       const before = await this.presentation(window, target, authority)
       if ((target.surface || durationMs === undefined) && !equal(before, original)) unavailable('The requested page changed before capture.')
       signal?.throwIfAborted()
-      if (page && !equal(area, await measurePage(window, page))) frameChanged('The granted page changed or became covered before capture.')
+      if (page && !equal(area, await measurePage(window, page))) frameChanged('The requested page changed or became covered before capture.')
       return this.frame(window, target, signal, area, async () => {
-        if (page && !equal(area, await measurePage(window, page))) frameChanged('The granted page changed or became covered during capture.')
+        if (page && !equal(area, await measurePage(window, page))) frameChanged('The requested page changed or became covered during capture.')
         if (!equal(before, await this.presentation(window, target, authority))) frameChanged('The active page changed during capture.')
       })
     }
@@ -177,7 +177,7 @@ export class AppCaptureSource {
         !window.isVisible() || window.isMinimized()) unavailable('The original capture document is no longer presented during observation.')
       if (!equal(size, window.getContentSize())) frameChanged('The original window resized during this frame.')
       const all = this.layers(window)
-      if (area && (contents.getZoomFactor() !== area.zoom || all.length)) frameChanged('The granted page zoom or native layers changed.')
+      if (area && (contents.getZoomFactor() !== area.zoom || all.length)) frameChanged('The requested page zoom or native layers changed.')
       const current = all.filter(layer => intersects(layer.bounds, crop))
       if (current.length !== layers.length || layers.some((layer, i) => layer.view !== current[i]?.view ||
         layer.navigationId !== current[i]?.navigationId || !equal(layer.bounds, current[i]?.bounds))) frameChanged('The native capture layers changed during observation.')

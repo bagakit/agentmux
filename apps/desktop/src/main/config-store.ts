@@ -324,6 +324,12 @@ export const composerShortcutSchema = z
   })
   .strict()
 
+const humanContextSchema = z.object({
+  agentPage: z.object({
+    focus: z.boolean().optional(), scroll: z.boolean().optional(), capture: z.boolean().optional()
+  }).optional()
+})
+
 /** Core owns the derived action rules; persistence reuses them instead of a second schema. */
 export const agentDerivedActionsSchema = z.custom<AgentDerivedActionsConfig>(value => {
   try { parseAgentDerivedActionsConfig(value); return true } catch { return false }
@@ -475,6 +481,7 @@ const configSchema = z
     // 一律 `=== true` 判绝对档，落盘只在用户勾了绝对路径时发生。
     copyPathsAsAbsolute: z.boolean().optional(),
     messageToolInitialLayout: z.enum(MESSAGE_TOOL_INITIAL_LAYOUT_IDS).optional(),
+    humanContext: humanContextSchema.optional(),
     messageToolCollapseLongPastes: z.boolean().optional(),
     messageToolCompletion: z.object({ command: z.string().nullable(), skill: z.string().nullable(), reference: z.string().nullable(), material: z.string().nullable().optional(), keywords: z.boolean() }).strict().superRefine((value, context) => {
       const error = validateComposerInputConfig(value)
@@ -724,6 +731,7 @@ export function authoredConfigCarryOver(raw: unknown): {
   notifications: AppConfig['notifications'] | undefined
   composerShortcuts: AppConfig['composerShortcuts'] | undefined
   goalsCommonActions: AppConfig['goalsCommonActions'] | undefined
+  humanContext: AppConfig['humanContext']
   agentDerivedActions: AppConfig['agentDerivedActions'] | undefined
   found: number
   strandedByDamagedHost: Array<{ hostId: string; workspaceIds: string[] }>
@@ -794,6 +802,7 @@ export function authoredConfigCarryOver(raw: unknown): {
       notifications: z.unknown().optional(),
       composerShortcuts: z.unknown().optional(),
       goalsCommonActions: z.unknown().optional(),
+      humanContext: z.unknown().optional(),
       agentDerivedActions: z.unknown().optional()
     })
     .safeParse(raw)
@@ -966,6 +975,7 @@ export function authoredConfigCarryOver(raw: unknown): {
       AppConfig['goalsCommonActions'] | undefined,
     meshMapLocations: carried(meshMapLocationsSchema, outer.success ? outer.data.meshMapLocations : undefined),
     meshNetworkMapLocations: carried(meshMapLocationsSchema, outer.success ? outer.data.meshNetworkMapLocations : undefined),
+    humanContext: humanContextSchema.optional().parse(outer.data?.humanContext) as AppConfig['humanContext'],
     // The user's own instructions, like Prompts, survive a retirement reset.
     agentDerivedActions: carried(agentDerivedActionsSchema, outer.success ? outer.data.agentDerivedActions : undefined) as
       AppConfig['agentDerivedActions'] | undefined,
@@ -1100,6 +1110,7 @@ function retiredConfigReplacement(raw: unknown): AppConfig {
     ...(carried.goalsCommonActions ? { goalsCommonActions: carried.goalsCommonActions } : {}),
     ...(carried.meshMapLocations ? { meshMapLocations: carried.meshMapLocations } : {}),
     ...(carried.meshNetworkMapLocations ? { meshNetworkMapLocations: carried.meshNetworkMapLocations } : {}),
+    ...(carried.humanContext ? { humanContext: carried.humanContext } : {}),
     ...(carried.agentDerivedActions ? { agentDerivedActions: carried.agentDerivedActions } : {})
   }
 }

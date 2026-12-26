@@ -16,6 +16,7 @@ import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, gra
 import { contextRetentionNotice, defaultPolicy, grantDecision, levels } from './grantPolicy'
 import { grantRequest, subscribe, type Grant, type GrantFailure } from './grantRequest'
 import { selectedSubscription, useGrantWrites } from './ContextHome'
+import { AgentPageAccess } from './AgentPageAccess'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
 import { ContextSyncStatus } from '../../ContextSyncStatus'
@@ -409,7 +410,7 @@ function SubscriptionPage({ home, view, active, navigationRequest, drafts, batch
   </>
 }
 
-export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
+export function MoteSourcesPane({ active, config, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
   const [drafts] = useState<Drafts>(() => ({ forms: new Map(), current: new Map() }))
   const [batches] = useState<BatchDrafts>(() => new Map())
   const writes = useGrantWrites()
@@ -451,6 +452,7 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
     })
   }, [selection.sources, selection.checked, selection.linked, selection.seen, batches, drafts])
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
+    intro={view === 'access' && <AgentPageAccess defaults={config.humanContext?.agentPage} />}
     footer={view === 'access' ? <ReceiptLookup />
       : <section className="context-actions" aria-label="Reading permissions">
         <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>

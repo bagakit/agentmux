@@ -33,7 +33,8 @@ import { AppCaptureSource } from './app-capture.js'
 import { WorkspaceFileSources } from './workspace-file-sources.js'
 import { WorkspaceCbrArchives } from './workspace-cbr-archives.js'
 import { AppRecordingOwner } from './app-recording.js'
-import { confirmAppPageGrant } from './app-page-approval.js'
+import { observeHumanContextPageDefaults } from './settings/modules/human-context.js'
+import { confirmAppPageGrant, confirmPageDefault } from './app-page-approval.js'
 import { createAppCapturePort } from './app-capture-owner.js'
 import { isTerminalMouseReportPayload } from '@agentmux/core'
 import { bindAppBrandIcon } from './app-brand-icon.js'
@@ -1052,7 +1053,11 @@ export async function registerIpc(args: {
     })
     if (request.operation === 'settings.browser.default.inspect' || request.operation === 'settings.browser.default.open-settings') return executeBrowserDefaultControl(request)
     if (request.operation === 'diagnostics.crash-log.get' || request.operation === 'diagnostics.crash-log.reveal') return await executeCrashLogControl(request)
-    if (request.operation === 'settings.get' || request.operation === 'settings.set') return await executeSettingsControl(request, configOwner, notesStorageOwner)
+    if (request.operation === 'settings.get' || request.operation === 'settings.set') {
+      if (request.operation === 'settings.set' && request.value === 'true')
+        await confirmPageDefault(args.workbenchWindows, request.key, signal)
+      return executeSettingsControl(request, configOwner, notesStorageOwner)
+    }
     if (request.operation === 'settings.workspaces.migrate') return { operation: request.operation, ...await migrateProjects(request.input) }
     if (request.operation === 'settings.workspaces.add') return await executeSettingsWorkspaceAddControl(request, configOwner, id => args.runtime.executionHost(id))
     if (request.operation === 'settings.hosts.install-check' || request.operation === 'settings.hosts.install' || request.operation === 'settings.hosts.install-inspect' || request.operation === 'settings.hosts.list' || request.operation === 'settings.hosts.create' || request.operation === 'settings.hosts.configure' || request.operation === 'settings.hosts.delete' || request.operation === 'settings.hosts.update' || request.operation === 'settings.hosts.test' || request.operation === 'settings.hosts.upgrade-check' || request.operation === 'settings.hosts.upgrade' || request.operation === 'settings.hosts.upgrade-inspect' || request.operation === 'settings.hosts.upgrade-reconnect') return await executeSettingsHostsControl(request, configOwner, args.runtime, hostUpgrades, hostInstalls)
@@ -3228,6 +3233,7 @@ export async function registerIpc(args: {
     storageRecoveryExports,
     sequences: captureSequences,
     captures: createAppCapturePort(appCaptureSource, appRecordings),
+    observeHumanContextPageDefaults: observeHumanContextPageDefaults(configOwner),
     approvePageGrant: (intent, signal) => confirmAppPageGrant(args.workbenchWindows, intent, signal),
     deliveryAttempts,
     ...(args.clientIncidents ? { clientIncidents: () => args.clientIncidents! } : {}),

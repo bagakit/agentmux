@@ -4,6 +4,7 @@ import { notificationsSettings } from './modules/notifications.js'
 import { a2aSettings } from './modules/a2a.js'
 import { browserSettings } from './modules/browser.js'
 import { toolkitSettings } from './modules/toolkit.js'
+import { humanContextSettings } from './modules/human-context.js'
 import { profileSettings } from './modules/profile.js'
 import { focusSettings } from './modules/focus.js'
 import { focusMapSettings } from './modules/focus-map.js'
@@ -21,6 +22,7 @@ export const ownedSettings = (notes?: Pick<NotesStorageOwner, 'inspect' | 'chang
 /** The only Main scalar composition point; the existing ConfigOwner performs every write. */
 export const scalarSettings = (config: AppConfig) => [
   ...profileSettings,
+  ...humanContextSettings,
   ...focusSettings,
   ...focusMapSettings(config),
   ...goalsSettings,

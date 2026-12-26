@@ -572,6 +572,7 @@ export type AppConfig = {
   /** Initial layout of newly mounted Agent message tools; absence uses one line without backfilling. */
   messageToolInitialLayout?: MessageToolInitialLayout
   /** Initial state for new long pastes. Absence keeps automatic folding enabled. */
+  humanContext?: { agentPage?: import('@agentmux/core/control').HumanContextPageDefaults }
   messageToolCollapseLongPastes?: boolean
   /** Literal completion prefixes; null disables only that shortcut, absence retains defaults. */
   messageToolCompletion?: ComposerInputConfig

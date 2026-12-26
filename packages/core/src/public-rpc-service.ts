@@ -186,7 +186,7 @@ import { SURVEY_SITE_NOTES_KEY } from './survey-site-notes.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult, type AgentMuxRpcFilesOwner, type FileWriteResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
 import { appFocusPage, parseAppScrollRequest, parseAppScrollResult, isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
-  type AppPageGrantRequest, type AppPermissionMethod, type AppPermissionParamsMap } from './app-permission.js'
+  isPageDefaultWrite, type AppPageAction, type AppPageGrantRequest, type HumanContextPageDefaults, type AppPermissionMethod, type AppPermissionParamsMap } from './app-permission.js'
 import { AppPermissionOwner, denyPageAccess } from './app-permission-owner.js'
 import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCaptureContext, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
@@ -330,6 +330,8 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   windows?: AgentMuxRpcWindowsOwner
   sequences?: CaptureSequencePort
   captures?: AppCapturePort
+  /** Publish the saved snapshot immediately, then on each change at the presentation owner. */
+  observeHumanContextPageDefaults?(update: (defaults: HumanContextPageDefaults) => void): () => void
   /** A first-party approval from the exact Desktop document, never a caller-supplied flag. */
   approvePageGrant?(request: Required<AppPageGrantRequest>, signal?: AbortSignal): Promise<boolean>
   moteDialogue?: MoteDialoguePort
@@ -763,7 +765,7 @@ function assertExecutionBindingAuthority(context: AgentMuxRpcCallContext): void 
     throw new AgentMuxError('Execution binding operations require a transport-approved user or device.', 'CONTROL_PERMISSION_DENIED')
 }
 export class AgentMuxRpcService {
-  private readonly pagePermissions = new AppPermissionOwner()
+  private readonly pagePermissions: AppPermissionOwner
   private readonly diagnosticQuery = new DiagnosticEvidenceQuery()
   private readonly landmarks: ConversationLandmarkStore
   private readonly notebooks: AgentMuxNotebookStore
@@ -771,11 +773,17 @@ export class AgentMuxRpcService {
   private readonly spaceAuthority: SpaceAuthorityOwner
   private search: ReturnType<typeof createAgentMuxSearchReader<SearchCallContext>> | undefined
   private local: Promise<AgentMuxClient> | undefined
-  constructor(private readonly ports: AgentMuxRpcServiceOptions = {}) { this.landmarks = ports.conversationLandmarks ?? new ConversationLandmarkStore(); this.spatial = ports.spatialState ?? new AgentMuxSpatialStateStore(); this.notebooks = ports.notebookStore ?? new AgentMuxNotebookStore(); this.spaceAuthority = new SpaceAuthorityOwner(this.spatial, async () => {
-    const owner = await this.ports.hostedRuntime?.()
-    if (!owner) throw new AgentMuxError('The original Space semantic authority is unavailable. Retain its reference and last confirmed contents.', 'CONTROL_UNAVAILABLE')
-    return (await owner.call('runtime.owner.identity', {})).owner
-  }) }
+  constructor(private readonly ports: AgentMuxRpcServiceOptions = {}) {
+    this.landmarks = ports.conversationLandmarks ?? new ConversationLandmarkStore()
+    this.spatial = ports.spatialState ?? new AgentMuxSpatialStateStore()
+    this.notebooks = ports.notebookStore ?? new AgentMuxNotebookStore()
+    this.spaceAuthority = new SpaceAuthorityOwner(this.spatial, async () => {
+      const owner = await this.ports.hostedRuntime?.()
+      if (!owner) throw new AgentMuxError('The original Space semantic authority is unavailable. Retain its reference and last confirmed contents.', 'CONTROL_UNAVAILABLE')
+      return (await owner.call('runtime.owner.identity', {})).owner
+    })
+    this.pagePermissions = new AppPermissionOwner(ports.observeHumanContextPageDefaults)
+  }
 
   private async hosted(method: AgentMuxRpcMethod, params: unknown, context: AgentMuxRpcCallContext) {
     // Native SDK writes are authorized as a user/device by the transport. An
@@ -1366,7 +1374,7 @@ export class AgentMuxRpcService {
       throw error
     }
   }
-  private async confirmPageGrant(scope: AppPageGrantRequest, context: AgentMuxRpcCallContext): Promise<string> {
+  private async confirmPageOwner(scope: Pick<AppPageGrantRequest, 'agentSessionId' | 'runId'>, context: AgentMuxRpcCallContext) {
     context.signal?.throwIfAborted()
     await context.assertCurrent?.()
     await this.assertRuntimeFence(context)
@@ -1383,22 +1391,42 @@ export class AgentMuxRpcService {
     const actor: AppWindowActor = context.caller ? { kind: 'agent', id: scope.agentSessionId } : { kind: 'user', id: context.principal!.id }
     const page = await this.ports.windows.call('app.window.ls', {}, { actor, ...(context.signal ? { signal: context.signal } : {}) })
     const main = page.windows.filter(window => window.target === null)
-    if (main.length !== 1 || main[0]!.windowId !== scope.windowId || main[0]!.documentGeneration !== scope.documentGeneration ||
-        !['visible', 'hidden'].includes(main[0]!.presentation)) denyPageAccess()
+    const window = main[0]
+    if (main.length !== 1 || !window?.windowId || !window.documentGeneration ||
+        !['visible', 'hidden'].includes(window.presentation)) denyPageAccess()
     context.signal?.throwIfAborted()
-    return runtimeId
+    return { runtimeId, windowId: window.windowId, documentGeneration: window.documentGeneration }
+  }
+
+  private async confirmPageGrant(scope: AppPageGrantRequest, context: AgentMuxRpcCallContext) {
+    const owner = await this.confirmPageOwner(scope, context)
+    if (owner.windowId !== scope.windowId || owner.documentGeneration !== scope.documentGeneration) denyPageAccess()
+    return owner.runtimeId
+  }
+
+  private async pageGuard(caller: NonNullable<Awaited<ReturnType<AgentMuxRpcService['authenticated']>>>,
+    context: AgentMuxRpcCallContext, action: AppPageAction, surface: AppPageGrantRequest['surface'],
+    target?: Pick<AppPageGrantRequest, 'windowId' | 'documentGeneration'>) {
+    const scope = { agentSessionId: caller.agentSessionId, runId: caller.session.run.runId }
+    // Focus has no document in its request. Pin the original main document on admission, including at Renderer delivery.
+    let original: Awaited<ReturnType<AgentMuxRpcService['confirmPageOwner']>> | undefined
+    const guard = this.pagePermissions.borrow(scope.agentSessionId, surface, action, async grant => {
+      if (grant && grant.runId !== scope.runId) denyPageAccess()
+      const owner = await this.confirmPageOwner(scope, context)
+      if (target && (target.windowId !== owner.windowId || target.documentGeneration !== owner.documentGeneration)) denyPageAccess()
+      original ??= grant ?? owner
+      if (original.runtimeId !== owner.runtimeId || original.windowId !== owner.windowId ||
+          original.documentGeneration !== owner.documentGeneration) denyPageAccess()
+    }, context.signal)
+    await guard.authorize()
+    return guard
   }
 
   private async authorizedPageAction(caller: NonNullable<Awaited<ReturnType<AgentMuxRpcService['authenticated']>>>,
     context: AgentMuxRpcCallContext, action: 'capture' | 'scroll',
     { surface, windowId, documentGeneration }: Pick<AppPageGrantRequest, 'surface' | 'windowId' | 'documentGeneration'>) {
     const { agentSessionId } = caller
-    const guard = this.pagePermissions.borrow(agentSessionId, surface, action, async grant => {
-      if (grant.windowId !== windowId || grant.documentGeneration !== documentGeneration || grant.runId !== caller.session.run.runId)
-        denyPageAccess()
-      return this.confirmPageGrant(grant, context)
-    }, context.signal)
-    await guard.authorize()
+    const guard = await this.pageGuard(caller, context, action, surface, { windowId, documentGeneration })
     const authority: AppCaptureContext = { actor: { kind: 'agent', id: agentSessionId },
       authorizedPage: { surface, windowId, documentGeneration, action, agentSessionId },
       signal: guard.signal, assertCurrent: guard.authorize }
@@ -4438,6 +4466,8 @@ export class AgentMuxRpcService {
         context.signal?.throwIfAborted()
         await context.assertCurrent?.()
       }
+      if (isPageDefaultWrite(method, p.key) && !isOriginalLocalUser(context))
+        throw new AgentMuxError('Only the original local user can change Human Context page access in Access & Permissions.', 'CONTROL_PERMISSION_DENIED')
       if (method === 'settings.set' && p.key === SURVEY_SITE_NOTES_KEY &&
           (context.caller || context.routeDelegation || !context.principal?.id.trim() ||
             (context.principal.kind !== 'user' && context.principal.kind !== 'device'))) {
@@ -4756,11 +4786,7 @@ export class AgentMuxRpcService {
       if (restrictedFocus && caller) {
         if (request.operation !== 'focus' || appFocusPage(request.target) !== focusSurface ||
             request.inputPolicy !== 'preserve') denyPageAccess()
-        const guard = this.pagePermissions.borrow(caller.agentSessionId, focusSurface, 'focus', async grant => {
-          if (grant.runId !== caller.session.run.runId) denyPageAccess()
-          return this.confirmPageGrant(grant, context)
-        }, context.signal)
-        await guard.authorize()
+        const guard = await this.pageGuard(caller, context, 'focus', focusSurface)
         operationContext = { ...context, signal: guard.signal, assertCurrent: guard.authorize, authorizePageFocus: guard.authorize }
       }
       result = request.operation.startsWith('toolkit.') ? await this.toolkit(request, context.signal, nameContext)

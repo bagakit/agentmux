@@ -5,7 +5,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcTransportError as transportError } from './rpc-transport-error.js'
 import { isAppCaptureMethod } from './app-capture.js'
 import { isDesktopSurface } from './desktop-focus-control.js'
-import { appFocusPage, isAppPermissionMethod, requiresAppPagePermission } from './app-permission.js'
+import { appFocusPage, isAppPermissionMethod, isPageDefaultWrite, requiresAppPagePermission } from './app-permission.js'
 import { isLocalMessageLinkCall, isLocalStorageCall } from './rpc-local-user.js'
 import { isMountedTerminalMethod } from './mounted-terminal-contract.js'
 import { isAgentMuxRpcDeviceMethod } from './public-rpc-device.js'
@@ -44,7 +44,7 @@ export function createAgentMuxRpcFrameStream(consume: (value: unknown, raw: Buff
 }
 
 function localPageOperation({ method, params }: ReturnType<typeof parseRpcRequest>): boolean {
-  if (isAppPermissionMethod(method) || method === 'app.scroll') return true
+  if (isAppPermissionMethod(method) || method === 'app.scroll' || isPageDefaultWrite(method, (params as { key?: unknown })?.key)) return true
   const target = (params as { target?: { surface?: unknown } } | undefined)?.target
   if (method === 'app.focus' || method === 'space.focus') return requiresAppPagePermission(appFocusPage(target))
   const surface = target?.surface

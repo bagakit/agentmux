@@ -42,6 +42,8 @@ type PreferenceDomain = {
 }
 
 const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
+  humanContext: { resolve: value => value ?? {}, merge: 'authored' },
+  'humanContext.agentPage': { resolve: value => ({ focus: true, scroll: true, capture: true, ...value as NonNullable<AppConfig['humanContext']>['agentPage'] }), merge: 'authored' },
   meshMapLocations: { resolve: value => value ?? {}, merge: 'authored' },
   meshNetworkMapLocations: { resolve: value => value ?? {}, merge: 'authored' },
   a2a: { resolve: value => ({ notifications: resolveA2ANotifications({ a2a: value as AppConfig['a2a'] }) }), merge: 'authored' },
