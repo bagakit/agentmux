@@ -69,7 +69,9 @@ export function codexTakesLaunchValue(arg: string, next: string | undefined): bo
 
 /** Only the as-ops routing command declares a forwarding separator. Other commands can carry literal prompt data. */
 export function codexLaunchOptionStart(args: readonly string[]): number {
-  return args[0] === 'as-ops' && /^--mode=\S+$/.test(args[1] ?? '') && args[2] === '--' ? 3 : 0
+  if (args[0] !== 'as-ops') return 0
+  if (args[1] === '--mode' && /^[^-\s]\S*$/.test(args[2] ?? '') && args[3] === '--') return 4
+  return /^--mode=\S+$/.test(args[1] ?? '') && args[2] === '--' ? 3 : 0
 }
 
 export const CODEX_LAUNCH = {
