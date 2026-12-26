@@ -235,9 +235,10 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - `sourceUnavailable`、`sourceTimeout` 表示没有取得原位置，先检查原设备。路由尚未发布或连接实例刚切换时，在同一 15 秒期限内最多重读一次原位置。
 - `accessDenied` 表示读取位置、成员或创建回执时权限被拒绝。核对原来源授权，后台不自动重试被拒的读取。
 
-可通过 `amux app inspect` 返回的 `workbench.desktop.mountedReads` 按原 Tab 核对读取过程。该字段可选，只含 Tab 标识、当前阶段和本次工作面累计后台检查次数。它不会改变安装的控制回执判定。
+可通过 `amux app inspect` 返回的 `workbench.desktop.mountedReads` 按原 Tab 核对读取过程。该字段可选。顶层 `attempts` 是本次工作面的后台检查次数。前台接管时，可分别核对 `foreground.space` 与 `foreground.sessions` 的阶段和开流次数。每条订阅的 `lastFailure` 只保留最近一次失败的阶段和错误码，不包含原文或设备地址。它不会改变安装的控制回执判定。
 
-- `foreground` 表示前台订阅持有读取权，`released` 表示准备交还，`reading` 表示后台核对中。读者更替不会使其他离线设备重新读取。
+- `foreground` 只表示前台订阅持有读取权。位置和成员分别从 `opening` 进入 `observed`。Mesh 首包超过 15 秒或来源暂时不可达时，失败的订阅进入 `retrying`，从 1 秒起逐步退避到每分钟一次。离开最后一个可见视图会取消计时。授权拒绝为 `denied`，不会自动补读。
+- `released` 表示准备交还，`reading` 表示后台核对中。读者更替不会使其他离线设备重新读取。
 - `observed` 只表示读到来源快照，仍要对照原位置和 `mountedChecks`。`superseded` 表示原视图、目标或观察已变，旧结果被丢弃。`timeout`、`unavailable`、`denied` 分别表示来源超时、不可读和拒绝。
 - 旧投影缺原创建操作号，或当前 Run 无法按该操作和首个 Run 核实，保留 `creationUnknown`。此时可以没有位置回执，不可据此发起或重发创建。
 
