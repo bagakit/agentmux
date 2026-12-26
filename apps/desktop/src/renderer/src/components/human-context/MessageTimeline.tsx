@@ -340,7 +340,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
             const focused = selected ?? landing?.id
             return <div key={event.sequence} {...layout} data-selected={focused ? event.id === focused : event.sequence === anchor?.sequence} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              {highlightHit(event, <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
+              {highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
@@ -377,7 +377,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
-            {highlightHit(event, <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
+            {highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
               continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />)}
           </div>)}</div>
           </MessageMediaScope>

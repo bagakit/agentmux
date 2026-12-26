@@ -204,7 +204,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
       </p>}
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
         {(!index || timeLabel(event.at, day)!==timeLabel(result.matches[index-1]!.at, day)) && <div className="hi-day">{timeLabel(event.at, day)}</div>}
-        <HumanMessage source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
+        <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
           continuation={false} showInChat={() => open({ id: event.id, sequence: event.sequence })}>
           {resultBody(event)}
         </HumanMessage>

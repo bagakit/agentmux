@@ -5,7 +5,7 @@ import { isTransientContextError, readContext } from '../../../lib/context-obser
 import { invalidRequest, sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
 
-type ReadMethod = 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'
+type ReadMethod = 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item' | 'context.versions'
 
 export function readContextPage<M extends ReadMethod>(method: M, input: UserContextParamsMap[M], current: () => boolean): Promise<UserContextResultMap[M]> {
   return api.userContext.call(method, input).catch(error => {
@@ -43,7 +43,7 @@ export function useContextRead<M extends ReadMethod>(
     if (!input) { setResult(undefined); return }
     if (!active) return
     if (!history) setResult(undefined)
-    const saved = method === 'context.read' || method === 'context.sources' || method === 'context.history' || method === 'context.item'
+    const saved = method === 'context.read' || method === 'context.sources' || method === 'context.history' || method === 'context.item' || method === 'context.versions'
     const directory = method === 'context.sources' && !('source' in input && input.source)
     let source = 'source' in input && input.source ? sourceKey(input.source) : watch
     return readContext(saved || method === 'context.events' ? change => {
@@ -69,7 +69,7 @@ export function useContextRead<M extends ReadMethod>(
           key, error: presentError(error)
         }))
       }
-    })
+    }, method === 'context.versions' ? () => setResult(undefined) : undefined)
   }, [active, key, revision])
   function update(transform: (page: UserContextResultMap[M]) => UserContextResultMap[M]) {
     setResult(current => current?.key === key && current.page ? { key, page: transform(current.page) } : current)

@@ -1,5 +1,5 @@
 import { hasContextAuthor } from '@agentmux/core/context-capabilities'
-import { createContext, useContext, useId, useState } from 'react'
+import { createContext, useContext, useId, useRef, useState } from 'react'
 import './HumanMessage.css'
 import type { ContextReaction, ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
@@ -17,6 +17,7 @@ import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
 import { MatchText, MessageContent, projectedText, quotedText, useCardReading } from './MessageContent'
 import { MessageReference, referenceText } from './MessageReference'
+import { MessageEdits } from './MessageEdits'
 import { CopyContextLink } from './CopyContextLink'
 import { ExpandedMessageGallery } from './MessageAttachments'
 
@@ -234,7 +235,8 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat, findSender, children }: SenderSearch & {
+export function HumanMessage({ event, source, revision, canReadEdits, self, parent, topic, continuation, showInChat, findSender, children }: SenderSearch & {
+  canReadEdits?: boolean
   children?: React.ReactNode
   showInChat?: ((button: HTMLButtonElement) => void) | undefined
   revision: string
@@ -242,6 +244,16 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
 }) {
   const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
   const missing = missingBody(event)
+  const edited = editedMessage(event)
+  const editTime = edited && event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined
+  const showEdits = edited && canReadEdits && !event.retained && event.kind !== 'document'
+  const [expanded, expand] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useId()
+  function close() {
+    expand(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
   const body = children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)
   return <ConversationMessageSurface data-compact="true" data-message-continuation={continuation}
     data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
@@ -250,13 +262,19 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
       sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} findSender={findSender} />}
       time={<time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at, continuation ? minute : undefined)}</time>}
       badges={<>
-        {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}
+        {showEdits ? <button type="button" className="hi-edit-trigger" ref={trigger} aria-expanded={expanded}
+          aria-controls={expanded ? panel : undefined} title={editTime ? 'Edit history · ' + editTime : 'Edit history'}
+          onKeyDown={e => { if (expanded && e.key === 'Escape') { e.stopPropagation(); close() } }}
+          onClick={() => expand(!expanded)}>Edited</button> : edited && <small title={editTime}>Edited</small>}
         {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
       </>}
       senderIdentity={null} bodyFirst={false} actions={showInChat && <button className="hi-show-chat" title="Show in chat" aria-label="Show in chat"
           onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
+        {showEdits && expanded && <ReadingVisible.Consumer>{visible => visible &&
+          <MessageEdits key={JSON.stringify([revision, event.sequence])} id={panel} source={source} sequence={event.sequence} close={close} />
+        }</ReadingVisible.Consumer>}
         {event.deleted ? body : <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
           {body}
         </CopyContextLink>}

@@ -6,6 +6,17 @@ export type DiffLineKind = 'added' | 'removed' | 'context' | 'hunk'
 
 export type DiffLine = { kind: DiffLineKind; text: string }
 
+/** Return no highlights when the input, edit distance or resulting markup would be too expensive. */
+export function inlineTextDiff(before: string, after: string): DiffLine[] | undefined {
+  if (before.length + after.length > 16_384) return
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  const split = (text: string) => Array.from(segmenter.segment(text), item => item.segment)
+  return diffArrays(split(before), split(after), { maxEditLength: 128 })?.map(part => ({
+    kind: part.added ? 'added' : part.removed ? 'removed' : 'context',
+    text: part.value.join('')
+  }))
+}
+
 export type ToolDiff = {
   lines: DiffLine[]
   truncated: boolean
