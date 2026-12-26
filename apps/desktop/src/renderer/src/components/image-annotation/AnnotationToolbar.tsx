@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as DropdownMenu from '../DropdownMenu'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { RovingToolbar, RovingToolbarButton, RovingToolbarItem } from '@agentmux/client-ui/components/RovingToolbar'
@@ -41,15 +41,20 @@ export function AnnotationToolbar({ active = true, tool, busy, undoable, redoabl
   active?: boolean; tool: AnnotationTool; busy: boolean; undoable: boolean; redoable: boolean; selected: boolean; clearable: boolean
   onTool(tool: AnnotationTool): void; onUndo(): void; onRedo(): void; onDelete(): void; onClear(): void
 }) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (!active) setOpen(false) }, [active])
+  const tools = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState<{ container: HTMLDialogElement | null } | null>(null)
+  useEffect(() => { if (!active) setMenu(null) }, [active])
+  // A native modal makes even a visible portal outside its subtree inert.
+  function changeMenu(open: boolean) {
+    setMenu(open ? { container: tools.current?.closest('dialog') ?? null } : null)
+  }
   const current = ANNOTATION_TOOLS.find(item => item.id === tool)
   return <RovingToolbar className="image-annotation-toolbar" aria-label="Screenshot markup tools">
-    <DropdownMenu.Root modal={false} open={active && open} onOpenChange={setOpen}>
+    <DropdownMenu.Root modal={false} open={active && !!menu} onOpenChange={changeMenu}>
       <DropdownMenu.Trigger asChild><RovingToolbarButton type="button" className="image-annotation-toolbar__compact" aria-label="Markup tool" title="Choose a markup tool">
         {current ? <current.icon size={16} /> : null}<span>{current?.label ?? 'Tools'}</span><DownIcon size={12} />
       </RovingToolbarButton></DropdownMenu.Trigger>
-      <DropdownMenu.Portal><DropdownMenu.Content className="tab-context-menu image-annotation-tools-menu" align="start" sideOffset={4} collisionPadding={8}
+      <DropdownMenu.Portal container={menu?.container ?? null}><DropdownMenu.Content className="tab-context-menu image-annotation-tools-menu" align="start" sideOffset={4} collisionPadding={8}
         onCloseAutoFocus={event => { if (!active) event.preventDefault() }}
         onEscapeKeyDown={event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault(); else event.stopPropagation() }}>
         <DropdownMenu.RadioGroup value={tool}>{ANNOTATION_TOOLS.map(item => <DropdownMenu.RadioItem className="tab-context-menu__item" key={item.id} value={item.id} aria-label={item.label} aria-keyshortcuts={item.key}
@@ -58,7 +63,7 @@ export function AnnotationToolbar({ active = true, tool, busy, undoable, redoabl
         </DropdownMenu.RadioItem>)}</DropdownMenu.RadioGroup>
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
-    <div className="image-annotation-toolbar__tools">{TOOL_GROUPS.map(group => <div key={group.label} className="image-annotation-toolbar__group" role="group" aria-label={group.label}>
+    <div ref={tools} className="image-annotation-toolbar__tools">{TOOL_GROUPS.map(group => <div key={group.label} className="image-annotation-toolbar__group" role="group" aria-label={group.label}>
       {ANNOTATION_TOOLS.filter(item => group.tools.includes(item.id)).map(item => {
         const current = tool === item.id
         const disabled = busy && item.id !== 'pan'

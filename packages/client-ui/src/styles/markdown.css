@@ -36,8 +36,13 @@
 .md-export-block .md-table tbody tr:hover { background: var(--wash-1); }
 .md-block-actions { position: relative; display: flex; gap: var(--sp-1); padding-block-start: var(--sp-1); font-size: var(--fs-meta); }
 .md-block-actions .content-copy { min-inline-size: 28px; min-block-size: 28px; padding: 0; }
-.md-block-copy { display: flex; background: var(--wash-1); border-radius: var(--radius-sm); }
-.md-block-copy :is(.content-copy:hover, [data-state='open']) { color: var(--text); background: var(--wash-2); }
+.md-block-copy { display: flex; align-items: center; }
+.md-block-copy > .content-copy:is(:hover, [data-state='open']) { color: var(--text); background: transparent; }
+@media (pointer: fine) {
+  .md-block-copy > .content-copy { min-inline-size: 24px; min-block-size: 24px; box-sizing: border-box; }
+  .md-block-copy > [data-copy-state] { justify-content: end; padding-inline-end: 2px; }
+  .md-block-copy > [aria-haspopup] { justify-content: start; padding-inline-start: 2px; }
+}
 .md-block-menu-separator { block-size: 1px; margin: var(--sp-2) var(--sp-3); background: var(--line); }
 .md-block-format-hint { margin-inline-start: auto; padding-inline-start: var(--sp-5); font-size: var(--fs-meta); color: var(--text-3); }
 .md-block-feedback {

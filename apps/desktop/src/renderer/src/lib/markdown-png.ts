@@ -147,7 +147,7 @@ async function diagram(doc: Document, source: string, signal: AbortSignal, style
   const cancel = () => { void api.files.cancelDiagram(id).catch(() => {}) }
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const result = await api.files.renderDiagram({ id, content: source, kind: 'mermaid', theme: style.template === 'aurora' ? 'dark' : 'light' })
+    const result = await api.files.renderDiagram({ id, content: source, kind: 'mermaid', theme: palettes[style.template].dark ? 'dark' : 'light' })
     signal.throwIfAborted()
     if (result.id !== id || result.error) throw new Error(result.error || 'The diagram renderer returned a different request.')
     const url = URL.createObjectURL(diagramSvgImage(result.svg))

@@ -144,6 +144,8 @@ type WindowPresentation = {
   presentation?: 'window'
   /** Opens with this tool instead of the remembered one. */
   initialTool?: AnnotationTool
+  /** Embedded markup step. Return to the preview on Done or Enter. Copy/save shortcuts still deliver. */
+  onApply?: AnnotationOutput
   onCopyContext?: AnnotationOutput
   onSaveOriginal?: (input: ImageAnnotationInput, returnFocus: HTMLElement | null) => ReturnType<AnnotationOutput>
   onOpenOriginal?(returnFocus: HTMLElement | null): void
@@ -190,11 +192,11 @@ type CapturePresentation = {
   onSelect(): void
   /** Another display owns the request's selection: this frame keeps only its dimmed freeze and Cancel, and anything begun here is dropped. */
   locked?: boolean
-  initialTool?: never; onCopyContext?: never; onSaveOriginal?: never; onOpenOriginal?: never; originalBusy?: never; originalSaved?: never; originalHandoff?: never; onCheckPin?: never; onRetake?: never
+  onApply?: never; initialTool?: never; onCopyContext?: never; onSaveOriginal?: never; onOpenOriginal?: never; originalBusy?: never; originalSaved?: never; originalHandoff?: never; onCheckPin?: never; onRetake?: never
 }
 export type ImageAnnotationEditorProps = EditorBase & (WindowPresentation | CapturePresentation)
 
-export function ImageAnnotationEditor({ image, textTools, captureControls, busy, copied, active = true, initialState, initialStateKept = true, initialTool, documentStatus,
+export function ImageAnnotationEditor({ image, textTools, captureControls, busy, copied, active = true, initialState, initialStateKept = true, initialTool, onApply, documentStatus,
   ownerDocument, title = 'Screenshot', completeLabel, busyLabel = 'Copying…', presentation = 'window', pixelRatio = 1, origin = { x: 0, y: 0 }, windows = NO_WINDOWS, safeTop = 0,
   locked = false, outputPending = false, onCancel, onComplete, onCopyContext, onSaveOriginal, onOpenOriginal, originalBusy = false, originalSaved, originalHandoff, onSavePng, onPin, onCheckPin, onRetake, onExpand, onCopyColor, onSelect: claimSelection, onEdited, onPresented, onError }: ImageAnnotationEditorProps) {
   const workbenchDocument = useWorkbenchDocument()
@@ -674,7 +676,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
       if (busy) return
       const command = event.metaKey || event.ctrlKey, key = event.key.toLowerCase()
       if (!textDraftRef.current && !noteEditorRef.current) {
-        if (event.key === 'Enter' && !command && !('tagName' in target && target.tagName === 'BUTTON')) { event.preventDefault(); complete(); return }
+        if (event.key === 'Enter' && !command && !('tagName' in target && target.tagName === 'BUTTON')) { event.preventDefault(); complete(onApply ? 'apply' : 'png'); return }
         const object = imageAnnotationObjectCommand(event)
         if (object) { event.preventDefault(); runObjectCommand(object); return }
         if (command && key === 'c') { event.preventDefault(); complete(); return }
@@ -717,7 +719,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     const onKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') releaseSpace() }
     ownerWindow.addEventListener('keydown', onKeyDown); ownerWindow.addEventListener('keyup', onKeyUp); ownerWindow.addEventListener('blur', releaseSpace)
     return () => { ownerWindow.removeEventListener('keydown', onKeyDown); ownerWindow.removeEventListener('keyup', onKeyUp); ownerWindow.removeEventListener('blur', releaseSpace) }
-  }, [active, busy, selected, selectedIds, tool, pendingText, confirmingDiscard, originalHandoff, unexported, documentState, loaded, noteDraft, onCancel, onComplete, onSavePng, onPin, onRetake, onExpand, onCopyColor, redo, undo, edit, resetGesture, requestView, size, fitted, adjusting, wand])
+  }, [active, busy, selected, selectedIds, tool, pendingText, confirmingDiscard, originalHandoff, unexported, documentState, loaded, noteDraft, onCancel, onComplete, onApply, onSavePng, onPin, onRetake, onExpand, onCopyColor, redo, undo, edit, resetGesture, requestView, size, fitted, adjusting, wand])
 
   function localPoint(event: { clientX: number; clientY: number }): ScreenshotPoint {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -1001,7 +1003,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     }
     return shapes
   }
-  function complete(action: 'png' | 'context' | 'save' | 'save-png' | 'pin' | 'save-and-open' = 'png', returnFocus: HTMLElement | null = null) {
+  function complete(action: 'apply' | 'png' | 'context' | 'save' | 'save-png' | 'pin' | 'save-and-open' = 'png', returnFocus: HTMLElement | null = null) {
     const base = imageRef.current
     if (!base || !loaded) return
     // A capture delivers only its selection; the whole frozen display is never an output.
@@ -1010,7 +1012,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     const kept = documentState
     const result = action === 'save' ? onSaveOriginal?.(input, returnFocus)
       : action === 'save-and-open' ? originalHandoff?.save(input, returnFocus)
-      : { context: onCopyContext, 'save-png': onSavePng, pin: onPin, png: onComplete }[action]?.(input)
+      : { apply: onApply, context: onCopyContext, 'save-png': onSavePng, pin: onPin, png: onComplete }[action]?.(input)
     if (result instanceof Promise) void result.then(confirmed => { if (confirmed === true) { setExported(kept); setDiscarding(false) } })
   }
   function expand() { if (documentState.crop && loaded && !outputPending) onExpand?.({ shapes: currentShapes(), crop: documentState.crop, tool }) }
@@ -1239,15 +1241,18 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
       <span className="image-annotation-editor__title"><strong>{title}</strong><small>{image.width} × {image.height}</small>
         <span className={'image-annotation-editor__status' + (copied ? ' image-annotation-editor__status--success' : '')} role="status" title={copied ?? documentStatus ?? undefined}>{copied ? <><CheckIcon size={13} />{copied}</> : documentStatus}</span>
       </span>
+      {onApply && toolbar}
       <div className="image-annotation-toolbar__actions" inert={Boolean(discardControl)}>
         <button type="button" className="image-annotation-editor__cancel" onClick={requestClose}><CancelIcon size={13} /> Cancel</button>
         {onRetake ? <button type="button" aria-label="Retake" title="Capture a new region for the same destination (⇧⌘R)" aria-keyshortcuts="Shift+Meta+R"
           disabled={busy} onClick={requestRetake}><RetakeIcon size={13} /><span>Retake</span></button> : null}
-        {outputControls}
+        {onApply ? <Button variant="primary" disabled={busy || !loaded} onClick={() => complete('apply')}>
+          <CheckIcon size={13} />{busy ? busyLabel : 'Done'}
+        </Button> : outputControls}
       </div>
       {discardControl}
     </header>
-    {toolbar}
+    {!onApply && toolbar}
     {textTools ? <ImageTextTools port={textTools} loaded={loaded} busy={busy} revision={documentState} image={async () => {
       const base = imageRef.current
       if (!base || !loaded) throw new Error('The current image is not loaded.')
@@ -1292,7 +1297,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
         onRenumber={() => { commitNote(); edit(doc => setShapes(doc, renumberNotes(doc.shapes))) }} />
     </div>
     <footer className="image-annotation-editor__footer">
-      <span>{documentState.crop ? Math.round(documentState.crop.width) + ' × ' + Math.round(documentState.crop.height) + ' crop' : 'Original image'} · {documentState.shapes.length} annotations</span>
+      <span>{documentState.crop ? Math.round(documentState.crop.width) + ' × ' + Math.round(documentState.crop.height) + ' crop' : 'Original image'} · {documentState.shapes.length} {documentState.shapes.length === 1 ? 'annotation' : 'annotations'}</span>
       <div className="image-annotation-editor__zoom" aria-label="Image view">
         <button type="button" aria-label="Fit image" aria-pressed={fitted} onClick={fitImage}>Fit</button>
         <button type="button" aria-label="Actual image size" onClick={() => zoomTo(1)}>100%</button>

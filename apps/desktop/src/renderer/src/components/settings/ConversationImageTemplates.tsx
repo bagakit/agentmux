@@ -1,10 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { AppIconId } from '@agentmux/client-ui/app-icon-catalog'
 import type { MarkdownPngBlock } from '@agentmux/client-ui/platform'
-import { CONVERSATION_IMAGE_TEMPLATES, DEFAULT_IMAGE_TEMPLATE, isConversationImageTemplate,
+import { CONVERSATION_IMAGE_TEMPLATES, IMAGE_TEMPLATE_NAMES, DEFAULT_IMAGE_TEMPLATE, isConversationImageTemplate,
   type ConversationImageTemplate } from '../../../../shared/conversation-image-template'
 
-const names = { aurora: 'Aurora', sunrise: 'Sunrise', paper: 'Paper' }
 const example: MarkdownPngBlock = {
   kind: 'table', align: ['left', 'right'],
   rows: [['Stage', 'Duration'], ['Build', '12.4 s'], ['Test', '36.8 s'], ['Deploy', '8.2 s']]
@@ -40,7 +39,7 @@ export function ConversationImageTemplates({ value, icon, active, onChange }: {
       {CONVERSATION_IMAGE_TEMPLATES.map(template => <label key={template}>
         {active ? <TemplatePreview template={template} icon={icon} /> : null}
         <span><input type="radio" name={id} checked={template === selected} value={template}
-          onChange={() => onChange(template)} />{names[template]}</span>
+          onChange={() => onChange(template)} />{IMAGE_TEMPLATE_NAMES[template]}</span>
       </label>)}
     </fieldset>
     {selected === null && <p className="settings-inline-error" role="status">This template is unavailable. Exports use Aurora until you save a new choice.</p>}
