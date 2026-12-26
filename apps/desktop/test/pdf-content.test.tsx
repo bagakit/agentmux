@@ -102,7 +102,7 @@ describe('the actual File PDF reader', () => {
     } finally { boundary.holdColdImports = false; boundary.releaseEngine(); boundary.releaseViewer() }
   })
   it('requests only the demanded distant span and cancels its late bytes when hidden', async () => {
-    let finish!: (bytes: Uint8Array) => void
+    let finish!: (bytes: Uint8Array<ArrayBuffer>) => void
     const read = vi.fn(async (_offset: number, length: number, _signal?: AbortSignal) => new Uint8Array(length).fill(7))
     const source: RandomAccessSource = { size: 40 * 1024 * 1024, read }
     await render(<PdfReader source={source} name="large.pdf" />)
@@ -283,4 +283,17 @@ describe('the actual File PDF reader', () => {
     expect(container.textContent).toContain('could not decode this file'); expect(container.textContent).not.toContain('/ 5')
     expect(boundary.tasks[1]!.destroy).toHaveBeenCalledOnce()
   })
+})
+
+it('keeps attachment PDFs passive and releases their worker and original when the preview closes', async () => {
+  await render(<PdfReader source={first} name="attachment.pdf" passive />)
+  const reader = boundary.Viewer.instances[0]!
+  expect(reader.options).toMatchObject({ annotationMode: 0, enableAutoLinking: false, textLayerMode: 1 })
+  expect(reader.options.linkService.externalLinkEnabled).toBe(false)
+  expect(reader.options.scriptingManager).toBeUndefined()
+  expect(boundary.getDocument.mock.calls[0]![0]).toMatchObject({ enableXfa: false, disableAutoFetch: true, disableStream: true })
+  await loaded()
+  await render(null)
+  expect(reader.options.abortSignal.aborted).toBe(true)
+  expect(boundary.tasks[0]!.destroy).toHaveBeenCalledOnce()
 })

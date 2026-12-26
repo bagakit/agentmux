@@ -640,3 +640,104 @@ it('continues from the expanded version to the following loaded message only in 
   await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click())
   expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource',input(2)])
 })
+
+const documentMessage = (name: string): Message => ({ ...photo(42), kind: 'file', parts: [{ kind: 'file', resourceId: 'photo', name }] })
+const documentBytes = (text: string) => ({ ...input(42), mimeType: 'application/octet-stream', base64: Buffer.from(text).toString('base64') })
+const documentReader = () => document.querySelector<HTMLElement>('[role="dialog"]')
+async function readerAction(name: string) {
+  const button = documentReader()!.querySelector<HTMLButtonElement>('[aria-label="' + name + '"]')!
+  await act(async () => button.click())
+}
+
+it.each(['html', 'svg', 'ts', 'md', 'csv', 'txt'])('reads a %s attachment only on request as inert UTF-8 text, with no executable content or link', async extension => {
+  const name = 'sample.' + extension
+  const sourceText = '<script>void 0</script><img src="untrusted">\n[原件](https://example.invalid)'
+  const url = vi.spyOn(URL, 'createObjectURL')
+  read.mockResolvedValueOnce(documentBytes(sourceText))
+  await render([documentMessage(name)])
+  expect(read).not.toHaveBeenCalled()
+  await dom.click('[aria-label="Preview ' + name + '"]')
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([['context.resource', input(42)]])
+  expect(documentReader()?.querySelector('pre')?.textContent).toBe(sourceText)
+  expect(documentReader()?.querySelector('script,iframe,img,embed,object,a,form')).toBeNull()
+  expect(url).not.toHaveBeenCalled()
+  await readerAction('Close preview')
+  expect(documentReader()).toBeNull()
+})
+
+it('bounds preview text at a UTF-8 boundary and saves the entire original independently, including cancellation and denial', async () => {
+  const prefix = 'x'.repeat(512 * 1024 - 1)
+  read.mockResolvedValueOnce(documentBytes(prefix + '尾巴'))
+  const saver = vi.fn<NonNullable<typeof api.userContext.saveResource>>()
+    .mockImplementationOnce(async (_input, _name, progress, signal) => {
+      progress(11 * 1024 * 1024)
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      return { status: 'cancelled' }
+    }).mockRejectedValueOnce(Object.assign(Error('Withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  api.userContext.saveResource = saver
+  try {
+    await render([documentMessage('notes.log')])
+    await dom.click('[aria-label="Preview notes.log"]')
+    expect(documentReader()?.querySelector('pre')?.textContent).toBe(prefix)
+    expect(documentReader()?.textContent).toContain('First 512 KiB')
+    await readerAction('Save notes.log')
+    expect(documentReader()?.textContent).toContain('11.0 MiB')
+    await readerAction('Cancel saving notes.log')
+    expect(saver.mock.calls[0]![3].aborted).toBe(true)
+    expect(documentReader()?.querySelector('pre')?.textContent).toBe(prefix)
+    await readerAction('Save notes.log')
+    expect(documentReader()).toBeNull()
+    expect(dom.container.querySelector('.hi-resource [role=alert]')?.textContent).toContain('Withdrawn')
+    expect(saver.mock.calls.map(call => call.slice(0, 2))).toEqual([[input(42), 'notes.log'], [input(42), 'notes.log']])
+    expect(read).toHaveBeenCalledOnce()
+  } finally { delete api.userContext.saveResource }
+})
+
+it('retires an open document when its original version disappears, and never revives it from a late read', async () => {
+  const row = documentMessage('notes.txt')
+  const later = deferred<ReturnType<typeof documentBytes>>()
+  read.mockResolvedValueOnce(documentBytes('Private text')).mockReturnValueOnce(later.promise)
+  await render([row])
+  await dom.click('[aria-label="Preview notes.txt"]')
+  expect(documentReader()?.textContent).toContain('Private text')
+  await render([row], 'v2')
+  expect(documentReader()).toBeNull()
+  await dom.click('[aria-label="Preview notes.txt"]')
+  await render([row], 'v3')
+  await act(async () => later.resolve(documentBytes('Old text')))
+  expect(documentReader()).toBeNull()
+  expect(document.body.textContent).not.toContain('Old text')
+})
+
+it('offers only Save for unsupported attachments and rejects binary text, disguised PDFs and unverified media', async () => {
+  read.mockResolvedValueOnce(documentBytes('Binary\u0000content')).mockResolvedValueOnce(documentBytes('<html>'))
+    .mockResolvedValueOnce(documentBytes('<svg>'))
+  const url = vi.spyOn(URL, 'createObjectURL')
+  await render([documentMessage('archive.zip')])
+  expect(dom.container.querySelectorAll('.hi-resource button')).toHaveLength(1)
+  expect(read).not.toHaveBeenCalled()
+  for (const [index, name] of ['broken.txt', 'disguised.pdf', 'wrong.png'].entries()) {
+    await render([documentMessage(name)], 'v' + index)
+    await dom.click('.hi-resource [aria-expanded]')
+    expect(documentReader()).toBeNull()
+    expect(dom.container.querySelector('.hi-resource [role=alert]')?.textContent).toContain('Preview unavailable')
+    expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Save ' + name + '"]')?.disabled).toBe(false)
+  }
+  expect(url).not.toHaveBeenCalled()
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it.each([['cover.PNG', 'image/png', 'img'], ['song.mp3', 'audio/mpeg', 'audio'], ['clip.mp4', 'video/mp4', 'video']])(
+  'uses the explicit original for verified media attached as %s and releases its preview', async (name, mimeType, selector) => {
+    const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
+    const release = vi.spyOn(URL, 'revokeObjectURL')
+    read.mockResolvedValueOnce({ ...data(42), mimeType })
+    await previewRows([documentMessage(name)])
+    expect(read).not.toHaveBeenCalled()
+    await dom.click('.hi-resource [aria-expanded]')
+    expect(vi.mocked(api.userContext.call).mock.calls).toEqual([['context.resource', input(42)]])
+    expect(dom.container.querySelector('.hi-resource ' + selector)?.getAttribute('src')).toBe('blob:file')
+    expect(url).toHaveBeenCalledOnce()
+    await dom.click('.hi-resource [aria-expanded]')
+    expect(release).toHaveBeenCalledWith('blob:file')
+  })
