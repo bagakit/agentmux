@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import type { ContextSignal } from '@agentmux/core'
+import { contextTableText, parseContextSignal, type ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
-import { createFeishuContextChannel } from '../src/human/index.js'
+import { createFeishuCliContextChannel, createFeishuContextChannel } from '../src/human/index.js'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -178,6 +178,62 @@ it('preserves visible cells, including multiline content and literal delimiters,
   expect(feishuMessageParts({...event,resources:[],text:JSON.stringify(table)})).toEqual([
     {kind:'table',header:['title','value'],rows:[['**not**','one\ntwo\tthree'],['Review','false']]}
   ])
+})
+
+it.each(['card','post'] as const)('preserves the original %s and marks only the table beyond the cell limit', kind => {
+  const table = {tag:'table',columns:[{name:'v'}],rows:Array.from({length:2047}, () => ({v:1}))}
+  function saved() {
+    const body = kind === 'card' ? {elements:['Before',table,'After']} : {content:[['Before'],[table],['After']]}
+    return parseContextSignal({...event,kind,text:JSON.stringify(body)})
+  }
+  const exact = saved()
+  table.rows.push({v:2})
+  const over = saved()
+  const original = JSON.stringify(over)
+  for (const channel of [createFeishuContextChannel(),createFeishuCliContextChannel()]) {
+    for (const mode of [false,true,'styled','structured'] as const) {
+      const full = channel.messageParts!(exact,mode)!.find(part => part.kind === 'table')
+      expect(full?.rows).toHaveLength(2047)
+      const parts = channel.messageParts!(over,mode)!
+      expect(parts.map(part => 'text' in part ? part.text : part.kind).join(''))
+        .toBe('Before\nTable too large to display. See the original content.\nAfter')
+    }
+  }
+  expect(JSON.stringify(over)).toBe(original)
+})
+
+it.each([false,true])('checks table text after expanding mentions, with surrounding content %s', surrounded => {
+  const originalCell = '@_user_1 '.repeat(255) + 'x'.repeat(254)
+  function saved(extra: string) {
+    const table = {tag:'table',columns:[{name:'v'}],rows:[{v:{tag:'lark_md',content:originalCell + extra},private:'hidden'}]}
+    const body = surrounded ? {elements:['Before',table,'After']} : table
+    return parseContextSignal({...event,kind:'card',text:JSON.stringify(body),mentions:['ou_1'],
+      mentionLabels:[{key:'@_user_1',name:'a'.repeat(254)}]})
+  }
+  const exact = saved('')
+  const over = saved('!')
+  const original = JSON.stringify(over)
+  for (const channel of [createFeishuContextChannel(),createFeishuCliContextChannel()]) {
+    const part = channel.messageParts!(exact,'structured')!.find(part => part.kind === 'table')
+    expect(part?.kind === 'table' && contextTableText(part).length).toBe(65536)
+    const parts = channel.messageParts!(over,'structured')!
+    expect(parts).toContainEqual({kind:'text',text:'Table too large with expanded names. Showing original mentions.',style:{role:'note'}})
+    expect(parts.find(part => part.kind === 'table')).toEqual({kind:'table',header:['v'],rows:[[originalCell + '!']]})
+    if (surrounded) expect(parts.map(part => 'text' in part ? part.text : part.kind).join(''))
+      .toMatch(/^Before\nTable .*\ntable\nAfter$/)
+  }
+  expect(JSON.stringify(over)).toBe(original)
+})
+
+it.each(['card','post'] as const)('keeps a visible %s translation ahead of a cell limit warning', kind => {
+  const table = {tag:'table',columns:[{name:'v'}],rows:Array(2048).fill({})}
+  const wrap = (node: unknown) => kind === 'card' ? {elements:[node]} : {content:[[node]]}
+  const zh_cn = wrap(table)
+  const body = {zh_cn,en_us:wrap({tag:'img',img_key:'img_1'})}
+  expect([...feishuResources(kind,body).keys()]).toEqual(['img_1'])
+  const parts = (body: unknown) => feishuMessageParts({...event,kind,text:JSON.stringify(body)},'structured')
+  expect(parts(body)).toEqual([{kind:'image',resourceId:'img_1'}])
+  expect(parts({zh_cn})).toEqual([{kind:'text',text:'Table too large to display. See the original content.',style:{role:'note'}}])
 })
 
 it('reads native post marks only on a styled read and keeps blank paragraphs and code literal', () => {
