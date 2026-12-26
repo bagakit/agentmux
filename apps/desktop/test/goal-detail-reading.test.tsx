@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { formatGoalAddress } from '@agentmux/core/sharing'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { api } from '../src/renderer/src/lib/api'
@@ -190,7 +191,7 @@ const handoffGoal = (): DemandRecord => ({
   responsibility: { scope: 'original', observedAt: 1, supervisor: { hostId: 'local', agentSessionId: 'owner', runId: 'run-owner', state: 'ended', reason: 'Stopped' }, executions: [] }
 })
 
-async function showHandoff(goal: DemandRecord, recipient = composerSession('reviewer')) {
+async function showHandoff(goal: DemandRecord, recipient = composerSession('reviewer'), visible = true) {
   const owner = composerSession('owner')
   const inspect = vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recipient.control, providerId: recipient.providerId,
     executorId: recipient.executorId, workspacePath: recipient.workspacePath, createdAt: recipient.createdAt, updatedAt: recipient.updatedAt, retiredRuns: [] })
@@ -199,7 +200,7 @@ async function showHandoff(goal: DemandRecord, recipient = composerSession('revi
     delegations: [], observations: [], responsibility: goal.responsibility!, diskDurability: 'confirmed' })
   const request = vi.spyOn(useAppStore.getState(), 'requestDemandPmoTask').mockResolvedValue(null)
   useAppStore.setState({ demands: { [goal.id]: goal }, selectedDemandId: goal.id, mainSurface: 'board',
-    sessions: [owner, recipient], agentNames: { owner: 'Riley', reviewer: 'Morgan' }, goalReadingEntry: null,
+    sessions: visible ? [owner, recipient] : [owner], agentNames: { owner: 'Riley', reviewer: 'Morgan' }, goalReadingEntry: null,
     goalDiscussionRequests: { [JSON.stringify([goal.id, 'grounding'])]: { goalId: goal.id, mode: 'grounding', requestId: 'independent' } } })
   await dom.render(<GlobalBoardSurface />)
   return { inspect, observe, responsibility, request }
@@ -266,10 +267,54 @@ it('keeps one check in flight after double click and preserves an uncertain oper
   expect(request).toHaveBeenCalledTimes(1)
 })
 
-it.each([['working', 'busy'], ['disconnected', 'offline'], ['waiting', 'waiting']] as const)('keeps %s independent of unconfirmed delivery', async (state, label) => {
+const reviewerState = () => dom.container.querySelector('[data-goal-closeout-handoff="unconfirmed"]')?.getAttribute('data-recipient-state')
+
+it.each([['working', 'busy'], ['disconnected', 'offline'], ['waiting', 'waiting'], ['blocked', 'blocked']] as const)('keeps %s independent of unconfirmed delivery', async (state, label) => {
   const recipient = composerSession('reviewer')
-  await showHandoff(handoffGoal(), { ...recipient, status: { ...recipient.status, state } })
-  expect(dom.container.querySelector('[data-goal-closeout-handoff="unconfirmed"]')?.getAttribute('data-recipient-state')).toBe(label)
+  await showHandoff(handoffGoal(), { ...recipient, status: { state, source: 'native-hook', observedAt: Date.now() } })
+  expect(reviewerState()).toBe(label)
+})
+
+it('expires a working signal at its Core deadline even without an open reviewer view, without polling', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const now = Date.now()
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: now }
+    const { inspect, observe, request } = await showHandoff(handoffGoal(), { ...composerSession('reviewer'), status }, false)
+    await act(async () => { vi.advanceTimersByTime(msUntilSemanticStatusStale(status, now) - 1) })
+    expect(reviewerState()).toBe('busy')
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(reviewerState()).toBe('unknown')
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('local', 'reviewer')
+    expect(observe).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('reads same-run activity and a pending answer from the reviewer alone, without refetching on events', async () => {
+  const reviewer = composerSession('reviewer')
+  const { inspect, observe, request } = await showHandoff(handoffGoal(), reviewer)
+  const update = async (session: typeof reviewer) => act(async () => useAppStore.setState(state => ({
+    sessions: state.sessions.map(item => item.id === reviewer.id ? session : item)
+  })))
+  const observedAt = Date.now()
+  const working: typeof reviewer = { ...reviewer, currentActivity: { state: 'active', nativeSessionId: 'original',
+    nativeTurnId: 'turn', sourceId: 'channel', sequence: 1, source: 'native-hook', run: reviewer.control.run,
+    hookReceiptId: 'receipt', observedAt } }
+  await update(working)
+  expect(reviewerState()).toBe('busy')
+  await update({ ...working, pendingInteraction: { kind: 'permission', id: 'request', agentSessionId: reviewer.id,
+    title: 'Allow reading?', options: [], evidence: { source: 'native-hook', observedAt, run: reviewer.control.run } } })
+  expect(reviewerState()).toBe('waiting')
+  await update({ ...working, runUnobserved: true })
+  expect(reviewerState()).toBe('unknown')
+  await update({ ...working, processState: 'interrupted' })
+  expect(reviewerState()).toBe('interrupted')
+  await update({ ...reviewer, status: { ...reviewer.status, state: 'working', observedAt } })
+  expect(reviewerState(), 'A process signal alone cannot confirm activity').toBe('unknown')
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(observe).toHaveBeenCalledTimes(1)
+  expect(request).not.toHaveBeenCalled()
 })
 
 it('never offers a previous report as current and opens exact evidence for the current one', async () => {
