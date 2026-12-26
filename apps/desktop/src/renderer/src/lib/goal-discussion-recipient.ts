@@ -1,3 +1,4 @@
+import { goalText } from './goal-text'
 import { useShallow } from 'zustand/react/shallow'
 import { useMemo } from 'react'
 import { demandAgentReferenceLabel, type DemandAgentReference } from '@agentmux/demand/relations'
@@ -47,11 +48,11 @@ export function useGoalDiscussionRecipient(goalId: string) {
     const name = known ? agentDisplayName({ userName: state.agentNames[session.id], firstPrompt: firstPromptFromTimeline(state.timelines[session.id]), fallbackLabel: session.label, providerLabel: session.providerId }) : null
     return { kind: target.kind, name, launcher: target.kind === 'existing' && target.region.kind === 'launcher', outlined: Boolean(state.demands[goalId]?.alignment) }
   }))
-  const recipient = data.name ?? 'the goal discussion'
+  const recipient = data.name ?? goalText('the goal discussion', '目标讨论')
   return { kind: data.kind, name: data.name,
-    openLabel: data.kind === 'new' ? 'Start goal discussion' : data.name ? `Open discussion with ${data.name}` : 'Open original discussion',
-    requestLabel: (mode: Exclude<GoalDiscussionTaskMode, 'plan'>) => mode === 'grounding' ? `Ask ${recipient} to check results` : data.name ? `${data.outlined ? 'Discuss changes' : 'Clarify goal'} with ${data.name}` : data.outlined ? 'Discuss changes in goal discussion' : 'Clarify goal in discussion',
-    description: data.kind === 'new' ? 'Starts a dedicated discussion in your primary Mote.' : data.name ? 'Sends to this goal’s dedicated discussion.' : data.launcher ? 'The original discussion launcher is kept. Open it to choose an Agent; a request prepares this discussion.' : 'The original discussion Agent is not yet confirmed. Its identity and request are kept.' }
+    openLabel: data.kind === 'new' ? goalText('Start goal discussion', '发起目标讨论') : data.name ? goalText(`Open discussion with ${data.name}`, `打开与 ${data.name} 的讨论`) : goalText('Open original discussion', '打开原讨论'),
+    requestLabel: (mode: Exclude<GoalDiscussionTaskMode, 'plan'>) => mode === 'grounding' ? goalText(`Ask ${recipient} to check results`, `请${recipient}核验成果`) : data.name ? goalText(`${data.outlined ? 'Discuss changes' : 'Clarify goal'} with ${data.name}`, `与 ${data.name} ${data.outlined ? '讨论修改' : '澄清目标'}`) : data.outlined ? goalText('Discuss changes in goal discussion', '在目标讨论中商量修改') : goalText('Clarify goal in discussion', '在讨论中澄清目标'),
+    description: data.kind === 'new' ? goalText('Starts a dedicated discussion in your primary Mote.', '在主 Mote 中发起专门讨论。') : data.name ? goalText('Sends to this goal’s dedicated discussion.', '发送到此目标的专门讨论。') : data.launcher ? goalText('The original discussion launcher is kept. Open it to choose an Agent; a request prepares this discussion.', '已保留原讨论入口。打开后可选择 Agent，也可发送请求来准备讨论。') : goalText('The original discussion Agent is not yet confirmed. Its identity and request are kept.', '尚未确认原讨论的 Agent，原身份和请求已保留。') }
 }
 
 /** Presentation for one exact canonical recipient; absence never selects a replacement. */

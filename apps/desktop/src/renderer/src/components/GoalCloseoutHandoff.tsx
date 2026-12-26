@@ -1,3 +1,4 @@
+import { goalLanguage, goalText } from '../lib/goal-text'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { GoalCloseoutHandoff as Handoff } from '@agentmux/demand/goals'
@@ -28,29 +29,29 @@ export function GoalCloseoutHandoff(props: Props) {
   const retained = useAppStore(state => state.goalDiscussionRequests[goalDiscussionRequestKey(goalId, 'closeout')] !== undefined)
   const assigned = useGoalAgentName(handoff?.agentSessionId, handoff?.hostId)
   const recipient = useGoalDiscussionRecipient(goalId)
-  const name = handoff ? assigned ?? handoff.agentSessionId : recipient.name ?? (recipient.kind === 'new' ? 'Mote' : 'goal discussion')
+  const name = handoff ? assigned ?? handoff.agentSessionId : recipient.name ?? (recipient.kind === 'new' ? 'Mote' : goalText('goal discussion', '目标讨论'))
   if (props.detail && handoff) return <SavedHandoff {...props} handoff={handoff} name={assigned} />
   const recover = retained || Boolean(error) || delivery === 'unconfirmed'
   const delivered = delivery === 'confirmed'
-  const open = handoff || recipient.name || recipient.kind === 'new' ? `Open ${name} discussion` : 'Open original discussion'
-  const title = delivered ? `Handoff delivered · ${open}`
-    : `${name} will verify existing work, coordinate remaining work and finish verified results.`
+  const open = handoff || recipient.name || recipient.kind === 'new' ? goalText(`Open ${name} discussion`, `打开与 ${name} 的讨论`) : goalText('Open original discussion', '打开原讨论')
+  const title = delivered ? goalText(`Handoff delivered · ${open}`, `交接已送达 · ${open}`)
+    : goalText(`${name} will verify existing work, coordinate remaining work and finish verified results.`, `${name} 会核验现有成果，协调剩余工作，通过后结束目标。`)
   return <div className="goal-next-action goal-closeout-handoff" data-goal-closeout-handoff={delivery ?? (recover ? 'unconfirmed' : 'available')}
     data-goal-action-tone={delivered ? 'delivered' : tone} data-goal-action-error={error ? '' : undefined}>
     {delivered ? <Button type="button" onClick={handoff ? () => requestAgentConversationFloatingOpen(handoff.agentSessionId, handoff.hostId) : onOpen} title={compact ? title : undefined} aria-label={compact ? open : undefined}>
-        {compact ? <><ConversationIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">Open {name}</span></> : open}
+        {compact ? <><ConversationIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">{goalText('Open', '打开')} {name}</span></> : open}
       </Button>
       : <Button type="button" disabled={pending} onClick={onHandoff}
           title={title}
-          aria-label={pending ? undefined : recover ? `Check the original ${name} handoff` : `Hand off to ${name} to verify and finish`}>
-          {pending ? (compact ? <span className="goal-next-action__label">Sending…</span> : 'Sending handoff…')
-            : recover ? (compact ? <><RefreshIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">Check {name}</span></> : 'Check and continue handoff')
-            : `Hand off to ${name}`}
+          aria-label={pending ? undefined : recover ? goalText(`Check the original ${name} handoff`, `核对原先交给 ${name} 的请求`) : goalText(`Hand off to ${name} to verify and finish`, `交给 ${name} 核验并结案`)}>
+          {pending ? (compact ? <span className="goal-next-action__label">{goalText('Sending…', '正在发送…')}</span> : goalText('Sending handoff…', '正在交接…'))
+            : recover ? (compact ? <><RefreshIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">{goalText('Check', '核对')} {name}</span></> : goalText('Check and continue handoff', '核对并继续交接'))
+            : goalText(`Hand off to ${name}`, `交给 ${name}`)}
         </Button>}
     {error && !delivered ? <span role="status">{error}</span>
       : compact ? null
-      : delivered ? <span role="status">Handoff delivered</span>
-      : !pending && !recover ? <span>{!recipient.name && recipient.kind !== 'new' ? recipient.description + ' ' : ''}Coordinate remaining work, verify results and finish the goal</span> : null}
+      : delivered ? <span role="status">{goalText('Handoff delivered', '交接已送达')}</span>
+      : !pending && !recover ? <span>{!recipient.name && recipient.kind !== 'new' ? recipient.description + ' ' : ''}{goalText('Coordinate remaining work, verify results and finish the goal', '协调剩余工作，核验成果，通过后结束目标')}</span> : null}
   </div>
 }
 
@@ -62,7 +63,7 @@ export function GoalReviewer({ handoff }: { handoff: Handoff }) {
 function SavedHandoff({ handoff, name, pending, error, onHandoff }: {
   handoff: Handoff; name: string | null; pending: boolean; error?: string | undefined; onHandoff?: () => void
 }) {
-  const zh = navigator.language.startsWith('zh')
+  const zh = goalLanguage() === 'zh'
   const observed = useGoalRecipientStatus(handoff, pending)
   const delivered = handoff.delivery === 'confirmed'
   const stopped = ['exited', 'interrupted', 'retired'].includes(observed.status)

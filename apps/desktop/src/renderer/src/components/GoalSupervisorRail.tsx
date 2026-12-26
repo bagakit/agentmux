@@ -109,7 +109,7 @@ export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, 
   const entries = useMemo(() => coordinationEntries(demand), [demand.plan, demand.delegations, demand.patrols, demand.decisions])
   const supervisor = demand.supervisorSessionId, hosts = goalSupervisorPresentationHosts(demand)
   const observation = demand.responsibility?.supervisor
-  const diagnostic = observation && { ended: goalText('Supervisor Run ended', '负责人的运行已结束'), blocked: goalText('Supervisor needs attention', '负责人需要关注'), unknown: goalText('Supervisor observation unconfirmed', '负责人状态待确认'), missing: goalText('Supervisor unassigned', '尚未指派负责人'), available: '', busy: '' }[observation.state]
+  const diagnostic = observation && { ended: goalText('Supervisor Run ended', '负责人已停止运行'), blocked: goalText('Supervisor needs attention', '负责人需要关注'), unknown: goalText('Supervisor observation unconfirmed', '负责人状态待确认'), missing: goalText('Supervisor unassigned', '尚未指派负责人'), available: '', busy: '' }[observation.state]
   const hostUnconfirmed = typeof supervisor === 'string' && hosts.length !== 1
   const showDiagnostic = diagnostic && (supervisor || observation?.state !== 'missing') && !(hostUnconfirmed && observation?.state === 'unknown')
   const rows = demand.responsibility?.executions ?? []

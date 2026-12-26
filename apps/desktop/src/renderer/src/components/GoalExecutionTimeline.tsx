@@ -1,4 +1,4 @@
-import { goalText } from '../lib/goal-text'
+import { goalLanguage, goalText } from '../lib/goal-text'
 import { useKeyframes, type Keyframe } from '../lib/timeline-keyframes'
 import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -786,8 +786,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   function toolbar(zoomable: boolean) {
     return <div className="goal-execution-time__tools" role="group" aria-label={goalText('Timeline view', '时间线视图')}>
       {zoomable ? <>
-        <TimelineScaleControl value={compression} onChange={changeCompression} language={navigator.language} />
-        <TimelineKeyframeSettings language={navigator.language} />
+        <TimelineScaleControl value={compression} onChange={changeCompression} language={goalLanguage()} />
+        <TimelineKeyframeSettings language={goalLanguage()} />
         <IconButton type="button" aria-label={goalText('Zoom out timeline', '缩小时间线')} title={goalText('Zoom out', '缩小')} disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
         <Button type="button" aria-label={goalText('Fit timeline to window', '让时间线适应窗口')} title={goalText('Fit timeline to window', '让时间线适应窗口')} onClick={fitTimeline}>{goalText('Fit', '适应窗口')}</Button>
         <IconButton type="button" aria-label={goalText('Zoom in timeline', '放大时间线')} title={goalText('Zoom in', '放大')} disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>

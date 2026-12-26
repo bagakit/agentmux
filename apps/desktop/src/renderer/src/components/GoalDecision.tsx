@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { useEffect, useId, useRef, useState } from 'react'
 import dialogueArtwork from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -24,12 +25,12 @@ function DecisionRecipient({ request }: Pick<DecisionProps, 'request'>) {
   const active = useWorkbenchPresentationActive()
   return <details className="goal-decision__recipient">
     <summary>
-      <span>{request.resolution ? 'Supervisor who asked' : 'Reply to the Supervisor who asked'}</span>
+      <span>{request.resolution ? goalText('Supervisor who asked', '提问的负责人') : goalText('Reply to the Supervisor who asked', '回复提问的负责人')}</span>
       <span className="goal-decision__name">
         <GoalContinuationAgent agentSessionId={agentSessionId} hostId={hostId} active={active} size={16} />
       </span>
     </summary>
-    <p>Session <bdi>{agentSessionId}</bdi> · Host <bdi>{hostId}</bdi></p>
+    <p>{goalText('Session', '会话')} <bdi>{agentSessionId}</bdi> {goalText('· Host', '· 主机')} <bdi>{hostId}</bdi></p>
   </details>
 }
 
@@ -38,7 +39,7 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
   const [expanded, setExpanded] = useState(false)
   const [checking, setChecking] = useState(false)
   if (answer.kind !== 'answer') return <details className="goal-decision__receipt">
-    <summary>{answer.kind === 'withdraw' ? 'Question withdrawn' : 'Question expired after the Goal changed'}</summary>
+    <summary>{answer.kind === 'withdraw' ? goalText('Question withdrawn', '问题已撤回') : goalText('Question expired after the Goal changed', '目标已变化，该问题已过期')}</summary>
     <p dir="auto">{request.question}</p>
   </details>
   const selected = request.options.find(option => option.id === answer.optionId)!
@@ -47,15 +48,15 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
   const delivered = observation?.state === 'delivered'
   const pending = !historical && !delivered
   const waiting = observation?.state === 'prepared'
-  const status = historical ? 'Earlier decision' : delivered ? 'Delivered to Supervisor'
-    : waiting ? 'Waiting for delivery' : 'Delivery unconfirmed'
+  const status = historical ? goalText('Earlier decision', '以往的决定') : delivered ? goalText('Delivered to Supervisor', '已送达负责人')
+    : waiting ? goalText('Waiting for delivery', '等待送达') : goalText('Delivery unconfirmed', '尚未确认送达')
   const StatusIcon = historical ? HistoryIcon : delivered ? CheckIcon : waiting ? WaitingIcon : UnknownIcon
   const issue = pending && (demand.delegationObservationIssue || observation?.reason)
   return <div className="goal-decision__receipt" data-delivery={historical ? 'past' : delivered ? 'delivered' : 'pending'}>
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
         <span className="goal-decision__saved"><StatusIcon size={14} aria-hidden="true" /></span>
-        <strong>Decision saved · <bdi>{selected.label}</bdi></strong>
+        <strong>{goalText('Decision saved ·', '已保存决定 ·')} <bdi>{selected.label}</bdi></strong>
         <span className="goal-decision__delivery">{status}</span>
       </summary>
       <p dir="auto">{request.question}</p>
@@ -63,11 +64,11 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
       {expanded && <DecisionRecipient request={request} />}
     </details>
     {pending && <div className="goal-decision__check">
-      <span>Check whether the Supervisor received your decision. This won’t send it again.</span>
+      <span>{goalText('Check whether the Supervisor received your decision. This won’t send it again.', '核对负责人是否收到决定，不会重复发送。')}</span>
       <Button type="button" variant="primary" disabled={checking} onClick={async () => {
         setChecking(true)
         try { await refreshGoalDelegations(demand.id) } finally { setChecking(false) }
-      }}>{checking ? 'Checking…' : 'Check delivery'}</Button>
+      }}>{checking ? goalText('Checking…', '正在核对…') : goalText('Check delivery', '核对送达情况')}</Button>
     </div>}
     {issue && <p>{issue}</p>}
   </div>
@@ -124,7 +125,7 @@ export function GoalDecision({ demand, request }: DecisionProps) {
           <span className="goal-decision__copy">
             <span className="goal-decision__title" id={title}>
               <strong dir="auto">{option.label}</strong>
-              {option.id === request.recommendedId && <small>Recommended</small>}
+              {option.id === request.recommendedId && <small>{goalText('Recommended', '推荐')}</small>}
             </span>
             <span dir="auto" id={title + '-effect'}>{option.consequence}</span>
           </span>
@@ -133,21 +134,21 @@ export function GoalDecision({ demand, request }: DecisionProps) {
     </div>
     {failure && <div className="goal-decision__check" role="alert">
       <div>
-        <strong>We couldn’t confirm your decision was saved.</strong> {failure}
-        <p>Your choice is kept. Checking won’t send it again.</p>
+        <strong>{goalText('We couldn’t confirm your decision was saved.', '暂时无法确认决定是否已保存。')}</strong> {failure}
+        <p>{goalText('Your choice is kept. Checking won’t send it again.', '已保留你的选择，核对时不会重复发送。')}</p>
       </div>
       <Button type="button" variant="primary" disabled={!!busy} onClick={() => void submit(true)}>
-        {busy === 'checking' ? 'Checking…' : 'Check saved decision'}
+        {busy === 'checking' ? goalText('Checking…', '正在核对…') : goalText('Check saved decision', '核对已保存的决定')}
       </Button>
     </div>}
-    {!failure && retry && !busy && <p role="status">This question is still open. You can retry your decision.</p>}
+    {!failure && retry && !busy && <p role="status">{goalText('This question is still open. You can retry your decision.', '该问题仍待处理，可以重试原决定。')}</p>}
     <footer className="goal-decision__send">
       <div id={group + '-scope'}>
         <DecisionRecipient request={request} />
-        <span>Your reply won’t close the Goal or stop the Agent.</span>
+        <span>{goalText('Your reply won’t close the Goal or stop the Agent.', '回复后目标仍保持开放，Agent 会继续运行。')}</span>
       </div>
       <Button type="button" variant={failure ? 'secondary' : 'primary'} aria-describedby={group + '-scope'} disabled={!!busy || !choice} onClick={() => void submit()}>
-        {busy === 'sending' ? 'Sending…' : retry ? 'Retry decision' : 'Send decision'}
+        {busy === 'sending' ? goalText('Sending…', '正在发送…') : retry ? goalText('Retry decision', '重试原决定') : goalText('Send decision', '发送决定')}
         <SendIcon size={13} aria-hidden="true" />
       </Button>
     </footer>
