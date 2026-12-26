@@ -36,7 +36,7 @@ function tableControls(copyText: ClientUiPlatform['copyText'], prepareMarkdownPn
   </ClientUiProvider>))
   const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="复制 Markdown 源码"]')
   async function choose(format: string) {
-    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="更多复制格式"]')!
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="复制选项与保存图片"]')!
     await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     const option = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent?.includes(format))
     await act(async () => option!.click())
@@ -59,7 +59,7 @@ it('copies the original Markdown of only this table and ignores a late receipt f
   expect(copy()?.dataset.copyState).toBe('idle')
   await show(content, true)
   expect(copy()).toBeNull()
-  expect(host.querySelector('[aria-label="Export table as PNG"]')).toBeNull()
+  expect(host.querySelector('[aria-label="复制选项与保存图片"]')).toBeNull()
 })
 
 it('keeps a nested table usable as standalone Markdown', async () => {

@@ -51,19 +51,24 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
     await wait('!!window.pngScene && !!document.querySelector(".md-table")','actual Conversation renderer mounted')
-    assert.ok(await run(`!!document.querySelector('[aria-label="Export table as PNG"]')`),'Original Conversation table must offer Export as PNG')
+    const actions = '[aria-label="复制选项与保存图片"]'
+    assert.ok(await run(`!!document.querySelector('${actions}')`),'Original Conversation table must offer copy and save')
       const capture = async(name) => {if (mode !== 'current') return; await delay(70);await writeFile(join(out,name+'.png'),(await win.webContents.capturePage()).toPNG())}
       const copy = '[aria-label="复制 Markdown 源码"]'
       const copyState = `document.querySelector('${copy}').dataset.copyState`
-      const formats = '[aria-label="更多复制格式"]'
       const menu = 'document.querySelector("[role=menu]")'
       const key = async (key, windowsVirtualKeyCode) => {
         for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
           {type,key,code:key,windowsVirtualKeyCode,...(type==='keyDown' && key==='Enter' ? {text:'\r'} : {})})
       }
-      const openFormats = async (count = 3, index = 0) => {
-        await click(formats, index)
-        await wait(`!!${menu}?.querySelector("[role=menuitem]")`, 'Formats menu is open')
+      const openActions = async (count = 4, index = 0) => {
+        await click(actions, index)
+        await wait(`!!${menu}?.querySelector("[role=menuitem]")`, 'Copy and save menu is open')
+        assert.ok(await run(`(() => {
+          const last = [...${menu}.querySelectorAll('[role=menuitem]')].at(-1)
+          return last.textContent.includes('保存图片') && last.textContent.includes('PNG') &&
+            !!last.querySelector('[data-semantic-icon="action.save-image"]')
+        })()`), 'Save PNG needs its own image and arrow icon in the menu')
         assert.equal(await run(`${menu}.querySelectorAll("[role=menuitem]").length`), count, 'Only tables offer spreadsheet copy')
       }
       if (mode === 'current' || mode === 'edge-labels') {
@@ -99,6 +104,20 @@ app.whenReady().then(async () => {
       await wait(`${copyState} === "failed"`, 'failed clipboard receipt must allow retry')
       assert.ok(await run(`document.querySelector('.md-block-feedback button').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
       await capture('copy-failed')
+      if (mode === 'current') {
+        const receiptVisible = `(() => {
+          const feedback = document.querySelector('.md-block-feedback')
+          const r = feedback.getBoundingClientRect()
+          return feedback.contains(document.elementFromPoint(r.left + r.width / 4, r.top + r.height / 2))
+        })()`
+        assert.ok(await run(receiptVisible), 'Retry is visible before opening the menu')
+        await openActions()
+        assert.equal(await run(receiptVisible), false, 'No half-covered receipt beside the menu')
+        assert.ok(await run('document.querySelector(".md-block-feedback[role=status]").textContent.includes("重试")'), 'The live status remains mounted')
+        await capture('retry-menu')
+        await key('Escape',27)
+        await wait(`!${menu} && ${receiptVisible}`, 'Retry is visible again after Escape')
+      }
       await click(copy)
       await wait(`${copyState} === "copied"`, 'successful clipboard receipt')
       const [expected,,second] = (await run('pngScene.comparison')).split('\n\n')
@@ -108,7 +127,7 @@ app.whenReady().then(async () => {
       await wait(`document.querySelectorAll('${copy}')[1].dataset.copyState === 'copied'`, 'Second table is independent')
       assert.equal(writes[2], second)
       await wait(`[...document.querySelectorAll('${copy}')].every(b=>b.dataset.copyState === 'idle')`, 'Both actions return to Copy')
-      await openFormats()
+      await openActions()
       assert.ok(await run(`${menu}.getBoundingClientRect().left >= document.querySelector(".md-table-scroll").getBoundingClientRect().right`),'Use the space beside a short table')
       await capture('formats-dark')
       await click('[role=menuitem]', 2)
@@ -122,14 +141,14 @@ app.whenReady().then(async () => {
       await wait(`${scroller}.hasAttribute('data-scroll-end')`, 'Narrow table should have its own keyboard scrolling')
       assert.ok(await run(`document.querySelector(".md-block-actions").getBoundingClientRect().bottom <= ${scroller}.getBoundingClientRect().top`), 'Narrow controls leave the full width to the table')
       await capture('narrow-light')
-      await run(`document.querySelector('${formats}').focus()`)
+      await run(`document.querySelector('${actions}').focus()`)
       await key('ArrowDown',40)
       await wait('document.activeElement.textContent.includes("Markdown") && document.activeElement.getAttribute("role")==="menuitem"', 'Keyboard opens on Markdown')
       await key('ArrowDown',40)
       await wait('document.activeElement.textContent.includes("PNG")', 'Image option accessible')
       await capture('formats-narrow-light')
       await key('Escape',27)
-      await wait(`!${menu} && document.activeElement.matches('${formats}')`, 'Escape restores the trigger')
+      await wait(`!${menu} && document.activeElement.matches('${actions}')`, 'Escape restores the trigger')
       assert.equal(writes.length,4)
       assert.equal(imageWrites,0)
       await run(`pngScene.updateThemeSelection({appAppearance:"dark"}); ${scroller}.scrollLeft = ${scroller}.scrollWidth;
@@ -162,8 +181,9 @@ app.whenReady().then(async () => {
         const unrelated = subject === 'table' && baselineBytes ? 48 : 0
         await run(`pngScene.show(${JSON.stringify(subject)},${unrelated});pngScene.painted.length=0`)
         const kind = {long:'code',wide:'table'}[subject] ?? subject
-        const action=`[aria-label="Export ${kind} as PNG"]`
-        await wait(`!!document.querySelector(${JSON.stringify(action)})`, 'missing actual '+action)
+        await wait(`!!document.querySelector('${actions}')`, 'missing copy and save menu for '+subject)
+        assert.ok(await run(`[...document.querySelectorAll('.md-block-actions')].every(group=>group.querySelectorAll('button').length===2)`),
+          'Blocks show only the source button and the menu trigger')
         if(subject==='code') await wait('!!document.querySelector(".md-block-code .hljs-keyword")','existing syntax coloring must arrive')
         if(subject==='diagram') await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth','real Mermaid source must render')
         await delay(100)
@@ -173,7 +193,7 @@ app.whenReady().then(async () => {
           const originalWrites = imageWrites, originalSaves = saves
           await capture(subject+'-before')
           await copySource(subject)
-          await openFormats(2)
+          await openActions(3)
           assert.ok(await run(`${menu}.innerText.includes("默认") && ${menu}.innerText.includes("复制为图片") && !${menu}.innerText.includes("TSV")`))
           assert.equal(await run('pngScene.painted.length'),0,'Copying source or opening formats does not allocate PNG layout')
           await capture(subject+'-formats')
@@ -196,7 +216,7 @@ app.whenReady().then(async () => {
         }
         if(subject==='table' && !unrelated) {
           await capture('conversation-before')
-          await openFormats()
+          await openActions()
           await click('[role=menuitem]',1)
           await wait(`!${menu} && ['copied','failed'].includes(${copyState})`, 'Image receipt')
           assert.equal(await run(copyState),'failed','Rejected image write offers image retry')
@@ -230,11 +250,22 @@ app.whenReady().then(async () => {
           await run('pngScene.painted.length=0')
         }
         if(subject==='diagram') failRender=true
+        const writesBeforePreview = imageWrites, savesBeforePreview = saves
         if(subject==='table') {
-          await run(`document.querySelector(${JSON.stringify(action)}).focus()`)
-          await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
-          await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
-        } else await click(action)
+          await run(`document.querySelector('${actions}').focus()`)
+          await key('ArrowDown',40)
+          await wait(`document.activeElement.getAttribute("role")==="menuitem"`,'Keyboard opens copy and save')
+          await key('End',35)
+          await wait(`document.activeElement.textContent.includes("保存图片")`, 'Keyboard reaches Save image')
+          if (!unrelated) await capture('save-image-keyboard')
+          await key('Enter',13)
+        } else {
+          await openActions(kind==='table' ? 4 : 3)
+          await click('[role=menuitem]',kind==='table' ? 3 : 2)
+        }
+        await wait(`!${menu} && !!document.querySelector("dialog[open]")`,'Save image opens preview and dismisses the menu')
+        assert.equal(imageWrites,writesBeforePreview,'Preview must not copy the PNG')
+        assert.equal(saves,savesBeforePreview,'Preview must wait for Save')
         if (subject==='diagram') {
           await wait('document.querySelector("dialog")?.innerText.includes("Diagram source unavailable")','generation failure must keep a local retry')
           await run(`[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Retry preview').click()`)
@@ -286,7 +317,7 @@ app.whenReady().then(async () => {
         }
         await click('dialog .image-annotation-editor__cancel')
         await wait('!document.querySelector("dialog")','return to original message')
-        assert.equal(await run('document.activeElement.getAttribute("aria-label")'),`Export ${kind} as PNG`)
+        assert.ok(await run(`document.activeElement===document.querySelector('${actions}')`),'Closing preview returns to the menu trigger')
       }
       win.setContentSize(390,720)
       await run('pngScene.updateThemeSelection({appAppearance:"dark"});pngScene.show("combined")')
@@ -298,7 +329,7 @@ app.whenReady().then(async () => {
       await wait(`${codeScroller}.scrollLeft>0 && document.body.scrollWidth<=innerWidth`, 'Only the long code scrolls')
       await capture('combined-narrow-dark')
       await copySource('code')
-      await run(`document.querySelectorAll('${formats}')[1].focus()`)
+      await run(`document.querySelectorAll('${actions}')[1].focus()`)
       await key('ArrowDown',40)
       await wait('document.activeElement.getAttribute("role")==="menuitem" && document.activeElement.textContent.includes("Mermaid")', 'Keyboard opens Mermaid source')
       await key('ArrowDown',40)
@@ -306,7 +337,7 @@ app.whenReady().then(async () => {
       await capture('combined-formats-narrow')
       await key('Enter',13)
       await wait(`!${menu} && document.querySelectorAll('${sourceButton}')[1].dataset.copyState==='copied'`, 'Keyboard directly copies second image')
-      assert.ok(await run(`document.activeElement===document.querySelectorAll('${formats}')[1] && ${codeScroller}.scrollLeft>0 && !document.querySelector("dialog")`), 'Focus and code scroll position retained')
+      assert.ok(await run(`document.activeElement===document.querySelectorAll('${actions}')[1] && ${codeScroller}.scrollLeft>0 && !document.querySelector("dialog")`), 'Focus and code scroll position retained')
       await capture('combined-copied-narrow')
       await writeFile(join(out,'receipt.json'),JSON.stringify(report,null,2))
       console.log(JSON.stringify(report))

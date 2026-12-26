@@ -49,7 +49,8 @@ try {
     await writeFile(path, original)
   }
   await rejectMutation('.edgeLabel .label rect.background { opacity: 1; rx: 3px; }', '', /Connector ink must not cross the label/, 'edge-labels')
-  await rejectMutation('previewMarkdownPng: setPng', 'previewMarkdownPng: undefined', /Original Conversation table must offer Export as PNG/)
+  await rejectMutation('name: "action.save-image"', 'name: "action.download"', /Save PNG needs its own image and arrow icon in the menu/)
+  await rejectMutation('previewMarkdownPng: setPng', 'previewMarkdownPng: undefined', /Original Conversation table must offer copy and save/)
   await rejectMutation(/\.copy\(node\d*\.source\)/, '.copy("changed")', /Default copy preserves the selected Markdown source/)
   await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)
   await rejectMutation(/\w+\.prepareMarkdownPngCopy\(block\(\), signal\)/, 'Promise.resolve(async () => true)', /Rejected image write offers image retry/)

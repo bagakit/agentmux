@@ -47,12 +47,19 @@ it('copies one actual conversation code block without the surrounding prose, lan
   expect(host.querySelector('b')).toBeNull()
 })
 
-async function chooseImage() {
-  const arrow = host.querySelector<HTMLButtonElement>('[aria-label="更多复制格式"]')!
+async function openActions() {
+  const arrow = host.querySelector<HTMLButtonElement>('[aria-label="复制选项与保存图片"]')!
   await act(async () => { arrow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   const options = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')]
-  expect(options).toHaveLength(2)
   expect(options[0]!.textContent).toContain('默认')
+  expect(options.at(-1)!.textContent).toContain('保存图片…')
+  expect(options.at(-1)!.textContent).toContain('PNG')
+  return { arrow, options }
+}
+
+async function chooseImage() {
+  const { options } = await openActions()
+  expect(options).toHaveLength(3)
   expect(options[1]!.textContent).toContain('复制为图片')
   await act(async () => options[1]!.click())
 }
@@ -78,12 +85,26 @@ it.each([
   await act(async () => primary.click())
   expect(copyText).toHaveBeenCalledTimes(2)
   expect(copyText).toHaveBeenLastCalledWith(source, expect.any(Function))
-  const download = host.querySelector<HTMLButtonElement>('.md-png-action')!
-  await act(async () => download.click())
-  expect(preview).toHaveBeenCalledExactlyOnceWith({ trigger: download, block: expect.objectContaining({ kind, source }) })
+  expect(host.querySelectorAll('.md-block-actions button')).toHaveLength(2)
+  const { arrow, options } = await openActions()
+  await act(async () => options[2]!.click())
+  expect(preview).toHaveBeenCalledExactlyOnceWith({ trigger: arrow, block: expect.objectContaining({ kind, source }) })
+  expect(arrow.isConnected).toBe(true)
+  expect(document.querySelector('[role=menu]')).toBeNull()
   expect(write).toHaveBeenCalledOnce()
   await render(<AgentMarkdown content={content} exportBlocks readOnly />, adapter)
   expect(host.querySelector('.md-block-actions')).toBeNull()
+})
+
+it('keeps preview and save available without a direct PNG clipboard adapter', async () => {
+  const preview = vi.fn()
+  await render(<MarkdownCodeBlock code="x = 1" language="py" previewPng={preview} />)
+  const { arrow, options } = await openActions()
+  expect(options).toHaveLength(2)
+  expect(preview).not.toHaveBeenCalled()
+  await act(async () => options[1]!.click())
+  expect(preview).toHaveBeenCalledExactlyOnceWith({ trigger: arrow, block: expect.objectContaining({ kind: 'code', source: 'x = 1' }) })
+  expect(copyText).not.toHaveBeenCalled()
 })
 
 it('keeps the original diagram source copyable after a failed image render and cancels stale retries', async () => {
