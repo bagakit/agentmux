@@ -143,7 +143,8 @@ it('holds the withdrawn navigation in a subsequent Mote launch even with an omit
       return composeAgentLaunchPrompt('Next recovery', false, p.prompt, p.optionalContext).systemContext!
     }
     const initial = await launch('initial')
-    expect(initial).toContain(path)
+    expect(current.content).toContain(route)
+    expect(initial).not.toContain(path)
     expect(initial).not.toContain('cold-45')
     expect(initial).not.toContain('Keep this user line.')
     const registered = await manageKnowledgeMemory(client, { ...scope, action: 'begin', path, kind: 'withdraw',

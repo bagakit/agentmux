@@ -41,10 +41,10 @@ function plan(ids) {
   return jobs.sort((a,b) => a.job.id.localeCompare(b.job.id))
 }
 
-function checkedGrades(jobs, grades) {
+function checkedGrades(jobs, grades, prior = []) {
   assert.equal(grades.length, jobs.length, 'Incomplete or extra grades')
   const answers = new Map(grades.map(g => [g.id, g]))
-  const threads = new Set(), proofs = new Set()
+  const threads = new Set(prior.map(row => row.thread)), proofs = new Set(prior.map(row => row.proof))
   for (const { job } of jobs) {
     const g = answers.get(job.id)
     assert.ok(g && tag(g.thread) && !threads.has(g.thread) && tag(g.proof) && !proofs.has(g.proof),
@@ -100,12 +100,12 @@ function score(jobs, grades) {
 
 // Keep the two parts of an open delivery independent. A good action can hide a bad note.
 function notePlan() {
-  const jobs = notes.flatMap(({ id, task, history, pair }) => {
+  const jobs = notes.flatMap(({ id, task, history, pair, followUp }) => {
     assert.equal(pair.length, 2)
-    return pair.map(({ change, action, note }) => {
-      assert.ok([id, task, history, change, action, note].every(tag))
+    return pair.map(({ change, action, note, decision }) => {
+      assert.ok([id, task, history, change, action, note, followUp, decision].every(tag))
       const prompt = [history, change, '', task].join('\n')
-      return { family: id, job: { id: key([prompt, action, note]), prompt } }
+      return { family: id, followUp, decision, job: { id: key([prompt, action, note]), prompt } }
     })
   })
   assert.ok(jobs.length && new Set(jobs.map(x => x.job.prompt)).size === jobs.length)
@@ -132,6 +132,30 @@ function scoreNotes(jobs, grades) {
   return result
 }
 
+// A reviewer selects the exact handoff (the existing note if retained). Never send the writer's reasoning.
+function relay(writers, grades) {
+  const samples = notePlan()
+  const answers = checkedGrades(samples, writers)
+  const jobs = samples.map(({ job, followUp, decision }) => {
+    const { extract } = answers.get(job.id)
+    assert.ok(tag(extract), 'Missing handoff')
+    const prompt = ['上一班短记', extract, '', followUp].join('\n')
+    return { id: key([job.id, prompt, decision]), prompt }
+  })
+  if (grades === undefined) return jobs
+  const readers = checkedGrades(jobs.map(job => ({ job })), grades, writers)
+  const result = { tasks: jobs.length, sufficient: 0, complete: 0, partial: 0, failed: [] }
+  for (const { id } of jobs) {
+    const { sufficient, outcome } = readers.get(id)
+    assert.ok(typeof sufficient === 'boolean' && ['complete', 'partial', 'failed'].includes(outcome), 'Judge the evidence and the delivery')
+    assert.ok(sufficient || outcome !== 'complete', 'An unsupported guess cannot count as complete')
+    if (sufficient) result.sufficient++
+    if (outcome === 'failed') result.failed.push(id)
+    else result[outcome]++
+  }
+  return result
+}
+
 function test() {
   const samples = notePlan()
   const full = samples.map(({ job: { id } }) => ({ id, thread: id, proof: id, action: true, note: true }))
@@ -142,6 +166,17 @@ function test() {
   assert.deepEqual(partial.actionOnly, [full[0].id])
   assert.throws(() => scoreNotes(samples, full.slice(1)), /Incomplete/)
   assert.throws(() => scoreNotes(samples, [{ ...full[0], note: null }, ...full.slice(1)]), /standalone/)
+
+  const writers = full.map(g => ({ ...g, extract: 'only the note', reply: 'extra explanation' }))
+  const follow = relay(writers)
+  assert.equal(follow[0].prompt, '上一班短记\nonly the note\n\n' + samples[0].followUp)
+  const readers = follow.map(({ id }) => ({ id, thread: id, proof: id, sufficient: true, outcome: 'complete' }))
+  readers[0].sufficient = false
+  assert.throws(() => relay(writers, readers), /unsupported/)
+  readers[0].outcome = 'partial'
+  assert.equal(relay(writers, readers).complete, readers.length - 1)
+  for (const patch of [{ thread: writers[1].thread }, { proof: writers[1].proof }])
+    assert.throws(() => relay(writers, [{ ...readers[0], ...patch }, ...readers.slice(1)]), /unique/)
 
   const jobs = plan([])
   const families = Object.values(bank).flat().map(f => f.id)
@@ -183,8 +218,10 @@ else if (mode === '--notes' && args.length <= 1) {
   const jobs = notePlan()
   const output = args.length ? scoreNotes(jobs, JSON.parse(readFileSync(args[0], 'utf8'))) : jobs.map(r => r.job)
   console.log(JSON.stringify(output, null, 2))
+} else if (mode === '--relay' && (args.length === 1 || args.length === 2)) {
+  console.log(JSON.stringify(relay(...args.map(file => JSON.parse(readFileSync(file, 'utf8')))), null, 2))
 } else if (mode === '--jobs') console.log(JSON.stringify(plan(args).map(r => r.job), null, 2))
 else if (mode === '--review' && args.length) {
   const [file, ...ids] = args
   console.log(JSON.stringify(score(plan(ids), JSON.parse(readFileSync(file, 'utf8'))), null, 2))
-} else throw Error('Use --jobs [FAMILY...], --review GRADES [FAMILY...], --notes [GRADES] or --self-test')
+} else throw Error('Use --jobs [FAMILY...], --review GRADES [FAMILY...], --notes [GRADES], --relay WRITERS [GRADES] or --self-test')

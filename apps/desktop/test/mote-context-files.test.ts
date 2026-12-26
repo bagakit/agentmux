@@ -104,9 +104,7 @@ it.each(['blank', 'single-memory', 'large-map', 'combined', 'escaped', 'personal
         expect(system).not.toContain(edits[path])
       }
     } else if (mode === 'large-map') {
-      expect(system).toContain('refs/current.md')
-      expect(system.split('refs/old.md')).toHaveLength(2)
-      expect(system).not.toContain('Archived')
+      for (const text of [system, wire]) expect(text).not.toMatch(/refs\/(current|old)\.md|Archived/)
     } else {
       expect(system).not.toContain(memory.slice(0, 24))
       if (mode === 'combined') expect(system).toContain(edits['AGENTS.md'])
@@ -352,10 +350,10 @@ it('freezes only current memory navigation and keeps other Motes and withdrawn p
   const corrected = await new ScratchTopics().prepareAgent(h.workspace, a.id, {providerId:'claude',sessionId:'memory-corrected'})
   await writeFile(file, withdrawal)
   const withdrawn = await h.owner.prepareAgent(h.workspace, a.id, {providerId:'codex',sessionId:'memory-withdrawn'})
-  for (const [prepared, body, paths] of [[first, original, ['refs/before.md']], [corrected, correction, ['refs/after.md']], [withdrawn, withdrawal, []]] as const) {
+  for (const [prepared, body] of [[first, original], [corrected, correction], [withdrawn, withdrawal]] as const) {
     const context = preparedContext(prepared)
     expectMemoryNavigation(context, a.physicalDirectoryPath!, body)
-    expect(context.match(/refs\/(?:before|after|other)\.md/g) ?? []).toEqual(paths)
+    expect(context).not.toMatch(/refs\/(?:before|after|other)\.md/)
     expect(context).not.toContain(b.physicalDirectoryPath)
     expect(context).not.toMatch(/# Memory A|Withdraw this exact knowledge|Correction: use the current confirmed choice|Withdrawn source: memory-first|FOREIGN MOTE MEMORY/)
   }
@@ -411,7 +409,8 @@ it.each(['SOUL.md', 'BEHAVIOR.md'])('isolates unreadable %s from identity, input
     expect(prepared.snapshot.kind).toBe('mote')
     expect(context).toContain(file)
     expect(context).toContain(bytes.length > 2 ? 'at most 1024 KiB' : 'utf-8')
-    expect(context).toContain('refs/help.md')
+    expectMemoryNavigation(context, directory, '[local](refs/help.md)')
+    expect(context).not.toContain('refs/help.md')
     expect(await readFile(path)).toEqual(bytes)
   }
   await writeFile(path, original)
@@ -551,8 +550,8 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
         else expectMemoryNavigation(context, topic.physicalDirectoryPath!, body)
       }
       const delivered = [JSON.stringify(input.optionalContext), system, wire].join('\n')
-      for (const prose of [preference, correction, withdrawal, source, commitment, 'Compare small experiments', 'early comparisons with an observable baseline']) {
-        expect(delivered).not.toContain(prose)
+      for (const hidden of [methodPath, preference, correction, withdrawal, source, commitment, 'Compare small experiments', 'early comparisons with an observable baseline']) {
+        expect(delivered).not.toContain(hidden)
       }
       expect(nativeInput.env.AGENTMUX_AGENT_SESSION_ID).toBe(result.created.agentSessionId)
       expect(nativeInput.env.AGENTMUX_AGENT_CAPABILITY).toEqual(expect.any(String))
@@ -561,7 +560,6 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
     }
     async function readOriginal(discussion: Awaited<ReturnType<typeof launch>>, path: string, expected: string, revision: string,
       resource: import('@agentmux/core').FileReadResource) {
-      if (path === methodPath) expect(discussion.system.split(methodPath)).toHaveLength(2)
       expect(discussion.system).not.toContain(expected)
       authorize.mockClear()
       const read = await command(['file','read','--zone',zone.zoneId,'--path',path,'--host','local',
@@ -655,7 +653,6 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(withdrawalRead.resource).toEqual(original.resource)
       expect(withdrawalRead.result).toMatchObject({ status: 'read', document: { content: withdrawn, revision: removed.body.result.result.revision } })
       const third = await launch('memory-after-withdrawal', withdrawn)
-      expect(third.system).toContain(methodPath)
       expect(await readOriginal(third, 'MEMORY.md', withdrawn, removed.body.result.result.revision, original.resource)).toContain(withdrawal)
       expect(JSON.stringify(await f.core.sessionTimeline(blank.sid))).toBe(blank.timeline)
       expect(JSON.stringify(await f.core.sessionTimeline(first.sid))).toBe(first.timeline)

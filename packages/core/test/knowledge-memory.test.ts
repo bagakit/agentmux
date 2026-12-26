@@ -320,10 +320,8 @@ it('never promotes uncertain writes, malformed markers, ambiguous routes or anot
   expect((await f.inspect()).status).toBe('unknown')
   expect(memoryIndexForLaunch(corrupt)).not.toContain(ticket)
   expect(memoryIndexForLaunch('untouched')).toBe('')
-  expect(memoryIndexForLaunch('](orphan.md) `[example](sample.md)` ![img](image.md)')).toBe('')
-  expect(memoryIndexForLaunch('old [closed](./notes/历史.md#A) [other](refs/b.md)\n[remote](https://example.org/z.md) [up](../a.md)'))
-    .toBe('notes/历史.md\nrefs/b.md')
-  expect(memoryIndexForLaunch(Array.from({ length: 18 }, (_, i) => '[old](refs/' + i + '.md)').join(' ')).split('\n')).toHaveLength(12)
+  const ordinary = '[old](./notes/历史.md#A) [other](refs/b.md)\n'
+  expect(projectMemoryIndex(ordinary)).toEqual({ text: ordinary, compact: '' })
 })
 
 it.each(['replace', 'withdraw'] as const)('replays the missing %s, negative control, repair and subsequent correction', async kind => {
@@ -366,8 +364,8 @@ it('projects a whole large index, without exposing marker data or prose in compa
   const projected = projectMemoryIndex(raw)
   expect(projected.text.endsWith('- east [withdrawn]')).toBe(true)
   expect(projected.text).not.toContain(ticket)
-  expect(projected.compact).toBe('- east [withdrawn]\nrefs/old.md')
-  expect(projectMemoryIndex(raw + '\n' + marker).compact).toBe('[memory status unknown]\nrefs/old.md')
+  expect(projected.compact).toBe('- east [withdrawn]')
+  expect(projectMemoryIndex(raw + '\n' + marker).compact).toBe('[memory status unknown]')
   const many = Array.from({ length: 520 }, (_, i) => marker.replaceAll('east', 'scope-' + i)).join('\n')
   const overview = projectMemoryIndex(many).compact
   expect(overview).toContain('[withdrawn] × 520')
@@ -390,13 +388,13 @@ it('isolates duplicate scopes by original while keeping unrelated navigation and
   expect(await f.submit({ ...address, action: 'finish', ticket: west.ticket!, draft })).toMatchObject({ status: 'current' })
   const read = () => f.submit({ ...address, action: 'inspect', includeContent: true })
   expect(await read()).toMatchObject({ status: 'current', content: draft.after })
-  expect(f.body(index)).toContain(bad)
+  expect(f.body(index)).toContain(bad + '\n[help](refs/help.md)')
   const compact = memoryIndexForLaunch(f.body(index))
-  expect(compact).toBe('- west [inspect]\n[memory status unknown]\nrefs/help.md')
+  expect(compact).toBe('- west [inspect]\n[memory status unknown]')
   expect(compact).not.toContain(ticket)
   f.data.set(index, f.body(index) + '<!-- amux-memory:v2 [private](hide.md)')
   expect(await read()).toMatchObject({ status: 'unknown', recall: 'hold' })
-  expect(memoryIndexForLaunch(f.body(index))).toBe('[memory status unknown]\nrefs/help.md')
+  expect(memoryIndexForLaunch(f.body(index))).toBe('[memory status unknown]')
 })
 
 it('keeps the original subject across processes and renames without storing the ID in the index', async () => {
