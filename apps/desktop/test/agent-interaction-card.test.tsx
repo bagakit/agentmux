@@ -304,3 +304,47 @@ it('folds a released approval into a reversible terminal review without answerin
     host.remove()
   }
 })
+
+it('shows the full command and extra access before approval and separates folding from a native handoff', async () => {
+  const host = document.createElement('div'), root = createClientUiRoot(host)
+  const onRespond = vi.fn().mockResolvedValue(undefined)
+  const description = 'Capture the corrected editor', command = 'sh capture.sh --require-check'
+  const toolInput = JSON.stringify({ command, description, sandbox_permissions: 'require_escalated', cwd: 'project' })
+  const request = {
+    kind: 'permission' as const, agentSessionId: 'agent', id: 'first', title: 'Allow Bash?', toolName: 'Bash',
+    toolInput, toolDescription: description, options: [{ id: 'allow', kind: 'allow-once' as const, label: 'Allow' }],
+    evidence: { source: 'native-hook' as const, observedAt: 1, run: { runId: 'run' }, hookReceiptId: 'first' },
+    permissionHook: { receiptId: 'first' }
+  }
+  const render = async (id: string) => act(async () => root.render(<AgentInteractionCard foldablePermission
+    request={{ ...request, id, evidence: { ...request.evidence, hookReceiptId: id }, permissionHook: { receiptId: id } }}
+    onRespond={onRespond} />))
+  try {
+    await render('first')
+    expect(host.querySelector('pre')?.textContent).toBe(command)
+    const original = host.querySelector('details')!
+    expect(original.open).toBe(false)
+    expect(original.querySelector('pre')?.textContent).toBe(toolInput)
+    const first = host.cloneNode(true) as HTMLElement
+    first.querySelector('details')!.remove()
+    expect(first.textContent?.split(description)).toHaveLength(2)
+    expect(first.textContent).toContain('Elevated access requested')
+    expect(first.textContent).toContain('cwd')
+    expect(first.textContent).toContain('project')
+    const toggle = () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    await act(async () => toggle().click())
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('[aria-hidden="true"] .agent-interaction__actions')).not.toBeNull()
+    expect(host.textContent).toContain('Needs your answer')
+    await render('first')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    await render('next')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    expect(onRespond).not.toHaveBeenCalled()
+    const handoff = host.querySelector<HTMLButtonElement>('.agent-interaction__dismiss')!
+    expect(handoff.textContent).toBe('Return to CLI')
+    await act(async () => handoff.click())
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ kind: 'permission', requestId: 'next', decision: { outcome: 'cancelled' } },
+      expect.objectContaining({ expectedRequest: expect.objectContaining({ id: 'next', toolInput }) }))
+  } finally { await act(async () => root.unmount()) }
+})
