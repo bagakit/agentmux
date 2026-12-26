@@ -59,6 +59,7 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 <!-- amux:generated command:context.history -->
 <!-- amux:generated command:context.item -->
 <!-- amux:generated command:context.resource -->
+<!-- amux:generated command:context.media-archive -->
 
 Pass `{}` to connectors to compare the capabilities declared for each Agent
 and Human identity. Capabilities never grant access. Pass `{}` to sources to
@@ -248,8 +249,22 @@ rejection by an older Host, retry without presentation, retaining any reactions 
 Local history never needs a network request. To fetch attachment bytes from
 the original account, call resource with the source, sequence and resourceId
 of a current message. Use purpose:"preview" for an image thumbnail when
-supported. Omit purpose for the original file (up to 8 MiB). The result
-contains mimeType and base64. Reading a link does not open its destination.
+supported. Inline original bytes are limited to 8 MiB. For a download
+of any size use `transfer:{"offset":0}` without purpose. Write each decoded
+base64 chunk before requesting the next. Keep the exact source and version.
+Pass the returned transfer id and cumulative byte offset for each pull,
+including when pending is true. Only publish after done is true. Cancel with
+the current id, offset and cancel:true. Never send local paths to the Host.
+
+Ask sources for includeCapabilities:true with
+`acceptCapabilities:["media-archive"]` to find sources supporting local
+originals. Read `amux context media-archive` with just the source first.
+With the user's consent, send update with enabled, quotaBytes (at least
+1048576) and expectedRevision from that read. Enabling includes old and
+new saved image and video attachments. Disabling keeps completed originals.
+Use rescan:true with the same source to retry missing copies. Read state,
+usedBytes, count and issue to check progress. A full archive keeps existing
+files. Raise the quota to resume. Collection has its own independent cursor.
 
 ## Link to a saved chat or message
 
