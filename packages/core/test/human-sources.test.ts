@@ -39,6 +39,7 @@ const inputs = {
   'context.collect': { source, range, expectedRevision: 'before' },
   'context.history': { source, after: 1, limit: 1, range },
   'context.item': { source, sequence: 3 },
+  'context.versions': { source, sequence: 3 },
   'context.media-archive': { source },
   'context.resource': { source, sequence: 3, resourceId: 'media' }
 } satisfies HumanSourceParamsMap
@@ -65,6 +66,7 @@ const outputs = {
   'context.collect': { ...status, range, more: true, coverage: 'partial', collectedAt: 3000, page: { received: 2, written: 1 } },
   'context.history': history,
   'context.item': { source, sequence: 3, event },
+  'context.versions': { source, sequence: 3, versions: [{ sequence: 3, at: event.at, text: event.text }], next: null },
   'context.media-archive': { source, enabled:false, quotaBytes:1048576, usedBytes:0, count:0, state:'off', revision:0 },
   'context.resource': { ...inputs['context.resource'], mimeType: 'application/octet-stream', base64: 'YWJj' }
 } satisfies HumanSourceResultMap
@@ -595,4 +597,24 @@ it('validates stream targets, offsets, terminal frames and the actual decoded by
     expect(() => result('context.resource',{...chunk,...patch},input)).toThrow()
   expect(() => result('context.resource',chunk,target)).toThrow()
   expect(() => result('context.resource',{...chunk,base64:'',transfer:{ id:'a',offset:0,done:true }},{...target,transfer:{offset:0}})).toThrow()
+})
+
+
+it('binds private edit pages to the current version and accepts only descending bounded comparison text', () => {
+  const method = 'context.versions'
+  const input = inputs[method], page = outputs[method], first = page.versions[0]!
+  for (const extra of [{ sequence:0 },{ before:0 },{ before:4 },{ limit:0 },{ limit:21 },{ rich:true }])
+    expect(() => params(method, { ...input, ...extra })).toThrow()
+  const older = { ...first, sequence:2, updatedAt:1200, truncated:true }
+  const request = params(method, { ...input, before:3, limit:1 })
+  const next = { ...page, versions:[older], next:2 }
+  expect(parseRpcNativeResult(method,next,request)).toEqual(next)
+  expect(result(method,{ ...page, versions:[] },request)).toMatchObject({ next:null })
+  expect(() => result(method,page,request)).toThrow()
+  expect(() => result(method,next,input)).toThrow()
+  for (const patch of [
+    { source:other }, { sequence:2 }, { versions:[] }, { versions:[first,first] }, { next:1 },
+    { versions:[first,{ ...older, at:99 }] }, { versions:[{ ...first, resources:['secret'] }] },
+    { versions:[{ ...first, truncated:false }] }, { versions:[{ ...first, text:'x'.repeat(16_385) }] }
+  ]) expect(() => result(method,{ ...page, ...patch },input)).toThrow()
 })
