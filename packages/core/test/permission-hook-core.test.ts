@@ -9,7 +9,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
-import { agentInteractionActiveRequest, agentInteractionRequestsMatch, agentInteractionResponseUnavailableReason, agentPermissionDisplayCommand, agentPermissionDisplayInput } from '../src/agent-interaction-state.js'
+import { agentInteractionActiveRequest, agentInteractionAwaitsAnswer, agentInteractionRequestsMatch, agentInteractionResponseUnavailableReason, agentPermissionDisplayCommand, agentPermissionDisplayInput } from '../src/agent-interaction-state.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { normalizeAgentInteractionRequest } from '../src/agent-session-codec.js'
 import { agentInteractionRequestDigest } from '../src/external-author.js'
@@ -279,7 +279,7 @@ it('retains an attempted terminal receipt and never replays it into the still-op
   } finally { await h.close() }
 })
 
-it.each(['allow', 'abstain'])('the original managed command uses the Server Provider declaration and returns one %s reply', async mode => {
+it.each(['allow', 'abstain', 'return-to-terminal'])('the original managed command uses the Server Provider declaration and returns one %s reply', async mode => {
   const h = await fixture()
   const env = { ...process.env, AGENTMUX_ENV: '1', AGENTMUX_HOOK_URL: h.binding.endpoint.url,
     AGENTMUX_HOOK_TOKEN: h.binding.endpoint.token, AGENTMUX_HOOK_PROVIDER: 'codex', AGENTMUX_HOOK_PAYLOAD_KEY: 'hook_event_name' }
@@ -295,9 +295,18 @@ it.each(['allow', 'abstain'])('the original managed command uses the Server Prov
     const request = h.client.agentSession('recipient').pendingInteraction!.request
     expect(request.kind === 'permission' && request.permissionHook?.receiptId).toBe(request.id)
     if (mode === 'allow') await h.client.respondAgentInteraction(withInteractionOperation(h.client, h.input(request.id)))
-    else await h.binding.close()
+    else if (mode === 'return-to-terminal') {
+      const input = h.input(request.id)
+      await h.client.respondAgentInteraction(withInteractionOperation(h.client, { ...input,
+        response: { ...input.response, decision: { outcome: 'cancelled' } } }))
+    } else await h.binding.close()
     const [code, signal] = await closed
     expect({ code, signal, stderr }).toEqual({ code: 0, signal: null, stderr: '' })
+    if (mode === 'return-to-terminal') {
+      const retained = agentInteractionActiveRequest(h.client.agentSession('recipient').pendingInteraction)
+      expect(retained).toMatchObject({ id: request.id, permissionHook: { closed: 'abstained', response: { delivery: 'connection-written' } } })
+      expect(agentInteractionAwaitsAnswer(retained)).toBe(false)
+    }
     expect(stdout).toBe(mode === 'allow'
       ? '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}\n' : '{}\n')
     expect(h.inner.kernel.input).not.toHaveBeenCalled()

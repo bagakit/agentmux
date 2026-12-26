@@ -73,3 +73,19 @@ it.each(['saved', 'unknown'] as const)('callback release keeps a decision with %
   expect(agentInteractionAwaitsAnswer(agentInteractionActiveRequest(pending))).toBe(true)
   expect(agentInteractionResponseUnavailableReason(pending)).toContain('saved')
 })
+
+it.each(['saved', 'unknown', 'connection-written'] as const)('only a closed and written abstention hands the request back (%s)', delivery => {
+  const original = request()
+  const reply = { ...response(delivery), value: { kind: 'permission' as const, requestId: original.id, decision: { outcome: 'cancelled' as const } } }
+  const hook = { receiptId: original.id, response: reply }
+  const open = { ...original, permissionHook: hook }
+  const pending = { request: { ...original, permissionHook: { ...hook, closed: 'abstained' as const } } }
+  const before = structuredClone(pending)
+  expect(agentInteractionAwaitsAnswer(open)).toBe(true)
+  const retained = agentInteractionActiveRequest(pending)
+  expect(retained).toBe(pending.request)
+  expect(agentInteractionAwaitsAnswer(retained)).toBe(delivery !== 'connection-written')
+  const next = request('next')
+  expect(agentInteractionActiveRequest({ ...pending, additionalRequests: [next] })).toBe(next)
+  expect(pending).toEqual(before)
+})
