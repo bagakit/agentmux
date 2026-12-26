@@ -35,7 +35,7 @@ it('a refused Core admission leaves no Source placement, frozen intent or first 
 })
 it('a lost durable Core admission ACK recovers through original witness before current configuration, including owner reopen',async()=>{
  const f=await fixture(),admit=f.bindings.admit.getMockImplementation()!
- f.bindings.admit.mockImplementationOnce(async input=>{await admit(input);throw Error('Core admission ACK lost')})
+ f.bindings.admit.mockImplementationOnce(async (...args)=>{await admit(...args);throw Error('Core admission ACK lost')})
  await expect(f.rpc.call('agent.open',f.input)).rejects.toThrow('Core admission ACK lost')
  expect(spatialAgentOpenRecord((await f.spatial.read())!.graph,f.input.operationId)).toBeNull();expect(f.prepare).not.toHaveBeenCalled()
  const key=reference(f),frozen=await f.bindings.inspect(key.bindingId,'association')
@@ -66,7 +66,7 @@ it('a lost Source placement ACK leaves the frozen original request recoverable w
 })
 it('the retained Core request digest rejects a changed same-CID request before any Source admission or current discovery',async()=>{
  const f=await fixture(),admit=f.bindings.admit.getMockImplementation()!
- f.bindings.admit.mockImplementationOnce(async input=>{await admit(input);throw Error('Core admission ACK lost')})
+ f.bindings.admit.mockImplementationOnce(async (...args)=>{await admit(...args);throw Error('Core admission ACK lost')})
  await expect(f.rpc.call('agent.open',f.input)).rejects.toThrow('Core admission ACK lost')
  const before=await readFile(f.spatial.path,'utf8'),original=await f.bindings.inspect(reference(f).bindingId,'association')
  noCurrentConfiguration(f)
@@ -92,7 +92,7 @@ it('a legacy Source locator with no frozen Core intent stays visible and unknown
 })
 it('an ACK for another exact reference cannot grant Source placement',async()=>{
  const f=await fixture(),admit=f.bindings.admit.getMockImplementation()!
- f.bindings.admit.mockImplementationOnce(async input=>({...await admit(input),agentSessionId:'another-session'}))
+ f.bindings.admit.mockImplementationOnce(async (...args)=>({...await admit(...args),agentSessionId:'another-session'}))
  await expect(f.rpc.call('agent.open',f.input)).rejects.toMatchObject({code:'EXECUTION_INTENT_UNCONFIRMED'})
  expect(spatialAgentOpenRecord((await f.spatial.read())!.graph,f.input.operationId)).toBeNull();expect(f.bindings.continueOriginal).not.toHaveBeenCalled();expect(f.prepare).not.toHaveBeenCalled()
 })

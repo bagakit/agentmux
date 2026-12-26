@@ -56,11 +56,17 @@ it('reopens the prepared original position after a lost Start reply without anot
   await h.client.dispose()
   const reader = new AgentMuxClient({ store, providers: [h.provider] }); cleanups.push(() => reader.dispose())
   const inner = reader as any; inner.connected = true
-  inner.kernel.isConnected = () => true; inner.kernel.inspectCreation = vi.fn(async () => originalRun)
+  inner.kernel.isConnected = () => true
+  inner.kernel.creationRuntimeIdentity = h.inner.kernel.creationRuntimeIdentity
+  inner.kernel.inspectPreparedStart = vi.fn(h.inner.kernel.inspectPreparedStart)
   inner.kernel.start = vi.fn(); inner.kernel.input = vi.fn()
   inner.hookServer.isRunning = () => true
   inner.hookServer.createBinding = () => ({ bindRun: async () => {}, close: async () => {} })
-  await expect(reader.inspectAgentCreation(h.request.agentSessionId!)).resolves.toMatchObject({ kind: 'agent', run: { runId: originalRun.runId }, creation: { spatialIntent } })
+  await expect(reader.inspectAgentCreation(h.request.agentSessionId!)).resolves.toMatchObject({ kind: 'prepared-agent-creation',
+    observation: { retainedRun: { runId: originalRun.runId } }, creation: { spatialIntent } })
+  expect(await store.readMetadata(h.request.agentSessionId!)).toBeNull()
+  await expect(reader.resolveAgentCreation({ agentSessionId: h.request.agentSessionId!, createOperationId: h.request.createOperationId!,
+    operationId: 'resolve-original' })).resolves.toMatchObject({ kind: 'agent', run: { runId: originalRun.runId }, creation: { spatialIntent } })
   expect((await store.readMetadata(h.request.agentSessionId!))?.creation?.spatialIntent).toEqual(spatialIntent)
   expect(inner.kernel.start).not.toHaveBeenCalled(); expect(inner.kernel.input).not.toHaveBeenCalled()
   expect(h.started).toHaveLength(1)

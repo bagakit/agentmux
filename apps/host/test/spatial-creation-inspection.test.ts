@@ -10,6 +10,13 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { createHostSpatialAgentControl } from '../src/spatial-agent-control.js'
 
+// The controlled Core client below runs from source. Match its error class at
+// the Host boundary as in the packaged single Core instance.
+vi.mock('@agentmux/core', async original => ({
+  ...await original<typeof import('@agentmux/core')>(),
+  AgentMuxError: (await import('../../../packages/core/src/errors.js')).AgentMuxError
+}))
+
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0).reverse()) await close() })
 
@@ -36,7 +43,8 @@ it.each(['prepared-agent-creation', 'closed-agent-creation'] as const)('public s
   const inspection = vi.spyOn(f.h.client, 'inspectAgentCreation').mockResolvedValue(pending)
   const result = await f.rpc.call('space.inspect', { target: { operationId } })
   expect(result.request?.report).toMatchObject({ outcome: 'unknown', agent: null,
-    issues: [expect.objectContaining({ code: 'AGENT_CREATION_UNCONFIRMED' })] })
+    issues: [expect.objectContaining({ code: 'AGENT_CREATION_UNCONFIRMED' }), expect.objectContaining({
+      code: kind === 'prepared-agent-creation' ? 'AGENT_OPEN_PREPARATION_RETAINED' : 'AGENT_OPEN_CLOSED_CREATION' })] })
   expect(settle).not.toHaveBeenCalled()
   expect(await f.spatial.read()).toEqual(before)
   expect(f.h.started).toHaveLength(starts); expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
@@ -166,6 +174,7 @@ it.each(['project', 'selected'] as const)('checks the %s Executor revision befor
   const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'open', '--executor', 'saved',
     '--executor-revision', executorRevision, ...(kind === 'selected' ? ['--agent-host', 'local', '--agent-runtime', runtimeId] : []),
     '--space', spaceId, '--zone', zoneId, '--new-tab', '--operation-id', operationId], objectCliEnvironment(root))
+  expect(cli.stdout, cli.stderr).toBeTruthy()
   const opened = JSON.parse(cli.stdout).result as import('@agentmux/core').AgentMuxRpcResult<'agent.open'>
   expect(opened?.agent, cli.stderr + cli.stdout).toMatchObject({ executorId: 'saved', executorRevision })
   expect(f.h.started).toHaveLength(1)

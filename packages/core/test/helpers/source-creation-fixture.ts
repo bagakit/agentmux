@@ -55,7 +55,7 @@ export async function sourceCreationFixture(releases: Array<() => unknown | Prom
   const bindings = { admit: vi.fn(freeze), create: vi.fn(async (input: AgentExecutionOpenInput) => { await freeze(input); return advance() }),
     continueOriginal: vi.fn(async original => { if (!frozen || !isDeepStrictEqual(original, reference())) throw new AgentMuxError('Original reference missing or changed.', 'EXECUTION_INTENT_UNCONFIRMED'); return advance() }),
     sourceDiagnostics: vi.fn(async (..._args: Parameters<AgentExecutionBindingService['sourceDiagnostics']>) => null as Awaited<ReturnType<AgentExecutionBindingService['sourceDiagnostics']>>),
-    inspectSourceAdmission: vi.fn<AgentExecutionBindingService['inspectSourceAdmission']>(bindingId => bindings.inspect(bindingId, 'association')),
+    inspectSourceAdmission: vi.fn<AgentExecutionBindingService['inspectSourceAdmission']>((bindingId): ReturnType<AgentExecutionBindingService['inspectSourceAdmission']> => bindings.inspect(bindingId, 'association')),
     inspect: vi.fn(async (bindingId: string, view?: 'association') => frozen && bindingId === frozen.bindingId ? { bindingId: frozen.bindingId, agentHostId: frozen.agentHostId,
       resourceHostId: frozen.resourceHostId, agentSessionId: frozen.agent.agentSessionId, resourceWorkspacePath: frozen.resourceWorkspacePath,
       continuation: reference(),
@@ -102,7 +102,7 @@ export async function sourceCreationFixture(releases: Array<() => unknown | Prom
     bindings.inspectSourceAdmission.mockImplementation(bindingId => service!.inspectSourceAdmission(bindingId))
   }
   const identity = { runtimeId: 'runtime-b', ownerInstanceId: 'instance-b', protocolVersion: 2, processId: process.pid, ctxmux: null, availability: 'connected' }
-  const runtime = { client: { inspectAgentCreation: vi.fn(async () => { throw Error('A B-local SID lookup cannot locate a D Session.') }) }, ownerIdentity: () => identity,
+  const runtime = { client: { semanticRuntimeAddress: () => identity.runtimeId, inspectAgentCreation: vi.fn(async () => { throw Error('A B-local SID lookup cannot locate a D Session.') }) }, ownerIdentity: () => identity,
     executionHost: vi.fn(async (hostId: string) => { expect(hostId).toBe('D-in-B'); return { runtimeId, client } }), executionBindings: bindings } as unknown as AgentMuxHeadlessRuntime
   const sourceNote = vi.fn(async () => sourceContext)
   const control = createHostSpatialAgentControl({ configurationPath: join(root, 'unused-local-executor-config.json'), spatial, runtime: () => runtime,
