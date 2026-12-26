@@ -27,6 +27,7 @@ export type MemoryResult = {
 }
 
 type Marker = { scope: string; path: string; ticket: string; kind: Kind; source: string; target: string; omitted: boolean; revision: string | null }
+const lineBreak = /\r\n?|\n/u
 const markerStart = '<!-- amux-memory:'
 const prefix = markerStart + 'v1 '
 const hash = (value: unknown) => fileUploadRevision(new TextEncoder().encode(JSON.stringify(value)))
@@ -111,7 +112,7 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
   let warning = ''
   const counts = { withdrawn: 0, pending: 0, omitted: 0, inspect: 0 }
   const paths = new Set<string>()
-  const rows = text.split(/\r?\n/u)
+  const rows = text.split(lineBreak)
   let projected = text
   if (text.includes(markerStart)) {
     const unknown = '[memory status unknown]'
@@ -193,7 +194,20 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
 
 const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: request.index })
 
-// Parse only the row about to be replaced. Labels and titles are not destinations.
+// A reference can be defined before or after the row. Replacing either end
+// would also remove navigation that the caller did not identify by its path.
+function carriesReference(body: string, line: number) {
+  if (!body.includes(']:')) return false
+  const intersects = (node: Root | RootContent): boolean => {
+    const span = node.position
+    if (span && (span.start.line > line || span.end.line < line)) return false
+    return node.type === 'linkReference' || node.type === 'imageReference' || node.type === 'definition' ||
+      ('children' in node && node.children.some(intersects))
+  }
+  return intersects(unified().use(remarkParse).parse(body))
+}
+
+// Inline and legacy paths are local to the row. Labels and titles are not destinations.
 function routesTo(row: string, path: string) {
   const linkStart = row.indexOf('](')
   if (linkStart !== row.lastIndexOf('](')) return false
@@ -240,19 +254,16 @@ function routesTo(row: string, path: string) {
 
 function editLine(body: string, previous: string | null, replacement: string, neighbors: Map<string, string>): string | null {
   if (previous === null) {
-    const newline = body.includes('\r\n') ? '\r\n' : '\n'
-    return body + (!body || body.endsWith('\n') ? '' : newline) + replacement + newline
+    const newline = body.match(lineBreak)?.[0] ?? '\n'
+    return body + (!body || /[\r\n]$/u.test(body) ? '' : newline) + replacement + newline
   }
-  const rows = body.split('\n')
   let hits = 0
-  const result = rows.map(row => {
-    const cr = row.endsWith('\r') ? '\r' : ''
-    const value = cr ? row.slice(0, -1) : row
-    if (value !== previous) return neighbors.has(value) ? neighbors.get(value)! + cr : row
+  const result = body.replace(/[^\r\n]+/gu, row => {
+    if (row !== previous) return neighbors.get(row) ?? row
     hits++
-    return replacement + cr
+    return replacement
   })
-  return hits === 1 ? result.join('\n') : null
+  return hits === 1 ? result : null
 }
 
 /** A pending entry is a durable omission check. Only an explicit fresh registration may replace a withdrawal. */
@@ -263,7 +274,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const index = await observeKnowledgeFile(client, address(q), q.spaceId)
     if (index.revision === null) return { ...result, code: 'MISSING_INDEX' }
     result.indexRevision = index.revision
-    const rows = index.content.split(/\r?\n/u)
+    const rows = index.content.split(lineBreak)
     const { entries, disputed } = markers(rows)
     const previous = entries.get(q.scopeRef)
     if ((previous && disputed.has(previous.path)) || (q.action === 'begin' && disputed.has(q.path)))
@@ -292,7 +303,6 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
       if (!previous) {
         // Cover every ordinary reference at this revision. Never pick a row by position.
         const siblings = new Set(q.keepLines)
-        // Replacing a whole row must not erase another inline link on it.
         const selected = q.previousLine
         if (selected !== null && (siblings.has(selected) || !routesTo(selected, q.path)))
           return conflict('AMBIGUOUS_NAVIGATION')
@@ -303,6 +313,8 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
           else if (!siblings.delete(row)) return conflict('AMBIGUOUS_NAVIGATION')
         }
         if (siblings.size || hits !== Number(selected !== null)) return conflict('AMBIGUOUS_NAVIGATION')
+        if (selected !== null && carriesReference(index.content, rows.indexOf(selected) + 1))
+          return conflict('AMBIGUOUS_NAVIGATION')
       }
       const source = hash(q.sourceRef), target = targets[0] ?? targetKeys(q, q.path)[0]!
       if (previous && previous.source === source) return conflict('REUSED_DECISION')
