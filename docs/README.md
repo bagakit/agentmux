@@ -91,7 +91,7 @@
 | 会话或输入无法继续 | [磁盘有空间却无法恢复](casestudy/all-sessions-unrecoverable-with-disk-space.md) · [健康 Agent 拒收新消息](casestudy/prompt-refused-after-readiness-consumed.md) · [首条输入卡住](casestudy/new-agent-terminal-exits-before-first-input.md) · [恢复后只能移到草稿](casestudy/same-session-pending-message-forced-to-draft.md) |
 | 阅读和状态异常 | [终端重开后卡住](casestudy/terminals-stuck-after-reopen.md) · [终端丢色](casestudy/terminal-colors-lost-after-resume.md) · [状态与名称漂移](casestudy/working-agents-idle-and-names-reset.md) · [长对话首屏过重](casestudy/conversation-tiered-reading.md) |
 | 页面或服务不可用 | [浏览器黑屏](casestudy/browser-presentation-readiness-and-document-identity.md) · [RPC 正常突发被拒](casestudy/rpc-disconnects-during-normal-bursts.md) · [合法观测被拒](casestudy/performance-valid-observations-rejected.md) |
-| 安装或更新后异常 | [无法启动](casestudy/packaged-app-could-not-start.md) · [Renderer 黑屏](casestudy/packaged-renderer-duplicate-react-black-screen.md) · [截图与复制失效](casestudy/screenshots-and-copy-fail-after-app-update.md) · [误开旧包](casestudy/stale-package-feature-disappearance.md) |
+| 安装或更新后异常 | [无法启动](casestudy/packaged-app-could-not-start.md) · [Renderer 黑屏](casestudy/packaged-renderer-duplicate-react-black-screen.md) · [截图与复制失效](casestudy/screenshots-and-copy-fail-after-app-update.md) · [飞书消息没有回复](casestudy/feishu-silent-after-host-update.md) · [误开旧包](casestudy/stale-package-feature-disappearance.md) |
 | 仓库维护改变行为 | [清理历史时改坏引用和候选代码](casestudy/history-hygiene-changes-semantics.md) |
 
 调研、计划、评审和原始测量留在本机。目录、暂存内容保全与清理见[过程资料边界](process-directories.md)。
