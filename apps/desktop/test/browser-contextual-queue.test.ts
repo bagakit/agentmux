@@ -3,9 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import { createAgentInputContextCaptureRecord } from '@agentmux/core/agent-input-context-capture'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
-import type { AgentInputSubmissionReceipt, AgentMuxAgentSession } from '@agentmux/core'
-import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
-import type { AgentSessionControl } from '../src/shared/contracts'
+import type { AgentInputSubmissionReceipt } from '@agentmux/core'
+import type { AgentSessionControl, DesktopAgentSessionDisplay, DesktopContinuityOperation } from '../src/shared/contracts'
 import type { BrowserCapturedInput } from '../src/renderer/src/lib/browser-contextual-input'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -159,7 +158,7 @@ it('cannot make a wholly refused capture into a new input by copying its frozen 
 function recovery(operationId: string, input: NonNullable<NonNullable<Parameters<typeof api.sessions.recover>[3]>['input']>, capture: BrowserCapturedInput, wrongProof = false) {
   const current = session(), run = { runId: 'actual-recovered-run' }, record = capture.capture.record
   const proof = { reference: record.reference, binding: record.binding, intentDigest: wrongProof ? 'f'.repeat(64) : record.intentDigest }
-  const operation: AgentMuxContinuityOperation = { operationId, agentSessionId: current.id, trigger: 'input', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
+  const operation: DesktopContinuityOperation = { operationId, agentSessionId: current.id, trigger: 'input', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
     previousRun: current.control.run, newRun: run, admittedAt: _batchFixtureEpoch(0, 0, 10), observedAt: _batchFixtureEpoch(0, 0, 11), rechecks: 0, kind: 'resumed', reason: 'explicit-request',
     evidence: { kind: 'run-ended', state: 'exited', observedAt: _batchFixtureEpoch(0, 0, 10) }, launchInput: { input: structuredClone(input),
       // The authoritative frozen wire can contain recovery guidance different from today's formatter.
@@ -182,7 +181,7 @@ it.each([false, true])('reconciles continuity from typed original capture fields
     return { kind: 'resumed', session: recovery(operationId!, request!.input!, capture, wrongProof) }
   })
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
-  if (wrongProof) await expect(send(id)).rejects.toThrow('unconfirmed')
+  if (wrongProof) await expect(send(id)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
   else {
     let error: unknown
     const result = await send(id).catch(reason => { error = reason })
@@ -210,7 +209,7 @@ it('keeps unknown continuity on its original ID and settles only its later Core 
   expect(original).toMatchObject({ operationId: id, inputIntakeStarted: true, awaitingExplicitSend: true,
     resumeInputIntent: { control: capture.control, input: { submissionId: id, inputContextCapture: reference(id) } } })
   const restored = recovery(id, original.resumeInputIntent!.input, capture)
-  const core: AgentMuxAgentSession = { kind: 'agent', agentSessionId: current.id, providerId: current.providerId, executorId: current.executorId,
+  const core: DesktopAgentSessionDisplay = { kind: 'agent', agentSessionId: current.id, providerId: current.providerId, executorId: current.executorId,
     hostId: current.hostId, workspacePath: current.workspacePath, run: restored.control.run, retiredRuns: [current.control.run], createdAt: _batchFixtureEpoch(0, 0, 10), updatedAt: _batchFixtureEpoch(0, 0, 11),
     continuity: restored.continuity, continuityOperations: restored.continuityOperations }
   useAppStore.getState().applyEvent({ type: 'core', hostId: current.hostId, event: { type: 'agent-session', session: core } })
