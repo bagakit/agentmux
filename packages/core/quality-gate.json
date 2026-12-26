@@ -386,6 +386,43 @@
           "overlaps"
         ]
       }
+    },
+    "channel-query-cost": {
+      "config": "packages/core/test/vitest.cli-cost.config.mts",
+      "scenario": "Read one private channel input and project three original response timelines, with 14, 5 and 4 preceding groups of tools.",
+      "invariant": "Keep inline originals. Count equal native tool inputs within each turn, union overlapping intervals, and load clocks only for the requested suffix.",
+      "adversary": "Oversize the input, change namespace, arguments and turn, then truncate the response suffix without losing earlier comparison evidence.",
+      "samples": {
+        "inline": [
+          "bodyCopies",
+          "requiredFieldReads",
+          "bytes"
+        ],
+        "front-14": [
+          "responses",
+          "gapsMs",
+          "toolMs",
+          "repeats",
+          "lookups",
+          "tailLookups"
+        ],
+        "front-5": [
+          "responses",
+          "gapsMs",
+          "toolMs",
+          "repeats",
+          "lookups",
+          "tailLookups"
+        ],
+        "front-4": [
+          "responses",
+          "gapsMs",
+          "toolMs",
+          "repeats",
+          "lookups",
+          "tailLookups"
+        ]
+      }
     }
   },
   "checks": {
@@ -656,7 +693,9 @@
     "agent-authority-history": "packages/core/test/agent-authority-history.test.ts",
     "authority-history-public": "packages/core/test/authority-history-public.test.ts",
     "storage-recovery-rpc": "packages/core/test/storage-recovery-rpc.test.ts",
-    "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts"
+    "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts",
+    "channel-query-cost": "packages/core/test/channel-query-cost.test.ts",
+    "response-timing-wire": "packages/core/test/turn-timing-cli.test.ts"
   },
   "coverage": {
     "performance": [
@@ -792,7 +831,9 @@
       "signing-owner-continuity",
       "authority-history-public",
       "storage-recovery-rpc",
-      "bot-identity-read"
+      "bot-identity-read",
+      "channel-query-cost",
+      "response-timing-wire"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -994,5 +1035,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "85008067c17565e1ef9e557de128c8aaf36ddcec0f78ba5a30eb787eadff1eee"
+  "revision": "f755668102b7633fa92e100a92084ba2b5c68f2117da68ff1352fb685e15c697"
 }

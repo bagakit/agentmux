@@ -21,7 +21,9 @@
     "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
     "machine-output": "packages/core/test/machine-output.test.ts",
-    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts"
+    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
+    "response-events": "packages/core/test/codex-response-events.test.ts",
+    "response-timing": "packages/core/test/response-timing.test.ts"
   },
   "coverage": {
     "performance": [
@@ -37,7 +39,9 @@
       "managed-input-protocol",
       "launch-context",
       "machine-output",
-      "native-stream-reconnect"
+      "native-stream-reconnect",
+      "response-events",
+      "response-timing"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"

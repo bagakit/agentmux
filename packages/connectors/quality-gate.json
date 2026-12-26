@@ -41,7 +41,8 @@
     "feishu-reactions": "packages/connectors/test/feishu-reactions.test.ts",
     "slack-context-reactions": "packages/connectors/test/slack-context-reactions.test.ts",
     "recorded-image-publication-consumer": "packages/connectors/test/recorded-image-publication-consumer.test.ts",
-    "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts"
+    "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts",
+    "mote-reply-wait": "packages/connectors/test/mote-reply-wait.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -70,7 +71,9 @@
       "feishu-structured",
       "feishu-reactions",
       "slack-context-reactions",
-      "bot-identity-read"
+      "bot-identity-read",
+      "independent-identity-sources",
+      "mote-reply-wait"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -84,5 +87,54 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "f75d9d3e59a3797eb10c3bdae9ec22138ed1d1b1c3f1993e1b7fecd5e1a52763"
+  "revision": "92090a6ebda718aa0db8fb18a192b3b44b99f249afe56950ef9f784349cd757a",
+  "benchmarks": {
+    "independent-identity-sources": {
+      "config": "packages/connectors/test/vitest.connection-api.config.mts",
+      "scenario": "Discover bound identities within one authorized decision.",
+      "invariant": "Read shared configuration once, check each binding and lock each unique Main role without serializing independent targets.",
+      "adversary": "Increase bindings from 1 to 64, repeat one candidate, delay a role lock, revoke authorization or abort.",
+      "samples": {
+        "bindings-1": [
+          "bindingCount",
+          "currentReads",
+          "configReads",
+          "identityCount"
+        ],
+        "bindings-64": [
+          "bindingCount",
+          "currentReads",
+          "configReads",
+          "identityCount"
+        ],
+        "main-candidates": [
+          "candidateCount",
+          "uniqueTargets",
+          "roleReads",
+          "peakReaders",
+          "identityCount"
+        ]
+      }
+    },
+    "mote-reply-wait": {
+      "config": "packages/connectors/test/vitest.mote-creator-reply.config.mts",
+      "scenario": "Await a receipt from an admitted private reply while the adapter holds its acknowledgement.",
+      "invariant": "One original send and one targeted subscription. Extending the wait must not increase receipt reads.",
+      "adversary": "Extend the waiting interval tenfold, cancel the observer or revoke access while dispatch is active.",
+      "samples": {
+        "held-reply-20": [
+          "waitMs",
+          "dispatchAttempts",
+          "deliveryReads",
+          "subscriptions"
+        ],
+        "held-reply-200": [
+          "waitMs",
+          "dispatchAttempts",
+          "deliveryReads",
+          "subscriptions"
+        ]
+      }
+    }
+  }
 }
