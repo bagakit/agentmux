@@ -2,7 +2,7 @@ import { fixtureData as _hygiene_fixtureData, fixturePath as _hygiene_fixturePat
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
@@ -17,6 +17,7 @@ import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timelin
 import type { FocusContext } from '../src/renderer/src/lib/focus-context'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
+import { observeRulerWidth } from './helpers/focus-ruler-width'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
 import { waitForConversation } from './helpers/wait-for-conversation'
@@ -27,7 +28,6 @@ const producer = _hygiene_fixtureData(JSON.parse(readFileSync('apps/desktop/scri
 }
 const dom = composerDOM(), NOW = producer.now, ID = producer.sessionId
 const BODY = producer.captured.items[0]!.content!
-const marker = (role = 'human') => dom.container.querySelector<HTMLButtonElement>(`.recent-focus__message[data-message-author="${role}"]`)!
 const preview = () => document.querySelector<HTMLElement>('.recent-focus__message-preview')
 const tooltip = () => document.querySelector<HTMLElement>('.recent-focus__message-preview[role="tooltip"]')
 const wait = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -71,15 +71,15 @@ async function render(entries: AgentFocusHistoryEntry[] = [], currentId: string 
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts.map(context => ({ ...context, detail: context.id === ID ? 'Reviewing the timeline interaction' : context.detail }))
   const lanes = deriveFocusProjectLanes(contexts, producer.config).map(lane => ({ ...lane, summary: 'Topic summary from the already-read snapshot' }))
   await dom.render(<><input aria-label="Late active input" defaultValue="Keep input" /><RecentFocusTimeline entries={entries} currentSessionId={currentId} currentContext={main} contexts={contexts} lanes={lanes} onSelect={onSelect} /></>)
+  // Native records can paint before captured input. Let the observer
+  // consume its first cut before waiting for that specific input marker.
+  await waitForConversation(() => expect(vi.mocked(api.conversation.observeConversation).mock.settledResults.at(-1)?.type).toBe('fulfilled'))
   await waitForConversation(() => {
+    act(() => { vi.advanceTimersByTime(51) })
     const rawId = currentId === ID ? producer.captured.items[0]!.id : 'sender-input'
     expect(dom.container.querySelector(`[data-focus-timeline-id="${currentId}"] .recent-focus__message[data-message-raw-id="${rawId}"]`)).not.toBeNull()
   })
   expect(dom.container.querySelectorAll('.recent-focus__message').length).toBeGreaterThan(0)
-  // Markers arrive before the installed observer joins its initial source
-  // cuts. Establish the baseline after that handoff, before any user action.
-  await waitForConversation(() => expect(vi.mocked(api.conversation.observeConversation).mock.settledResults.at(-1)?.type).toBe('fulfilled'))
-  await wait(51)
   await waitForConversation(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
     .toMatchObject({ type: 'fulfilled', value: { agentSessionId: currentId, more: false } }))
 }
@@ -174,7 +174,15 @@ it('cancels fly-by intent and permits a passive crossing without stealing later 
 })
 
 it('does not replace a fixed message Reader, Range, draft or reading source when another event is hovered', async () => {
-  await render();await click(marker('human'));const pinned=preview()!, {body}=selectedBody(),before=counts()
+  const measure = observeRulerWidth()
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await render()
+  await act(async () => measure(1400))
+  const input = dom.container.querySelector<HTMLButtonElement>(`[data-focus-timeline-id="${ID}"] .recent-focus__message[data-message-raw-id="${producer.captured.items[0]!.id}"]`)!
+  expect(input.dataset.messageAuthor).toBe('human')
+  await click(input)
+  await waitForConversation(() => expect(preview()?.querySelector('.recent-focus__message-body')?.textContent).toContain(BODY))
+  const pinned = preview()!, { body } = selectedBody(), before = counts()
   const draft=useAppStore.getState().agentComposerDrafts[ID]
   await enter(live());await wait(181);await leave(live());await wait(200)
   expect(preview()).toBe(pinned);expect(eventTooltip()).toBeNull();expect(pinned.querySelector('.recent-focus__message-body')).toBe(body)
