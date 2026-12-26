@@ -163,7 +163,7 @@ app.whenReady().then(async () => {
       assert.equal(await read(() => document.documentElement.scrollWidth === innerWidth), true)
       await frame(`${slice}-reply-snapshots-original-1024.png`)
       result.operations.push({ groupedReplySnapshots: true, twoOriginalsAccessible: true, oneReplyPreserved: true })
-    } else if (slice === 'a2a-message-lineage' || slice === 'goal-human-choice') {
+    } else if (slice === 'a2a-message-lineage' || slice === 'goal-human-choice' || slice === 'goal-outcomes') {
       await require(path.join(__dirname, 'fixtures', slice, 'scenario.cjs'))({ win, read, settle, until, press, frame, result })
     } else throw new Error('Unknown original surface scene')
     assert.deepEqual(result.errors, []); result.passed = true
@@ -171,7 +171,7 @@ app.whenReady().then(async () => {
     result.failure = { name: error.name, message: error.message, stack: error.stack }
     if (win && !win.isDestroyed()) await fs.writeFile(path.join(evidence, 'failure.png'), (await win.webContents.capturePage()).toPNG())
   } finally {
-    await fs.writeFile(path.join(evidence, 'actual.json'), JSON.stringify(result, null, 2) + '\n')
+    await fs.writeFile(path.join(privateRoot, 'actual.json'), JSON.stringify(result, null, 2) + '\n')
     if (win && !win.isDestroyed()) win.destroy()
     app.exit(result.passed ? 0 : 1)
   }

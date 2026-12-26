@@ -1,0 +1,54 @@
+const assert = require('node:assert/strict')
+module.exports = async ({ win, read, settle, until, frame, result, press }) => {
+  await until(() => document.querySelector('[data-goal-detail-id^="read-outcome"]'))
+  const scenes = [
+    [1240, 'dark', 'handoff', true], [410, 'light', 'handoff', false],
+    [1060, 'light', 'review', false], [410, 'dark', 'accepted', true], [960, 'light', 'busy', false]
+  ]
+  for (const [width, theme, mode, chinese] of scenes) {
+    win.setContentSize(width, 820)
+    await win.webContents.executeJavaScript(`window.referenceSurfaceFixture.scene('${mode}', '${theme}', ${chinese})`)
+    await settle()
+    await new Promise(done => setTimeout(done, 320))
+    await settle()
+    const measurements = await read(() => {
+      const detail = document.querySelector('.goals-detail')
+      const button = detail.querySelector('[data-goal-closeout-handoff] button, [data-goal-open-report]')
+      if (!button) return { text: detail.textContent.slice(0, 256) }
+      const box = button.getBoundingClientRect()
+      return { overflow: detail.scrollWidth - detail.clientWidth, hit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+        state: detail.querySelector('[data-recipient-state]')?.dataset.recipientState, button: button.textContent }
+    })
+    result.operations.push({ width, theme, mode, chinese, measurements })
+    await frame(`${mode}-${width}-${theme}.png`)
+    assert.equal(measurements.hit, true, JSON.stringify(measurements))
+    assert.equal(measurements.overflow, 0)
+    if (mode === 'handoff') {
+      assert.equal(measurements.state, 'exited')
+      await read(() => document.querySelector('[data-goal-open-brief]').focus())
+      await press('Enter')
+      await until(() => document.querySelector('.goals-intent__reading:not(.goals-intent__reading--clamped)'))
+      await read(() => document.querySelector('.goal-plan-disclosure summary').focus())
+      await press('Enter')
+      await until(() => document.querySelector('.goal-plan-disclosure[open] .goal-plan'))
+      await read(() => document.querySelector('.goal-plan-disclosure').scrollIntoView({block: 'center'}))
+      await frame(`plan-${width}.png`)
+      if (width === 410) {
+        await read(() => { const detail = document.querySelector('.goals-detail'); detail.scrollTop = detail.scrollHeight })
+        await settle()
+        const targets = await read(() => ['.goal-separate-check summary', '.goal-history summary'].map(selector => {
+          const item = document.querySelector(selector), box = item.getBoundingClientRect()
+          return { selector, hit: item.contains(document.elementFromPoint(box.x + 10, box.y + box.height / 2)), bottom: box.bottom }
+        }))
+        result.operations.push({ width, targets })
+        await frame('bottom-410.png')
+        assert.ok(targets.every(item => item.hit && item.bottom < 780), JSON.stringify(targets))
+      }
+    } else if (mode === 'review') {
+      await read(() => document.querySelector('[data-goal-open-report]').focus())
+      await press('Enter')
+      await until(() => document.querySelector('[data-goal-result-state="reported"] .goal-review__disclosure[open]'))
+      await frame('evidence.png')
+    } else if (mode === 'busy') assert.equal(measurements.state, 'busy')
+  }
+}

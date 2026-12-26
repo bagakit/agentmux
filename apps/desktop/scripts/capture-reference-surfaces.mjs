@@ -12,7 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const require = createRequire(resolve(root, 'apps/desktop/package.json'))
 const { build } = await import(pathToFileURL(require.resolve('vite')).href)
 const slice = process.argv[2]
-const owningCss = { 'goal-human-choice': 'goal-reading', 'goal-decision-details': 'goals', 'component-gallery-inspection': 'workflow', 'a2a-message-lineage': 'mailbox-collaboration' }
+const owningCss = { 'goal-outcomes': 'goal-reading', 'goal-human-choice': 'goal-reading', 'goal-decision-details': 'goals', 'component-gallery-inspection': 'workflow', 'a2a-message-lineage': 'mailbox-collaboration' }
 assert.ok(Object.hasOwn(owningCss, slice))
 const evidence = resolve(root, '.tmp/reference-surfaces', slice)
 const privateRoot = await mkdtemp(resolve(tmpdir(), 'agentmux-reference-surface-'))
@@ -34,7 +34,7 @@ try {
       for (const path of this.getWatchFiles()) if (path.startsWith(root + sep) && !path.includes('/node_modules/') && path.endsWith('.css')) source[relative(root, path)] = hash(await readFile(path))
     } }] })
   assert.ok(source[`apps/desktop/src/renderer/src/styles/${owningCss[slice]}.css`], 'The actual owning CSS must be captured')
-  if (slice === 'a2a-message-lineage' || slice === 'goal-human-choice') for (const name of ['scenario.cjs', 'index.html']) {
+  if (slice === 'a2a-message-lineage' || slice === 'goal-human-choice' || slice === 'goal-outcomes') for (const name of ['scenario.cjs', 'index.html']) {
     const path = `apps/desktop/scripts/fixtures/${slice}/${name}`; source[path] = hash(await readFile(resolve(root, path)))
   }
   for (const name of ['capture-reference-surfaces.mjs', 'reference-surfaces-electron.cjs']) {
@@ -55,8 +55,11 @@ try {
   receipt.process = await runProbeProcess(require('electron'), [resolve(root, 'apps/desktop/scripts/reference-surfaces-electron.cjs'),
     `http://127.0.0.1:${server.address().port}/`, privateRoot, evidence, slice],
   { temporaryRoot: privateRoot, cwd: root, env, timeoutMs: 60_000 })
+  assert.equal(receipt.process.timedOut, false, 'Reference surface scene timed out')
   assert.equal(receipt.process.exitCode, 0, 'Reference surface scene failed')
-  const actual = JSON.parse(await readFile(resolve(evidence, 'actual.json'), 'utf8'))
+  const observation = await readFile(resolve(privateRoot, 'actual.json'), 'utf8')
+  const actual = JSON.parse(observation)
+  await writeFile(resolve(evidence, 'actual.json'), observation)
   assert.equal(actual.passed, true, JSON.stringify(actual.failure))
   assert.ok(actual.frames.length >= 4)
   for (const frame of actual.frames) frame.sha256 = hash(await readFile(resolve(evidence, frame.file)))
