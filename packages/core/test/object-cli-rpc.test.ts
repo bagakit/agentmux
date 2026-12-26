@@ -6,7 +6,7 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AGENTMUX_CLI_COMMANDS } from '../src/agentmux-cli-commands.js'
+import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { AGENTMUX_RPC_CONTROL_METHODS, AGENTMUX_RPC_NATIVE_METHODS } from '../src/public-rpc.js'
 import { ObjectCliProbe, objectCliSeed, objectCliSeedFixtures } from './helpers/object-cli-rpc.js'
 import { parseAgentMuxSpatialGraph } from '../src/spatial-graph.js'
@@ -14,8 +14,8 @@ import { CONNECTION_SETUP_RPC_METHODS } from '../src/connection-setup-codec.js'
 
 const fixtures: ObjectCliProbe[] = []
 afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.stop() })
-async function probe(handle?: ConstructorParameters<typeof ObjectCliProbe>[0]) {
-  const fixture = new ObjectCliProbe(handle); fixtures.push(fixture); await fixture.start(); return fixture
+async function probe(handle?: ConstructorParameters<typeof ObjectCliProbe>[0], endpoint: 'core' | 'desktop' = 'core') {
+  const fixture = new ObjectCliProbe(handle); fixtures.push(fixture); await fixture.start(endpoint); return fixture
 }
 
 describe('compiled object CLI through a private RPC transport probe', () => {
@@ -137,7 +137,8 @@ describe('compiled object CLI through a private RPC transport probe', () => {
     }
     const routeFailures: Array<{ method: string; code: number | null; stderr: string }> = []
     for (const entry of ordinary) {
-      const result = await fixture.run([...entry.method.split('.'), ...entry.argv], stdinByMethod[entry.method] ?? 'return await snapshot()')
+      const selector = entry.method.startsWith('terminal.mounted.') ? ['--endpoint', 'unix:' + fixture.socketPath] : []
+      const result = await fixture.run([...selector, ...entry.method.split('.'), ...entry.argv], stdinByMethod[entry.method] ?? 'return await snapshot()')
       const reply = result.stderr ? JSON.parse(result.stderr) : null
       if (result.code !== 1 || reply?.ok !== false || reply?.operation !== entry.method || reply?.error?.code !== 'CLI_ROUTE_PROBE')
         routeFailures.push({ method: entry.method, code: result.code, stderr: result.stderr })
@@ -165,6 +166,48 @@ describe('compiled object CLI through a private RPC transport probe', () => {
     expect(fixture.requests.find(request => request.method === 'browser.run')?.params).toMatchObject({ operationId: 'BOP', code: 'return await snapshot()' })
     expect(fixture.requests.find(request => request.method === 'browser.task.run')?.params).toEqual({ browserId: 'B', assetId: 'A', version: 1, parameters: { fresh: 'input' } })
   }, 120_000)
+
+  it('routes mounted Terminal requests and original user reviews to the source Desktop with the original caller and operation', async () => {
+    const fixture = await probe(undefined, 'desktop')
+    const managed = { AGENTMUX_AGENT_SESSION_ID: 'requester', AGENTMUX_AGENT_CAPABILITY: 'probe',
+      AGENTMUX_RPC_ENDPOINT: 'unix:' + join(fixture.root, 'control.sock') }
+    const invoke = (action: string, env: NodeJS.ProcessEnv, selector: string[] = []) =>
+      fixture.run([...selector, 'terminal', 'mounted', action, ...objectCliSeed('terminal.mounted.' + action, fixture.inputPath)], '', env)
+    for (const [action, env] of [['request', managed], ['inspect', managed], ['inspect', {}], ['review', {}]] as const) {
+      const result = await invoke(action, env)
+      expect(JSON.parse(result.stderr)).toMatchObject({ operationId: 'OP', error: { code: 'CLI_ROUTE_PROBE' } })
+    }
+    const caller = { agentSessionId: 'requester', capability: 'probe' }
+    expect(fixture.requests.map(({ method, params }) => ({ method, params }))).toEqual([
+      { method: 'terminal.mounted.request', params: { caller, operationId: 'OP', regionId: 'R', expectedRuntimeId: 'receiver', program: 'editor' } },
+      { method: 'terminal.mounted.inspect', params: { caller, operationId: 'OP' } },
+      { method: 'terminal.mounted.inspect', params: { operationId: 'OP' } },
+      { method: 'terminal.mounted.review', params: { operationId: 'OP', requestDigest: 'a'.repeat(64), decision: 'reject' } }
+    ])
+    for (const result of [await invoke('request', managed, ['--source-host', 'other']),
+      await invoke('inspect', {}, ['--endpoint', 'ssh://other']), await invoke('review', { AGENTMUX_RPC_ENDPOINT: 'ssh://other' })]) {
+      expect(JSON.parse(result.stderr)).toMatchObject({ operationId: 'OP', error: { code: 'INVALID_CLI_ARGUMENT' } })
+    }
+    expect(fixture.requests).toHaveLength(4)
+  })
+
+  it('requires exact mounted Terminal inputs without command text, caller overrides or a generated operation', async () => {
+    const parse = (action: string, ...args: string[]) => parseAgentMuxCliInvocation(['terminal', 'mounted', action, ...args])
+    const target = ['--region', 'R', '--runtime', 'receiver', '--program']
+    const operation = ['--operation-id', 'OP']
+    for (const program of ['tool arg', '/tool', 'tool|other', 'tool;other', '$(tool)', 't'.repeat(129)])
+      await expect(parse('request', ...target, program, ...operation)).rejects.toThrow()
+    await expect(parse('request', ...target, 'tool')).rejects.toThrow()
+    await expect(parse('request', ...target, 'tool', ...operation, '--command', 'other')).rejects.toThrow()
+    await expect(parse('inspect')).rejects.toThrow()
+    await expect(parse('inspect', ...operation, '--caller', 'other')).rejects.toThrow()
+    const review = ['--request-digest', 'a'.repeat(64), '--decision', 'approve']
+    await expect(parse('review', ...review)).rejects.toThrow()
+    await expect(parse('review', ...operation, '--decision', 'approve')).rejects.toThrow()
+    await expect(parse('review', ...operation, '--request-digest', 'short', '--decision', 'approve')).rejects.toThrow()
+    await expect(parse('review', ...operation, '--request-digest', 'a'.repeat(64), '--decision', 'yes')).rejects.toThrow()
+    expect((await parse('review', ...operation, ...review)).params).toEqual({ operationId: 'OP', requestDigest: 'a'.repeat(64), decision: 'approve' })
+  })
 
   it('routes saved-application management registrations through the compiled CLI with exact original inputs', async () => {
     const fixture = await probe()

@@ -38,9 +38,9 @@ export class ObjectCliProbe {
   constructor(readonly handle: (request: CliProbeRequest, socket: Socket) => unknown | Promise<unknown> = request => {
     throw Object.assign(new Error('Captured canonical method ' + request.method), { code: 'CLI_ROUTE_PROBE' })
   }) {}
-  async start(): Promise<void> {
+  async start(endpoint: 'core' | 'desktop' = 'core'): Promise<void> {
     this.root = await mkdtemp(join(tmpdir(), 'oc-'))
-    this.socketPath = join(this.root, 'control.sock')
+    this.socketPath = join(this.root, endpoint === 'desktop' ? 'control.sock.desktop' : 'control.sock')
     this.inputPath = join(this.root, 'input.json')
     await writeFile(this.inputPath, '{"changes":{"name":"raw"},"expected":{"name":"before"}}')
     this.server = createServer(socket => {
@@ -98,6 +98,9 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'settings.goals.common-actions.inspect': [],
     'settings.goals.common-actions.configure': ['--input','-'],
     'runtime.owner.identity': [],
+    'terminal.mounted.request': ['--region', ids.region, '--runtime', 'receiver', '--program', 'editor', '--operation-id', 'OP'],
+    'terminal.mounted.inspect': ['--operation-id', 'OP'],
+    'terminal.mounted.review': ['--operation-id', 'OP', '--request-digest', 'a'.repeat(64), '--decision', 'reject'],
     'terminal.input': ['--input', '-'], 'terminal.interrupt': ['--input', '-'], 'terminal.stop': ['--input', '-'],
     'terminal.operation.inspect': ['--host', 'local', '--run', 'RUN', '--operation-id', 'OP'],
     'terminal.ls': ['--host', 'local'],
