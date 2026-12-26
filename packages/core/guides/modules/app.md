@@ -115,36 +115,39 @@ To select an already-saved Survey page, use `app focus --surface survey --browse
 choice, preserves eligible input and does not register missing members. [space](space.md "amux:ref args code")
 describes creation and registration separately. Read `app focus --help` for valid combinations.
 
-The original local user can delegate a specific page for a limited time. Only that user
-can manage permissions on the original Unix endpoint. New grants require explicit
-confirmation in the original Desktop window. Verify the Session, actions and lifetime
-before accepting. Cancelling keeps the existing grant. An Agent cannot grant itself access.
-For Human Context, obtain the exact local Session and running Run, then use the main window
-(target null) and document generation from app window ls. The user may choose a subset of
-actions and a lifetime of up to one hour (five minutes by default).
+Local managed Agents can open, scroll and capture Human Context by default.
+Use the original local Unix endpoint and your own running Session. No advance grant or
+approval prompt is needed. Check `amux settings inspect humanContext.agentPage` for the
+saved defaults. Only the person can change them in Settings → Human Context →
+Access & Permissions or with `amux settings set humanContext.agentPage.capture false`
+(substitute focus or scroll). Restoring access with true requires confirmation in Desktop.
+Never change your own permissions.
+
+- `app focus --surface human-context` preserves eligible input and the existing reading
+  selection. Check app inspect for the actual presentation.
+- `app scroll --window WINDOW --document-generation DOC --surface human-context --viewport main --direction up`
+  moves a visible reading area one page. Use thread for its open thread or down to go
+  the other way. The receipt distinguishes movement from a boundary.
+- For a screenshot, use the main window (target null) from app window ls and submit
+  `{"target":{"windowId":"WINDOW","documentGeneration":"DOC","surface":"human-context"}}`
+  to app capture on its own. Each shot needs a new visible notification and includes only
+  unobscured page content. This can include private messages. Page access excludes Settings,
+  whole-window capture, Regions, recording, private context APIs, typing and sending.
+
+If the person disabled an action, respect that choice. They can approve a temporary
+exception in the original Desktop for a specific Agent, Run, page and document.
 
 ```sh
-amux app permission grant --session SID --run RUN --window WINDOW --document-generation DOC --surface human-context --allow focus,scroll,capture --operation-id OP
+amux app permission grant --session SID --run RUN --window WINDOW --document-generation DOC --surface human-context --allow capture --operation-id OP
 amux app permission ls
 amux app permission revoke --grant GRANT
 ```
 
-Reuse the identical operation ID and inputs to check an uncertain grant. A new grant
-replaces the previous one for that Session and page. Revocation, expiry, a different
-Run, Runtime or window document, and a Desktop restart all prevent continued use.
-A listed grant still requires the original identities at use.
-
-With focus permission, `app focus --surface human-context` selects the page, preserving
-eligible input and the user's choice of conversation. Check app inspect for actual
-presentation. With scroll permission, use
-`app scroll --window WINDOW --document-generation DOC --surface human-context --viewport main --direction up`
-to move one page in an already visible reading area. Use thread for its open thread or
-down for the opposite direction. The receipt distinguishes movement from a boundary.
-With capture permission, supply the exact target.surface, windowId and documentGeneration
-to app capture. Request one delegated capture at a time. The original Desktop crops
-to the unobscured page content and requires a new visible notice for each screenshot. A page grant does not
-cover the whole window, Regions, Settings, recording, private context RPCs, message
-collection, typing or sending. Ordinary page access retains its existing rules.
+Only the original local user manages exceptions. Reuse the same operation ID and inputs
+to check an uncertain grant. A grant lasts five minutes by default, up to one hour, and
+replaces the prior grant for the Session and page. Revocation, expiry, a new Run, Runtime,
+document or Desktop restart invalidate it. Changing an action’s default invalidates old
+exceptions for that action. Revoking an exception leaves the defaults unchanged.
 
 Use app inspect and app window ls before app capture or app record start. app capture --input
 FILE|- [--output FILE] takes {target:{windowId,documentGeneration}}. Supply both exact values

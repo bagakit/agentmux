@@ -48,7 +48,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 本人通过原 Host 的本地用户入口调用 `context.link`。输入原 `source`，定位消息时另传 `message:{sequence,id}`，取自同一页 `context.history`。成功返回 `{url}`。`context.resolve-link` 接收 `{url}`，向本人返回精确的 `{source,message?}`。编辑后使用同一消息的当前序号。两者均无需连接平台。地址未知、消息已撤回或原件无法确认时拒绝本次操作。
 
-`app.focus` 以 `{kind:"human-chat",chatId,messageId?}` 定位，保留输入。Agent 仍需原 Session、Run 和窗口文档下的 Human Context 页面定位授权。成功回执须在 Human Context 主页面确认 `presentation.humanChat` 的同一地址。导航只确认位置，不返回聊天内容或平台标识。CLI 对应 `amux context link`、`amux context resolve-link` 和 `amux app focus --human-chat URI`。
+`app.focus` 以 `{kind:"human-chat",chatId,messageId?}` 定位，保留输入。本机受管 Agent 按[页面权限](public-capabilities.md#页面授权与阅读操作)核验原 Session、Run 和窗口文档。成功回执须在 Human Context 主页面确认 `presentation.humanChat` 的同一地址。导航只确认位置，不返回聊天内容或平台标识。CLI 对应 `amux context link`、`amux context resolve-link` 和 `amux app focus --human-chat URI`。
 
 原 Host 本机用户用 `amux context share-link --input FILE|-` 或 `context.share-link` 传 `{url,agentSessionId,sequence,allow}`。必须使用消息地址和本人刚核对的 `message.sequence`。允许时传 `allow:true`，返回 `{url,agentSessionId,sequence,allowed:true,expiresAt}`，到期时间为 Unix 毫秒。仅限启用、保留全文的本人消息，排除已删除、仅详情和文档记录。授权只在原 Host 进程保存五分钟，按 Session 和版本隔离。传 `allow:false` 撤销对应版本，返回 `allowed:false,expiresAt:null`，不要求目标仍然在线。
 
