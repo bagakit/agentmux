@@ -98,6 +98,44 @@ it('leaves the original readable when history is missing, failed or incomplete',
   expect(panel().textContent).toContain('No text changes')
 })
 
+it.each(['show in chat', 'hidden workspace', 'unapplied filter'])('suspends hidden archive edit reads during %s and resumes on return', async reason => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const read = history()
+  const render = (hidden: boolean) => dom.render(<MessageTimeline item={item} collected={false} hidden={hidden} />)
+  await render(false)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-edit-trigger')
+  expect(texts('ins')).toEqual(['五', '👩🏽‍💻'])
+  if (reason === 'show in chat') await dom.click('.hi-archive-results .hi-show-chat')
+  else if (reason === 'hidden workspace') await render(true)
+  else {
+    const sender = dom.container.querySelector<HTMLInputElement>('[aria-label="From sender"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(sender, 'other')
+      sender.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  async function notify() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => {
+        watch.mock.calls.at(-1)![0]({ kind: 'collection', source })
+        await vi.advanceTimersByTimeAsync(200)
+      })
+    } finally { vi.useRealTimers() }
+  }
+  await notify()
+  expect(read).toHaveBeenCalledOnce()
+  expect(panel()).toBeNull()
+  if (reason === 'show in chat') await dom.click('.hi-context-reader .hi-search-summary button')
+  else if (reason === 'hidden workspace') await render(false)
+  else await dom.click('.hi-archive .hi-search-summary button')
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(texts('ins')).toEqual(['五', '👩🏽‍💻'])
+  await notify()
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
 it('retires late replies and withholds history for disabled sources', async () => {
   const read = history()
   let finish!: (page: Page) => void
