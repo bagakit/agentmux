@@ -1010,6 +1010,7 @@
     "human-thread-preview": "apps/desktop/test/human-thread-preview.test.tsx",
     "human-message-edits": "apps/desktop/test/human-message-edits.test.tsx",
     "human-message-timeline": "apps/desktop/test/human-message-timeline.test.tsx",
+    "human-reading-flow": "apps/desktop/test/human-reading-flow.test.tsx",
     "human-message-media": "apps/desktop/test/human-message-media.test.tsx",
     "human-message-people": "apps/desktop/test/human-message-people.test.tsx",
     "human-message-formatting": "apps/desktop/test/human-message-formatting.test.tsx",
@@ -1671,6 +1672,7 @@
       "human-thread-preview",
       "human-message-edits",
       "human-message-timeline",
+      "human-reading-flow",
       "human-message-media",
       "human-message-people",
       "human-message-formatting",
@@ -2047,5 +2049,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "5d3796cbab89ceed95ca2ea5a7e8ca5529ecb661b7f3534547f3d237623ba6da"
+  "revision": "ab1c2e31138c140eb75bb09c684a01136cb8330c7d6c76f8f7c9e203ce7e979a"
 }
