@@ -354,3 +354,75 @@ it('annotates only native post mentions, keeping lookalike prose literal', () =>
   ])
   expect(feishuMessageParts(saved)).toEqual([{kind:'text',text:'Ask @Lin or @Lin'}])
 })
+
+it('converts complete native paragraphs before Markdown parsing and preserves code, empty lines and explicit links', () => {
+  const source = '<p>**开场**</p><p>`<p>literal</p>` and <at id=ou_peer>Sam</at></p><p>[More](https://example.org)</p>'
+  const body = { content:[[{tag:'md',text:source}]] }
+  const card = { body:{elements:[{tag:'markdown',content:source}]} }
+  for (const data of [{kind:'post' as const,text:JSON.stringify(body)}, {kind:'card' as const,text:JSON.stringify(card)}]) {
+    const message = { ...event, ...data }
+    expect(feishuMessageParts(message, 'structured')).toEqual([
+      {kind:'text',format:'markdown',text:'**开场**\n\n`<p>literal</p>` and @Sam\n\n[More](https://example.org)'}
+    ])
+    expect(feishuMessageParts(message, false)).toContainEqual({kind:'link',text:'More',href:'https://example.org'})
+  }
+  const post = {content:[[{tag:'text',text:'<p>one</p><p></p><p>three</p>'}]]}
+  expect(feishuMessageParts({...event,text:JSON.stringify(post)},'styled')).toEqual([{kind:'text',text:'one\n\nthree'}])
+})
+
+it('keeps literal, ambiguous, escaped or attributed tags inert in messages and code', () => {
+  const literal = '<p>example</p><p>body</p>'
+  for (const value of ['Use <p> as a tag', '<p>open', '<p>one</p> body <p>two</p>',
+    '<p onclick="ignored">one</p><p>two</p>', '<p>one<p>two</p>', '&lt;p&gt;one&lt;/p&gt;', '<p>example</p>']) {
+    const post = {content:[[{tag:'text',text:value}]]}
+    expect(feishuMessageParts({...event,text:JSON.stringify(post)},'structured')).toEqual([{kind:'text',text:value}])
+  }
+  const post = {content:[[{tag:'text',style:['inline_code'],text:literal},{tag:'code_block',text:literal}]]}
+  expect(feishuMessageParts({...event,text:JSON.stringify(post)},'structured')).toEqual([
+    {kind:'text',text:literal,style:{marks:['code']}},{kind:'text',text:literal,format:'code'}
+  ])
+  const card = {elements:[{tag:'plain_text',content:literal}]}
+  expect(feishuMessageParts({...event,kind:'card',text:JSON.stringify(card)},'structured')).toEqual([{kind:'text',text:literal}])
+})
+
+it('keeps adjacent rich rows and parsed card runs separated at scale without promoting other languages', () => {
+  for (const count of [2, 512]) {
+    const lines = Array.from({length:count}, (_,index) => '段落 '+index)
+    const runs = lines.map(line => ({tag:'text',text:'<p>'+line+'</p>'}))
+    const saved = { zh_cn:{content:runs.map(run => [run])}, en_us:{content:[[{tag:'img',image_key:'img_other'}]]} }
+    const card = { elements:[{tag:'markdown',property:{elements:runs}}] }
+    expect([...feishuResources('post',saved).keys()]).toEqual([])
+    for (const data of [{kind:'post' as const,text:JSON.stringify(saved)}, {kind:'card' as const,text:JSON.stringify(card)}])
+      expect(feishuMessageParts({...event,...data},'structured')).toEqual([{kind:'text',text:lines.join('\n')}])
+  }
+})
+
+it('unwraps only complete paragraph sequences across post runs and preserves native mentions, styling and code', () => {
+  const read = (runs: object[]) => feishuMessageParts({...event, text:JSON.stringify({content:[runs]})},'structured')
+  const run = (text:string, ...style:string[]) => ({tag:'text',text,style})
+  const at = {tag:'at',user_name:'Maya'}
+  const code = run('<p>literal</p>', 'inline_code')
+  expect(read([run('<p>甲</p>'),run('<p>乙</p>')])).toEqual([{kind:'text',text:'甲\n乙'}])
+  expect(read([run('<p>请 ', 'bold'), at, run(' 核对</p><p>下一项</p>')])).toEqual([
+    {kind:'text',text:'请 ',style:{marks:['bold']}}, {kind:'text',text:'@Maya',style:{role:'mention'}},
+    {kind:'text',text:' 核对\n下一项'}
+  ])
+  expect(read([run('<p>示例 '),code, run('</p>'), run('<p>第三行</p>', 'italic')])).toEqual([
+    {kind:'text',text:'示例 '},{kind:'text',text:'<p>literal</p>',style:{marks:['code']}},
+    {kind:'text',text:'\n第三行',style:{marks:['italic']}}
+  ])
+  const many = Array.from({length:512}, (_,index) => '行'+index)
+  expect(read(many.map(label => run('<p>'+label+'</p>')))).toEqual([{kind:'text',text:many.join('\n')}])
+})
+
+it('leaves the entire post row literal when paragraph evidence is incomplete or appears outside text runs', () => {
+  const run = (text:string) => ({tag:'text',text})
+  const wrapped = '<p>甲</p><p>乙</p>'
+  for (const runs of [[run('示例 '),run(wrapped)], [run(wrapped),run(' 结束')], [run(wrapped),run('<p>未闭合')],
+    [run('<p>一</p>'),run('<p dir="rtl">二</p>')], [run('<p>单'),run('段</p>')],
+    [run('<p>一</p>'),{...run('<p>代码</p>'),style:['inline_code']}],
+    [run(wrapped),{tag:'at',user_name:'Maya',text:'@Maya'}]]) {
+    const parts = feishuMessageParts({...event,text:JSON.stringify({content:[runs]})}, 'structured')!
+    expect(parts.map(part => 'text' in part && part.text).join('')).toBe(runs.map(item => item.text).join(''))
+  }
+})

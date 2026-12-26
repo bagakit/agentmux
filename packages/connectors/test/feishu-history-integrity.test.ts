@@ -265,3 +265,26 @@ it('keeps the original post, legacy placeholders and attachments when aliases or
     expect(channel.resourceKeys!(event)).toEqual(['img_saved'])
   }
 })
+
+it('reprojects archived topic paragraphs on both transports without changing raw messages, author references or saved files', () => {
+  const mentions = [{key:'@_user_1',id:'ou_writer',name:'林'}]
+  const original = '<p>第一段 @_user_1</p>\r\n<p>第二段</p>'
+  const thread_id = 'omt_123'
+  const row = (msg_type: string, data: object) =>
+    decode({...base, thread_id, msg_type, mentions, body:{content:JSON.stringify(data)}})[0]!
+  const post = row('post', {content_v2:[[{tag:'text',text:original}],[{tag:'img',image_key:'img_one'}]]})
+  const legacy = row('post', {post:{zh_cn:{text:original}}})
+  const card = row('interactive', {elements:[{tag:'markdown',elements:[
+    {tag:'text',content:original}, {tag:'code_span',content:'<p>原样</p>'}
+  ]}]})
+  for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
+    const body = [{kind:'text',text:'第一段 '},{kind:'text',text:'@林',style:{role:'mention'}},{kind:'text',text:'\n第二段'}]
+    const read = (message: typeof post) => channel.messageParts!(parseContextSignal(JSON.parse(JSON.stringify(message))), 'structured')
+    expect(read(legacy)).toEqual(body)
+    expect(read(post)).toEqual([...body.slice(0,2),{kind:'text',text:'\n第二段\n'},{kind:'image',resourceId:'img_one'}])
+    expect(read(card)).toEqual([...body,{kind:'text',text:'<p>原样</p>',style:{marks:['code']}}])
+    expect(post.threadId).toBe(thread_id)
+    expect(JSON.parse(post.text).content_v2[0][0].text).toBe(original)
+    expect(channel.messageParts!(row('text',{text:'<p>literal</p><p>example</p>'}), 'structured')).toBeUndefined()
+  }
+})
