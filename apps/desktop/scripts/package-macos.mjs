@@ -1191,7 +1191,9 @@ export async function installApplication(appPath, { intent = installIntent, home
 
       async function preCutoverFailure(error, stage, restoreDirectory) {
         const ui = { status: 'not-started', error: error.message, failure: { stage, reason: error.message } }
-        if (stage === 'recheck-maintenance-owner') {
+        // A healthy application owner cannot prove that a maintenance
+        // writer released the database or that either reader can reopen it.
+        if (stage === 'maintain-stopped-host' || stage === 'recheck-maintenance-owner') {
           ui.status = 'unknown'
           return Object.assign(error, { transaction: { intent, ui, native } })
         }
@@ -1252,11 +1254,13 @@ export async function installApplication(appPath, { intent = installIntent, home
           await confirmWindow()
           let maintenanceError
           try {
-            await maintainStoppedHost({
+            const receipt = await maintainStoppedHost({
               hostProcessId: identity.hostProcessId, storePath: identity.storePath,
               runtimeId: identity.owner.runtimeId, ownerInstanceId: identity.owner.ownerInstanceId,
               originalSource, candidateSource
             })
+            assert(receipt?.safeToOpen === true,
+              'Maintenance did not confirm that both applications can safely reopen the database.')
           } catch (error) {
             maintenanceError = error instanceof Error ? error : new Error(String(error))
           }
