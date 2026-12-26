@@ -5,7 +5,7 @@ import { CONVERSATION_CONFIRMED_SEND_RECEIPTS, resolveConversationConfirmedSendR
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { ConversationPreview } from './ConversationPreview'
 
-export type ConversationValues = { level: unknown; showReceipts: unknown; confirmedReceipt: unknown }
+export type ConversationValues = { imageTemplate?: unknown; level: unknown; showReceipts: unknown; confirmedReceipt: unknown }
 const receiptLabels = { keep: { title: 'Keep the card', description: 'Leave the lightweight receipt open.' }, compact: { title: 'Compact receipt', description: 'Show a check on the linked message. Open it to read the original.' }, hide: { title: 'Hide the receipt', description: 'Let the confirmed message take its place.' } }
 
 export function ConversationPreferences({ value, onChange, active }: { value: ConversationValues; onChange<K extends keyof ConversationValues>(key: K, value: ConversationValues[K]): void; active: boolean }) {

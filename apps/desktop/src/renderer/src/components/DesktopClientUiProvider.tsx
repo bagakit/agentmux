@@ -26,6 +26,8 @@ import { createDesktopMoteInputReader, desktopMoteMemberName } from '../lib/mote
 import { isMacPlatform } from '../lib/host-platform'
 import { terminalLinkModifierOpensSystemBrowser } from '../lib/terminal-link-gesture'
 import type { ConnectionApplication } from '@agentmux/core/connections'
+import { resolveConversationImageTemplate } from '../../../shared/conversation-image-template'
+import type { ImageStyle } from '../lib/markdown-png-style'
 import { SettingsNavigation } from './SettingsNavigation'
 
 const MarkdownPngPreview = lazy(() => import('./MarkdownPngPreview').then(module => ({ default: module.MarkdownPngPreview })))
@@ -163,9 +165,16 @@ const desktopPlatform: ClientUiPlatform = {
   </Suspense>
 }
 
+// Snapshot only at activation. Saving preferences must not rerender the entire conversation
+// or replace an image that the user is already annotating.
+function exportStyle(): ImageStyle {
+  const appearance = useAppStore.getState().config?.appearance
+  return { template: resolveConversationImageTemplate(appearance?.conversationImageTemplate), icon: appearance?.appIcon }
+}
+
 /** Electron IO, the Desktop identity surface and its workface focus policy stay in this client. */
 export function DesktopClientUiProvider({ children, document: presentationDocument }: { children: ReactNode; document?: Document }) {
-  const [png, setPng] = useState<MarkdownPngRequest | null>(null)
+  const [png, setPng] = useState<(MarkdownPngRequest & { style: ImageStyle }) | null>(null)
   const { detailLevel, selfName, showSendReceipts, confirmedSendReceipt } = useWorkfaceField('config', useShallow(config => ({
     detailLevel: config?.appearance.conversationDetailLevel,
     selfName: config?.profile?.displayName?.trim(),
@@ -175,11 +184,12 @@ export function DesktopClientUiProvider({ children, document: presentationDocume
   const contextDocument = useWorkbenchDocument()
   const ownerDocument = presentationDocument ?? contextDocument
   const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ...(typeof __AGENTMUX_WEB_PREVIEW__ === 'undefined' || !__AGENTMUX_WEB_PREVIEW__ ? {
-    previewMarkdownPng: setPng,
+    previewMarkdownPng: request => setPng({ ...request, style: exportStyle() }),
     async prepareMarkdownPngCopy(block, signal) {
+      const style = exportStyle()
       const { renderMarkdownPng } = await import('../lib/markdown-png')
       signal.throwIfAborted()
-      const png = await renderMarkdownPng(block, ownerDocument, signal)
+      const png = await renderMarkdownPng(block, ownerDocument, signal, style)
       return async () => {
         await api.ui.writeClipboardImage(png)
         return true

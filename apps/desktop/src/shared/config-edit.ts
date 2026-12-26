@@ -1,6 +1,7 @@
 import { resolveComposerInputConfig, type ComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
 import { DEFAULT_THEME_ID } from '@agentmux/client-ui/theme'
 import { DEFAULT_APP_ICON } from '@agentmux/client-ui/app-icon-catalog'
+import { DEFAULT_IMAGE_TEMPLATE } from './conversation-image-template.js'
 import { CONVERSATION_DETAIL_LEVEL_DEFAULT } from '@agentmux/client-ui/conversation-detail-level'
 import { resolveConversationShowSendReceipts, resolveConversationConfirmedSendReceipt } from '@agentmux/client-ui/conversation-send-receipts'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityPolicy } from '@agentmux/core/agent-session-recovery'
@@ -105,6 +106,7 @@ function effective(path: string, value: unknown): unknown {
   }
   if (path === 'browser.automaticMemoryRelease') return value ?? true
   if (path === 'browser.surveySiteNotes') return value ?? 'off'
+  if (path === 'appearance.conversationImageTemplate') return value === undefined ? DEFAULT_IMAGE_TEMPLATE : value
   if (path === 'appearance.conversationDetailLevel') return value === undefined ? CONVERSATION_DETAIL_LEVEL_DEFAULT : value
   if (path === 'appearance.conversationShowSendReceipts') return value === undefined ? resolveConversationShowSendReceipts(undefined) : value
   if (path === 'appearance.conversationConfirmedSendReceipt') return value === undefined ? resolveConversationConfirmedSendReceipt(undefined) : value

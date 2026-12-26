@@ -5,6 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useClientUiOverlayHost } from '@agentmux/client-ui/overlay-host'
 import { api } from '../lib/api'
+import type { ImageStyle } from '../lib/markdown-png-style'
 import { renderMarkdownPng } from '../lib/markdown-png'
 import { ImageAnnotationEditor } from './image-annotation/ImageAnnotationEditor'
 import { composeScreenshot } from './image-annotation/compose'
@@ -12,7 +13,7 @@ import type { BrowserPng } from '../../../shared/contracts'
 import type { ImageAnnotationInput } from './image-annotation/types'
 import './markdown-png-preview.css'
 
-export function MarkdownPngPreview({ request, onClose }: { request: MarkdownPngRequest; onClose(): void }) {
+export function MarkdownPngPreview({ request, onClose }: { request: MarkdownPngRequest & { style: ImageStyle }; onClose(): void }) {
   const host = useClientUiOverlayHost()
   const dialog = useRef<HTMLDialogElement>(null)
   const [image, setImage] = useState<BrowserPng | null>(null)
@@ -30,7 +31,7 @@ export function MarkdownPngPreview({ request, onClose }: { request: MarkdownPngR
   useEffect(() => {
     const lifetime = new AbortController()
     setIssue(''); setImage(null); setReceipt('')
-    void renderMarkdownPng(request.block, owner, lifetime.signal).then(result => {
+    void renderMarkdownPng(request.block, owner, lifetime.signal, request.style).then(result => {
       if (!lifetime.signal.aborted) setImage(result)
     }).catch(error => { if (!lifetime.signal.aborted) showError(error) })
     return () => lifetime.abort()

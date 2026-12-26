@@ -1,3 +1,4 @@
+import { CONVERSATION_IMAGE_TEMPLATES, DEFAULT_IMAGE_TEMPLATE } from '../../../shared/conversation-image-template.js'
 import { APP_ICON_IDS, DEFAULT_APP_ICON } from '@agentmux/client-ui/app-icon-catalog'
 import { DEFAULT_THEME_ID, getThemeCatalog } from '@agentmux/client-ui/theme'
 import { CONVERSATION_DETAIL_LEVELS, CONVERSATION_DETAIL_LEVEL_DEFAULT } from '@agentmux/client-ui/conversation-detail-level'
@@ -10,6 +11,12 @@ import { booleanSetting, enumSetting, integerSetting, invalid, parseIntegerSetti
 import type { ScalarSetting } from '../scalar-setting.js'
 
 export const appearanceSettings = [
+  enumSetting('appearance.conversationImageTemplate', CONVERSATION_IMAGE_TEMPLATES, DEFAULT_IMAGE_TEMPLATE,
+    config => {
+      const value = config.appearance.conversationImageTemplate
+      return value === undefined ? DEFAULT_IMAGE_TEMPLATE : typeof value === 'string' ? value : 'unsupported'
+    },
+    (config, conversationImageTemplate) => ({ ...config, appearance: { ...config.appearance, conversationImageTemplate } })),
   booleanSetting('appearance.conversationShowSendReceipts', true,
     config => resolveConversationShowSendReceipts(config.appearance.conversationShowSendReceipts),
     (config, conversationShowSendReceipts) => ({ ...config, appearance: { ...config.appearance, conversationShowSendReceipts } })),

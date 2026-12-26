@@ -13,6 +13,7 @@ import { useSettingDraftRecord } from '../use-setting-draft'
 import { SettingsSaveBar, useSettingsSave } from '../SettingsSaveBar'
 import { saveConfigSlice } from '../save-config-slice'
 import { configValuesEqual } from '../../../../../shared/config-edit'
+import { ConversationImageTemplates } from '../ConversationImageTemplates'
 import { ConversationPreferences, type ConversationValues } from '../ConversationPreferences'
 import '../conversation-settings.css'
 
@@ -20,12 +21,13 @@ export const conversationSettingsModule = {
   id: 'inapp-conversation', archetype: 'preference',
   group: 'messages',
   title: 'Conversation',
-  description: 'Choose which execution details and delivery receipts appear with messages.',
+  description: 'Choose conversation details, send receipts and a template for exported images.',
   icon: semanticIconComponent('object.conversations'),
   keywords: 'inapp in-app conversation activity terminal view reading input messages 对话 应用内 阅读 消息',
   searchTargets: [
     { id: 'reading-detail', title: 'Conversation detail', keywords: 'detail simple snapshot subagent system usage 对话详情 简洁 快照 协作 系统 用量' },
     { id: 'send-receipts', title: 'Send receipts', keywords: 'sending confirmed received compact keep hide 发送回执 消息回执 发消息 接收 核实 弱化 隐藏' },
+    { id: 'image-template', title: 'Image template', keywords: 'image style PNG copy save export table code Mermaid 图片模板 图片模版 视觉模板 视觉模版 样式 表格 代码 复制图片 保存图片 导出 水印' },
     { id: 'conversation-view', title: 'Conversation view', keywords: 'activity terminal switch mode 对话视图 终端视图', kind: 'info' },
     { id: 'input-preferences', title: 'User Input', keywords: 'layout shortcut input prefixes', kind: 'action' },
     { id: 'appearance-preferences', title: 'Appearance', keywords: 'theme application typography', kind: 'action' },
@@ -47,18 +49,22 @@ export const conversationSettingsModule = {
     const question = 'Summarize the proposed changes.'
     const answer = 'The input keeps your draft while you switch views. **Review the changes** before sending the next message.'
     const draft = useSettingDraftRecord<ConversationValues>({ level: config.appearance.conversationDetailLevel,
+      imageTemplate: config.appearance.conversationImageTemplate,
       showReceipts: config.appearance.conversationShowSendReceipts, confirmedReceipt: config.appearance.conversationConfirmedSendReceipt }, configValuesEqual)
     const save = useSettingsSave()
     async function commit() {
       const submitted = draft.beginSave()
       const committed = await save.run(async () => {
         await saveConfigSlice((current, value: ConversationValues) => ({ ...current, appearance: { ...current.appearance,
+          conversationImageTemplate: value.imageTemplate,
           conversationDetailLevel: value.level, conversationShowSendReceipts: value.showReceipts, conversationConfirmedSendReceipt: value.confirmedReceipt } }), submitted.value, submitted.expected)
       })
       submitted.finish(committed)
     }
     return <div className="settings-pane-stack conversation-settings" data-conversation-settings>
       <ConversationPreferences value={draft.value} onChange={draft.setField} active={active} />
+      <ConversationImageTemplates value={draft.value.imageTemplate} icon={config.appearance.appIcon} active={active}
+        onChange={value => draft.setField('imageTemplate', value)} />
       <details className="conversation-settings__view-guide"><summary>Activity and Terminal share one Session</summary>
       <section className="conversation-settings__intro" data-settings-field="conversation-view">
         <p className="settings-group-note">Switch views with Show Activity or Show Terminal in the Agent’s input toolbar.</p>
