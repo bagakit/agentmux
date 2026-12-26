@@ -194,7 +194,7 @@ it.each(placements)(
     const slot = pinnedSlot()!
     const pin = cardButton(slot)!
     expect(pin.getAttribute('aria-description')).toContain('Created 1 Agent')
-    expect(slot.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('Created 1 Agent')
+    expect(slot.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('aria-label')).toBe('Created 1 Agent')
     expect(childCard()?.querySelector('.focus-context')?.getAttribute('aria-description')).toContain('Created by Creator')
     expect(childCard()?.dataset.focusCreationDepth).toBe(mode === 'both' && layout === 'list' ? '1' : undefined)
     expect(Boolean(ordinarySlot())).toBe(mode === 'both')
@@ -236,8 +236,8 @@ it('projects a Fork on the existing child row and ports beside an authenticated 
   const icon = (element?: Element | null) => element?.querySelector('svg')?.getAttribute('data-semantic-icon')
   const creation = icon(mark(spawned.id)), derivation = icon(mark(fork.id))
   expect(creation).toBe('object.agent-creation')
-  expect(derivation).toBe('object.branch')
-  expect(cardButton(card(fork.id))?.getAttribute('aria-description')).toContain('Derived from Original')
+  expect(derivation).toBe('object.agent-derivation')
+  expect(cardButton(card(fork.id))?.getAttribute('aria-description')).toContain('Forked from Original')
   expect(cardButton(card(author.id))?.getAttribute('aria-description')).not.toContain('child Agent')
   const disclosure = () => card(session.id)?.querySelector<HTMLButtonElement>('.focus-creation-disclosure')
   expect(disclosure()?.getAttribute('aria-expanded')).toBe('true')
@@ -253,12 +253,12 @@ it('projects a Fork on the existing child row and ports beside an authenticated 
   expect(card(spawned.id)?.dataset.focusCreationDepth).toBe('1')
   expect(card(fork.id)?.dataset.focusCreationDepth).toBe('1')
   await act(async () => setFocusAgentPinMode(group, pinKey, 'both'))
-  expect(pinnedSlot()?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('2 child Agents')
+  expect(pinnedSlot()?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('aria-label')).toBe('2 child Agents')
   await act(async () => useAppStore.setState({ focusTaskLayout: 'cards' }))
   const incoming = (id: string) => card(id)?.querySelector('[data-focus-creation-port="incoming"]')
   expect(icon(incoming(spawned.id))).toBe(creation)
   expect(icon(incoming(fork.id))).toBe(derivation)
-  expect(incoming(fork.id)?.getAttribute('title')).toBe('Derived from Original')
+  expect(incoming(fork.id)?.getAttribute('aria-label')).toBe('Forked from Original')
 })
 
 it('removes only a unique confirmed occurrence, preserving ambiguous aliases, other groups and unrelated hosts', () => {

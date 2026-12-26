@@ -350,7 +350,7 @@ it('keeps Focus List names and status in a foldable creation tree without level 
     expect(slot(id)?.getAttribute('data-focus-creation-depth')).toBe(depth ?? null)
   }
 
-  await settleCollaborationCanvas(() => expect(row(isolated.id)?.getAttribute('aria-description') ?? '').toContain('Derived from Peer task'))
+  await settleCollaborationCanvas(() => expect(row(isolated.id)?.getAttribute('aria-description') ?? '').toContain('Forked from Peer task'))
   expectTask(session.id, 'Graph task')
   expectTask(peer.id, 'Peer task', '1')
   expectTask(isolated.id, 'Isolated task', '2')
@@ -425,7 +425,7 @@ it.each(['parent state', 'child state', 'parent removal'] as const)('keeps an ac
 it('shows the shared Fork parent as a Map derivation edge', async () => {
   vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session)] })
   await dom.render(createElement(Fixture))
-  await settleCollaborationCanvas(() => expect(document.querySelector('[data-session-id="graph-peer"]')?.getAttribute('aria-description')).toContain('Derived from Graph task'))
+  await settleCollaborationCanvas(() => expect(document.querySelector('[data-session-id="graph-peer"]')?.getAttribute('aria-description')).toContain('Forked from Graph task'))
   await click('List')
   await click('Map')
   await settleCollaborationCanvas(() => {
@@ -731,8 +731,8 @@ it('bridges the filtered creation path across Cards, List and Map without promot
   await filter('Signal')
   await settleCollaborationCanvas(() => expect(slot(isolated.id)?.dataset.focusCreationRelated).toBe('true'))
   expect(slot(peer.id)).toBeNull()
-  expect(slot(session.id)?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('1 child Agent')
-  expect(slot(isolated.id)?.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')).toContain('Derived from Middle task')
+  expect(slot(session.id)?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('aria-label')).toBe('1 child Agent')
+  expect(slot(isolated.id)?.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('aria-label')).toContain('Forked from Middle task')
   await click('List')
   const mark = () => slot(isolated.id)?.querySelector<HTMLElement>('.focus-creation-path')
   await settleCollaborationCanvas(() => expect(mark()?.textContent).toBe('2 跳'))
