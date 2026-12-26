@@ -50,30 +50,45 @@ function hasNativeCompletion(pending: AgentMuxPendingInteraction): boolean {
     pending.nativeCompleted.run?.runId === pending.request.evidence.run?.runId
 }
 
-/** Current unanswered request; an ended request may still retain its earlier response receipt. */
+/** An unanswered callback handed back to the native reviewer is still an input boundary.
+ * It does not tell us whether the reviewer is still waiting or has already continued. */
+export function agentInteractionHandedToTerminal(request: AgentMuxInteractionRequest): boolean {
+  return request.kind === 'permission' && request.permissionHook?.closed === 'abstained' &&
+    !request.permissionHook.response && !request.permissionHook.nativeTurnEnded
+}
+
+/** Attention only. Never use this projection to release input or settle a receipt. */
+export function agentInteractionAwaitsAnswer(request: AgentMuxInteractionRequest | undefined): boolean {
+  return request !== undefined && !agentInteractionHandedToTerminal(request)
+}
+
+export function agentInteractionObservation(request: AgentMuxInteractionRequest | undefined) {
+  const awaitingRequest = agentInteractionAwaitsAnswer(request)
+  return { awaitingRequest, terminalReviewPending: request !== undefined && !awaitingRequest }
+}
+
+/** Prefer an open callback, then another unanswered request, then a retained terminal review. */
 export function agentInteractionActiveRequest(pending: AgentMuxPendingInteraction | undefined): AgentMuxInteractionRequest | undefined {
   if (!pending) return undefined
-  // The original callback owner confirms that this exact decision was returned.
-  // It no longer waits for a person, independently of unknown Native adoption or tool completion.
-  // Keep its request and response receipt in pending; only the active-answer projection changes.
-  const awaitingPerson = (request: AgentMuxInteractionRequest) => !(request.kind === 'permission' &&
-    request.permissionHook?.closed === 'decision-returned' && request.permissionHook.response?.delivery === 'connection-written')
-  const additional = pending.additionalRequests?.filter(awaitingPerson)
-  const requests = [pending.request, ...(additional ?? [])].filter(awaitingPerson)
-  const openHook = requests.find(request => request.kind === 'permission' && request.permissionHook &&
-    !request.permissionHook.closed && !request.permissionHook.response && !request.permissionHook.nativeTurnEnded && !request.responseUnavailableReason)
-  if (openHook) return openHook
-  if (!awaitingPerson(pending.request) || pending.request.kind === 'permission' && pending.request.permissionHook?.nativeTurnEnded) {
-    return additional?.find(request => request.kind !== 'permission' || !request.permissionHook?.nativeTurnEnded)
-  }
-  return hasNativeCompletion(pending) ? additional?.find(request =>
-    request.kind !== 'permission' || !request.permissionHook?.nativeTurnEnded) : pending.request
+  const requests = [pending.request, ...(pending.additionalRequests ?? [])].filter(request => {
+    if (request === pending.request && hasNativeCompletion(pending)) return false
+    const hook = request.kind === 'permission' ? request.permissionHook : undefined
+    return !hook?.nativeTurnEnded && !(hook?.closed === 'decision-returned' && hook.response?.delivery === 'connection-written')
+  })
+  return requests.find(request => request.kind === 'permission' && request.permissionHook &&
+    !request.permissionHook.closed && !request.permissionHook.response && !request.responseUnavailableReason) ??
+    requests.find(agentInteractionAwaitsAnswer) ?? requests[0]
 }
 
 /** Explain the original request reply route; terminal presentation never grants a typed target. */
 export function agentInteractionResponseUnavailableReason(pending: AgentMuxPendingInteraction): string | undefined {
   const request = agentInteractionActiveRequest(pending)
-  if (!request) return undefined
+  if (!request) {
+    if (!hasNativeCompletion(pending)) return undefined
+    if (pending.response?.acknowledged) return 'The original typed response was acknowledged and the original native request completed; settlement is pending.'
+    return pending.response ? 'The original native request has ended. Its earlier typed response has not been settled.'
+      : 'The original native request has ended.'
+  }
   if (request.kind === 'permission' && request.permissionHook) {
     const hook = request.permissionHook
     if (hook.closed === 'abstained' && hook.response?.delivery === 'saved') return 'The choice was saved but was not dispatched. No permission decision was returned; continue in the original terminal.'
@@ -84,13 +99,11 @@ export function agentInteractionResponseUnavailableReason(pending: AgentMuxPendi
       ? 'The decision was returned to the original Hook connection. Native adoption and tool completion are not yet confirmed; it will not be resent.'
       : 'The original Hook decision is saved or its delivery is unknown; it will not be replayed on another callback.'
     if (hook.closed || request.responseUnavailableReason) return request.responseUnavailableReason ??
-      'The original permission callback ended without a decision. Use the original terminal.'
+      'AgentMux returned no decision. Use the original terminal to check whether the request still needs an answer.'
     return undefined
   }
-  if (hasNativeCompletion(pending)) return pending.response?.acknowledged
-    ? 'The original typed response was acknowledged and the original native request completed; settlement is pending.'
-    : pending.response ? 'The original native request has ended. Its earlier typed response has not been settled.'
-      : 'The original native request has ended.'
+  // Only the primary request owns the stored input and completion receipts.
+  if (request !== pending.request) return request.responseUnavailableReason ?? 'Check the current request in the original terminal. Earlier receipts belong to a different request.'
   if (pending.response?.acknowledged) return 'The typed response was acknowledged. Waiting for the exact native request to complete; input will not be resent.'
   if (pending.nativeInput) return pending.nativeInput.delivery === 'accepted'
     ? 'Native input was accepted. Whether this request is still pending is unconfirmed.'

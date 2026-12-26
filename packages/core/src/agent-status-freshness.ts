@@ -270,6 +270,8 @@ export function observeAgent(
     subagentSessions?: import('./agent-subagent-state.js').AgentNativeSubagents
     timelineCapability: AgentCapabilities['timeline']
     awaitingRequest: boolean
+    /** A retained native review keeps input pending without asserting a human wait. */
+    terminalReviewPending?: boolean
     terminalCapabilityUnverified: boolean
   },
   now: number
@@ -330,7 +332,7 @@ export function observeAgent(
       (!latest || child.observedAt > latest.observedAt) ? child : latest, undefined)
   const readiness: AgentObservation['readiness'] = !running
     ? 'unknown'
-    : input.awaitingRequest || input.terminalCapabilityUnverified
+    : input.awaitingRequest || input.terminalReviewPending || input.terminalCapabilityUnverified
       ? 'pending'
       : 'ready'
   const current = currentAgentSemanticStatus(input.retainedStatus) ?? input.status

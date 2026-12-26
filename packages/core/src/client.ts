@@ -132,7 +132,7 @@ import { retainedHookEnvironment } from './providers/shared.js'
 import { prepareManagedHookRuntime, reclaimManagedHookInterpreters, type ManagedHookLaunch, type ManagedHookReconciliation, type ManagedHookRuntime, type ManagedHookRuntimeUse } from './managed-hook-runtime.js'
 import { agentForkIdentityReminder, assertAgentForkSource, parseAgentForkSource } from './agent-fork.js';
 import { classifyInputFailure } from './input-outcome.js'
-import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason, agentInteractionResponseSettled, agentInteractionRequestTarget } from './agent-interaction-state.js'
+import { agentInteractionActiveRequest, agentInteractionObservation, agentInteractionResponseUnavailableReason, agentInteractionResponseSettled, agentInteractionRequestTarget } from './agent-interaction-state.js'
 import { normalizeLaunchOptionSelection } from './agent-launch-option.js';
 import {
   AgentProviderRegistry,
@@ -6249,7 +6249,7 @@ export class AgentMuxClient {
       mainSessionActivity: session.mainSessionActivity,
       ...(!nativeSourceConflict && subagentScopeMatches(session.nativeSubagents, session) ? { subagentSessions: session.nativeSubagents } : {}),
       timelineCapability: capabilities.timeline,
-      awaitingRequest: agentInteractionActiveRequest(session.pendingInteraction) !== undefined,
+      ...agentInteractionObservation(agentInteractionActiveRequest(session.pendingInteraction)),
       terminalCapabilityUnverified: session.terminalCapability !== undefined || session.terminalFrontend !== undefined && session.terminalFrontend.state !== 'attached'
     }, Date.now())
     const interactionResponseUnavailableReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
@@ -15995,12 +15995,14 @@ export class AgentMuxClient {
           // A callback's own invocation identity may be reported by its Provider (including
           // its native module). Never borrow a preceding call's identity to settle this pipe.
           const callbackToolCallId = projectNativeHookToolFields(provider.hook, normalized.eventName, envelope.payload ?? {}).reportedToolCallId
+          // This receipt can establish the native binding itself. Only its confirmed main
+          // subject may own the turn, including when there was no preceding Hook.
           interaction = { ...originalCallback, ...(callbackToolCallId ? { nativeToolCallId: callbackToolCallId } : {}), permissionHook: { receiptId: receipt.id,
-            ...(current.nativeHandle?.kind === 'provider' ? { nativeSessionId: current.nativeHandle.sessionId } : {}),
+            ...(interactionSourceConfirmed(next) && next.nativeHandle?.kind === 'provider' ? { nativeSessionId: next.nativeHandle.sessionId } : {}),
             ...(normalized.nativeTurnId ? { nativeTurnId: normalized.nativeTurnId } : {}),
             ...(!this.hookServer.hasPermissionCallback(current.agentSessionId, current.run.runId, receipt.id) ? { closed: 'abstained' as const } : {}) } }
           if (interaction.kind === 'permission') {
-            const end = permissionNativeTurnEnd(current, interaction)
+            const end = permissionNativeTurnEnd(next, interaction)
             if (end && interaction.permissionHook) interaction = { ...interaction,
               permissionHook: { ...interaction.permissionHook, nativeTurnEnded: { recordId: end.recordId, observedAt: end.observedAt } } }
           }
