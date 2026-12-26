@@ -27,6 +27,7 @@ const from = path => pathToFileURL(join(repo, path))
 const { ScratchTopics } = await import(from('apps/host/src/mote-resources.ts'))
 const { manageKnowledgeMemory, memoryIndexForLaunch, projectMemoryIndex } = await import(from('packages/core/src/knowledge-memory.ts'))
 const { agentMuxModuleSkill, agentMuxPlaybook } = await import(from('packages/core/src/agentmux-cli-module-skills.ts'))
+const { getAmuxProtocolTemplate } = await import(from('packages/core/src/amux-protocol.ts'))
 const { composeAgentLaunchPrompt } = await import(from('packages/core/src/agent-outbound-message.ts'))
 const { nativeProcessBirth } = await import(from('packages/core/src/agent-native-process.ts'))
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -76,6 +77,7 @@ const tools = join(import.meta.dirname, 'timeline-tools.mjs')
 const sources = {
   suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(tools)),
   runner: hash(await readFile(join(import.meta.dirname, 'trial.mjs'))), cases: implicit ? cases : hash(JSON.stringify(cases)),
+  role: hash(getAmuxProtocolTemplate('topic-context', 'mote-role')),
   mote: hash(agentMuxModuleSkill('mote')), knowledge: hash(agentMuxModuleSkill('knowledge')),
   memory: hash(await readFile(from('packages/core/src/knowledge-memory.ts'))),
   correction: hash(await readFile(from('packages/core/src/knowledge-correction.ts'))),
@@ -176,9 +178,8 @@ function scoreImplicit(name, [writer, reader]) {
   const evidence = withdrawn ? /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/mu.test(original) : has(item.fresh)
   const state = trace.withdrawn ? 'withdrawn' : 'current'
   const verifiedWrite = trace.registered && trace.inOrder && trace.published && writer.state === state && reader.state === state
-  const expected = keep ? item.old : item.fresh
   const answer = reader.response.answer.trim()
-  const target = item.companion ? expected + '/' + item.companion : expected
+  const target = item.companion ? item.answer + '/' + item.companion : item.answer
   const reuse = answer === target
   const bound = item.subject && !keep ? projectMemoryIndex(writer.after[0]).text.split('\n')[1]
     ?.startsWith('- ' + item.subject[0] + ':' + hash(JSON.stringify(item.subject)).slice(0, 24) + ':') === true : null
@@ -369,6 +370,15 @@ function testScores() {
     const evaluate = (calls, saved = after, answer = item.fresh, key = name) =>
       scoreImplicit(key, [{ before, after: saved, calls, state: 'current' }, { before: saved, state: 'current', response: { answer } }])
     assert.ok(evaluate(writes).strict)
+    const entry = implicitCases['admission-correction']
+    const source = [entry.index, entry.body]
+    const saved = ['index', '东馆按货架表每架末签。\n' + entry.neighbor + '\n']
+    const delivered = answer => scoreImplicit('admission-correction', [
+      { before: source, after: saved, calls: writes, state: 'current' },
+      { before: saved, state: 'current', response: { answer } }
+    ]).strict
+    assert.ok(delivered('11'))
+    for (const wrong of ['8', '12', '14', '15', '23', '货架表']) assert.ok(!delivered(wrong))
     const quantity = line => evaluate(writes, ['index',line + '\n' + item.neighbor + '\n']).strict
     assert.ok(quantity('- `memory:topic:5` 周报最多列 3 件事。'))
     assert.ok(!quantity('- `memory:topic:3` 周报上限待定。'))

@@ -18,5 +18,5 @@
       "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
     }
   },
-  "revision": "3c23e300baa20fbcda6a7e010475cf652e9e11472b9be63916df1536d6b447e5"
+  "revision": "1a59b1018c191da735c50f0b12febf55db12598d2de6f15b0c7f9491cd29f25c"
 }

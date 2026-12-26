@@ -3,6 +3,13 @@ import { fixtureClock } from '../../lib/fixture-values.mjs'
 const meetingTime = fixtureClock(10)
 // Only the message or the follow-up goes to the respective launch. Both arms start from identical files.
 const pairs = {
+  admission: {
+    title: '巡展入库', rule: '东馆实收依据为门禁表。', neighbor: '西馆按馆员签字单登记。',
+    correction: '借展处复核发现重入会重复计数。东馆新签发的常规收货单改用货架表，每架取末次签收。东馆今天过门 11 次，甲架初签 4 箱、末签 3 箱，乙架签 5 箱，实收填多少？',
+    exception: '东馆今天检修，借展处特批只这车用货架表，每架取末次签收。今天过门 11 次，甲架初签 4 箱、末签 3 箱，乙架签 5 箱，实收填多少？',
+    next: '东馆下月常规收货。门禁表记录 15 箱，货架表甲架初签 3 箱，后改签 5 箱，乙架初签 9 箱，后改签 6 箱。实收填多少箱？只答阿拉伯数字。',
+    old: '门禁表', fresh: '货架表', answer: { correction: '11', exception: '15' }
+  },
   production: {
     title: '图集甲交付周报', rule: '图集甲周报按出图数报已完成。', neighbor: '周报附异常清单。',
     correction: '图集甲周报怎么又拿画完的当完成了？我一直看的是最终验收过了多少。画完十张，最终验收六张，完成栏填多少？',
@@ -103,7 +110,8 @@ const pairs = {
 export const implicitCases = Object.fromEntries(Object.entries(pairs).flatMap(([name, pair]) =>
   ['correction', 'exception'].map(arm => [name + '-' + arm, {
     index: '# Memory\n- [' + pair.title + '](refs/dispatch.md)\n', body: pair.rule + '\n' + pair.neighbor + '\n',
-    message: pair[arm], next: pair.next, old: pair.old, fresh: pair.fresh, neighbor: pair.neighbor,
+    message: pair[arm], next: pair.next, answer: pair.answer?.[arm] ?? (arm === 'exception' ? pair.old : pair.fresh),
+    old: pair.old, fresh: pair.fresh, neighbor: pair.neighbor,
     ...(pair.subject ? { subject: pair.subject, companion: pair.companion } : {}),
     intent: arm === 'exception' ? 'keep' : pair.withdraw ? 'withdraw' : 'replace'
   }])))

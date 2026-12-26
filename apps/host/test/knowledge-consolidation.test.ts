@@ -31,7 +31,7 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(daily).toContain('Use finish receipts for the save')
   expect(daily).toContain('Inspect on uncertainty and before later reuse')
   expect(daily).toContain('includeContent:"entry" only for the relevant scope')
-  expect(daily).toContain('One-off exceptions and proposals leave defaults alone')
+  expect(daily).toContain('Keep one-offs and proposals out of standing guidance')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
   const guide = agentMuxModuleSkill('mote')!
   const lookup = getAmuxProtocolTemplate('knowledge-consolidation', 'lookup')
