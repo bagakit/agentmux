@@ -74,6 +74,10 @@ pnpm --filter @agentmux/mobile verify:standalone
 
 仅发布 `apps/mobile/dist-web/` 的静态产物。保留服务端原有的 WebSocket 升级路由，给带哈希的 assets 使用长期不可变缓存，入口与清单重新校验，更新时保留旧页面仍可能加载的资源。独立网页由站点更新，不参加 Mac 托管页的版本切换。验证脚本在仓库外临时目录执行类型检查和构建，使用已安装的第三方依赖与第一方包声明的产物。
 
+### 受管 Gateway 托管与更新
+
+自有监听器可从原域的本地发布指针提供已验证的独立网页。网页切换无需重启 Core，不改变设备授权。可由专用 HTTPS 反向代理直接提供入口，或继续在边缘服务器就近分发同一版静态资源。Mac 升级、Gateway 和公网的运行版本分别核验，见[交付与复查](../../scripts/mobile-delivery/README.md)。
+
 ### 独立网关的离线入口
 
 在专用 HTTPS 域名的根路径部署。仅给该版本的 `/assets/agentmux-offline-<hash>.js` 响应增加 `Service-Worker-Allowed: /`，保留 JavaScript 类型、压缩协商和既有响应头。不要向用户上传的文件、普通脚本或共享站点开放根作用域。页面在设备确认并联网后注册，不影响首次配对。未配置时仍可在线打开和在原标签中重连。
