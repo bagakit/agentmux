@@ -87,6 +87,10 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
       account TEXT NOT NULL, sender TEXT NOT NULL, started INTEGER NOT NULL,
       PRIMARY KEY(account,sender), FOREIGN KEY(account,sender) REFERENCES personal_people(account,sender) ON DELETE CASCADE
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS personal_avatar_retries (
+      account TEXT NOT NULL, sender TEXT NOT NULL, reservation INTEGER NOT NULL, retry_at INTEGER NOT NULL, delay INTEGER NOT NULL,
+      PRIMARY KEY(account,sender), FOREIGN KEY(account,sender) REFERENCES personal_people(account,sender) ON DELETE CASCADE
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS personal_avatar_activity (
       account TEXT NOT NULL, sender TEXT NOT NULL, sent INTEGER NOT NULL, fetched INTEGER, manual_after INTEGER,
       PRIMARY KEY(account,sender), FOREIGN KEY(account,sender) REFERENCES personal_people(account,sender) ON DELETE CASCADE
@@ -102,8 +106,9 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
     SELECT account,sender,sent,CASE WHEN image IS NOT NULL THEN checked END
     FROM authors JOIN personal_people USING(account,sender) WHERE true
     ON CONFLICT(account,sender) DO UPDATE SET sent=excluded.sent WHERE sent<excluded.sent`).run(...args)
-  const rows = db.prepare(`SELECT sender,checked,fetched,manual_after,started,name IS NOT NULL AS named FROM personal_people JOIN personal_avatar_activity USING(account,sender)
+  const rows = db.prepare(`SELECT sender,checked,fetched,manual_after,started,reservation,retry_at,name IS NOT NULL AS named FROM personal_people JOIN personal_avatar_activity USING(account,sender)
     LEFT JOIN personal_avatar_flights USING(account,sender)
+    LEFT JOIN personal_avatar_retries USING(account,sender)
     WHERE account=? AND sender IN (${senders.map(() => '?').join(',')})`).all(account, ...senders)
   const due = new Map<string, number>()
   const detailsOnly = new Set<string>()
@@ -118,6 +123,8 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
     } else {
       const retry = row.started != null && row.started === row.checked
         ? Number(row.started) + lease
+        : row.reservation != null && row.reservation === row.checked
+        ? Math.min(Number(row.retry_at), sweep ? Infinity : Number(row.checked) + manualRetry)
         : row.checked == null ? 0 : Number(row.checked) + (sweep ? day : manualRetry)
       due.set(sender, Math.max(retry, nextPicture))
     }
@@ -145,7 +152,8 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
   return { account, ids, now, skipAvatarFor, remaining, after: more ? now + spacing : undefined }
 }
 
-export function finishProfiles(db: DatabaseSync, claim: { account: string; ids: string[]; now: number }, retryAt?: number) {
+export function finishProfiles(db: DatabaseSync, claim: { account: string; ids: string[]; now: number },
+  { retryAt, interrupted = [], timedOut = false }: { retryAt?: number; interrupted?: string[]; timedOut?: boolean } = {}) {
   if (retryAt !== undefined) {
     db.prepare(`INSERT INTO personal_avatar_pacing(account,due,limited) VALUES (?,0,?)
       ON CONFLICT(account) DO UPDATE SET limited=MAX(limited,excluded.limited)`).run(claim.account, retryAt)
@@ -153,6 +161,26 @@ export function finishProfiles(db: DatabaseSync, claim: { account: string; ids: 
   }
   db.prepare(`DELETE FROM personal_avatar_flights WHERE account=? AND started=? AND sender IN (${claim.ids.map(() => '?').join(',')})`)
     .run(claim.account, claim.now, ...claim.ids)
+  // A transport failure is not evidence that every author lacks a picture.
+  // Slow down only the unresolved authors, retaining both the previous image
+  // and the existing successful-image interval across a Host restart.
+  const confirmed = claim.ids.filter(id => !interrupted.includes(id))
+  if (confirmed.length) db.prepare(`DELETE FROM personal_avatar_retries WHERE account=? AND reservation<=?
+    AND sender IN (${confirmed.map(() => '?').join(',')})`).run(claim.account, claim.now, ...confirmed)
+  if (!interrupted.length) return
+  const now = Date.now()
+  const delay = timedOut ? manualRetry : lease
+  db.prepare(`INSERT INTO personal_avatar_retries(account,sender,reservation,retry_at,delay)
+    SELECT account,sender,checked,:now+:delay,:delay FROM personal_people
+    WHERE account=? AND checked=? AND sender IN (${interrupted.map(() => '?').join(',')})
+    ON CONFLICT(account,sender) DO UPDATE SET reservation=excluded.reservation,
+      retry_at=:now+MIN(:day,delay*5), delay=MIN(:day,delay*5)`)
+    .run({ now, delay, day }, claim.account, claim.now, ...interrupted)
+  // Avoid probing every historical contact in rapid succession during an
+  // outage. A hung batch already spent the deadline and must yield to peers.
+  if (!timedOut && interrupted.length === claim.ids.length) {
+    db.prepare('UPDATE personal_avatar_pacing SET due=MAX(due,?) WHERE account=?').run(now + lease, claim.account)
+  }
 }
 
 export function rememberAvatars(db: DatabaseSync, account: string, ids: string[], now: number, scheduled: boolean) {

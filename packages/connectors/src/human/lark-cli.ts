@@ -4,9 +4,8 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { AgentMuxError, CONTEXT_RESOURCE_LIMIT } from '@agentmux/core'
 import type { ReactionQuery } from './feishu-reactions.js'
+import { cliFailure, cliIssue } from './lark-cli-issues.js'
 
-export const loginRequired = () => new AgentMuxError(
-  'Check lark-cli auth status and sign in with the original user and required scopes on this Host.', 'FEISHU_CLI_LOGIN_REQUIRED')
 export const accountChanged = () => new AgentMuxError(
   'The Lark CLI profile or account changed. Restore the original profile or choose another account.', 'FEISHU_CLI_ACCOUNT_MISMATCH')
 export const unconfirmed = () => new AgentMuxError(
@@ -33,19 +32,9 @@ function stagedBytes(folder: string) {
   return { total, largest }
 }
 
-// Lark CLI writes the failure envelope to stderr. Consume only its documented
-// classification. Paths, upstream messages, credentials and hints stay private.
-function downloadFailure(code: number | null, signal: NodeJS.Signals | null, stderr: Buffer[], timeout: boolean, download: Download) {
+function downloadFailure(signal: NodeJS.Signals | null, timeout: boolean, download: Download) {
   if (timeout) return unconfirmedDownload('Lark CLI timed out downloading this attachment. Retry or open it in the original conversation.')
   if (download.inline && signal === 'SIGXFSZ') return unconfirmedDownload('Preview exceeds 8 MiB. Use Save to download the full attachment.')
-  if (stderr.length) {
-    try {
-      const receipt = JSON.parse(Buffer.concat(stderr).toString('utf8'))
-      if (receipt?.ok === false && receipt.identity === 'user' && receipt.error?.type === 'authorization')
-        return new AgentMuxError('Lark denied this attachment download. Check the original user and app permissions.', 'FEISHU_CLI_ATTACHMENT_DENIED')
-    } catch { /* An unrecognized error is not proof of a permissions failure. */ }
-  }
-  if (code === 3) return loginRequired()
   // A launcher may turn SIGXFSZ into a non-zero exit with a file at the bound.
   if (download.stagingBytes && (signal === 'SIGXFSZ' || stagedBytes(download.folder).largest >= download.stagingBytes))
     return stagingQuota()
@@ -62,7 +51,7 @@ function unconfirmedDownload(message = 'Lark CLI could not download this attachm
 export function larkCli(signal?: AbortSignal) {
   const home = homedir()
   const directory = process.env.LARKSUITE_CLI_CONFIG_DIR || join(home, '.lark-cli')
-  if (!isAbsolute(directory)) throw loginRequired()
+  if (!isAbsolute(directory)) throw cliIssue('FEISHU_CLI_CONFIG_UNAVAILABLE')
   const env = {
     HOME: home, PATH: (process.env.PATH || '').split(delimiter).filter(isAbsolute).join(delimiter),
     LARKSUITE_CLI_CONFIG_DIR: directory, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
@@ -100,11 +89,10 @@ export function larkCli(signal?: AbortSignal) {
       const argv = bound && group ? ['--noprofile', '--norc', '-c', 'ulimit -f "$1" || exit 1; shift; exec lark-cli "$@"',
         'amux-download', String(Math.ceil(bound / 1024)), ...args] : args
       const options = { cwd: download?.folder ?? home, env, detached: group }
-      const child = download ? spawn(command, argv, options)
-        : spawn(command, argv, { ...options, stdio: ['pipe', 'pipe', 'ignore'] })
+      const child = spawn(command, argv, options)
       const diagnostics: Buffer[] = []
       let diagnosticBytes = 0
-      child.stderr?.on('data', (chunk: Buffer) => {
+      child.stderr.on('data', (chunk: Buffer) => {
         diagnosticBytes += chunk.length
         if (diagnosticBytes <= 16_384) diagnostics.push(chunk)
         else diagnostics.length = 0
@@ -144,10 +132,14 @@ export function larkCli(signal?: AbortSignal) {
         stop.removeEventListener('abort', cancel)
         if (signal?.aborted) return reject(signal.reason)
         if (stalled) return reject(unconfirmedDownload('Lark CLI could not confirm further download progress. Retry the media archive.'))
-        if (download && (code !== 0 || stop.aborted || bytes > limit))
-          return reject(downloadFailure(code, exitSignal, diagnostics, !!timeout?.aborted, download))
-        if (code === 3) return reject(loginRequired())
-        if (code !== 0 || stop.aborted || bytes > limit) return reject(unconfirmed())
+        if (code !== 0 || stop.aborted || bytes > limit) {
+          if (code !== null && code !== 0 && !stop.aborted && bytes <= limit) {
+            const failure = cliFailure(diagnostics, !!download)
+            if (failure) return reject(failure)
+            if (code === 3) return reject(cliIssue('FEISHU_CLI_ACCESS_UNCONFIRMED'))
+          }
+          return reject(download ? downloadFailure(exitSignal, !!timeout?.aborted, download) : unconfirmed())
+        }
         try { resolve(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks)))) }
         catch { reject(download ? unconfirmedDownload(undefined, !download.inline) : unconfirmed()) }
       })

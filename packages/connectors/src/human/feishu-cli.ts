@@ -1,3 +1,4 @@
+import { parseAccount, profileName } from './feishu-cli-account.js'
 import { constants } from 'node:fs'
 import { mkdtemp, lstat, open, realpath, rm, statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,13 +15,13 @@ import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, laterFeishuTopics, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
-import { accountChanged, larkCli, loginRequired, stagingQuota, unconfirmed } from './lark-cli.js'
+import { accountChanged, larkCli, stagingQuota, unconfirmed } from './lark-cli.js'
+import { cliIssue, cliIssues, unavailableUser } from './lark-cli-issues.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { feishuActivityScope } from '../adapters/feishu/protocol.js'
 import { issue } from './collection-issue.js'
 
 const { id: adapterId, capabilities } = humanChannelDefinitions.larkCli
-const profileName = /^[^\s\p{Cc}/\\]{1,64}$/u
 const identityPath = '/authen/v1/user_info'
 const sourceInvalid = () => new AgentMuxError(
   'Select a verified Lark CLI user profile and an exact chat ID.', 'FEISHU_CLI_SOURCE_INVALID')
@@ -71,21 +72,16 @@ async function* readDownload(folder: string, data: unknown, inline: boolean, sta
   }
 }
 
-function parseAccount(id: string) {
-  if (typeof id !== 'string') return
-  const parts = /^(feishu|lark):(.{1,64}):(cli_[\w-]{1,128}):(ou_[\w-]{1,128})$/u.exec(id)
-  if (!parts || !profileName.test(parts[2]!)) return
-  return { brand: parts[1]!, profile: parts[2]!, appId: parts[3]!, openId: parts[4]! }
-}
-
 type Cli = ReturnType<typeof larkCli>
 
-async function whoami(cli: Cli, selected?: string) {
+async function whoami(cli: Cli, selected?: string, expected?: string) {
   const self = await cli.run(['whoami', '--as', 'user', ...(selected ? ['--profile', selected] : [])])
   if (!isRecord(self) || self.identity !== 'user' || self.identitySource !== 'flag' || typeof self.available !== 'boolean')
     throw unconfirmed()
-  if (!self.available) throw loginRequired()
-  if (!isRecord(self.onBehalfOf)) throw unconfirmed()
+  if (!isRecord(self.onBehalfOf) || self.onBehalfOf.openId === undefined || self.onBehalfOf.openId === '') {
+    if (!self.available) throw unavailableUser(self.tokenStatus, false)
+    throw unconfirmed()
+  }
   const { brand, profile, appId } = self
   const { openId } = self.onBehalfOf
   if (typeof brand !== 'string' || typeof profile !== 'string' || typeof appId !== 'string' || typeof openId !== 'string')
@@ -93,7 +89,9 @@ async function whoami(cli: Cli, selected?: string) {
   const accountId = [brand, profile, appId, openId].join(':')
   const account = parseAccount(accountId)
   if (!account || account.profile !== profile || account.appId !== appId || account.openId !== openId ||
-      account.brand !== brand || selected !== undefined && selected !== profile) throw accountChanged()
+      account.brand !== brand || selected !== undefined && selected !== profile ||
+      expected !== undefined && accountId !== expected) throw accountChanged()
+  if (!self.available) throw unavailableUser(self.tokenStatus, true)
   return { ...account, accountId }
 }
 
@@ -135,9 +133,8 @@ function selection(accountId: string) {
 async function verify(account: ReturnType<typeof selection> | undefined, signal?: AbortSignal) {
   const cli = larkCli(signal)
   const initial = cli.generation()
-  const self = await whoami(cli, account?.profile)
-  if (account && self.accountId !== account.accountId) throw accountChanged()
-  if (!initial) throw loginRequired()
+  const self = await whoami(cli, account?.profile, account?.accountId)
+  if (!initial) throw cliIssue('FEISHU_CLI_CONFIG_UNAVAILABLE')
   function check() {
     if (cli.generation() !== initial) throw accountChanged()
     signal?.throwIfAborted()
@@ -154,7 +151,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
       const reply = await cli.run(args, params, limit, 20_000)
       check()
       if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
-      if (assertCurrent && (await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+      if (assertCurrent) await whoami(cli, self.profile, self.accountId)
       return reply.data
     } finally { check() }
   }
@@ -173,7 +170,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
           '--json', '--message-id', event.id, '--file-key', key, '--type', type, '--output', 'resource.bin'],
           undefined, 16_384, 30_000, { folder, inline, ...(stagingBytes && { stagingBytes }) })
         if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user') return resourceUnavailable()
-        if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+        await whoami(cli, self.profile, self.accountId)
         check()
         await current()
         for await (const bytes of readDownload(folder, reply.data, inline, stagingBytes)) {
@@ -343,7 +340,7 @@ export const feishuCli = {
   create: createFeishuCliContextChannel,
   issues: {
     FEISHU_CLI_UNAVAILABLE: 'Lark CLI is unavailable. Check its installation and PATH on this Host.',
-    FEISHU_CLI_LOGIN_REQUIRED: 'Sign in to Lark CLI with the original account on this Host, then retry.',
+    ...cliIssues,
     FEISHU_CLI_ACCOUNT_MISMATCH: issue.account,
     FEISHU_CLI_READ_UNCONFIRMED: 'Lark CLI did not confirm the read. Check the CLI and connection, then retry.',
     'FEISHU-CLI_CONTEXT_PAGE_INVALID': issue.page

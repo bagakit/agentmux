@@ -1,4 +1,5 @@
 import type { ContextCapability, ContextSignal } from '@agentmux/core'
+import { parseAccount } from './human/feishu-cli-account.js'
 
 // Local defaults for the built-ins. Only the original Host can confirm available operations.
 function channel<const T extends { id: string; capabilities: readonly ContextCapability[] }>(definition: T) {
@@ -26,6 +27,11 @@ export const humanChannelDefinitions = Object.freeze({
     capabilities: ['account', 'document', 'automation']
   })
 })
+
+/** Label for local setup guidance only. All reads still require the complete account ID. */
+export function humanProfileName(adapterId: string, accountId: string) {
+  return adapterId === humanChannelDefinitions.larkCli.id ? parseAccount(accountId)?.profile : undefined
+}
 
 /** Personal display only. Feishu retained both thread_id and the root_id
  * fallback as threadId. A named message can itself advertise its own thread.

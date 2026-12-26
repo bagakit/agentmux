@@ -82,10 +82,11 @@ export type UserContextChannel = {
   /** Optional batch observation of original message authors on this account. Scheduled
    * full-message collection may use this to cache avatars for current and saved authors.
    * For a manual profile refresh, omit image requests for senders with fresh cached avatars.
-   * Names are display hints. Images must be static local raster data, never remote URLs. */
+   * Names are display hints. Images must be static local raster data, never remote URLs.
+   * avatarUnavailable marks an interrupted thumbnail read for the Host retry queue only. */
   senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal,
     options?: { skipAvatarFor: readonly string[] }):
-    Promise<ContextSenderProfile[]>
+    Promise<(ContextSenderProfile & { avatarUnavailable?: true })[]>
   /** This channel can include reactions with a personal page without fetching each message. */
   inlineReactions?: true
   /** Optional, batched read of reactions on original personal messages. Recheck account and authority

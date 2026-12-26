@@ -204,19 +204,23 @@ export class PersonalPeople {
         ...(skipAvatarFor.length ? [{ skipAvatarFor: [...skipAvatarFor] }] : [])), signal)
       signal.throwIfAborted()
       const changed = this.sources.writeCache(source, { generation }, db => {
-        finishProfiles(db, claim)
-        if (!records.length || records.length > ids.length) return false
+        if (!records.length || records.length > ids.length) {
+          finishProfiles(db, claim)
+          return false
+        }
         const write = db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
           WHERE account=? AND sender=? AND checked=?`)
         const save = scheduled ? undefined : detailWriter(db)
         const thumbnail = db.prepare('UPDATE personal_people SET image=? WHERE account=? AND sender=? AND checked=?')
         const added: string[] = []
+        const interrupted: string[] = []
         const allowed = new Set(ids)
         let updated = false
         for (const record of records) {
           if (!record || !allowed.delete(record.senderId)) continue
           const { senderId, avatarDataUrl } = record
           const avatar = !skipAvatarFor.includes(senderId) && image(avatarDataUrl) ? avatarDataUrl : null
+          if (!avatar && !skipAvatarFor.includes(senderId) && record.avatarUnavailable === true) interrupted.push(senderId)
           // Automatic checks authorize only the picture. Preserve the exact
           // timestamp and details of any earlier manual directory observation.
           if (scheduled) {
@@ -237,6 +241,7 @@ export class PersonalPeople {
               .run(account, senderId)
           }
         }
+        finishProfiles(db, claim, { interrupted })
         rememberAvatars(db, account, added, now, scheduled)
         return updated || added.length > 0
       })
@@ -248,7 +253,8 @@ export class PersonalPeople {
       const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
       const retryAt = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
         ? retry : undefined
-      this.sources.writeCache(source, { generation }, db => finishProfiles(db, claim, retryAt))
+      this.sources.writeCache(source, { generation }, db => finishProfiles(db, claim,
+        retryAt ? { retryAt } : { interrupted: ids, timedOut: signal.aborted }))
       if (scheduled && retryAt) return Math.max(retryAt, now + 60_000)
     }
     return claim.after
