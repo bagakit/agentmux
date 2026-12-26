@@ -446,7 +446,12 @@ export class HookRunner {
           const request = {target:sub.target,subscriptionId:sub.subscriptionId,enabled:true,followUp:{receiptId:id,action:'stop'}}
           const instructions = triage ? '\n'+renderAmuxProtocol('schedule-input','mote-event-triage',{
             matter:JSON.stringify(receipt),following:String(triage.following || 'none'),observingUntil:String(triage.observingUntil || 'none'),request:JSON.stringify(request)}) : ''
-          const prompt = [rule.prompt,triage?.prompt,note+guide+instructions].filter(Boolean).join('\n\n')
+          // A reply can join an unsubmitted batch. Only the reacted-to originals anchor the shortcut.
+          const originals = rule.event==='reaction' && triage?.triggered
+            ? sequence===undefined ? rules.reactions.evidence(subscription,id).map(item=>item.seq) : [sequence] : []
+          const context = originals.length ? renderAmuxProtocol('schedule-input','mote-reaction-context',{
+            request:originals.map(sequence=>JSON.stringify({subscriptionId:subscription,sequence})).join('\n')}) : ''
+          const prompt = [rule.prompt,triage?.prompt,note+guide+instructions,context].filter(Boolean).join('\n\n')
           const result = await dispatch(work,prompt,{scheduleId,occurrenceAt,operationId,
             ...(batch.inputEpoch != null && { inputEpoch:batch.inputEpoch }),
             ...(batch.status === 'unknown' && { recheck:'pending' })},check,false,path,

@@ -118,7 +118,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
         {rule && <p>{state} · {ruleDestination(rule)} · v{revision} · {rule.triage ? <TriageSummary triage={rule.triage} /> : rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
         {fallback && <p>Uses the Group messages rule unless you enable a separate rule here.</p>}
         {!rule && fixed && !fallback && <p>{event === 'command' ? 'Mention yourself, then use ! or a named command such as !swarm.'
-          : event === 'reaction' ? 'Your new reactions on saved messages. Requires continuous collection.'
+          : event === 'reaction' ? 'Turn a reaction you add to a saved message into a private note or to-do. Requires continuous collection.'
           : event === 'broadcast' ? 'A group message that mentions everyone.' : 'A comment that mentions you. The comment text stays private.'}</p>}
         {blocked && <p>{blocked}</p>}
         {rule?.managedByMain && <p>Managed by Main. Saving or pausing this rule takes it out of Main’s control.</p>}
@@ -143,7 +143,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
           Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
         </p>
       </div>
-      <label>Prompt<Textarea ref={promptField} rows={3} aria-label="Hook prompt" maxLength={8192} placeholder={isDocumentEvent(event) ? 'What should this Mote do when the document changes?' : 'What should this Mote do when messages arrive?'}
+      <label>Prompt<Textarea ref={promptField} rows={event === 'reaction' ? 4 : 3} aria-label="Hook prompt" maxLength={8192} placeholder={isDocumentEvent(event) ? 'What should this Mote do when the document changes?' : 'What should this Mote do when messages arrive?'}
         value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
       {!fixed && <label>Run in<NativeSelect aria-label="Hook Thread" value={draft.place}
         onChange={e => setDraft({ ...draft, place: e.target.value as Place, id: '', access: undefined })}>

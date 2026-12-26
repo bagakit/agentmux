@@ -116,8 +116,11 @@ export class ReactionWatch {
 
   evidence(subscription:string,batch:number) {
     this.checkEnabled(subscription,batch)
-    return this.db.prepare(`SELECT native,seq,emoji,action,at FROM hook_reaction_actions
-      WHERE subscription=? AND batch=?`).all(subscription,batch) as Evidence[]
+    // Keep the action for deduplication after an edit, but never resolve a retired version.
+    return this.db.prepare(`SELECT a.native,a.seq,a.emoji,a.action,a.at FROM hook_reaction_actions a
+      JOIN subscriptions g ON g.id=a.subscription
+      JOIN signals s ON s.seq=a.seq AND s.source=g.source AND s.native=a.native
+      WHERE a.subscription=? AND a.batch=? ORDER BY a.seq`).all(subscription,batch) as Evidence[]
   }
 }
 

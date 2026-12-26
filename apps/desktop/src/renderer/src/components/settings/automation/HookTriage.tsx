@@ -80,6 +80,16 @@ function ReactionChoices({ source, choose }: { source: ContextSource; choose(key
   </div>
 }
 
+function ReactionTemplates({ index, prompt, choose }: { index: number; prompt: string; choose(value: string): void }) {
+  const note = renderAmuxProtocol('schedule-input', 'reaction-digest')
+  const todo = renderAmuxProtocol('schedule-input', 'reaction-task')
+  if (prompt && prompt !== note && prompt !== todo) return <p>Clear the custom instructions to use a preset.</p>
+  return <div className="context-actions" role="group" aria-label={'Private output for reaction ' + (index + 1)}>
+    <Button aria-pressed={prompt === note} onClick={() => choose(note)}>Private note</Button>
+    <Button aria-pressed={prompt === todo} onClick={() => choose(todo)}>Private to-do list</Button>
+  </div>
+}
+
 export function HookTriage({ event, draft, update, intake, source }: { event: Event; intake?: boolean; source?: ContextSource; draft: TriageDraft; update(next: TriageDraft): void }) {
   const id = useId()
   const { shortcuts } = draft
@@ -93,23 +103,22 @@ export function HookTriage({ event, draft, update, intake, source }: { event: Ev
     document.getElementById(id+index)?.focus()
   }
   return <div className="hook-triage">
-    {!intake && <p><strong>Private Main triage</strong> · {isDocumentEvent(event) ? 'Document activity details only.' : 'Uses full messages from this subscription.'} This rule does not grant permission to send a reply.</p>}
+    {!intake && <p>{event === 'reaction'
+      ? <>This Mote reads the full message and relevant context allowed by this subscription. It keeps the result in your <strong>private Main conversation</strong> and does not post a reply to the source chat.</>
+      : <><strong>Private Main triage</strong> · {isDocumentEvent(event) ? 'Document activity details only.' : 'Uses full messages from this subscription.'} This rule does not grant permission to send a reply.</>}</p>}
     {shortcuts.length > 0 && <>
       <p>{command
         ? <>Start your own message with a real mention of yourself. Add a case-sensitive command and a space before the request, such as <code>@me ! review this</code> or <code>@me !swarm compare options</code>. Only commands listed here work.</>
-        : <>Keep continuous collection on. Only a new reaction you add to a saved message can start work. Selecting a key here never reacts or runs a task.</>} Each template adds instructions to the prompt.</p>
+        : <>Keep continuous collection on. Only matching reactions you add after setup count. Choosing a key here only edits this draft.</>} Each template adds instructions to the prompt.</p>
       {shortcuts.map(({ key, prompt }, index) => <div className="hook-shortcut" key={index}>
         <label>{name} {index + 1}<TextInput aria-label={name + ' ' + (index + 1)} maxLength={command ? 33 : 64}
           placeholder={command ? '!swarm' : 'Reaction key'} value={key} onChange={e => replace(index, { key: e.target.value })} /></label>
         <div>
           <label htmlFor={id + index}>Template {index + 1}</label>
           {!command && source && <ReactionChoices source={source} choose={key => fill(index, { key })} />}
-          {!command && !prompt && <div className="context-actions">
-            <Button onClick={() => fill(index, { prompt: renderAmuxProtocol('schedule-input', 'reaction-digest') })}>Digest privately</Button>
-            <Button onClick={() => fill(index, { prompt: renderAmuxProtocol('schedule-input', 'reaction-task') })}>Prepare a task</Button>
-          </div>}
+          {!command && <ReactionTemplates index={index} prompt={prompt} choose={prompt => fill(index, { prompt })} />}
           <div className="context-actions">
-            <Textarea id={id + index} rows={command ? 2 : 6} aria-label={'Template ' + (index + 1)} maxLength={2000}
+            <Textarea id={id + index} rows={command ? 2 : prompt ? 8 : 3} aria-label={'Template ' + (index + 1)} maxLength={2000}
               value={prompt} onChange={e => replace(index, { prompt: e.target.value })} />
             {shortcuts.length > 1 && <Button aria-label={'Remove template ' + (index + 1)}
               onClick={() => update({ ...draft, shortcuts: shortcuts.filter((_, i) => i !== index) })}>Remove</Button>}
