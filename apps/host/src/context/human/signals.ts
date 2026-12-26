@@ -233,6 +233,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   let completed = 0
   let update: StatementSync | undefined
   let moveExtras: StatementSync[] | undefined
+  let moveMedia: StatementSync | null | undefined
   for (const original of events) {
     let withheld = !allowsSummaryText(original)
     const item = capturedSignal(original)
@@ -292,6 +293,17 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
           db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
             ? [db.prepare(`UPDATE ${name} SET seq=?,claim=NULL WHERE seq=? AND data IS NOT NULL`)] : [])
         for (const move of moveExtras) move.run(next + 1, prior.seq!)
+        // Preserve the private files still declared by this exact revision.
+        // Deleting the previous row below retires all other file references.
+        if (promoted.resources?.length && event.resources?.length) {
+          if (moveMedia === undefined) {
+            moveMedia = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='personal_media_files'").get()
+              ? db.prepare(`UPDATE personal_media_files SET seq=? WHERE source=? AND seq=?
+                  AND resource IN (SELECT value FROM json_each(?))`)
+              : null
+          }
+          moveMedia?.run(next + 1, key, prior.seq!, JSON.stringify(event.resources))
+        }
       }
       remove[Number(prior.personal)]!.run(prior.seq!)
     }

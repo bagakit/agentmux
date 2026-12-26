@@ -1,4 +1,6 @@
+import { MediaArchives } from '../human/media-archive.js'
 import { withoutLabels } from '../human/signals.js'
+import { MessageDownloads } from '../human/message-downloads.js'
 import { messageResource } from '../human/message-resource.js'
 import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type ContextMessagePart,
   type ContextSource, type ContextMessagePresentation, AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
@@ -27,11 +29,15 @@ type Options = {
 export class ContextMux implements UserContextPort {
   private readonly human: HumanContext
   private readonly checks: PersonalChecks
+  private readonly archives: MediaArchives
+  private readonly downloads = new MessageDownloads()
   private readonly adapters: ReturnType<typeof humanChannels>
 
   constructor(private readonly options: Options, private readonly store = new ContextStore(options.path)) {
     this.adapters = humanChannels(options.path, options.channels)
-    this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel }, this.store)
+    this.archives = new MediaArchives(store,this.adapters.channel)
+    this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel,
+      archiving: source => this.archives.preparing(source) }, this.store)
     this.checks = new PersonalChecks(store,this.human)
     this.checks.wake()
   }
@@ -112,6 +118,8 @@ export class ContextMux implements UserContextPort {
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
+      case 'context.media-archive':
+        return this.archives.call(input as UserContextParamsMap['context.media-archive'])
       case 'context.link': return this.store.link(input as UserContextParamsMap['context.link'])
       case 'context.resolve-link': return this.store.resolveLink(input as UserContextParamsMap['context.resolve-link'])
       case 'context.search': return this.store.search(input as UserContextParamsMap['context.search'], this.project)
@@ -185,6 +193,8 @@ export class ContextMux implements UserContextPort {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
           if (avatarDataUrl) budget -= avatarDataUrl.length
           const capabilities = includeCapabilities ? this.adapters.capabilities(row.source.adapterId) : undefined
+          if (capabilities && acceptCapabilities?.includes('media-archive') && this.store.supportsMediaArchive &&
+              this.adapters.canArchiveMedia(row.source.adapterId)) capabilities.push('media-archive')
           const checkStatus = statuses?.get(sourceKey(row.source))
           return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }), ...(checkStatus && { checkStatus }),
             ...(capabilities !== undefined && { capabilities: contextCapabilitiesForReader(capabilities, acceptCapabilities) }) }
@@ -231,6 +241,7 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.resource']
         const channel = this.adapters.channel(request.source.adapterId)
         if (isDocumentOnlyChannel(channel.capabilities)) denied()
+        if (request.transfer) return this.downloads.pull(this.store, channel, request, caller)
         return messageResource(this.store, channel, request, caller)
       }
     }

@@ -32,23 +32,25 @@ export async function messageResource(store: ContextStore, channel: UserContextC
   async function current() {
     await caller.assertCurrent()
     signal.throwIfAborted()
-    if (store.sources.access(source, generation).retention !== 'full') denied()
-    const { event } = store.item(input)
-    if (event.deleted || event.retained || !event.resources?.includes(resourceId)) denied()
-    return event
+    return store.resourceEvent(input, generation)
   }
   const event = await current()
-  if (!channel.resource) throw new AgentMuxError('Open this attachment in the original conversation.', 'CONTROL_UNAVAILABLE')
   if (input.purpose === 'preview') {
     if (!channel.messageParts?.(event)?.some(part => part.kind === 'image' && part.resourceId === resourceId)) denied()
     const cached = store.images?.read(input, generation)
     if (cached && supportsThumbnail(mediaType(cached)))
       return { ...input, mimeType: mediaType(cached), base64: cached.toString('base64') }
   }
-  const bytes = await observeRead(channel.resource(source, event, resourceId, async () => { await current() }, signal), signal)
+  let bytes: Uint8Array | undefined = await store.mediaFiles?.inline(input, signal)
+  if (!bytes) {
+    if (!channel.resource) throw new AgentMuxError('Open this attachment in the original conversation.', 'CONTROL_UNAVAILABLE')
+    await current()
+    bytes = await observeRead(channel.resource(source, event, resourceId, async () => { await current() }, signal), signal)
+  }
   await current()
   if (!bytes.length || bytes.length > CONTEXT_RESOURCE_LIMIT)
-    throw new AgentMuxError('Open empty or large attachments in the original conversation (8 MiB limit).', 'CONTROL_UNAVAILABLE')
+    throw new AgentMuxError(bytes.length ? 'Preview limited to 8 MiB. Use Save to download the entire attachment.'
+      : 'The attachment was empty. Check the original conversation.', 'CONTROL_UNAVAILABLE')
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const mimeType = mediaType(data)
   if (input.purpose !== 'preview') return { ...input, mimeType, base64: data.toString('base64') }

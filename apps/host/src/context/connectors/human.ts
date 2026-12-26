@@ -54,6 +54,8 @@ function capabilities(channel: UserContextChannel): ContextCapability[] {
   for (const capability of result) {
     if (isDiscovery(capability) && !supportsDiscovery(channel, capability)) result.delete(capability)
   }
+  // Only the personal archive can offer a writable local archive.
+  result.delete('media-archive')
   if (!supportsRange(channel)) result.delete('range')
   if (!result.has('history') || typeof channel.openLiveWindow !== 'function') result.delete('all-history')
   if (!supportsTopic(channel)) result.delete('topic-history')
@@ -93,6 +95,10 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
       if (live === true && channel.capabilities?.includes('on-demand'))
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
+    },
+    canArchiveMedia(adapterId: string) {
+      const channel = resolve(adapterId)
+      return !!channel?.streamResource && !!channel.messageParts && !isDocumentOnlyChannel(channel.capabilities)
     },
     canPreviewImages(adapterId: string) {
       const channel = resolve(adapterId)

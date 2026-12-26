@@ -16,6 +16,7 @@ import { hookFactSchema, restoreHookPreparations } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { PersonalPeople } from './human/people.js'
 import { PersonalMessageExtras } from './human/message-extras.js'
+import { PersonalMediaFiles } from './human/media-files.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
@@ -66,6 +67,14 @@ export class ContextStore {
   private searchReady = false
   readonly changes = new ContextChanges(() => this.db)
   private readonly stop = new AbortController()
+  private originals?: PersonalMediaFiles
+  get supportsMediaArchive() { return this.quotaBytes === undefined && this.path !== ':memory:' }
+  get mediaDatabase() { return this.supportsMediaArchive ? this.db : undefined }
+  get mediaFiles() {
+    const db = this.mediaDatabase
+    if (db) return this.originals ??= new PersonalMediaFiles(db, this.path)
+    return undefined
+  }
   private previews?: PersonalImagePreviews
   get images() {
     if (this.quotaBytes !== undefined) return undefined
@@ -89,6 +98,7 @@ export class ContextStore {
   close() {
     this.stop.abort(new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE'))
     this.changes.close(this.signal.reason)
+    this.originals?.close()
     this.database?.close()
   }
   get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
@@ -147,12 +157,24 @@ export class ContextStore {
       db.exec('COMMIT')
     } catch (error) { db.close(); throw error }
     this.database = db
+    // Existing private files can have pending removals after a previous interruption.
+    try {
+      if (this.path !== ':memory:' && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='personal_media_files'").get()) {
+        this.originals = new PersonalMediaFiles(db, this.path)
+        this.originals.cleanup(true)
+      }
+    } catch { /* An optional cleanup probe cannot block the archive. */ }
     return db
   }
   private transaction<T>(work: (db: DatabaseSync) => T, mode: 'read' | 'write' = 'write'): T {
     const db = this.db
     db.exec(mode === 'read' ? 'BEGIN' : 'BEGIN IMMEDIATE')
-    try { const result = work(db); db.exec('COMMIT'); return result }
+    try {
+      const result = work(db)
+      db.exec('COMMIT')
+      if (mode === 'write') this.originals?.cleanup()
+      return result
+    }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
   }
   private storageBytes(db = this.db) {
@@ -521,6 +543,17 @@ export class ContextStore {
       this.sources.info(source)
       return { source, sequence, event: this.currentSignal(source, sequence) }
     })
+  }
+  // Policy and the exact message version must exist in the same snapshot.
+  // Attachment pulls need neither the history window nor the source's date span.
+  resourceEvent({ source, sequence, resourceId }: UserContextParamsMap['context.resource'], generation: number) {
+    const read = () => {
+      if (this.sources.access(source, generation).retention !== 'full') denied()
+      const event = this.currentSignal(source, sequence)
+      if (event.deleted || event.retained || !event.resources?.includes(resourceId)) denied()
+      return event
+    }
+    return this.db.isTransaction ? read() : this.transaction(read, 'read')
   }
   private currentSignal(source: ContextSource, sequence: number) {
     const { table } = visibility(undefined,true)

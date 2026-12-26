@@ -9,6 +9,7 @@ import { cacheCollectedImages } from './message-resource.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
 export type HumanContextOptions = {
+  archiving?(source: Collection['source']): boolean
   channel(adapterId: string, live?: boolean | 'scheduled'): UserContextChannel
   profile(): Promise<Partial<UserProfile> | undefined>
 }
@@ -178,7 +179,9 @@ export class HumanContext {
     }
     await current()
     const saved = this.store.append(access,prior,page,channel.resourceKeys)
-    if (saved?.page.written && 'generation' in access && access.check)
+    // An opted-in archive already downloads the original. Visible previews
+    // can derive their pixels from it instead of prefetching the same file twice.
+    if (saved?.page.written && 'generation' in access && access.check && !this.options.archiving?.(access.source))
       cacheCollectedImages(this.store, channel, saved, page.events, access.generation)
     // Scheduled pages may reuse local signatures but have no directory authority.
     // Only an ordinary manual empty page may supplement the recent archive.
