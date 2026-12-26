@@ -928,11 +928,13 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
     return clip?.frames?.length ? { ...insets, captionBelow: true } : BELOW_MARKERS
   }
   const currentInsets = work ? labelInsets(work.left, work.width, currentCue) : undefined
-  // A zoom can add or remove the first clip. Keep the same local origin
-  // across that cut for short histories inside the bounded overscan.
+  // Keep a stable origin on pan. If distant history exceeds the compressed
+  // box's overscan, only the visible cuts need to fit. Never scan a long index.
+  const cuts = workIndex ? visibleWork : workSegments
+  const boundsFor = (items: typeof cuts) => timelineRowBounds(items, window,
+    item => item.segment.startAt, ({ segment }) => focusWorkThrough(segment, now))
   const rowBounds = workIntervals.length < 3 ? undefined
-    : timelineRowBounds(workIndex ? visibleWork : workSegments, window, item => item.segment.startAt,
-      ({ segment }) => focusWorkThrough(segment, now))
+    : boundsFor(cuts) ?? (window.compression && cuts.length > visibleWork.length ? boundsFor(visibleWork) : undefined)
   // In a compressed row the gaps change on every zoom. Let one grid
   // update position the native buttons without mutating each one's style.
   const gridTemplateColumns = rowBounds?.gridColumns?.(workIntervals, item => item.segment.startAt, item => item.through)
@@ -1001,8 +1003,10 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
                 break
               }
             }
+            // At Now only the left edge can lose history. Count from the
+            // end there; historical windows keep the usual forward order.
             const position = !placement ? NO_PLACEMENT
-              : gridTemplateColumns ? { left: '0%', width: '100%', gridColumn: `${index * 2 + 2} / span 1` }
+              : gridTemplateColumns ? { left: '0%', width: '100%', gridColumn: `${hasNow ? (index - visibleWork.length) * 2 : index * 2 + 2} / span 1` }
               : rowBounds?.place(segment.startAt, placement.through) ?? { left: `${placement.left}%`, width: `${placement.width}%` }
             return <FocusHistoryClip key={`${segment.run.runId}:${segment.startAt}`} {...position}
               track={track} name={name} project={project} time={time} now={now} hoverEvent={hoverEvent}
