@@ -116,6 +116,10 @@ Desktop 从同一 Core 图投影 Zone 的实际绑定，并共享该图已观察
 
 通过原 Space 后台创建时，[工作起点](../../apps/desktop/src/renderer/src/components/NewTabSurface.tsx)把用户核对的执行端、Executor 与配置版本随 `agent.open` 一起提交。原端负责首次接纳和新 Tab 的位置。窗口按原 Runtime、Space 与操作 ID 保留[创建请求](../../apps/desktop/src/renderer/src/lib/space-mount-launch.ts)，同一输入快照中的起点按归属查找自己的请求。检查只读原操作，继续沿原请求，原工作面与后来编辑的草稿各自保留。
 
+普通本地创建和显式选择同一 Runtime 时，[Core 原请求](../../packages/core/src/spatial-agent-open.ts)先与位置一起记作 `placed`。首次接纳者在原空间锁内核对请求、Session、执行端与位置，取得唯一派发资格后记作 `claimed`。[Host](../../apps/host/src/spatial-agent-target.ts)再调用原创建入口。重复请求和并发迟到者只能核对原件，不能重建执行参数或重投首次输入。Run 或创建号已经变化时，迟到的旧回执不能改写新关联。
+
+`agent.open` 与 `space.inspect` 沿用原操作号和报告。仅能确认落位、已取得派发资格、旧请求无阶段、Core 保留准备或已结束创建时，通过现有 `issues` 区分。派发资格不能证明执行发生。Session 和 Run 仍以原 Core 的创建记录为准。跨 Runtime 继续核对原执行绑定，Takeover 保留原冻结意图和授权。
+
 仅有项目投影时，[打开 Terminal](../../apps/desktop/src/renderer/src/lib/launcher-project-tools.ts)先保存操作、Tab 和 Region 的身份。[Main](../../apps/desktop/src/main/project-terminal.ts)核对原项目目录和已有位置，沿同一个创建操作取得 Run，再以原 Space 的 revision 提交位置。回执丢失时重查原位置，已确认的同一 Run 可直接接回。[终端视图](../../apps/desktop/src/renderer/src/components/ProjectTerminalView.tsx)按原 Run 附着，释放读者时保留 Shell。工具可用性与预热规则见[工作起点](../design/behavior/workface-launcher.md#工具开合与-browsernote)。
 
 **如何判断保存停滞。** `DesktopSpatialPersistence` 记录未确认结构首次出现时间和上次确认保存。以同一计时器处理以下两种等待。
