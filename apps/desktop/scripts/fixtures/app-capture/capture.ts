@@ -52,6 +52,21 @@ void withCaptureProof(async context => {
   const overwrite = await cli('app.capture', { target }, output)
   assert.equal(overwrite.ok, false, 'CLI may not overwrite a local output')
   assert.equal(await readPng(output), png)
+  browsers.setBounds(browserId, null)
+  await window.webContents.executeJavaScript(`
+    document.documentElement.dataset.capturePage = JSON.stringify({surface:'human-context',settings:false,ready:true,epoch:2})
+    document.body.dataset.desktopSurface = 'human-context'
+    document.getElementById('region').dataset.appPageContent = ''
+    new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`)
+  const privateTarget = { ...target, surface: 'human-context' }
+  const whole = await cli('app.capture', { target }, undefined, true)
+  assert.equal(whole.ok, false, 'Agent must name Human Context, never capture its whole window')
+  const shot = await cli('app.capture', { target: privateTarget }, undefined, true)
+  assert.equal(shot.ok, true, 'Local Agent must capture Human Context without a grant: ' + JSON.stringify(shot.error))
+  assert.deepEqual(shot.result.target, privateTarget)
+  assert.deepEqual(shot.result.bounds, { x: 40, y: 80, width: 720, height: 500 }, 'Only the registered page is returned')
+  assert.deepEqual(pixel(shot.result.image.data, 5, 450), [80, 40, 210, 255])
+  report.checks.push('managed CLI without a grant: exact Human Context crop, whole-window refusal')
   report.png = png
   report.checks.push('actual CLI/RPC/window/Renderer/native Browser PNG', 'exact document and occurrence rejection', 'native intersection pixels only', 'window-related layer lookup without a global Browser scan',
     'hidden Region refusal with other capture still available', 'original draft/caret preserved', 'new-file-only binary export')

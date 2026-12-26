@@ -147,6 +147,24 @@ beforeEach(() => {
   })
 })
 
+it('shows saved page defaults without a Mote and keeps the confirmed value when an edit fails', async () => {
+  directory(0)
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
+  await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
+  const toggles = () => [...dom.container.querySelectorAll<HTMLInputElement>('[data-settings-field=agent-page] [role=switch]')]
+  expect(toggles().map(item => item.checked)).toEqual([true, true, true])
+  await act(async () => toggles()[2]!.click())
+  expect(toggles().map(item => item.checked)).toEqual([true, true, false])
+  expect(useAppStore.getState().config?.humanContext?.agentPage).toEqual({ capture: false })
+  save.mockRejectedValueOnce(new Error('Storage unavailable'))
+  await act(async () => toggles()[2]!.click())
+  expect(toggles()[2]!.checked).toBe(false)
+  expect(dom.container.querySelector('[data-settings-field=agent-page] [role=alert]')?.textContent).toContain('Storage unavailable')
+  await act(async () => toggles()[2]!.click())
+  expect(toggles()[2]!.checked).toBe(true)
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+})
+
 it('requires verified user and explicit chat, reads the original grant back and confirms revocation', async () => {
   await render(<Access {...props} />)
   expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()

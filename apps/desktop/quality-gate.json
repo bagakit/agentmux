@@ -1220,6 +1220,7 @@
     "project-rail-navigation": "apps/desktop/test/space-tree-navigation.test.tsx",
     "space-icon-editor": "apps/desktop/test/space-object-appearance.test.tsx",
     "human-message-presentation": "apps/desktop/test/human-message-presentation.test.tsx",
+    "human-context-page-settings": "apps/desktop/test/human-context-page-settings.test.ts",
     "app-page-approval": "apps/desktop/test/app-page-approval.test.ts",
     "desktop-control-bridge": "apps/desktop/test/control-ipc-bridge.test.ts",
     "project-workface-migration": "apps/desktop/test/project-migration.test.ts",
@@ -1967,6 +1968,7 @@
       "project-rail-navigation",
       "space-icon-editor",
       "human-message-presentation",
+      "human-context-page-settings",
       "app-page-approval",
       "host-project-migration",
       "recall-timeline",
@@ -1978,7 +1980,7 @@
       "channel-profile-read"
     ],
     "disk": {
-      "gap": "performance-storage 与 performance-storage-bridge 核对了按需读数、缺测、应用级复用和结束观察，磁盘共享块计量由 Core 的 storage-scan 验证。project-workface-migration 核对了工作面备份先行、损坏保护、重复执行复用和丢回执恢复。app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
+      "gap": "performance-storage 与 performance-storage-bridge 核对了按需读数、缺测、应用级复用和结束观察，磁盘共享块计量由 Core 的 storage-scan 验证。project-workface-migration 核对了工作面备份先行、损坏保护、重复执行复用和丢回执恢复。human-context-page-settings 核对单项开关的写入增量、重放不写与重开拒绝。app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
     },
     "memory": [
       "source-read-lifecycle",
@@ -2054,5 +2056,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "feca52d0ba0f2769f5412dc6fc361d02277d3e0bc4e2b0b96361a0da1e9accfa"
+  "revision": "09bcb7c690dfbfd19c9a13d99530e75e6fd7fc400d5c01633d9efb5af7e3284f"
 }

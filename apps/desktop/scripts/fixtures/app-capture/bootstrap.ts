@@ -32,11 +32,14 @@ async function createCaptureProof() {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const region = { kind: 'region' as const, displayWorkspaceId: 'proof-workspace', groupId: 'proof-group', tabId: 'proof-tab', regionId: 'proof-region' }
   const reference = `primary:${JSON.stringify([region.displayWorkspaceId, region.groupId, region.tabId, region.regionId])}`
-  await window.loadURL('data:text/html,' + encodeURIComponent(`<!doctype html><style>
+  // Match the production file document's secure context for the isolated world's content identity.
+  const fixture = join(root, 'workface.html')
+  await writeFile(fixture, `<!doctype html><style>
     body{margin:0;background:rgb(22,28,40);color:white;font:24px system-ui} #region{position:absolute;left:40px;top:80px;width:720px;height:500px;background:rgb(210,40,80)}
     </style><div id="region">Original workface <input id="draft" value="unsent original draft"></div>
     <script>document.documentElement.dataset.capturePage=JSON.stringify({surface:'space',settings:false,ready:true,epoch:1});
-    document.getElementById('region').dataset.workbenchRegionReference=${JSON.stringify(reference)};</script>`))
+    document.getElementById('region').dataset.workbenchRegionReference=${JSON.stringify(reference)};</script>`)
+  await window.loadFile(fixture)
   window.showInactive()
   const windows = new WorkbenchWindows(window, new WorkbenchWindowStore(join(root, 'windows.json')), () => [])
   await windows.rendererReady({ sender: window.webContents, senderFrame: window.webContents.mainFrame } as never)
@@ -44,7 +47,7 @@ async function createCaptureProof() {
   await profiles.initialize()
   const browsers = new BrowserViewManager(window, profiles, new BrowserRefLedgerStore(join(root, 'refs.json')),
     { rememberedSchemes: async () => ({}), rememberScheme: async () => {}, openExternal: async () => { throw new Error('No external handoff belongs to this proof') } })
-  // A real HTTP native Browser page and a data: Renderer provide distinct native sources.
+  // A real HTTP native Browser page and a file: Renderer provide distinct native sources.
   const { createServer } = await import('node:http')
   const http = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><style>body{margin:0;background:rgb(20,80,220);color:white;font:28px system-ui}</style><p>Native Browser</p>') })
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done))
@@ -61,15 +64,28 @@ async function createCaptureProof() {
   const source = new AppCaptureSource(windows, browsers, notifier.announce)
   const directory = join(root, 'recordings'), recordings = new AppRecordingOwner({ directory, prepare: source.prepare.bind(source) })
   const captures = createAppCapturePort(source, recordings)
-  const server = new AgentMuxControlServer({ windows, captures }, socket)
+  // Only the retained Agent and its running status are synthetic. Exercise actual CLI authentication,
+  // window registration, notice delivery, page measurement and native pixels.
+  const session = { agentSessionId: 'proof-agent', hostId: 'local', run: { runId: 'proof-run' } }
+  const agentEnv = { AGENTMUX_AGENT_SESSION_ID: session.agentSessionId, AGENTMUX_AGENT_CAPABILITY: 'proof-only' }
+  const client = {
+    runtimeOwnerIdentity: () => ({ runtimeId: 'proof-runtime', availability: 'connected' }),
+    authorizeRetainedAgentCaller: async (capability: string, id: string) => {
+      assert.equal(id, session.agentSessionId)
+      assert.equal(capability, agentEnv.AGENTMUX_AGENT_CAPABILITY)
+      return session
+    },
+    statusAgent: async () => ({ session, run: { ...session.run, agentSessionId: session.agentSessionId, kind: 'agent', state: 'running' } })
+  }
+  const server = new AgentMuxControlServer({ windows, captures, coreClients: () => [{ hostId: 'local', client: client as never }] }, socket)
   await server.start()
   let sequence = 0
-  async function cli(method: string, params: unknown, output?: string) {
+  async function cli(method: string, params: unknown, output?: string, managed = false) {
     const input = join(root, `input-${++sequence}.json`)
     await writeFile(input, JSON.stringify(params))
     const args = [process.env.AGENTMUX_CAPTURE_PROOF_CLI!, '--endpoint', `unix:${socket}`, ...method.split('.'), '--input', input, ...(output ? ['--output', output] : [])]
     try {
-      const result = await exec(process.execPath, args, { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, maxBuffer: 32 * 1024 * 1024 })
+      const result = await exec(process.execPath, args, { env: { ...process.env, ...(managed ? agentEnv : {}), ELECTRON_RUN_AS_NODE: '1' }, maxBuffer: 32 * 1024 * 1024 })
       return { ...JSON.parse(result.stdout), cliExitCode: 0 }
     } catch (error) {
       const original = error as Error & { stdout?: string; stderr?: string; code?: number }

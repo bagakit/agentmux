@@ -35,7 +35,8 @@ it('prevents SSH stdio from acquiring Unix page authority while forwarding ordin
   try {
     const caller = { agentSessionId: 'caller', capability: 'fixture-only' }
     const focus = { target: { kind: 'surface', surface: 'human-context' }, inputPolicy: 'preserve' }
-    const forbidden = [request('grant', 'app.permission.grant', { ...personal, operationId: 'test', runId: 'run', agentSessionId: 'caller', allow: ['focus'] }),
+    const forbidden = [request('defaults', 'settings.set', { key: 'humanContext.agentPage.capture', value: 'true' }),
+      request('grant', 'app.permission.grant', { ...personal, operationId: 'test', runId: 'run', agentSessionId: 'caller', allow: ['focus'] }),
       request('revoke', 'app.permission.revoke', { grantId: 'grant' }), request('list', 'app.permission.ls', {}),
       request('linked', 'app.focus', linked), request('linked-alias', 'space.focus', { ...linked, caller }),
       request('open', 'app.focus', focus), request('alias', 'space.focus', { ...focus, caller }),
@@ -72,6 +73,7 @@ it('keeps ordinary and single forwarded captures, and rechecks a direct private 
   const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   let delaying = false
   const desktop = new AgentMuxRpcService({ coreClients, approvePageGrant: async () => true,
+    observeHumanContextPageDefaults(update) { update({ focus: false, capture: false }); return () => {} },
     windows: { call: async (_method, input) => {
       if ('operationId' in input && input.operationId === 'slow') await release.promise
       return page
@@ -121,9 +123,11 @@ it('binds saved chat navigation to the same Agent, page and live focus grant as 
   const owner = await rpcOwnerFixture(['managed'])
   const client = Object.assign(owner.client, { runtimeOwnerIdentity: () => ({ runtimeId: 'runtime', availability: 'connected' }) })
   const navigated = vi.fn()
+  let change!: (defaults: { focus: boolean }) => void
   const desktop = new AgentMuxRpcService({
     coreClients: () => [{ hostId: 'local', client: client as never }],
     approvePageGrant: async () => true,
+    observeHumanContextPageDefaults(update) { change = update; return () => {} },
     windows: { call: async () => ({ windows: [{ ...document, target: null, presentation: 'visible', focused: true,
       bounds: { x: 0, y: 0, width: 100, height: 100 } }], recordedOperation: null }) },
     execute: async (request, _, context) => {
@@ -143,6 +147,10 @@ it('binds saved chat navigation to the same Agent, page and live focus grant as 
   const forward = new AgentMuxRpcDispatcher(desktop)
   const navigate = () => forward.receive(request('open', 'app.focus', { ...linked, caller: owner.credentials }), channel)
   try {
+    expect(await navigate()).toMatchObject({ result: { navigation: { requested: linked.target, state: 'applied' } } })
+    expect(navigated).toHaveBeenCalledExactlyOnceWith(linked.target)
+    navigated.mockClear()
+    change({ focus: false })
     expect(await navigate()).toMatchObject(denied)
     const { grant } = await desktop.call('app.permission.grant', { ...personal, operationId: 'approval',
       runId: 'run-managed', agentSessionId: 'managed', allow: ['focus'] }, local)

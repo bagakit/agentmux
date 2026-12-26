@@ -253,7 +253,9 @@ it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the 
   const coreClients = () => [{ hostId: 'local', client: client as never }]
   const effects: unknown[] = []
   let holdNext: (() => Promise<void>) | undefined
+  let change!: (defaults: { focus?: boolean; scroll?: boolean }) => void
   const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'desktop.sock'), coreClients, approvePageGrant: async () => true,
+    observeHumanContextPageDefaults(update) { change = update; return () => {} },
     windows: { call: async () => {
       const wait = holdNext
       holdNext = undefined
@@ -300,7 +302,17 @@ it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the 
     await expect(agent.call('app.permission.ls', {})).rejects.toMatchObject(denied)
     for (const transport of ['http', 'relay'] as const)
       await expect(host.callRpc('app.permission.ls', {}, { transport, principal: { kind: 'user', id: 'local-user:' + process.getuid?.() } })).rejects.toMatchObject(denied)
+    const write = { key: 'humanContext.agentPage.capture', value: 'true' }
+    await expect(agent.call('settings.set', write)).rejects.toMatchObject(denied)
+    await expect(host.callRpc('settings.set', write, { transport: 'http', principal: { kind: 'user', id: 'local-user:' + process.getuid?.() } })).rejects.toMatchObject(denied)
     expect(forwarded).toEqual([])
+    await expect(agent.call('app.focus', request)).resolves.toMatchObject({ navigation: { state: 'applied' } })
+    const step = { windowId: original.windowId, documentGeneration: 'original-document', surface: 'human-context', viewport: 'main', direction: 'down' } as const
+    change({ focus: false })
+    await expect(agent.call('app.scroll', step)).resolves.toEqual({ ...step, outcome: 'moved' })
+    expect(effects.splice(0)).toEqual([request.target, step])
+    change({ focus: false, scroll: false })
+    await expect(agent.call('app.scroll', step)).rejects.toMatchObject(denied)
     await expect(agent.call('app.focus', request)).rejects.toMatchObject(denied)
     const { grant } = await command(args)
     expect(grant).toMatchObject({ runtimeId: 'fixture-runtime', runId: 'run-managed', surface: 'human-context', allow: ['focus'] })

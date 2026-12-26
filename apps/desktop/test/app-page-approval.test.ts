@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AppPageGrantRequest } from '@agentmux/core/control'
 import { AppPermissionOwner } from '../../../packages/core/src/app-permission-owner.js'
-import { confirmAppPageGrant } from '../src/main/app-page-approval.js'
+import { confirmAppPageGrant, confirmPageDefault } from '../src/main/app-page-approval.js'
 
 const show = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({ dialog: { showMessageBox: show } }))
@@ -73,4 +73,18 @@ it('never revives an empty permission slot when a later grant has already been r
     await expect(first).rejects.toMatchObject(denied)
     expect(grants.list()).toEqual([])
   } finally { grants.dispose() }
+})
+
+it('requires the person to restore screenshot access for all Agents over Unix and ignores unrelated settings', async () => {
+  const { windows, main } = owner()
+  await confirmPageDefault(windows, 'other.setting')
+  expect(show).not.toHaveBeenCalled()
+  const key = 'humanContext.agentPage.capture'
+  show.mockResolvedValueOnce({ response: 0 })
+  await expect(confirmPageDefault(windows, key)).rejects.toMatchObject(denied)
+  expect(show).toHaveBeenCalledWith(main, expect.objectContaining({
+    defaultId: 0, message: expect.stringContaining('all local Agents'), detail: expect.stringContaining('private messages')
+  }))
+  show.mockResolvedValueOnce({ response: 1 })
+  await expect(confirmPageDefault(windows, key)).resolves.toBeUndefined()
 })

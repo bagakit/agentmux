@@ -29,6 +29,11 @@ export async function runAppCaptureProof({ entry, mutation, extraEntries = {}, l
   const outputs = join(temporary, 'compiled')
   await mkdir(outputs, { recursive: true })
   const inputs = new Map()
+  // Bundling relocates the terminal parser's createRequire next to the private entry.
+  const headless = createRequire(join(root, 'packages/terminal-semantics/package.json')).resolve('@xterm/headless')
+  const bytes = await readFile(headless)
+  inputs.set(headless, createHash('sha256').update(bytes).digest('hex'))
+  await writeFile(join(outputs, 'xterm-headless.cjs'), bytes)
   const workspaces = new Set()
   const plugin = { name: 'original-capture-source', setup(builder) {
     builder.onResolve({ filter: /^@agentmux\/[^/]+(?:\/.*)?$/ }, async args => {
