@@ -180,7 +180,7 @@ Hook 的活动查重沿原 Session、captured 流及活动 ID 核对一个已提
 
 | Provider | 原生来源与身份 | 变化观察 | 原生 Resume |
 | --- | --- | --- | --- |
-| Grok | [`native-history.ts`](../../packages/providers/src/grok/native-history.ts)：耐久对话 owner 为 `updates.jsonl`；`chat_history.jsonl` 可被 compaction 替换；仅有 ID 时与 Hook 共用原启动环境及工作区定位目录，核对同目录 `summary.json` 与 Session 身份。备份遇到消息流缺失时单列缺口，保留同组可读文件 | 已核验的 JSONL（含首次落盘） | Session ID |
+| Grok | [历史读取器](../../packages/providers/src/grok/native-history.ts)沿用已登记的更新流。仅有原生 ID 时，按原启动环境、工作目录和 Session 元数据定位 [Agent Host 消息流](../../packages/providers/src/grok/agent-host-transcript.ts)或原有更新流。模型上下文文件 `chat_history.jsonl` 可被压缩替换，不作为对话原件。备份遇到消息流缺失时单列缺口，保留同组可读文件 | 已核验的 JSONL（含首次落盘） | Session ID |
 | Pi | [`provider.ts`](../../packages/providers/src/pi/provider.ts)／[`native-history.ts`](../../packages/providers/src/pi/native-history.ts)：`session_file` 的分支 JSONL；身份来自原生 session header 与受信 Hook binding | 同一份 JSONL | session file |
 | Antigravity | 终端模式用原生 Hook 或主 CLI 持有的 [`presence/<UUID>.lock` 见证](../../packages/providers/src/antigravity/native-session.ts)。两种见证报告同一 UUID 和日志目录的精简／完整文件时，按[原生文件合同](../../packages/providers/src/antigravity/transcript-source.ts)保留已绑定的文件。ACP 用原 actor 返回的对话 ID 和[原启动 Profile 下的定位](../../packages/providers/src/antigravity/native-session.ts) | `transcript_full.jsonl` 绑定直接观察完整文件，沿同页的切点读取新增记录。`transcript.jsonl` 绑定观察精简文件及同目录的完整文件，按原生步骤匹配截断字段 | Conversation UUID |
 | Cursor | [`cursor-native-history.ts`](../../packages/providers/src/cursor/native-history.ts)：当前 Run 打开的 `store.db` 与原生 metadata／conversation protobuf | DB／WAL／journal 原生提交的实际 revision（`observeNativeSqliteHistory`） | Conversation UUID |
@@ -197,7 +197,8 @@ Hook、Permission、Usage 与问题回答各自单独声明；history reader 可
 - [Claude](../../packages/providers/src/claude/native-history.ts) 对未中断的真实助手消息读取 `message.stop_reason`，把 `tool_use` 映射为 progress、`end_turn` 映射为 final；未知原因保留为未分类的正文。
 - [Codex](../../packages/providers/src/codex/saved-history.ts) 消费消息的 `commentary`／`final_answer`。
 - [Hermes](../../packages/providers/src/hermes/native-history.ts) 保留含原生工具请求的助理正文。Hermes 可能已将同一条正文作为答复交付，而保存的记录以工具结果收尾。`finish_reason = tool_calls` 和单次模型响应的 `stop` 都不足以证明整轮阶段，此类正文的阶段保留为未知。
-- [Grok](../../packages/providers/src/grok/native-history.ts) 把同一 Session／prompt 的连续公开文本块组成一条消息：首块的字节位置持有稳定身份，之后的文字与成功终局更新这条消息；工具、思考与其他原生记录各保用途。 原 `user_message_chunk` 的 `_meta.syntheticPrompt === true` 明确标记原生合成输入，Provider 将其投影为 `activity` 并贡献既有 `recordPurpose: system-event`；`hideFromScrollback` 单独出现不改变分类，原正文标签不参与判定，`hostTurn` 的私有内容资格保持。组装只存在于本次 Provider 读取中：历史页保留快照切点，精确读取沿字节位置定位，旧的成功终局引用仍能读到完整回复。
+- Grok Agent Host 按原生 ID 查找 `meta.json`，核对 `sessionId` 和 `workspacePaths` 中的完整原工作目录。项目目录名仅用于定位。元数据缺失时仍按原有目录规则查找更新流，身份冲突时保留缺口。原消息文件中每行以独立的字节位置标识，文本和工具调用分开呈现。分页、增量、按 ID 回读和观察共用来源选择。消息行不证明投递、回合结束、执行状态或恢复资格。
+- [Grok 更新流](../../packages/providers/src/grok/native-history.ts)按 `summary.json` 与原目录核验 `updates.jsonl`，把同一 Session／prompt 的连续公开文本块组成一条消息：首块的字节位置持有稳定身份，之后的文字与成功终局更新这条消息；工具、思考与其他原生记录各保用途。 原 `user_message_chunk` 的 `_meta.syntheticPrompt === true` 明确标记原生合成输入，Provider 将其投影为 `activity` 并贡献既有 `recordPurpose: system-event`；`hideFromScrollback` 单独出现不改变分类，原正文标签不参与判定，`hostTurn` 的私有内容资格保持。组装只存在于本次 Provider 读取中：历史页保留快照切点，精确读取沿字节位置定位，旧的成功终局引用仍能读到完整回复。
 
 Codex 保存的 rollout 由首条 `session_meta` 中的 `history_mode` 声明格式；之后被复制进 fork 的元数据不能改写它（[saved-history.ts](../../packages/providers/src/codex/saved-history.ts) 的 `open`）：
 
