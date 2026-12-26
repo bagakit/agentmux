@@ -195,7 +195,7 @@ it('isolates conflicting observations and never interprets invalid or absent res
 it.each([
   [{ changed: true, unavailable: true }, 'FEISHU_CLI_ACCOUNT_MISMATCH'], [{ switched: true }, 'FEISHU_CLI_ACCOUNT_MISMATCH'],
   [{ changed: true }, 'FEISHU_CLI_ACCOUNT_MISMATCH'], [{ openId: 'ou_other' }, 'FEISHU_CLI_ACCOUNT_MISMATCH'],
-  [{ identity: 'bot' }, 'FEISHU_CLI_READ_UNCONFIRMED'], [{ denied: true }, 'FEISHU_CLI_LOGIN_REQUIRED']
+  [{ identity: 'bot' }, 'FEISHU_CLI_READ_UNCONFIRMED'], [{ denied: true }, 'FEISHU_CLI_ACCESS_UNCONFIRMED']
 ] as const)('discards a CLI result under %o and keeps the independently authorized account available', async (input, code) => {
   await configure(input)
   const reader = cli()

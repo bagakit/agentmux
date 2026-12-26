@@ -26,8 +26,9 @@ const [command, method, route, ...args] = process.argv.slice(2)
 const reply = data => console.log(JSON.stringify({ ok: true, identity: 'user', data }))
 if (command === 'whoami') {
   const openId = fs.existsSync(local('changed')) ? 'ou_other' : 'ou_self'
+  const status = fs.existsSync(local('status')) ? JSON.parse(fs.readFileSync(local('status'), 'utf8')) : {}
   console.log(JSON.stringify({ brand: 'feishu', profile: 'work', appId: 'cli_app', identity: 'user',
-    identitySource: 'flag', available: true, onBehalfOf: { openId } }))
+    identitySource: 'flag', available: true, onBehalfOf: { openId }, ...status }))
 } else if (command === 'im' && method === '+messages-resources-download') {
   const data = JSON.parse(fs.readFileSync(local('response'), 'utf8'))
   fs.appendFileSync(local('downloads'), JSON.stringify({ args: [route, ...args], cwd: process.cwd() }) + '\\n')
@@ -45,9 +46,18 @@ if (command === 'whoami') {
 } else if (command === 'api' && method === 'GET' && args[args.indexOf('--as')+1] === 'user') {
   const input = fs.readFileSync(0, 'utf8')
   if (route === '/open-apis/authen/v1/user_info') reply({ open_id: 'ou_self' })
+  else if (route === '/open-apis/contact/v3/users/batch') {
+    const data = JSON.parse(fs.readFileSync('response', 'utf8'))
+    if (!data.profiles) process.exit(1)
+    reply({items:data.profiles})
+  }
   else if (route === '/open-apis/im/v1/messages') {
     fs.appendFileSync('requests', input + '\\n')
     const data = JSON.parse(fs.readFileSync('response', 'utf8'))
+    if (data.failure) {
+      console.error(JSON.stringify({ok:false,identity:'user',error:{message:'private-error',...data.failure}}))
+      process.exit(3)
+    }
     if (data.exit) { console.error('private-error'); process.exit(data.exit) }
     reply(data)
   } else process.exit(1)
@@ -60,6 +70,7 @@ if (command === 'whoami') {
   }
   return {
     open,
+    identity: (status: { tokenStatus: string; available: boolean }) => write('status', status),
     respond: (data: object) => write('response', data),
     downloads: (): { args: string[]; cwd: string }[] => existsSync(join(root, 'downloads')) ?
       readFileSync(join(root, 'downloads'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],

@@ -154,11 +154,69 @@ it('resumes older authors without repeating the first batch, even across chats a
   expect(senderProfiles).toHaveBeenCalledTimes(3)
 })
 
-it('keeps successful lookups for 15 days, retries failed automatic checks after a day and permits manual repair', async () => {
+it('retries an unconfirmed directory batch after recovery without cooling the whole archive for a day', async () => {
+  vi.useFakeTimers()
+  const { owner, store, senderProfiles, channel, close, open } = fixture([])
+  const authors = Array.from({ length: 17 }, (_, i) => message(i + 1, 'writer-' + i))
+  store.append(store.sources.access(source), null, { events: authors, cursor:'prior', more:false })
+  vi.spyOn(channel, 'collect').mockRejectedValueOnce(Error('offline'))
+  senderProfiles.mockRejectedValueOnce(Error('original account unavailable'))
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  const first = senderProfiles.mock.calls[0]![1]
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  close()
+  const restored = open()
+  await vi.advanceTimersByTimeAsync(44_999)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(senderProfiles.mock.calls[1]![1]).toEqual(first)
+  expect(senderProfiles.mock.calls.slice(1).flatMap(call => call[1]).sort()).toEqual(authors.map(row => row.senderId).sort())
+  expect((await restored.owner.call('context.history', { ...read, limit:20 }, caller)).people?.filter(row => row.avatarDataUrl)).toHaveLength(17)
+})
+
+it('lets older authors finish when the same unavailable directory batch keeps failing', async () => {
+  vi.useFakeTimers()
+  const { owner, store, senderProfiles } = fixture([])
+  const authors = Array.from({ length: 10 }, (_, i) => message(i + 1, 'writer-' + i))
+  store.append(store.sources.access(source), null, { events: authors, cursor:'prior', more:false })
+  senderProfiles.mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Error('still offline'))
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(senderProfiles.mock.calls.map(args => args[1].length)).toEqual([8,8,2])
+  const saved = async () => (await owner.call('context.history', read, caller)).people?.filter(row => row.avatarDataUrl)
+  expect((await saved())?.map(row => row.senderId)).toEqual(['writer-1','writer-0'])
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(await saved()).toHaveLength(10)
+  expect(senderProfiles).toHaveBeenCalledTimes(4)
+})
+
+it('retries only unresolved avatar bytes while preserving other pictures and confirmed misses', async () => {
+  vi.useFakeTimers()
+  const events = [message(1,'loaded'), message(2,'missing'), message(3,'pending')]
+  const { owner, senderProfiles } = fixture(events)
+  senderProfiles.mockResolvedValueOnce([
+    { senderId:'loaded', avatarDataUrl }, { senderId:'missing', name:'Not retained' },
+    { senderId:'pending', name:'Not retained', avatarUnavailable:true }
+  ])
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  events.length = 0
+  const page = await owner.call('context.history', detailed, caller)
+  expect(page.people?.filter(p => p.avatarDataUrl)).toHaveLength(1)
+  expect(JSON.stringify(page)).not.toMatch(/Not retained|avatarUnavailable/u)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(senderProfiles.mock.calls.slice(1).map(call => call[1])).toEqual([['pending']])
+  expect((await owner.call('context.history', detailed, caller)).people?.filter(p => p.avatarDataUrl)).toHaveLength(2)
+})
+
+it('keeps successful lookups for 15 days, retries confirmed misses after a day and permits manual repair', async () => {
   vi.useFakeTimers()
   const events = [message(1)]
   const { owner, senderProfiles } = fixture(events)
-  senderProfiles.mockResolvedValueOnce([]).mockRejectedValueOnce(Error('offline'))
+  senderProfiles.mockResolvedValueOnce([]).mockResolvedValueOnce([])
   await owner.call('context.source', automatic, caller)
   await vi.advanceTimersByTimeAsync(1_000)
   events.length = 0
@@ -184,6 +242,13 @@ it('keeps successful lookups for 15 days, retries failed automatic checks after 
   await checkAt(success + 15 * day + 60_000)
   expect(senderProfiles).toHaveBeenCalledTimes(4)
   expect((await owner.call('context.history', detailed, caller)).people).toEqual(original.people)
+  const replacement = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  senderProfiles.mockResolvedValueOnce([{ senderId:'same', avatarDataUrl:replacement }])
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(5)
+  expect((await owner.call('context.history', detailed, caller)).people).toEqual([
+    { ...original.people![0], avatarDataUrl:replacement }
+  ])
 })
 
 it('paces automatic batches and retries an abandoned claim without losing older authors', async () => {

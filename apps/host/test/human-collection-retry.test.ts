@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { humanCliFixture } from './helpers/human-cli.js'
 
 const person = { assertCurrent: async () => {} }
@@ -10,6 +10,31 @@ const original = {
   sender: { sender_type: 'user', id_type: 'open_id', id: 'ou_self', sender_name: 'Me' },
   body: { content: JSON.stringify({ text: 'Restored text' }) }
 }
+
+it('surfaces the known user without credentials and resumes the original scheduled source on recovery', async () => {
+  const first = Date.now()
+  const now = vi.spyOn(Date, 'now').mockReturnValue(first)
+  onTestFinished(() => { now.mockRestore() })
+  const f = humanCliFixture()
+  let owner = f.open()
+  const status = async () => (await owner.call('context.sources', { source, includeCheckStatus: true }, person)).sources[0]!
+  f.respond({ items: [], has_more: false })
+  await owner.call('context.source', { source, enabled: true, continuous: true, retention: 'metadata' }, person)
+  await vi.waitFor(async () => expect((await status()).checkStatus?.lastSuccessAt).toBe(first), { timeout: 10_000 })
+  f.identity({ tokenStatus: 'missing', available: false })
+  now.mockReturnValue(first + 120_000)
+  owner = f.open()
+  await vi.waitFor(async () => expect((await status()).checkStatus?.issue).toMatch(/saved credentials/i), { timeout: 10_000 })
+  expect(await status()).toMatchObject({ source, continuous: true, enabled: true, checkStatus: { lastSuccessAt: first } })
+  expect(f.requests()).toHaveLength(1)
+  f.identity({ tokenStatus: 'needs_refresh', available: true })
+  now.mockReturnValue(first + 240_000)
+  owner = f.open()
+  await vi.waitFor(async () => expect((await status()).checkStatus?.lastSuccessAt).toBe(Date.now()), { timeout: 10_000 })
+  expect((await status()).checkStatus?.issue).toBeUndefined()
+  expect(f.requests()).toHaveLength(2)
+  expect(fetch).not.toHaveBeenCalled()
+}, 40_000)
 
 it('retries the exact failed CLI backfill after reopening and restores the same native versions only on commit', async () => {
   const f = humanCliFixture()
@@ -44,7 +69,7 @@ it('retries the exact failed CLI backfill after reopening and restores the same 
   f.respond({ items: [...mine, peer, system], has_more: true, page_token: 'private-next' })
   const page = await reopened.call('context.collect', { source, expectedRevision: failed.revision }, person)
   expect(page).toMatchObject({ range, more: true, issue: null, page: { received: 5, written: 5 } })
-  f.respond({ exit: 3 })
+  f.respond({ failure: { type: 'authentication', subtype: 'refresh_token_revoked' } })
   const denied = await reopened.call('context.collect', { source, expectedRevision: page.revision }, person)
   expect(denied).toMatchObject({ range, more: true, issue: expect.stringMatching(/sign in/i) })
   expect(denied.page).toBeUndefined()

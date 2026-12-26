@@ -47,7 +47,7 @@ it('downloads only the selected retained message resource in a private CLI worki
 
 it.each([
   { reason: 'account changed after download', data: { bytes, change: true }, code: 'FEISHU_CLI_ACCOUNT_MISMATCH' },
-  { reason: 'CLI denied access', data: { exit: 3 }, code: 'FEISHU_CLI_LOGIN_REQUIRED' },
+  { reason: 'unspecified access failure', data: { exit: 3 }, code: 'FEISHU_CLI_ACCESS_UNCONFIRMED' },
   { reason: 'success without a file', data: {}, code: 'CONTROL_UNAVAILABLE' }
 ])('withholds attachment content, paths and CLI details on $reason', async ({ data, code }) => {
   const f = await conversation()

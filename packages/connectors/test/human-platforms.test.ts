@@ -545,6 +545,32 @@ it('batch reads only verified original Feishu users and returns bounded local ra
   expect(transport.mock.calls[2]?.[1]?.headers).toBeUndefined()
 })
 
+it('normalizes encoded native avatar keys and distinguishes an interrupted transfer from an absent photo', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const bytes = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const base = 'https://s1-imfile.larkoffice.com/static-resource/v1/'
+  const urls = [base + 'user%3Aprofile%2Bv1~?token=not-forwarded#private',
+    'https://p3-imfile.pstatp.com/static-resource/v1/second~',
+    base + 'unsafe%2Fkey', base + '%252Funsafe', base + 'key%3Ftoken', base + 'key%23fragment',
+    'https://outside-larkoffice.com/static-resource/v1/not-trusted']
+  const items = urls.map((avatar_72, i) => ({ open_id:'ou_' + i, name:String(i), avatar:{avatar_72} }))
+  feishuAck({ open_id:feishu.accountId })
+  feishuAck({ items })
+  transport.mockResolvedValueOnce(new Response(Buffer.from(bytes,'base64'), { headers:{'content-type':'image/png'} }))
+    .mockRejectedValueOnce(Error('offline'))
+  const profiles = await channel.senderProfiles!(feishu, items.map(row => row.open_id), current, new AbortController().signal)
+  expect(transport).toHaveBeenCalledTimes(4)
+  expect(profiles[0]).toEqual({ senderId:'ou_0', name:'0', avatarDataUrl:'data:image/png;base64,' + bytes })
+  expect(profiles[1]).toEqual({ senderId:'ou_1', name:'1', avatarUnavailable:true })
+  expect(profiles.slice(2)).toEqual(items.slice(2).map(row => ({ senderId:row.open_id, name:row.name })))
+  expect(decodeURIComponent(url(2).pathname)).toBe('/static-resource/v1/user:profile+v1~')
+  for (const index of [2,3]) {
+    expect(url(index).href).not.toMatch(/token|private/u)
+    expect(transport.mock.calls[index]?.[1]).toMatchObject({ credentials:'omit',redirect:'error' })
+    expect(transport.mock.calls[index]?.[1]?.headers).toBeUndefined()
+  }
+})
+
 it('bounds alternate avatars per author and across the original batch and rechecks access on retry', async () => {
   const channel = createFeishuContextChannel(directory)
   const cdn = 'https://s1-imfile.feishucdn.com/static-resource/v1/'

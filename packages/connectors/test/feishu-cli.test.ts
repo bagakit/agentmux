@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fixture as hostFixture, person, target } from '../../../apps/host/test/helpers/context-heartbeat.js'
 import type { HookDestination } from '../../../apps/host/src/automation-hook-runner.js'
-import { createFeishuCliContextChannel, createFeishuContextChannel, createHumanAccounts, createUserContextChannels } from '../src/human/index.js'
+import { contextCollectionIssue, createFeishuCliContextChannel, createFeishuContextChannel, createHumanAccounts, createUserContextChannels } from '../src/human/index.js'
 
 const self = {
   brand: 'feishu', profile: '工作', appId: 'cli_work', identity: 'user', identitySource: 'flag', available: true,
@@ -37,6 +37,11 @@ const env = Object.keys(process.env)
 fs.appendFileSync('calls', JSON.stringify({ args, env, params: params && JSON.parse(params) }) + '\\n')
 const selected = args.includes('--profile') ? args[args.indexOf('--profile') + 1] : config.default
 const print = value => console.log(JSON.stringify(value))
+if (config.failAt && [args[0],args[2]].includes(config.failAt)) {
+  const receipt = {ok:false, identity:config.actor, error:{message:'private token',hint:'private link',...config.failure}}
+  fs.writeSync(2, (config.prefix || '') + JSON.stringify(receipt))
+  process.exit(config.exit || 3)
+}
 if (args[0] === 'profile') print(config.profiles)
 else if (args[0] === 'whoami') {
   if (config.hang) setInterval(() => {}, 1000)
@@ -163,13 +168,70 @@ it('isolates the two transports and enumerates only available CLI users without 
 it('distinguishes an empty inventory from unavailable users and unsupported CLI responses', async () => {
   configure({ profiles: [] })
   expect(await channel.accounts!()).toMatchObject({ accountIds: [] })
-  configure({ identities: { [self.profile]: { ...self, available: false } } })
+  configure({ identities: { [self.profile]: { ...self, available: false, tokenStatus: 'missing', onBehalfOf: undefined } } })
   await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_LOGIN_REQUIRED' })
   configure({ identities: { [self.profile]: { unsupportedVersion: true } } })
   await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
   configure({ identities: { [self.profile]: { ...self, appId: 'cli_changed' } } })
   await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
   expect(requests().some(call => call.args[2] === chats)).toBe(false)
+})
+
+it('retains a known original user through a missing or unreadable credential and resumes via the native refresh path', async () => {
+  for (const [tokenStatus, code] of [
+    ['missing', 'FEISHU_CLI_CREDENTIAL_MISSING'],
+    ['error', 'FEISHU_CLI_CREDENTIAL_UNAVAILABLE'],
+    ['not_configured', 'FEISHU_CLI_CONFIG_UNAVAILABLE'],
+    ['verify_failed', 'FEISHU_CLI_ACCESS_UNCONFIRMED'],
+    [undefined, 'FEISHU_CLI_ACCESS_UNCONFIRMED']
+  ]) {
+    configure({ identities: { [self.profile]: { ...self, available: false, tokenStatus, hint: 'private hint' } } })
+    await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code })
+  }
+  configure({ identities: { [self.profile]: { ...self, available: false, tokenStatus: 'missing', onBehalfOf: { openId: 'ou_other' } } } })
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests()).toEqual([])
+  configure({ identities: { [self.profile]: { ...self, tokenStatus: 'needs_refresh' } } })
+  await expect(channel.collect(source, null, current)).resolves.toMatchObject({ events: [] })
+  expect(requests().map(c => c.args[2])).toEqual([info, messages])
+  expect(calls().every(c => c.args.includes(self.profile) && c.args.includes('user'))).toBe(true)
+})
+
+it.each([
+  ['whoami', undefined, 'config', 'not_configured', 'FEISHU_CLI_CONFIG_UNAVAILABLE'],
+  [info, 'user', 'authentication', 'refresh_server_error', 'FEISHU_CLI_REFRESH_UNCONFIRMED'],
+  [info, 'user', 'authentication', 'refresh_token_expired', 'FEISHU_CLI_LOGIN_REQUIRED'],
+  [messages, 'user', 'authorization', 'missing_scope', 'FEISHU_CLI_PERMISSION_DENIED'],
+  [messages, 'user', 'authorization', 'app_scope_not_applied', 'FEISHU_CLI_APP_PERMISSION_DENIED'],
+  [messages, 'bot', 'authorization', 'missing_scope', 'FEISHU_CLI_ACCESS_UNCONFIRMED'],
+  [messages, 'user', 'authentication', 'unknown', 'FEISHU_CLI_ACCESS_UNCONFIRMED']
+])('classifies the original CLI receipt at %s under %s (%s/%s) without quoting private stderr', async (failAt, actor, type, subtype, code) => {
+  configure({ failAt, actor, failure: { type, subtype } })
+  const attempt = channel.collect(source, null, current)
+  await expect(attempt).rejects.toMatchObject({ code })
+  const error = await attempt.catch(e => e)
+  const issue = contextCollectionIssue(error)
+  expect(issue).toBeTruthy()
+  expect(String(error) + issue).not.toContain('private')
+  if (failAt !== messages) expect(requests().some(c => c.args[2] === messages)).toBe(false)
+})
+
+it('preserves CLI cooldowns only from retryable native rate limit receipts without scheduling login', async () => {
+  const failure = { type: 'api', subtype: 'rate_limit', retryable: true, retry_after_seconds: 125 }
+  configure({ failAt: messages, actor: 'user', exit: 1, failure })
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ retryAt: Date.now() + 125_000 })
+  configure({ failAt: messages, actor: 'user', exit: 1, failure: { ...failure, retryable: false } })
+  await expect(channel.collect(source, null, current)).rejects.not.toHaveProperty('retryAt')
+})
+
+it('keeps an oversized or conflicting diagnostic ambiguous and never relies on exit 3 alone', async () => {
+  for (const prefix of ['x'.repeat(17_000), '{"ok":false}']) {
+    configure({ failAt: info, actor: 'user', prefix, failure: { type: 'authentication', subtype: 'refresh_token_expired' } })
+    await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCESS_UNCONFIRMED' })
+  }
+  rmSync(join(dir, 'config.json'))
+  configure()
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_CONFIG_UNAVAILABLE' })
 })
 
 it('checks the active user once, pins the selected profile even after switching defaults and paginates native GETs via stdin', async () => {
@@ -376,7 +438,7 @@ it('does not accept bot results, unconfirmed pages, oversize output or permissio
   await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
   configure({ denied: true })
   await expect(channel.collect(source, null, current)).rejects.toMatchObject({
-    code: 'FEISHU_CLI_LOGIN_REQUIRED', message: expect.not.stringContaining('private')
+    code: 'FEISHU_CLI_ACCESS_UNCONFIRMED', message: expect.not.stringContaining('private')
   })
   expect(fetch).not.toHaveBeenCalled()
 })
