@@ -1162,6 +1162,29 @@ export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: stri
   return !entry.browserInput && agentSteerCanCancel(entry, inFlightId, ownerKey)
 }
 
+type SteerAgentOwner = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'kind' | 'hostId' | 'control'>
+
+function unboundComposerDraft(entry: AgentSteerQueueEntry): boolean {
+  return !entry.mainThread && !entry.resumeInputIntent && !entry.directInputBinding &&
+    !entry.inputIntakeStarted && entry.promptCondition === null && !entry.reaction &&
+    !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch
+}
+
+// A click on a parked draft may select the original conversation's independent queue.
+// A background wake never calls this to change the carrier or an existing Core condition.
+export function queuedInteractionBinding(session: SteerAgentOwner & Parameters<typeof interactionNativeComposerBinding>[0],
+  entry: AgentSteerQueueEntry, ownerKey: string, inFlightId?: string): AgentSteerQueueEntry['directInputBinding'] {
+  if (!session.pendingInteraction || entry.origin !== 'manual' || !unboundComposerDraft(entry) ||
+      entry.moteMain || entry.taskDelivery || entry.browserRecipient || entry.recoveredSourceInput ||
+      entry.preparationWait || entry.preparationInputNotApplied || entry.errorCode || entry.status !== 'queued' ||
+      entry.execution === 'default' || !steerEntryTargetsRun(entry, session.control.run.runId) ||
+      !agentSteerCanEdit(entry, inFlightId, ownerKey) || !steerOwnerMatches(entry, session)) return
+  const binding = interactionNativeComposerBinding(session, entry.text, Boolean(entry.inputImages?.length))
+  if (!binding) return
+  return { expectedRun: binding.expectedRun, admissionIntent: binding.admissionIntent,
+    ...(entry.inputEpoch === undefined ? {} : { inputEpoch: entry.inputEpoch }) }
+}
+
 function editedQueueImages(entry: AgentSteerQueueEntry, nextText: string, edit?: QueuedImageEdit) {
   if (edit) {
     // Editing an existing intent can retain its original nodes, never introduce a new upload.
@@ -1273,7 +1296,7 @@ function hasOriginalStopAck(entry: AgentSteerQueueEntry) {
 
 // A fresh Send can select a new Run of the original Agent. An already
 // controlled input or Main question owns its own route, independent of the pane.
-function steerOwnerMatches(item: AgentSteerQueueEntry, session: SessionSnapshot | null | undefined): boolean {
+function steerOwnerMatches(item: AgentSteerQueueEntry, session: SessionSnapshot | SteerAgentOwner | null | undefined): boolean {
   if (item.taskRuntimeId && (!item.directInputControl ||
       deriveRuntimeId(useAppStore.getState(), item.directInputControl.hostId) !== item.taskRuntimeId)) return false
   if (item.mainThread || item.directInputBinding) return true
@@ -16836,14 +16859,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       'STALE_AGENT_SESSION', 'The selected message belongs to a different or ambiguous Agent Session. Check the original conversation.')
     const changedReactionRun = entry?.reaction && !entry.inputIntakeStarted && session?.kind === 'agent' &&
       !steerEntryTargetsRun(entry, session.control.run.runId)
-    // Fresh Send may select a Run for an ordinary draft. A quick reply already has its selected Run.
-    if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.mainThread && !entry.resumeInputIntent &&
-        !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
-        !entry.reaction && !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
-      const binding = manualComposerBinding(sessionId, entry.text, 'manual', {
-        ...(entry.originalMember ? { originalSession: session } : {}),
-        ...(entry.taskDelivery ? { taskDelivery: entry.taskDelivery } : {}),
-        ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
+    // A quick reply already has its selected Run. Only unbound ordinary drafts can acquire a new route.
+    if (session?.kind === 'agent' && entry) {
+      const binding = session.pendingInteraction
+        ? queuedInteractionBinding(session, entry, sessionId, get().agentSteerInFlight[sessionId])
+        : entry.freshComposerIntent && unboundComposerDraft(entry) && manualComposerBinding(sessionId, entry.text, 'manual', {
+          ...(entry.originalMember ? { originalSession: session } : {}),
+          ...(entry.taskDelivery ? { taskDelivery: entry.taskDelivery } : {}),
+          ...(entry.moteMain ? { moteMain: entry.moteMain } : {}),
+          ...(entry.execution === undefined ? {} : { execution: entry.execution }),
+          ...(entry.browserInput ? { browserInput: entry.browserInput } : {}),
+          ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}),
+          ...(entry.inputImages ? { inputImages: entry.inputImages } : {}),
+        })
       if (binding) {
         const { inputEpoch: _epoch, ...intent } = binding
         const directInputBinding = entry.originalMember ? { ...intent, ...(entry.inputEpoch === undefined ? {} : { inputEpoch: entry.inputEpoch }) } : binding
@@ -17130,9 +17158,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               (!item.reaction || item.inputIntakeStarted || runId !== undefined && steerEntryTargetsRun(item, runId)) &&
               ((item.mainThread || item.directInputBinding) && explicit || runId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, runId)))
           })
-          // Explicit steer selects its exact intent, leaving queue-only work untouched. Multiple
-          // explicit requests retain their author order in this one queue, including across awaits.
-          const selected = retryEntry ?? pendingEntries?.find(item => drain.explicitSteers.has(item.operationId)) ??
+          // An earlier selection may be parked behind the interaction. Keep its place without
+          // blocking a separately bound input. A pending first save still owns the drain.
+          const selected = retryEntry ?? pendingEntries?.find(item => {
+            if (!drain.explicitSteers.has(item.operationId)) return false
+            const target = item.originalMember ? steerSession(state, sessionId, item) : session
+            return target?.kind !== 'agent' || !target.pendingInteraction || !steerEntryWakesItself(item, target.control.run.runId)
+          }) ??
             pendingEntries?.find(item => item.promptCondition === null && item.execution !== undefined) ?? pendingEntries?.[0]
           if (!selected) {
             if (session?.kind !== 'agent') refuseSelections('UNKNOWN_AGENT_SESSION', 'The original Agent Session disappeared before queue dispatch.')
