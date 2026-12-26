@@ -53,7 +53,7 @@ export function SourcePolicies({ children }: { children: ReactNode }) {
   return <PolicyCatalog.Provider value={{ ...catalog, observe }}>{children}</PolicyCatalog.Provider>
 }
 
-export const automaticCheckHelp = 'While this Host runs, it normally checks about once a minute. Checks continue from saved progress.'
+export const automaticCheckHelp = 'While running, this Host checks about once a minute, more often in active chats where supported. Rate limits apply. It may miss messages withdrawn between checks.'
 
 export function PolicyFields({ adapterId, value, onChange, reported }: {
   reported?: readonly ContextCapability[] | undefined
@@ -111,7 +111,7 @@ export function PolicyControls({ confirmed, value, onChange, creating, document 
           document ? 'This Host checks the latest edit automatically.' : automaticCheckHelp :
         creating && !confirmed?.length ? 'Automatic checks are unconfirmed. Saving now uses On demand.' :
         immediate ? 'Collect once now. Use Collect now when you want an update.' :
-        automatic ? 'Use Collect now, or choose Automatic to check about once a minute while this Host runs.' :
+        automatic ? 'Use Collect now, or choose Automatic for background checks while this Host runs.' :
           archiveOnly ? 'Use Collect now or the CLI. Automatic checks are unavailable on this Host.' :
             'Choose Collect now when you’re ready.'}</small>
     </div>
@@ -124,7 +124,7 @@ export function PolicyControls({ confirmed, value, onChange, creating, document 
         'Start with the last 7 days, then collect new messages.'}</small>
     </div>}
     {!immediate && <small className="source-policy__scope">
-      {archiveOnly ? 'Share saved history by date only. No live sync or Hook runs.' :
+      {archiveOnly ? 'Motes can read saved history only for dates you share. No live sync or Hook runs.' :
         confirmed?.includes('automation') ? 'Applies to new records for you, Motes and Hooks.' : 'Applies to new records only.'}
       {!creating && <> Saved history stays unchanged.{!document && ' Saving full messages does not change the schedule.'}</>}
     </small>}

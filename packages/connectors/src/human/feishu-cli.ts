@@ -325,7 +325,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     async collect(input, cursor, assertCurrent, signal, options) {
       const source = { ...input }
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
-      const page = messagePage(source, cursor)
+      const page = messagePage(source, cursor, !options?.automation && options?.preferLatest)
       const user = await verify(selection(source.accountId), signal)
       const data = await user.read(messages, page.params, assertCurrent)
       return classifyFeishuPage(page, data, user.openId, options?.automation === true,

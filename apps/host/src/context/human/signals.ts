@@ -219,6 +219,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   resourceKeys?: ResourceKeys, addedTopics?: AddedTopic[]) {
   if (!events.length) return 0
   const personal = access !== 'existing' && 'generation' in access
+  const activity = personal ? access.check?.activity : undefined
   // Every writer uses this exact source's ceiling in the write transaction. Grants only
   // narrow reading. Disabling personal checks does not lift a configured retention limit.
   const limited = personal ? access.retention==='metadata' :
@@ -326,6 +327,9 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
       ? privateInsert ??= db.prepare('INSERT INTO personal_signals(seq,source,native,data) VALUES (?,?,?,?)')
       : insert
     writer.run(++next,key,event.id,JSON.stringify(event))
+    // Only an inserted version counts. Its immutable send time excludes old
+    // edits and an overlap that only supplied extra display details.
+    if (activity && event.at <= Date.now() && event.at > (activity.latest ?? -1)) activity.latest = event.at
     if (promoted) {
       rememberDisplay(db,next,event,unboundSignal(promoted))
       if (promoted.mentionLabels?.some(label => label.senderId))

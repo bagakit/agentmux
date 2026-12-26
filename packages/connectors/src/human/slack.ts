@@ -284,7 +284,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       const automation = options?.automation === true
       const source = { ...input }
       checkSource(source)
-      const window = historyWindow(source, cursor, 'exclusive')
+      const window = historyWindow(source, cursor, 'exclusive', !automation && options?.preferLatest)
       const scope = 'conversations.history:' + source.accountId.split(':')[0]
       available(scope)
       const { token, team, self } = await authenticate(source.accountId, signal)

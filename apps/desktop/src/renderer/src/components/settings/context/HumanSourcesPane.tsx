@@ -230,7 +230,7 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
       </div>
       <strong className="context-source-state" aria-live="polite" data-enabled={scheduled && automatic && !outdated && (progress ? !automaticIssue : !issue && !pendingRange)}>
         {enabled && (automatic || scheduled) && <Switch checked={scheduled} aria-label={'Automatic collection · ' + subject}
-          title={editing ? 'Finish editing this source first.' : scheduled ? 'Switch to on-demand collection' : automaticCheckHelp}
+          title={editing ? 'Finish editing this source first.' : scheduled ? 'Switch to on-demand collection' : 'Switch to automatic collection'}
           disabled={editing || tool === 'cancel'} aria-disabled={action.saving || changingTiming || undefined}
           onChange={() => { if (!action.saving && !changingTiming) save({ enabled, continuous: !scheduled, retention }) }} />}
         <SourceAction detail={timingHelp + ' Edit collection timing for this source.'}
@@ -610,7 +610,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
-        <p>Choose the timing beside a source to change it. {automaticCheckHelp} Open More for the last automatic page count and schedule. Saving full messages does not change the schedule.</p>
+        <p>Choose the timing beside a source to change it. {automaticCheckHelp} Checks resume from saved progress. Open More for the last automatic page count and schedule. Saving full messages does not change the schedule.</p>
         <p>With automatic checks and full messages, supported sources also import replies to known threads and cache sender photos from new and saved messages. Photos refresh after 15 days.</p>
         <p>The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>

@@ -203,8 +203,11 @@ export class HumanContext {
     const inline = reactions && channel.inlineReactions === true
     let result: typeof page
     try {
+      const automatic = 'generation' in access && access.check && channel.openLiveWindow && !range &&
+        !isDocumentOnlyChannel(channel.capabilities)
       const read = () => channel.collect({ ...access.source }, start, beforeRead, signal,
-        ...(inline ? [{ automation: false, reactions: true as const }] : []))
+        ...(inline ? [{ automation: false, reactions: true as const }] :
+          automatic ? [{ automation: false, preferLatest: true as const }] : []))
       result = await guardedRead(signal, read)
       page = verifiedPage(result, start, range, channel.capabilities)
     } catch (error) {

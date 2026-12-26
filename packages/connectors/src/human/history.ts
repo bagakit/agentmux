@@ -2,7 +2,9 @@ import { AgentMuxError, parseContextRange, type ContextRange, type ContextSignal
 
 // Keep the native whole-second window across restarts, including the exact
 // millisecond cut for a backfill or the start of a live watch. An absent page means exhausted.
-type Window = { start: number; end: number; range?: ContextRange; liveFrom?: number }
+type Window = { start: number; end: number; range?: ContextRange; liveFrom?: number; newestFirst?: true; review?: number }
+const reviewSeconds = 120
+const reviewItems = 10
 type Progress = { page?: string | null; probe?: string; count?: number }
 type Cursor = Window & Progress
 const encode = ({ accountId, channelId }: ContextSource, window: Cursor) =>
@@ -18,7 +20,7 @@ function backfill(input: ContextRange) {
   return { start: Math.floor(range.from / 1000), end: Math.ceil(range.to / 1000), range }
 }
 
-function restore(source: ContextSource, cursor: string | null): Cursor {
+function restore(source: ContextSource, cursor: string | null, preferLatest = false): Cursor {
   const now = Math.floor(Date.now() / 1000)
   if (cursor === null) return { start: now - 7 * 86400, end: now }
   let saved: Cursor & Pick<ContextSource, 'accountId' | 'channelId'>
@@ -33,6 +35,15 @@ function restore(source: ContextSource, cursor: string | null): Cursor {
   }
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end ||
       start !== bounds.start || end !== bounds.end) return invalid(source)
+  if (saved.newestFirst !== undefined) {
+    if (saved.newestFirst !== true || saved.range) return invalid(source)
+    bounds.newestFirst = true
+  }
+  if (saved.review !== undefined) {
+    if (!bounds.newestFirst || !Number.isSafeInteger(saved.review) ||
+        saved.review < Math.max(start, end - reviewSeconds) || saved.review >= end) return invalid(source)
+    bounds.review = saved.review
+  }
   if (page === null) return bounds
   if (page !== undefined) {
     if (!validToken(page) || !validToken(probe) || !Number.isSafeInteger(count) || count < 1) return invalid(source)
@@ -44,9 +55,10 @@ function restore(source: ContextSource, cursor: string | null): Cursor {
   // A watch opened during its first second may still be within that second.
   // Revisit it with the original millisecond cut, even on immediate retries.
   if (bounds.liveFrom !== undefined && end === start + 1 && now >= start)
-    return { ...bounds, end: Math.max(now, end) }
+    return { start, end: Math.max(now, end), liveFrom: bounds.liveFrom }
   if (now < end) return invalid(source)
-  return { start: end - 1, end: now }
+  const from = preferLatest && bounds.review !== undefined ? bounds.review : end - 1
+  return { start: from, end: now, ...(from === start && bounds.liveFrom !== undefined && { liveFrom: bounds.liveFrom }) }
 }
 
 export function openLiveWindow(source: ContextSource, from: number) {
@@ -57,8 +69,9 @@ export function openLiveWindow(source: ContextSource, from: number) {
 }
 
 export function openHistoryWindow(source: ContextSource, cursor: string | null, input?: ContextRange) {
-  const { start, end, range, liveFrom }: Window = input === undefined ? restore(source, cursor) : backfill(input)
-  return encode(source, { start, end, ...(range && { range }), ...(liveFrom !== undefined && { liveFrom }), page: null })
+  const { start, end, range, liveFrom, newestFirst }: Window = input === undefined ? restore(source, cursor) : backfill(input)
+  return encode(source, { start, end, ...(range && { range }), ...(liveFrom !== undefined && { liveFrom }),
+    ...(newestFirst && { newestFirst }), page: null })
 }
 
 // One checkpoint per doubling interval detects long token cycles with
@@ -91,9 +104,22 @@ export function topicHistory(source: ContextSource, threadId: string, cursor: st
   }
 }
 
-export function historyWindow(source: ContextSource, cursor: string | null, end: 'inclusive-second' | 'exclusive') {
-  const progress = restore(source, cursor)
+// Use only the newest page to bound the next overlap. A whole second is the smallest
+// portable unit. Exclude ties at the budget boundary rather than replaying a busy page.
+function reviewStart(end: number, events: ContextSignal[], more: boolean) {
+  const seconds = events.map(event => Math.floor(event.at / 1000)).sort((a, b) => b - a)
+  if (!seconds.length) return
+  // The last second of an incomplete page may continue on every following page.
+  const floor = seconds.at(-1)! + Number(more)
+  const from = Math.max(end - reviewSeconds, floor, seconds.length > reviewItems ? seconds[reviewItems]! + 1 : 0)
+  if (from < end - 1 && seconds[0]! >= from) return from
+}
+
+export function historyWindow(source: ContextSource, cursor: string | null, end: 'inclusive-second' | 'exclusive', preferLatest = false) {
+  const progress = restore(source, cursor, preferLatest)
   const { page, probe: _, count: __, ...window } = progress
+  // Older tokens used the original ordering. Never change it while following a page.
+  if (!page && !window.range && preferLatest) window.newestFirst = true
   return {
     ...window, page,
     result(items: ContextSignal[], next: string | undefined) {
@@ -104,6 +130,10 @@ export function historyWindow(source: ContextSource, cursor: string | null, end:
       if (!range && items.some(({ at }) => at < window.start * 1000 || at >= until)) return invalid(source)
       const events = range ? items.filter(({ at }) => at >= range.from && at < range.to) :
         window.liveFrom === undefined ? items : items.filter(({ at }) => at >= window.liveFrom!)
+      if (window.newestFirst && !page) {
+        const review = reviewStart(window.end, events, next !== undefined)
+        if (review !== undefined) window.review = review
+      }
       if (next === undefined) return { events, cursor: encode(source, window), more: false }
       const saved = { ...window, ...advance(source, progress, next) }
       return { events, cursor: encode(source, saved), more: true }

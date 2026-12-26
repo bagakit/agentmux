@@ -107,9 +107,11 @@ export type UserContextChannel = {
    * its exhausted cursor advances into the next live window. No I/O. */
   openLiveWindow?(source: ContextSource, from: number): string
   /** Recheck the original authority immediately before each channel read. Only live checks may
-   * request native classification. An unconfirmed lookup leaves history usable, with a safe issue. */
+   * request native classification. An unconfirmed lookup leaves history usable, with a safe issue.
+   * preferLatest hints that an automatic personal check prefers recent changes. Respect any
+   * frozen continuation and original time bounds. It grants no new access or background work. */
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
-    options?: { automation: boolean; reactions?: true; commentId?: string; automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[] }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
+    options?: { automation: boolean; preferLatest?: true; reactions?: true; commentId?: string; automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[] }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
       automationIssue?: string; automationWarning?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
   /** Check at most 20 saved personal originals for newly established native topics.
    * Missing results convey no change. Never infer a topic from a reply or root reference. */

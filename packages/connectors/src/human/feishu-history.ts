@@ -179,16 +179,21 @@ function decodeMessages(data: Record<string, unknown>, chat: string, filter: { r
   return { rows, events, next }
 }
 
-export function messagePage(source: ContextSource, cursor: string | null) {
-  const window = historyWindow(source, cursor, 'inclusive-second')
+export function messagePage(source: ContextSource, cursor: string | null, preferLatest = false) {
+  const window = historyWindow(source, cursor, 'inclusive-second', preferLatest)
   const params = {
-    ...messageOptions, container_id_type: 'chat', container_id: source.channelId,
+    ...messageOptions, ...(window.newestFirst && { sort_type: 'ByCreateTimeDesc' }),
+    container_id_type: 'chat', container_id: source.channelId,
     start_time: String(window.start), end_time: String(window.end), ...(window.page && { page_token: window.page })
   }
   return {
     params, window,
     decode(data: Record<string, unknown>) {
       const { rows, events, next } = decodeMessages(data, source.channelId, window)
+      if (window.newestFirst) {
+        rows.reverse()
+        events.reverse()
+      }
       return { rows, events, result: window.result(events, next) }
     }
   }

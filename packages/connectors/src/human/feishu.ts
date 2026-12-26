@@ -226,7 +226,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     async collect(input, cursor, assertCurrent, signal, options) {
       const automation = options?.automation === true
       const source = { ...input }
-      const page = messagePage(source, cursor)
+      const page = messagePage(source, cursor, !automation && options?.preferLatest)
       const token = await authenticate(source, directory, signal)
       await assertCurrent()
       signal?.throwIfAborted()

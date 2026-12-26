@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { ContextSource, HumanCheckStatus, UserContextChannel } from '@agentmux/core'
+import { savedTime } from './signals.js'
 
 export const interval = 60_000
 export const pageDelay = 1_000
@@ -24,6 +25,8 @@ export type CheckPosition = {
   startedAt: number
   recent: boolean
   supportsRecent: boolean
+  // Transient receipt populated by the archive in this page's transaction.
+  activity?: { latest?: number }
   cursor: string | null
 }
 type Page = { received: number; written: number; more: boolean; cursor: string }
@@ -60,11 +63,17 @@ export class CheckProgress {
     const startedAt = Date.now()
     const row = this.read(key)
     const supportsRecent = !!channel.openLiveWindow
+    const adaptive = supportsRecent && !!channel.capabilities?.includes('history')
     const recentDue = row?.recent_due
+    // Before opening the first recent window its nominal due time also
+    // anchors the pre-sleep lower bound. Keep that exact start, but let a
+    // successful long import yield after two page intervals.
+    const ready = adaptive && state.more && !state.issue && !row?.recent_cursor && recentDue != null
+      ? recentDue - interval + 2 * pageDelay : recentDue
     // Choose the older due time when both pages need more work. A fast
     // continuation must not starve either the full import or the latest page.
     const recent = state.replay || supportsRecent && (!!state.issue || state.more) &&
-      recentDue != null && recentDue <= startedAt && recentDue <= (row?.regular_due ?? startedAt)
+      ready != null && ready <= startedAt && ready <= (row?.regular_due ?? startedAt)
     let cursor = row?.recent_cursor ?? null
     if (recent && cursor === null) {
       // Keep the pre-sleep lower bound. Starting at wall-clock now would
@@ -84,7 +93,7 @@ export class CheckProgress {
       this.db.prepare(`INSERT INTO personal_check_progress(source,recent_cursor) VALUES (?,?)
         ON CONFLICT(source) DO UPDATE SET recent_cursor=excluded.recent_cursor`).run(key, cursor)
     }
-    return { startedAt, recent, supportsRecent, cursor }
+    return { startedAt, recent, supportsRecent, cursor, ...(adaptive && { activity: {} }) }
   }
 
   unavailable(key: string, issue: string) {
@@ -97,13 +106,30 @@ export class CheckProgress {
     return this.read(key)?.recent_cursor === cursor
   }
 
+  // Only new writes on a recent page can start a burst. An overlap or an
+  // empty page cools against the original send time, even after a restart
+  // or a shared observation moves the current version between archives.
+  private activityDelay(key: string, now: number, writtenAt?: number) {
+    const since = now - interval
+    if (writtenAt !== undefined && writtenAt > since && writtenAt <= now) return 5_000
+    // One bounded time-index seek per archive. Ignore future timestamps.
+    const latest = this.db.prepare(`SELECT ${savedTime} AS sent FROM personal_signals
+      WHERE source=:key AND ${savedTime}>:since AND ${savedTime}<=:now
+      UNION ALL SELECT ${savedTime} AS sent FROM signals
+      WHERE source=:key AND ${savedTime}>:since AND ${savedTime}<=:now
+      ORDER BY sent DESC LIMIT 1`).get({ key, since, now })?.sent
+    if (typeof latest !== 'number') return interval
+    return now - latest < 30_000 ? 15_000 : 30_000
+  }
+
   // Runs inside the page transaction, including quota admission. A failure
   // retains the exact automatic cursor and the last committed page counts.
   finish(key: string, check: CheckPosition, outcome: Page | { issue: string; retryAt?: number }) {
     const row = this.read(key)
     const now = Date.now()
     const success = 'cursor' in outcome
-    const next = success && outcome.more ? now + pageDelay : check.startedAt + interval
+    const next = !success ? check.startedAt + interval : outcome.more ? now + pageDelay :
+      check.activity ? now + this.activityDelay(key, now, check.activity.latest) : check.startedAt + interval
     const regular = check.recent ? row?.regular_due : next
     const partial = !success || outcome.more
     const recent = check.recent ? next : check.supportsRecent && partial ? row?.recent_due ?? check.startedAt + interval : null
