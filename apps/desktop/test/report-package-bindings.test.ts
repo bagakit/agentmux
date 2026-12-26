@@ -275,6 +275,21 @@ describe('binding diagnostics follow-up', () => {
     expect(report).not.toHaveProperty('regions.0.sourceReceipt')
   })
 
+  it.each([
+    ['priorRun', 'session', 'keepOriginalSession'],
+    ['accessDenied', 'recovery', 'checkOriginalSpace'],
+    ['lastMatched', 'device', 'reconnectOriginalHost']
+  ])('recommends the action for %s without losing the independent Host failure', async (check, status, action) => {
+    const tab = projection('one', remote.runtimeId), receipt = observedRemote('one')
+    const workbench = { tabs: [tab], layouts: { display: { groups: [{ tabOrder: [tab.id] }] } },
+      sourceTabProjections: [{ ...receipt, source: { ...receipt.source, revision: 4 } }],
+      desktop: { mountedChecks: [{ tabId: tab.id, regionId: tab.regions[0]!.regionId, check }] } }
+    const { query } = fixture({ 'app inspect': { observation: { workbench } } })
+    const result = await reportBindings(query, { details: true })
+    expect(result).toMatchObject({ counts: { connectionFailure: 1 }, actions: { [action]: 1 },
+      regions: [{ inLayout: true, outcome: 'connectionFailure', sourceReceipt: 'position', restoreCheck: check, status, action, cleanup: 'keep' }] })
+  })
+
   it('keeps independent Desktop receipts visible during a configured Host outage', async () => {
     const tabs = ['opening', 'seen', 'matched'].map(id => projection(id, remote.runtimeId))
     const sourceTabProjections = ['seen', 'matched'].map(id => {
