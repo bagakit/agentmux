@@ -20,8 +20,13 @@ export type FeishuProjection = {
   markdown(value: string, style?: FeishuStyle): void
   code(value: string, style?: FeishuStyle, language?: unknown): void
   media(id: unknown, kind: MediaKind, name?: string): boolean
-  table(header: string[], rows: string[][], markdownColumns: number[], align?: (Alignment | null)[]): void
+  table(header: string[], rows: string[][], markdownColumns: number[], align?: (Alignment | null)[],
+    originalRows?: () => string[][]): void
   columns?(columns: FeishuNode[], render: (column: FeishuNode) => void): void
+}
+
+export function oversizedTable(out: FeishuProjection) {
+  out.text('Table too large to display. See the original content.', {role:'note'})
 }
 
 export function styled(out: FeishuProjection) {

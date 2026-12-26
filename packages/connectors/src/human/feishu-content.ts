@@ -5,7 +5,7 @@ import { projectSchedule, scheduleLabels } from './feishu-schedule.js'
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
-import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled, webLink,
+import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, oversizedTable, resourceKey, styled, webLink,
   type ButtonAppearance, type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
 
 export function feishuSenderName(sender: Node) {
@@ -134,7 +134,7 @@ function projectPostContent(content: unknown, out: FeishuProjection, supplementa
     const caption = paragraph ?? postCaption(value)
     switch (value.tag) {
       case 'text': return projectMentionText(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, out, style)
-      case 'table': return projectFeishuCard(value, out)
+      case 'table': return projectFeishuCard(value, out, supplemental)
       case 'img': case 'image': return attachment(value, 'image', out)
       case 'media': case 'video': return attachment(value, 'video', out)
       case 'file': case 'audio': return attachment(value, value.tag, out)
@@ -429,12 +429,21 @@ function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], ca
       parts.push({ kind, resourceId: id, ...(label && { name: label }) })
       return true
     },
-    table(header, rows, markdownColumns, align) {
-      if (!header.length || header.length * (rows.length + 1) > 2048) return
+    table(header, rows, markdownColumns, align, originalRows) {
+      if (!header.length) return
+      if (header.length * (rows.length + 1) > 2048) return oversizedTable(projection)
       const table = { kind: 'table' as const, header, rows, ...(markdownColumns.length && { markdownColumns }),
         ...(rich === 'structured' && align?.some(Boolean) && { align }) }
       const value = contextTableText(table)
-      if (value.trim() && value.length <= 65536) parts.push(table)
+      if (value.length > 65536) {
+        // Retry only these cells. Keep styles, attachments and other mentions intact.
+        if (!originalRows) return oversizedTable(projection)
+        table.rows = originalRows()
+        if (contextTableText(table).length > 65536) return oversizedTable(projection)
+        text('Table too large with expanded names. Showing original mentions.', {role:'note'})
+        projection.separate()
+      }
+      if (value.trim()) parts.push(table)
     }
   }
   projectBody(event.kind, body, projection, event.nativeType)

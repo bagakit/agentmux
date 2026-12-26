@@ -1,4 +1,4 @@
-import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled,
+import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, oversizedTable, resourceKey, styled,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
 import { projectMentionText } from './feishu-mentions.js'
@@ -67,15 +67,19 @@ function cell(value: unknown, inline: (node: Node) => string, depth = 0): string
   return cell(node.data ?? node.text ?? content(node) ?? node.label ?? node.name, inline, depth + 1)
 }
 
-function table(node: Node, out: FeishuProjection, inline: (node: Node) => string) {
+function table(node: Node, out: FeishuProjection, inline: (node: Node, labels: FeishuProjection['labels']) => string,
+  includeNotice: boolean) {
   if (out.collecting || !array(node.columns) || !Array.isArray(node.rows)) return
   const columns = new Map<string, Node>()
   for (const field of node.columns) if (object(field) && nonblank(field.name)) columns.set(field.name, field)
-  if (!columns.size || columns.size * (node.rows.length + 1) > 2048) return
+  if (!columns.size) return
+  const oversized = columns.size * (node.rows.length + 1) > 2048
   if (out.probe) {
-    if (out.probe.mode === 'any') out.probe.found()
+    // A notice must not displace readable translations or their attachments.
+    if (out.probe.mode === 'any' && (!oversized || includeNotice)) out.probe.found()
     return
   }
+  if (oversized) return oversizedTable(out)
   const keys = [...columns.keys()]
   const markdownColumns: number[] = []
   const header = keys.map((key, index) => {
@@ -87,7 +91,10 @@ function table(node: Node, out: FeishuProjection, inline: (node: Node) => string
     const field = columns.get(key)!
     return alignment(field.horizontal_align ?? field.horizontalAlign) ?? null
   }) : undefined
-  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key], inline))), markdownColumns, align)
+  const rows = node.rows.filter(object)
+  const render = (labels: FeishuProjection['labels']) =>
+    rows.map(row => keys.map(key => cell(row[key], value => inline(value, labels))))
+  out.table(header, render(out.labels), markdownColumns, align, out.labels.size ? () => render(new Map()) : undefined)
 }
 
 function buttonAppearance(type: unknown) {
@@ -151,7 +158,7 @@ function codeText(node: Node) {
 /** Only the selected language and the visible branches of a card own parts.
  * A callback, form value or attached metadata cannot become a message link
  * or media reference. Collection uses this same traversal for native keys. */
-export function projectFeishuCard(body: Node, target: FeishuProjection) {
+export function projectFeishuCard(body: Node, target: FeishuProjection, includeTableNotice = false) {
   const cache = () => ({any:new WeakMap<object, boolean>(), text:new WeakMap<object, boolean>()})
   const primary = cache()
   const supplemental = cache()
@@ -166,11 +173,11 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     visibility = primary
     return result != null && fallback && visible(fallback, 0) ? undefined : result
   }
-  function cellText(node: Node) {
+  function cellText(node: Node, labels: FeishuProjection['labels']) {
     let value = ''
     const append = (text: string) => { value += text }
     visit(node, 0, {
-      rich:false, labels:target.labels, ...(target.rawMentions && {rawMentions:true}), text:append, code:append, markdown:append,
+      rich:false, labels, ...(target.rawMentions && {rawMentions:true}), text:append, code:append, markdown:append,
       link(_href, text) { append(text) },
       separate() { if (value && !value.endsWith('\n')) append('\n') },
       media() { return true }, table() {}
@@ -245,7 +252,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         if (styled(out)) out.text('───', {role:'divider'})
         else out.text('\n')
         return
-      case 'table': if (!inline || out === target || out.probe) table(node, out, cellText); return
+      case 'table': if (!inline || out === target || out.probe) table(node, out, cellText, extra || includeTableNotice); return
       case 'code_block': if (!out.collecting) out.code(codeText(node), style, node.language); return
       case 'code_span': {
         if (out.collecting) return
