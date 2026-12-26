@@ -57,8 +57,8 @@ const timingLine = (path: object = clock, extra: object = {}, response = 'respon
 }) + '\n'
 
 async function observe(chunks: Buffer[], report?: (key: string, ms: number) => void) {
-  const events: [string, number][] = []
-  const source = codexTimingStream(report ?? ((key, ms) => events.push([key, ms])))
+  const events: [string, number, number][] = []
+  const source = codexTimingStream(report ?? ((key, ms, engineMs) => events.push([key, ms, engineMs])))
   const output: Buffer[] = []
   const sink = source.pipe(codexDiagnosticStream(['private-credential']))
   sink.on('data', value => output.push(Buffer.from(value)))
@@ -105,7 +105,7 @@ it('uses the native target and structured event independently of diagnostic pros
   const line = timingLine().replace('TRACE', 'DEBUG').replace('responses websocket timing', 'metrics')
   const unrelated = line.replace('responsesapi.websocket_timing', 'other')
   const result = await observe([Buffer.from(unrelated + line)])
-  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5]])
+  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5, 123]])
   expect(result.bytes).toHaveLength(0)
 })
 
@@ -113,7 +113,7 @@ it('separates fragmented native timing from non-UTF8 and redacted preparation ou
   const ordinary = Buffer.from('{"level":"ERROR","fields":{"message":"responses websocket timing"},"target":"other"}\r\n')
   const bytes = Buffer.concat([ordinary, Buffer.from('private-credential\n' + timingLine()), Buffer.from([255, 128, 0])])
   const result = await observe(Array.from(bytes, byte => Buffer.from([byte])))
-  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5]])
+  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5, 123]])
   expect(result.bytes).toEqual(Buffer.concat([ordinary, Buffer.from('[redacted]\n'), Buffer.from([255, 128, 0])]))
 })
 
@@ -128,7 +128,7 @@ it('discards warmup, missing, invalid, oversized and unattributable clocks witho
   const diagnostic = Buffer.from('{' + 'x'.repeat(150_000) + '\n')
   const input = Buffer.concat([Buffer.from(bad.join('')), diagnostic, Buffer.from(timingLine() + 'tail')])
   const result = await observe(Array.from({ length: Math.ceil(input.length / 113) }, (_, i) => input.subarray(i * 113, (i + 1) * 113)))
-  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5]])
+  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5, 123]])
   expect(result.bytes).toEqual(Buffer.concat([diagnostic, Buffer.from('tail')]))
   expect((await observe([Buffer.from(timingLine() + 'ok')], () => { throw new Error('observer unavailable') })).bytes.toString()).toBe('ok')
 })

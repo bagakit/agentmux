@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeTimings, reportDecodeTiming } from '../src/decode-timing.js'
 import { OUTPUT_WINDOW_MS } from '../src/output-throughput.js'
@@ -20,6 +21,7 @@ afterEach(async () => {
 
 it('keeps lookup read-only and takes no dependency on an available writer or database', async () => {
   using absent = decodeTimings()
+  expect(absent.response(first)).toBeUndefined()
   expect(absent.get(first)).toBeUndefined()
   reportDecodeTiming(first, -1)
   reportDecodeTiming('raw', 23)
@@ -48,4 +50,127 @@ it('rejects conflicting evidence without poisoning a different response and expi
   const files = await readdir(root)
   expect(files).toHaveLength(1)
   expect((await stat(join(root, files[0]!))).size).toBeLessThan(64 * 1024)
+})
+
+it('retains engine evidence for one day without renewing either clock on duplicate delivery', () => {
+  const now = fixtureEpoch(20000), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  reportDecodeTiming(first, 25, 34.5)
+  clock.mockReturnValue(now + OUTPUT_WINDOW_MS)
+  reportDecodeTiming(first, 25)
+  using cold = decodeTimings()
+  expect(cold.get(first)).toBeUndefined()
+  expect(cold.response(first)).toEqual({ generationMs: 25, engineMs: 34.5 })
+  clock.mockReturnValue(now + fixtureEpoch(1) - 1)
+  reportDecodeTiming(first, 25, 34.5)
+  using retained = decodeTimings()
+  expect(retained.response(first)).toEqual({ generationMs: 25, engineMs: 34.5 })
+  clock.mockReturnValue(now + fixtureEpoch(1))
+  using expired = decodeTimings()
+  expect(expired.response(first)).toBeUndefined()
+})
+
+it('keeps independent generation evidence on missing, invalid or contradictory engine clocks', () => {
+  reportDecodeTiming(first, 25, 12)
+  reportDecodeTiming(second, 25)
+  using reader = decodeTimings()
+  expect(reader.response(first)).toEqual({ generationMs: 25 })
+  expect(reader.response(second)).toEqual({ generationMs: 25 })
+  reportDecodeTiming(second, 25, 44)
+  expect(reader.response(second)).toEqual({ generationMs: 25, engineMs: 44 })
+  reportDecodeTiming(second, 25, 45)
+  reportDecodeTiming(second, 25, 44)
+  expect(reader.response(second)).toEqual({ generationMs: 25 })
+  expect(reader.get(second)).toBe(25)
+  reportDecodeTiming(second, 26, 44)
+  reportDecodeTiming(second, 25, 44)
+  expect(reader.response(second)).toBeUndefined()
+  expect(reader.get(second)).toBeUndefined()
+})
+
+it('shares a single commit with the legacy reader and tolerates its cleanup, conflicts and writer lock', () => {
+  const now = fixtureEpoch(20000), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  using old = new DatabaseSync(join(root, 'decode.sqlite'))
+  old.exec('CREATE TABLE timing (key BLOB PRIMARY KEY, seen INTEGER NOT NULL, ms REAL) WITHOUT ROWID')
+  const write = old.prepare('INSERT INTO timing VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET ms=NULL WHERE timing.ms != excluded.ms')
+  const read = old.prepare('SELECT ms FROM timing WHERE key=?')
+  const key = Buffer.from(first, 'hex')
+  write.run(key, now, 11)
+  using legacy = decodeTimings()
+  expect(legacy.response(first)).toEqual({ generationMs: 11 })
+  reportDecodeTiming(first, 11, 55)
+  const version = () => Number(old.prepare('PRAGMA data_version').get()!.data_version)
+  const before = version()
+  reportDecodeTiming(second, 22, 66)
+  expect(version()).toBe(before + 1)
+  expect(read.get(Buffer.from(second, 'hex'))?.ms).toBe(22)
+  write.run(key, now, 15)
+  clock.mockReturnValue(now + OUTPUT_WINDOW_MS)
+  old.prepare('DELETE FROM timing WHERE seen <= ?').run(now)
+  using reader = decodeTimings()
+  expect(reader.response(first)).toBeUndefined()
+  expect(reader.response(second)).toEqual({ generationMs: 22, engineMs: 66 })
+  old.exec('BEGIN IMMEDIATE')
+  reportDecodeTiming(second, 22, 77)
+  old.exec('ROLLBACK')
+  expect(reader.response(second)).toEqual({ generationMs: 22, engineMs: 66 })
+})
+
+it('reconciles a legacy reinsert with the retained response without refreshing the five-minute clock', () => {
+  const now = fixtureEpoch(20000), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  reportDecodeTiming(first, 11, 55)
+  reportDecodeTiming(second, 22, 66)
+  using old = new DatabaseSync(join(root, 'decode.sqlite'))
+  const expire = old.prepare('DELETE FROM timing WHERE seen <= ? OR seen > ?')
+  const insert = old.prepare('INSERT INTO timing VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET ms=NULL WHERE timing.ms != excluded.ms')
+  function legacyReport(at: number, key: string, ms: number) {
+    clock.mockReturnValue(at)
+    expire.run(at - OUTPUT_WINDOW_MS, at)
+    insert.run(Buffer.from(key, 'hex'), at, ms)
+  }
+  legacyReport(now + OUTPUT_WINDOW_MS, first, 11)
+  using duplicate = decodeTimings()
+  expect(duplicate.get(first)).toBeUndefined()
+  expect(duplicate.response(first)).toEqual({ generationMs: 11, engineMs: 55 })
+
+  legacyReport(now + OUTPUT_WINDOW_MS, second, 23)
+  using conflict = decodeTimings()
+  expect(conflict.get(second)).toBeUndefined()
+  expect(conflict.response(second)).toBeUndefined()
+  legacyReport(now + OUTPUT_WINDOW_MS * 2, second, 22)
+  using repeated = decodeTimings()
+  expect(repeated.get(second)).toBeUndefined()
+  expect(repeated.response(second)).toBeUndefined()
+
+  legacyReport(now + fixtureEpoch(1), second, 28)
+  using fresh = decodeTimings()
+  expect(fresh.get(second)).toBe(28)
+  expect(fresh.response(second)).toEqual({ generationMs: 28 })
+  expect(fresh.response(first)).toBeUndefined()
+})
+
+it('evicts oldest diagnostics before recent usage when the shared cache approaches two MiB', async () => {
+  const now = fixtureEpoch(20000), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  reportDecodeTiming(first, 25, 34)
+  clock.mockReturnValue(now + OUTPUT_WINDOW_MS + 1)
+  reportDecodeTiming(second, 11, 15)
+  const path = join(root, 'decode.sqlite')
+  using seed = new DatabaseSync(path)
+  const pages = seed.prepare('PRAGMA page_count')
+  const insert = seed.prepare('INSERT INTO response VALUES (?, ?, 1, 2)')
+  seed.exec('BEGIN')
+  for (let i = 0; Number(pages.get()!.page_count) < 480; i += 64) {
+    for (let j = 0; j < 64; j++) {
+      const digest = Buffer.alloc(32)
+      digest.writeUInt32BE(i + j)
+      insert.run(digest, now + 1)
+    }
+  }
+  seed.exec('COMMIT')
+  const newest = 'c'.repeat(64)
+  reportDecodeTiming(newest, 17, 25)
+  using reader = decodeTimings()
+  expect(reader.response(first)).toBeUndefined()
+  expect(reader.get(second)).toBe(11)
+  expect(reader.response(newest)).toEqual({ generationMs: 17, engineMs: 25 })
+  expect((await stat(path)).size).toBeLessThanOrEqual(2 * 1024 * 1024)
 })

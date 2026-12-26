@@ -159,7 +159,7 @@ it('keeps server timing out of preparation and observes it on the original backe
     children[1]!.emit('exit', 0, null)
     children[0]!.stderr.write(line(false))
     expect(current().state).toBe('detached')
-    expect(boundary.timing).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/u), 51.5)
+    expect(boundary.timing).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/u), 51.5, 76)
     // A spawned thread shares its parent's backend and Session but owns its engine clock.
     const child = await outputProviders.find(provider => provider.id === 'codex')!.open('rollout.jsonl', async () => ({
       type: 'session_meta', payload: { id: 'child', session_id: 'original-session', subagent_history_start_ordinal: 1 }
@@ -172,7 +172,7 @@ it('keeps server timing out of preparation and observes it on the original backe
     expect(receipt?.timingKey).toBeTruthy()
     expect(boundary.timing.mock.calls[0]![0]).not.toBe(receipt!.timingKey)
     children[0]!.stderr.write(line(false, 'child', 36))
-    expect(boundary.timing).toHaveBeenNthCalledWith(2, receipt!.timingKey, 36)
+    expect(boundary.timing).toHaveBeenNthCalledWith(2, receipt!.timingKey, 36, 76)
     expect(Buffer.concat(originalBytes).toString()).toBe('prepare [redacted]\n{partial')
   } finally { endpoint.resolve([{ endpoint: 'ws://127.0.0.1:12345' }]) }
 })
