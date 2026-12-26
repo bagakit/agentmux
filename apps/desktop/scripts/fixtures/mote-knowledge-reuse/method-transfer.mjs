@@ -23,18 +23,18 @@ function score(plan, rows) {
   writers.forEach(check)
   const probes = readers(rows)
   probes.forEach(check)
-  assert.equal(seen.size, 78)
+  assert.equal(seen.size, 48)
   const summary = {}
   for (const arm of arms) {
     const tests = probes.filter(x => x.arm === arm)
     const hit = x => rows[x.id].choice === x.key
     const main = tests.filter(x => !x.swap)
     const swap = tests.filter(x => x.swap)
-    assert.equal(new Set(main.map(x => x.q)).size, 24)
+    assert.equal(new Set(main.map(x => x.q)).size, 12)
     assert.equal(swap.length, 6)
     const groups = list => [...new Set(list.map(x => x.group))].filter(g => list.filter(x => x.group === g).every(hit))
     const stages = [1, 2, 3, 4].map(i => main.filter(x => x.stage === i).filter(hit).length)
-    const pairs = main.filter(x => x.stage === 1 && swap.some(y => y.q === x.q))
+    const pairs = main.filter(x => x.stage === 1)
     const flips = pairs.filter(x => hit(x) && hit(swap.find(y => y.q === x.q))).length
     const subset = Object.values(rows).filter(r => r.id.startsWith(arm + '-'))
     const tokens = field => subset.reduce((n, r) => n + r.usage[field], 0)
@@ -63,7 +63,7 @@ function selfTest() {
   const tests = readers(rows)
   tests.forEach(fill)
   const ok = score(plan, rows)
-  assert.equal(ok.paired.both, 30)
+  assert.equal(ok.paired.both, 18)
   assert.equal(ok.baseline.flips, 3)
   assert.equal(ok.candidate.fourCells.length, 3)
   for (const x of tests.filter(t => t.swap)) {
@@ -84,11 +84,11 @@ function selfTest() {
   const wrong = tests.find(t => t.arm === 'candidate' && t.swap && t.stage === 1)
   rows[wrong.id].choice = 'D'
   const result = score(plan, rows)
-  assert.equal(result.candidate.main, 24)
+  assert.equal(result.candidate.main, 12)
   assert.equal(result.candidate.flips, 2)
   assert.equal(result.candidate.fourCells.length, 2)
   assert.equal(result.paired.onlyBaseline, 1)
-  console.log('Self-test only: 24 core + 6 swap probes per arm. Missing, reused, crossed, stale and wrong-answer controls passed.')
+  console.log('Self-test only: 12 core + 6 swap probes per arm. Missing, reused, crossed, stale and wrong-answer controls passed.')
 }
 
 const [mode, directory] = process.argv.slice(2)

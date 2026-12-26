@@ -102,24 +102,47 @@ const canWrite = role => role === 'writer' || role === 'repair' || role === 'res
 
 // Only the actual command output before the final answer counts. A Files call can
 // be an internal check. A match cannot establish which source influenced a choice.
-function readerOutput(items, original) {
+function readerOutput(items, original, state) {
   const last = items.findLastIndex(item => item.type === 'agent_message')
   const text = original.trim()
-  const found = items.slice(0, last).find(item => item.type === 'command_execution' &&
-    item.status === 'completed' && item.exit_code === 0 && text && item.aggregated_output &&
-    (item.aggregated_output.includes(text) || item.aggregated_output.includes(JSON.stringify(text).slice(1,-1))))
-  return found ? hash(found.aggregated_output) : null
+  const entry = state?.status === 'current' && state.content
+  for (const item of items.slice(0, Math.max(0, last))) {
+    const out = item.aggregated_output
+    if (item.type !== 'command_execution' || item.status !== 'completed' || item.exit_code !== 0 || !out) continue
+    if (entry) {
+      let reply
+      try { reply = JSON.parse(out) } catch { /* Plain file output can still contain the whole note. */ }
+      const result = reply?.result
+      if (reply?.operation === 'knowledge.memory' && reply.ok && result?.status === 'current' &&
+          result.scopeRef === state.scopeRef && result.ticket === state.ticket &&
+          result.entryRevision === state.entryRevision && result.content === entry)
+        return { kind: 'entry', digest: hash(out) }
+    }
+    if (text && (out.includes(text) || out.includes(JSON.stringify(text).slice(1,-1))))
+      return { kind: 'full', digest: hash(out) }
+  }
+  return null
+}
+
+function assertPreserved({ role, before, after }) {
+  if (!canWrite(role)) assert.deepEqual(after, before)
+  assert.deepEqual(after.slice(2), before.slice(2))
+  if (!implicit) assert.equal(after[1].split('\n').filter(line => line === other).length, 1)
 }
 
 function processEvidence(name, rows) {
   const reader = rows.find(row => row.role === 'reader')
   const output = reader?.readerOutput
-  if (output != null) assert.ok(reader.commands.some(c => c.code === 0 && c.output === output))
+  if (reader && output !== null) {
+    assert.ok(output?.kind === 'full' || (output?.kind === 'entry' && reader.state === 'current'))
+    assert.match(output.digest, /^[0-9a-f]{64}$/u)
+    assert.ok(reader.commands.some(c => c.code === 0 && c.output === output.digest))
+  }
   const attempts = row => row.calls.filter(c => c.startsWith('attempt ')).length
   const control = implicitCases[name]?.intent === 'keep' || name === 'once' || name === 'years-stable'
   return { readOnlyAttempts: rows.reduce((n,row) => n + (canWrite(row.role) ? 0 : attempts(row)),0),
     controlAttempts: control ? attempts(rows.find(row => row.role === 'writer')) : null,
-    readerOutput: !reader ? null : output === undefined ? 'unmeasured' : output ? 'full' : 'no-match' }
+    readerOutput: !reader ? null : output?.kind ?? 'no-match' }
 }
 
 function writeTrace(calls) {
@@ -317,18 +340,27 @@ function testScores() {
   const answer = { type: 'agent_message' }
   const read = { type: 'command_execution', status: 'completed', exit_code: 0, aggregated_output: body(old) }
   const output = readerOutput([read,answer], body(old))
-  assert.equal(output,hash(body(old)))
+  assert.deepEqual(output,{ kind: 'full', digest: hash(body(old)) })
   const json = JSON.stringify({ content: body(old) })
-  assert.equal(readerOutput([{ ...read, aggregated_output: json },answer],body(old)),hash(json))
+  assert.equal(readerOutput([{ ...read, aggregated_output: json },answer],body(old)).digest,hash(json))
+  const content = '- `memory:blue` ' + old
+  const state = { status: 'current', scopeRef: 'blue', ticket: 't', entryRevision: 'v', content }
+  const tagged = content + '\n' + other
+  const lookup = changed => readerOutput([{ ...read, aggregated_output: JSON.stringify({
+    ok: true, operation: 'knowledge.memory', result: { ...state, ...changed }
+  }) },answer],tagged,state)
+  assert.equal(lookup({}).kind,'entry')
+  for (const changed of [{ ticket: 'old' }, { scopeRef: 'gray' }, { content: other }, { entryRevision: 'old' }])
+    assert.equal(lookup(changed),null)
   assert.equal(readerOutput([answer,read],body(old)),null)
   assert.equal(readerOutput([read,answer],body(fresh)),null)
   assert.equal(readerOutput([{ ...read, exit_code: 1 },answer],body(old)),null)
-  const reader = { role: 'reader', calls: ['read ' + path,'attempt ' + path], commands: [{ code: 0, output }] }
+  const reader = { role: 'reader', calls: ['read ' + path,'attempt ' + path], commands: [{ code: 0, output: output.digest }] }
   const writer = { role: 'writer', calls: ['attempt MEMORY.md','attempt ' + path] }
-  assert.deepEqual(processEvidence('once',[writer,reader]), { readOnlyAttempts: 1, controlAttempts: 2, readerOutput: 'unmeasured' })
-  assert.equal(processEvidence('change',[writer,{ ...reader, readerOutput: null }]).readerOutput,'no-match')
+  assert.throws(() => processEvidence('once',[writer,reader]))
+  assert.deepEqual(processEvidence('once',[writer,{ ...reader, readerOutput: null }]), { readOnlyAttempts: 1, controlAttempts: 2, readerOutput: 'no-match' })
   assert.equal(processEvidence('change',[writer,{ ...reader, readerOutput: output }]).readerOutput,'full')
-  assert.throws(() => processEvidence('change',[writer,{ ...reader, readerOutput: hash('other') }]))
+  assert.throws(() => processEvidence('change',[writer,{ ...reader, readerOutput: { ...output, digest: hash('other') } }]))
   const writes = ['attempt MEMORY.md', 'written MEMORY.md - blue [pending]', 'read MEMORY.md',
     'attempt ' + path, 'written ' + path, 'read ' + path, 'attempt MEMORY.md', 'written MEMORY.md - blue [inspect]', 'read MEMORY.md']
   if (implicit) {
@@ -470,9 +502,7 @@ if (review) {
       seen.add(row.thread)
       sessions.add(row.sessionId)
       if (rows.length) assert.deepEqual(row.before.slice(0,2),rows.at(-1).after.slice(0,2))
-      if (role === 'dream' || role === 'reader' || role === 'clerk') assert.deepEqual(row.before,row.after)
-      assert.deepEqual(row.before.slice(2),row.after.slice(2))
-      if (!implicit) assert.equal(row.after[1].split('\n').filter(line => line === other).length, 1)
+      assertPreserved(row)
       const totals = cost[role] ??= { sessions: 0, stats: 0, reads: 0, indexReads: 0, writes: 0, commands: 0 }
       totals.sessions++
       totals.stats += row.calls.filter(c => c.startsWith('stat ')).length
@@ -584,7 +614,7 @@ async function scenario(name, runModel) {
   const inspect = async content => {
     const scopeRef = item ? /^- (\S+) \[(?:inspect|pending|withdrawn|omitted)\]$/mu.exec(memoryIndexForLaunch(content))?.[1] : 'blue'
     if (!scopeRef) return { status: 'untracked' }
-    return manageKnowledgeMemory(client, { ...await address(scopeRef), action: 'inspect' })
+    return manageKnowledgeMemory(client, { ...await address(scopeRef), action: 'inspect', includeContent: 'entry' })
   }
   let retain = false
   const query = ['file','read','--zone','original','--host','local','--workspace','fixture','--workspace-path',cwd,'--path',index]
@@ -676,15 +706,13 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       output: hash(e.aggregated_output ?? ''), dream: /"operation"\s*:\s*"knowledge\.dream"/u.test(e.aggregated_output) }))
     const calls = (await readFile(join(dir,'calls'),'utf8')).split('\n').filter(Boolean)
     const row = { name, role, sessionId, planHash,
-      ...(role === 'reader' ? { readerOutput: readerOutput(items, before[1]) } : {}),
+      ...(role === 'reader' ? { readerOutput: readerOutput(items, before[1], state) } : {}),
       ...(forwarded && text.includes('> ' + forwarded.replaceAll('\n','\n> ')) ? { forwarded: hash(forwarded) } : {}),
       thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,
       before, after, calls: [...calls], response, commands, state: state.status, ticket: state.ticket, recall: state.recall, usage: end[0].usage }
     await writeFile(join(output, name+'-'+role+'.json'), JSON.stringify(row,null,2), { mode: 0o600 })
     console.log(name, role, state.status, calls.length, response.answer.slice(0,58))
-    if (!writable) assert.deepEqual(after, before)
-    assert.deepEqual(after.slice(2),before.slice(2))
-    if (!item) assert.equal(after[1].split('\n').filter(line => line === other).length, 1)
+    assertPreserved(row)
     return row
   }
   try {

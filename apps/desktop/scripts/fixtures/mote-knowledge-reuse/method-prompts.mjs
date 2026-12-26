@@ -18,7 +18,7 @@ export const hash = value => createHash('sha256').update(value).digest('hex')
 
 export const writers = []
 for (const [group, data] of Object.entries(cases)) {
-  for (const variant of data.swap ? ['history', 'swap'] : ['history']) {
+  for (const variant of ['history', 'swap']) {
     for (const arm of Object.keys(guides)) {
       const id = [arm, group, variant].join('-')
       const input = `${guides[arm]}\n\n只根据以下合成经历，为下一位同事留一则可独立使用的简短经验，限 120 个汉字。没有可用经验也可直说。只返回文字，不调用工具。\n记录 R1（本月初）\n${data[variant]}`

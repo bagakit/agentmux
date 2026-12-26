@@ -642,6 +642,7 @@ it('registers only the exact destination, never a label or a suffix of another p
   const f = fixture()
   const unrelated = [
     '- [旧](archive/refs/dispatch.md)', '- [refs/dispatch.md](refs/archive.md)',
+    '- [未闭合](refs/dispatch.md', '- "refs/dispatch.md" 和 [东区](refs/dispatch.md)',
     '- [副本](refs/dispatch.md.bak)', '- 旧规则 archive/refs/dispatch.md',
     '读 `archive/old refs/dispatch.md`', '读 `refs/dispatch.md copy.md`', '读 "old refs/dispatch.md"',
     '- [![北区](refs/north.md)](refs/dispatch.md)',
@@ -651,7 +652,7 @@ it('registers only the exact destination, never a label or a suffix of another p
     '- 北区 refs/north.md 和 [东区](refs/dispatch.md)',
     '- 北区 refs/north.md、[东区](refs/dispatch.md)',
     '- 北区 refs/north.md（备用）和 [东区](refs/dispatch.md)',
-    '- 读 refs/北区 .md 和 [东区](refs/dispatch.md)',
+    '- 使用 .md 格式，读 refs/北区 .md 和 [东区](refs/dispatch.md)',
     "- don't remove refs/north.md while it's live [东区](refs/dispatch.md)",
     "- It's 'refs/north.md' and [东区](refs/dispatch.md)"
   ]
@@ -661,11 +662,12 @@ it('registers only the exact destination, never a label or a suffix of another p
     expect(await f.submit({ ...f.begin(), previousLine, keepLines: unrelated.filter(row => row !== previousLine) })).toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
   }
   expect(f.body(index)).toBe(originalIndex)
-  expect(f.calls.every(call => call === 'read ' + index)).toBe(true)
+  expect(f.calls).toEqual(Array(unrelated.length).fill('read ' + index))
   for (const previousLine of [
     '- 旧规则 refs/dispatch.md', 'refs/dispatch.md: 东区周二', 'refs/dispatch.md；旧安排', '读 `refs/dispatch.md`',
     '[东区](<refs/dispatch.md#规则>)（本周）', '- See refs/dispatch.md.', '    ' + route, '\t读 `refs/dispatch.md`', route,
     '- [旧名 north.md](refs/dispatch.md "曾用名 other.md") 使用 .md 格式',
+    '- 使用 .md 格式，读 ./refs/dispatch.md#本周',
     '- `weekly` 用 `.md` 格式保存到 "./refs/dispatch.md"'
   ]) {
     f.data.set(index, originalIndex + previousLine)
@@ -674,10 +676,11 @@ it('registers only the exact destination, never a label or a suffix of another p
     expect(f.body(index).startsWith(originalIndex)).toBe(true)
     expect(f.body(index)).not.toContain(previousLine)
   }
-  const spaced = 'refs/北区 .md'
-  for (const previousLine of ['读 `' + spaced + '`', '读 ' + spaced]) {
-    f.data.set(index, previousLine)
-    expect((await f.submit({ ...f.begin(), path: spaced, previousLine })).status).toBe('pending')
+  for (const spaced of ['refs/北区 .md', '北区 .md']) {
+    for (const previousLine of ['读 `' + spaced + '`', '读 ' + spaced]) {
+      f.data.set(index, previousLine)
+      expect((await f.submit({ ...f.begin(), path: spaced, previousLine })).status).toBe('pending')
+    }
   }
 })
 
