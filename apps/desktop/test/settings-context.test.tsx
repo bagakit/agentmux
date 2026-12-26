@@ -88,6 +88,9 @@ async function select(index: number) {
   const el = dom.container.querySelector('select')!
   await act(async () => { el.selectedIndex = index; el.dispatchEvent(new Event('change', { bubbles: true })) })
 }
+function subscriptionChoices(root: Element = dom.container) {
+  return [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Local Motes"] button')]
+}
 const noGrants = () => []
 
 beforeEach(() => {
@@ -438,6 +441,8 @@ it('states that Mote reading metadata does not change Host retention', async () 
 
 it('reads one selected page only, syncs the original source explicitly and keeps the Mote review position independent', async () => {
   await render(<Subscriptions {...props} />)
+  expect(dom.container.querySelector('.mote-destination h3')?.textContent).toContain(moteTopics[0]!.title)
+  expect(dom.container.querySelector('.mote-destination :is(select, button)')).toBeNull()
   expect(calls.map(([name]) => name)).toEqual(['context.ls', 'context.sources'])
   await click('Sync next page')
   expect(calls[2]).toEqual(['context.sync', { subscriptionId: 'first' }])
@@ -452,19 +457,63 @@ it('reads one selected page only, syncs the original source explicitly and keeps
 })
 
 it('does not scan all Motes or replace the selected Home with a delayed response', async () => {
-  directory(3)
+  directory(3, true)
   await render(<Subscriptions {...props} />)
   expect(calls).toEqual([])
+  const choices = subscriptionChoices()
+  expect(choices).toHaveLength(3)
+  expect(choices[1]?.textContent).toContain('Archived')
+  expect(dom.container.querySelector('.mote-destination select')).toBeNull()
   const waiting = deferred<UserContextResultMap['context.ls']>()
   vi.mocked(api.userContext.call).mockReturnValueOnce(waiting.promise)
-  await select(1)
-  await select(2)
+  await act(async () => choices[0]!.click())
+  await act(async () => choices[1]!.click())
+  expect(subscriptionChoices().filter(el => el.getAttribute('aria-current') === 'true')).toEqual([choices[1]])
   expect(calls).toHaveLength(2)
   const first = vi.mocked(api.userContext.call).mock.calls[0]![1] as UserContextParamsMap['context.ls']
   expect(calls[0]![1]).not.toEqual(first)
   await act(async () => { waiting.resolve({ subscriptions: [{ ...row(first.target), source: { ...source, channelId: 'oc_wrong' } }], next: null }) })
   expect(dom.container.textContent).toContain('oc_selected')
   expect(dom.container.textContent).not.toContain('oc_wrong')
+})
+
+it('filters a large Subscriptions directory locally and only reads the explicitly chosen namesake', async () => {
+  const extra = Array.from({ length: 200 }, (_, i) => moteTopic('launcher:related-' + i, 'Other ' + i, true))
+  const namesakes = moteTopics.slice(1, 3).map(topic => ({ ...topic, title: 'Design' }))
+  useAppStore.setState({ scratchTopicSnapshots: {
+    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: [...extra, ...namesakes],
+      revision: 2, error: null, reading: false }
+  } })
+  await render(<Subscriptions {...props} />)
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find a Mote"]')!
+  await type('missing', input)
+  expect(dom.container.textContent).toContain('No matching Motes')
+  await type('DESIGN', input)
+  const choices = subscriptionChoices()
+  expect(choices).toHaveLength(2)
+  expect(choices[0]!.textContent).not.toEqual(choices[1]!.textContent)
+  expect(calls).toEqual([])
+  await act(async () => choices[1]!.click())
+  expect(input.value).toBe('')
+  expect(calls.map(([name]) => name)).toEqual(['context.ls', 'context.sources'])
+  expect(choices[1]!.getAttribute('aria-current')).toBe('true')
+  await type('missing', input)
+  expect(dom.container.textContent).toContain('Reviewed through #41')
+  expect(calls).toHaveLength(2)
+})
+
+it('keeps an unavailable Subscriptions target separate from the only remaining Mote', async () => {
+  directory(2)
+  await render(<Subscriptions {...props} />)
+  await act(async () => subscriptionChoices()[1]!.click())
+  calls.length = 0
+  await act(async () => directory(1))
+  expect(dom.container.textContent).toContain('The selected home is unavailable')
+  expect(dom.container.querySelector('[data-subscription]')).toBeNull()
+  expect(calls).toEqual([])
+  await act(async () => subscriptionChoices()[0]!.click())
+  expect(dom.container.textContent).toContain('Reviewed through #41')
+  expect(subscriptionChoices()).toHaveLength(0)
 })
 
 it('keeps a cleared saved source empty across input methods until it is explicitly selected again', async () => {
@@ -571,9 +620,10 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   await click('Enter ID')
   await type('oc_first')
   await dom.click('nav [data-settings-target="context-subscriptions"]')
-  const chooser = dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-subscriptions] select')!
-  expect(chooser.selectedIndex).toBe(1)
-  await act(async () => { chooser.selectedIndex = 2; chooser.dispatchEvent(new Event('change', { bubbles: true })) })
+  const choices = subscriptionChoices()
+  expect(choices[0]?.getAttribute('aria-current')).toBe('true')
+  await act(async () => choices[1]!.click())
+  expect(choices[1]?.getAttribute('aria-current')).toBe('true')
   const second = calls.filter(([method]) => method === 'context.ls').at(-1)
   expect(second?.[1]).not.toEqual(calls[0]![1])
   const reading = () => dom.container.querySelector('[data-settings-pane=context-subscriptions] [aria-label="Reading permissions"]')!
@@ -1166,7 +1216,7 @@ it('routes Sharing to the original Home and grant, then offers the full list wit
   await click('Subscriptions', pane)
   expect(context.mock.calls.slice(1)).toEqual([['context.ls', { target, subscriptionId: 'first' }], ['context.sources', { source }]])
   const subscriptions = dom.container.querySelector('[data-settings-pane=context-subscriptions]:not([hidden])')!
-  expect(subscriptions.querySelector('select')?.selectedIndex).toBe(2)
+  expect(subscriptionChoices(subscriptions)[1]?.getAttribute('aria-current')).toBe('true')
   await click('Show all', subscriptions)
   expect(context.mock.calls.filter(([method]) => method === 'context.ls').at(-1)).toEqual(['context.ls', { target }])
 })
@@ -1331,7 +1381,7 @@ it('keeps sharing observable without a local Home, filters exactly and retries u
 it('opens an external calendar target on the original Home without showing a missing setting', async () => {
   directory(2)
   await render(<Subscriptions {...props} />)
-  await select(2)
+  await act(async () => subscriptionChoices()[1]!.click())
   const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
   const field = JSON.stringify({ target })
   calls.length = 0
