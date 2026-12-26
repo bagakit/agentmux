@@ -44,7 +44,7 @@ import {
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
 import { needsInputReceipt } from '../lib/owned-input-wait'
-import { memberQueueNeedsObservation, observeMemberQueue, wakeMemberQueue, observeVisibleInputReceipts, editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { memberQueueNeedsObservation, observeMemberQueue, wakeMemberQueue, observeVisibleInputReceipts, editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, queuedInteractionBinding, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -714,6 +714,7 @@ export function AgentSessionComposer({
   const delivery = session?.kind === 'agent' ? session.terminalPromptDelivery : undefined
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
+  const pendingSession = requestPending && session?.kind === 'agent' ? session : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
     // A path on the original Host is never a local preview on a mounted member.
     const original = entry.directInputControl ?? entry.resumeInputIntent?.control ?? entry.browserRecipient ?? entry.mainThreadTerminal ?? control
@@ -721,6 +722,7 @@ export function AgentSessionComposer({
     const storageWait = agentInputIntakeWait(ownerKey, entry)
     const imageWait = agentSteerImageDraftRef(control, entry, source?.target)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
+    const interactionSend = pendingSession && queuedInteractionBinding(pendingSession, entry, ownerKey, sendingId)
     const immediateSend = capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate'
     return {
       id: entry.operationId,
@@ -745,7 +747,7 @@ export function AgentSessionComposer({
       cancellable: agentSteerCanCancel(entry, sendingId, ownerKey),
       editable: agentSteerCanEdit(entry, sendingId, ownerKey),
       immediateSend,
-      ...(immediateSend && !structuredInput && capabilities?.promptExecution?.immediate === 'terminal-submit' ? { terminalSend: true as const } : {}),
+      ...(interactionSend ? { interactionSend: true as const } : immediateSend && !structuredInput && capabilities?.promptExecution?.immediate === 'terminal-submit' ? { terminalSend: true as const } : {}),
       preparing: !entry.archived && entry.operationId === sendingId && sendingPhase !== 'submitting',
       sending: !entry.archived && entry.operationId === sendingId && sendingPhase === 'submitting',
       recoveryNotSent,
@@ -763,7 +765,7 @@ export function AgentSessionComposer({
       ...(entry.error ? { error: entry.error } : {}),
       ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}),
     }
-  }, [ownerKey, source, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
+  }, [ownerKey, source, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision, pendingSession])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
   // The same operation ID may now point at a new wait or a different action.

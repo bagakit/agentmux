@@ -24,6 +24,7 @@ export type ComposerQueuedMessage = {
   immediateSend?: boolean
   /** This send targets the current terminal, where the CLI may queue the message. */
   terminalSend?: true
+  interactionSend?: true
   preparationWait?: PromptPreparationRetryProgress
   /** The original control binding, including before its first typed receipt arrives. */
   inputControlled?: boolean
@@ -64,6 +65,7 @@ export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): stri
 }
 
 export function queuedSendDetail(entry: ComposerQueuedMessage): string {
+  if (entry.interactionSend) return '立即发送到原对话，保留当前请求'
   return entry.terminalSend ? '立即提交到原终端，由 Agent 决定何时接收' : '只发送这条原消息'
 }
 
@@ -127,6 +129,8 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
   if (!entry.unconfirmed && entry.errorCode === 'AGENT_PROMPT_PREPARATION_FAILED') return { label: '本次准备未完成', detail: `${entry.error ?? '本次发送的准备步骤未完成。'}${entry.unconfirmed ? '\n这条消息此前是否已提交仍待核实；会保留原操作，不会自动重发。' : ''}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
   if (entry.unconfirmed) return { label: '发送结果待核实', detail: `${entry.error ?? '可能已经输入，但尚未拿到完整确认；请检查原对话和操作，不会自动重发。'}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
   if (!entry.deliverable) return { label: '原 Run 不可投递', detail: entry.error ?? '绑定的 Run 不可用或已改变，不会投递到其他 Run。', busy: false }
+  if (pendingInteraction && entry.interactionSend && entry.wakesItself) return {
+    label: '请求结束后发送', detail: '也可以现在发送这条消息。当前请求仍需单独处理。', busy: false }
   if (entry.awaitingExplicitSend) return { label: '待手动发送', detail: `这条原消息已保留，需你明确发送。${entry.error ? `\n此前记录：${entry.error}` : ''}`, busy: false }
   // Only an entry the queue will wake by itself may promise delivery after the request ends. The copy holds
   // whether the request is still unanswered or already answered awaiting native confirmation, so it never
