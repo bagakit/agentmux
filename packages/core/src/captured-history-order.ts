@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { capturedOrderWriteMode } from './captured-order-format.js'
 import { capturedFrameField } from './captured-body.js'
 import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
@@ -7,6 +8,10 @@ import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderInsertion
 import type { AgentTimelineItem } from './types.js'
 
 import type { CapturedOrderPosition } from './captured-history-contract.js'
+
+function orderWriter(db: DatabaseSync, id: string, epoch: string) {
+  return new CapturedOrderTree(db, id, epoch, capturedOrderWriteMode(db))
+}
 
 type Capture = { epoch: string; sequence: number }
 type IndexCut = { baseline: number; indexed_through: number }
@@ -233,12 +238,12 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
     const existing = capturedOrderCut(db, id, stream)
     if (!existing) {
       db.exec(orderingSchema)
-      seedCurrentOrder(db, new CapturedOrderTree(db, id, stream.epoch), id, stream)
+      seedCurrentOrder(db, orderWriter(db, id, stream.epoch), id, stream)
     } else {
       const tables = db.prepare(`SELECT count(*) AS present FROM sqlite_schema WHERE type='table'
         AND name IN ('captured_order_tree_nodes','captured_order_roots')`).get()
       if (tables?.present !== 2) throw failure()
-      const tree = new CapturedOrderTree(db, id, stream.epoch)
+      const tree = orderWriter(db, id, stream.epoch)
       const root = rootAt(db, id, stream.epoch, existing.indexed_through)
       if (root !== null && !db.prepare('SELECT 1 FROM captured_order_tree_nodes WHERE node_id=? AND session_id=? AND epoch=?')
         .get(root, id, stream.epoch)) throw failure()
@@ -310,7 +315,7 @@ function continueOrderSeed(db: DatabaseSync, id: string, stream: Capture, seed: 
   const stage = db.prepare(`INSERT INTO captured_order_seed_members VALUES (?,?,?,?)
     ON CONFLICT(session_id,epoch,first_sequence) DO UPDATE SET sequence=excluded.sequence`)
   const remember = witnessWriter(db)
-  const tree = new CapturedOrderTree(db, id, stream.epoch)
+  const tree = orderWriter(db, id, stream.epoch)
   const changes: CapturedOrderInsertion[] = []
   let confirmed = scanned
   for (const version of versions.iterate(id, stream.epoch, scanned, through)) {
@@ -371,7 +376,7 @@ export function prepareCapturedOrder(db: DatabaseSync, id: string, epoch: string
       pending = true
     } else if (!cut && stream.sequence <= MAX_ORDER_CATCH_UP) {
       db.exec(orderingSchema)
-      seedCurrentOrder(db, new CapturedOrderTree(db, id, stream.epoch), id, stream)
+      seedCurrentOrder(db, orderWriter(db, id, stream.epoch), id, stream)
       ready = true
     } else if (!cut) {
       db.exec(orderingSchema)
@@ -381,7 +386,7 @@ export function prepareCapturedOrder(db: DatabaseSync, id: string, epoch: string
       const sequence = Math.min(stream.sequence, cut.indexed_through + MAX_ORDER_CATCH_UP)
       const root = rootAt(db, id, stream.epoch, cut.indexed_through)
       const unknown = catchUpCapturedOrder(db, id, { epoch: stream.epoch, sequence }, cut,
-        new CapturedOrderTree(db, id, stream.epoch), root)
+        orderWriter(db, id, stream.epoch), root)
       // An old writer can have retired an uncovered body. Its latest head can
       // still be ordered without promoting any of the uncovered old cuts.
       if (unknown) {
@@ -409,7 +414,7 @@ export function capturedOrderUpdate(db: DatabaseSync, { id, stream, version, cha
       const { item, firstSequence, sequence, revision } = version
       const fact = orderOf(item, firstSequence)
       witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
-      const tree = new CapturedOrderTree(projection, id, stream.epoch)
+      const tree = orderWriter(projection, id, stream.epoch)
       publishBaseline(projection, id, { epoch: stream.epoch, sequence }, tree.insert(null, member(item.id, firstSequence, fact)))
     }
   }
@@ -421,7 +426,7 @@ export function capturedOrderUpdate(db: DatabaseSync, { id, stream, version, cha
     const fact = orderOf(item, firstSequence)
     if (needsWitness) witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
     if (cut.indexed_through === through) return
-    const tree = new CapturedOrderTree(projection, id, stream.epoch)
+    const tree = orderWriter(projection, id, stream.epoch)
     const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
     if (change && cut.indexed_through === stream.sequence) {
       const updated = changeMember(tree, root, item.id, firstSequence, fact, change.previous && orderOf(change.previous, firstSequence))

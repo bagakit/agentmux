@@ -1,4 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import { capturedOrderReference, matchesOrderReference, maxReferencedOrderIdBytes, orderNodeSource, orderRecordId, orderReferenceFields,
+  type CapturedOrderMode, type OrderReferenceRow } from './captured-order-reference.js'
 
 // node_id aliases the rowid already stored in every entry of the Session index.
 export const capturedOrderTreeSchema = `
@@ -22,7 +24,7 @@ export type CapturedOrderInsertion = { member: CapturedOrderMember; replace?: Or
 type Floor = readonly [position: number, firstSequence: number]
 type Ref = CapturedOrderRoot | Draft
 type Draft = { member: CapturedOrderMember; left: Ref; right: Ref; height: number }
-type Stored = CapturedOrderMember & { left_id: CapturedOrderRoot; right_id: CapturedOrderRoot; height: number }
+type Stored = CapturedOrderMember & OrderReferenceRow & { left_id: CapturedOrderRoot; right_id: CapturedOrderRoot; height: number }
 
 function compareLanes(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
@@ -38,15 +40,18 @@ export class CapturedOrderTree {
   private readonly id: string
   private readonly epoch: string
   private readonly read
+  private readonly anchors?: WeakMap<CapturedOrderMember, number>
   private write?: StatementSync
   private match?: StatementSync
 
-  constructor(db: DatabaseSync, id: string, epoch: string) {
+  constructor(db: DatabaseSync, id: string, epoch: string, mode: CapturedOrderMode = 'inline') {
     this.db = db
     this.id = id
     this.epoch = epoch
-    this.read = db.prepare(`SELECT lane,position,first_sequence,record_id,recorded_at,left_id,right_id,height
-      FROM captured_order_tree_nodes WHERE node_id=? AND session_id=? AND epoch=?`)
+    if (mode === 'reference-v1') this.anchors = new WeakMap()
+    this.read = db.prepare(`SELECT n.lane,n.position,n.first_sequence,${orderRecordId} AS record_id,n.recorded_at,
+      n.left_id,n.right_id,n.height,${orderReferenceFields}
+      FROM ${orderNodeSource} WHERE n.node_id=? AND n.session_id=? AND n.epoch=?`)
   }
 
   /** Seed a root with one node per member. Published roots are retained by the caller. */
@@ -161,6 +166,8 @@ export class CapturedOrderTree {
       }
       const next = path.pop()
       if (next === undefined) return
+      // A caller may edit a returned member and insert it again.
+      this.anchors?.delete(next.member)
       yield next.member
       ref = next.left
     }
@@ -170,7 +177,11 @@ export class CapturedOrderTree {
     if (typeof ref !== 'number') return ref
     const row = this.read.get(ref, this.id, this.epoch) as Stored | undefined
     if (!row) throw new Error('An original captured ordering node is unavailable.')
-    const { left_id, right_id, height, ...member } = row
+    if (!matchesOrderReference(row, row.record_id)) throw new Error('An original captured ordering reference is invalid.')
+    const { left_id, right_id, height, target, reference: _reference, ...member } = row
+    // Only unchanged members from this tree can share an older full ID.
+    // Rotations carry the same object. New and revised members start inline.
+    this.anchors?.set(member, target ?? ref)
     const child = (id: number | null) => id === null || (Number.isSafeInteger(id) && id > 0 && id < ref)
     if (!child(left_id) || !child(right_id) || !Number.isSafeInteger(height) || height < 1)
       throw new Error('An original captured ordering node has invalid links.')
@@ -224,8 +235,12 @@ export class CapturedOrderTree {
     this.write ??= this.db.prepare(`INSERT INTO captured_order_tree_nodes
       (session_id,epoch,lane,position,first_sequence,record_id,recorded_at,left_id,right_id,height)
       VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    const target = this.anchors?.get(member)
+    const bytes = target === undefined ? 0 : Buffer.byteLength(member.record_id)
+    const reference = target !== undefined && bytes <= maxReferencedOrderIdBytes ? capturedOrderReference(target, member.record_id) : undefined
+    const key = reference && reference.length < bytes ? reference : member.record_id
     const result = this.write.run(this.id, this.epoch, member.lane, member.position, member.first_sequence,
-      member.record_id, member.recorded_at, left, right, height)
+      key, member.recorded_at, left, right, height)
     const id = Number(result.lastInsertRowid)
     if (Number(result.changes) !== 1 || !Number.isSafeInteger(id) || id < 1)
       throw new Error('The original captured ordering node write is unconfirmed.')
@@ -242,11 +257,12 @@ export class CapturedOrderTree {
       const candidate = Math.max(left, right) + 1
       // Compare inside SQLite so a nonmatching historical integer outside
       // JavaScript's safe range cannot prevent publishing a healthy root.
-      this.match ??= this.db.prepare(`SELECT 1 FROM captured_order_tree_nodes
-        WHERE node_id=? AND session_id=? AND epoch=? AND left_id=? AND right_id=? AND height=?
-          AND lane=? AND position=? AND first_sequence=? AND record_id=? AND recorded_at IS ?`)
-      if (Number.isSafeInteger(candidate) && this.match.get(candidate, this.id, this.epoch, left, right, height,
-        member.lane, member.position, member.first_sequence, member.record_id, member.recorded_at)) return candidate
+      this.match ??= this.db.prepare(`SELECT ${orderReferenceFields} FROM ${orderNodeSource}
+        WHERE n.node_id=? AND n.session_id=? AND n.epoch=? AND n.left_id=? AND n.right_id=? AND n.height=?
+          AND n.lane=? AND n.position=? AND n.first_sequence=? AND ${orderRecordId}=? AND n.recorded_at IS ?`)
+      const prior = Number.isSafeInteger(candidate) && this.match.get(candidate, this.id, this.epoch, left, right, height,
+        member.lane, member.position, member.first_sequence, member.record_id, member.recorded_at) as OrderReferenceRow | undefined
+      if (prior && matchesOrderReference(prior, member.record_id)) return candidate
     }
     return this.store(member, this.persist(left), this.persist(right), height)
   }

@@ -11,8 +11,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { confirmSqliteCommit, syncDatabasePath } from './sqlite-commit-confirmation.js'
 import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile } from './immutable-identity-file.js'
+import { inlineSessionId, sessionOrderFormat } from './captured-order-format.js'
 
-const applicationId = 0x414d5353
 const sqliteHeader = Buffer.from('SQLite format 3\0')
 const legacyFileName = 'agent-sessions.json'
 const sqliteFileName = 'agent-sessions.sqlite'
@@ -131,7 +131,7 @@ export const promptSubmissionIndexSchema = `CREATE UNIQUE INDEX IF NOT EXISTS te
   ON sessions(json_extract(json,'$.terminalPromptSubmission.submissionId'))
   WHERE json_extract(json,'$.terminalPromptSubmission.submissionId') IS NOT NULL;`
 const schema = `
-  PRAGMA application_id = ${applicationId};
+  PRAGMA application_id = ${inlineSessionId};
   PRAGMA user_version = 2;
   CREATE TABLE identity (incarnation TEXT NOT NULL, original_hash TEXT);
   CREATE TABLE sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL, future_present INTEGER NOT NULL,
@@ -234,8 +234,8 @@ async function confirmOriginalIncarnation(path: string, incarnation: string): Pr
 }
 
 function validate(db: DatabaseSync, acknowledged: string | null): string {
-  if (db.prepare('PRAGMA application_id').get()?.application_id !== applicationId ||
-    ![1, 2, 3].includes(Number(db.prepare('PRAGMA user_version').get()?.user_version))) throw new Error('Not an AgentMux Session database.')
+  sessionOrderFormat(db)
+  if (![1, 2, 3].includes(Number(db.prepare('PRAGMA user_version').get()?.user_version))) throw new Error('Not an AgentMux Session database.')
   const incarnation = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
   if (typeof incarnation !== 'string' || acknowledged !== null && acknowledged !== incarnation) {
     throw new Error('The acknowledged Session database identity changed. Restore its original file; no facts have been re-imported.')

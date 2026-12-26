@@ -1,3 +1,6 @@
+import { admitOrderProjection, assertPortableOrder, reconcileOrderFormat, type OrderWriter } from './captured-order-format.js'
+import { compatibleOrderMode, type AgentMuxCapturedOrderCompatibility } from './captured-order-readers.js'
+export type { AgentMuxCapturedOrderCompatibility } from './captured-order-readers.js'
 import { currentRunBinding, terminalInputRevision, terminalStoreRevision } from './terminal-input-revision.js'
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
@@ -3813,6 +3816,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   private readonly capturedPreparations = new Map<string, Promise<void>>()
   private pendingLockRelease: (() => Promise<void>) | null = null
   private capturedProjection: DatabaseSync | undefined
+  private orderWriter: OrderWriter | undefined
   /** 已报过的抢救事件（键是隔离文件的内容寻址路径），防同一份坏字节在一次加载里刷多条告警。 */
   private readonly reportedSalvages = new Set<string>()
 
@@ -3856,6 +3860,33 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   constructor(path = defaultAgentMuxAgentSessionStorePath()) {
     this.path = logicalSessionDatabasePath(path)
+  }
+
+  /** Offline local deployment only. Stop direct writers, exclude incompatible
+   * readers and wait for confirmation before reopening them. Ordinary Store
+   * startup never takes this maintenance path. */
+  async reconcileCapturedOrderFormat({ expectedIncarnation, readers }: AgentMuxCapturedOrderCompatibility) {
+    if (this.orderWriter?.incarnation === expectedIncarnation) this.orderWriter = undefined
+    const target = await compatibleOrderMode(readers, async path => {
+      const store = new AgentMuxFileAgentSessionStore(path)
+      return { store, activate: async incarnation => { await store.applyOrderFormat(incarnation, 'reference-v1') } }
+    })
+    return this.applyOrderFormat(expectedIncarnation, target)
+  }
+
+  private async applyOrderFormat(expectedIncarnation: string, target: Awaited<ReturnType<typeof compatibleOrderMode>>) {
+    await this.tail
+    const release = await this.acquireLock()
+    let result
+    try {
+      const db = await readCurrentSessionDatabase(this.path)
+      if (!db) throw new Error('The original Session database is unavailable.')
+      try { result = await reconcileOrderFormat(db, this.path, expectedIncarnation, target) }
+      finally { db.close() }
+      if (target !== 'unknown') await syncSessionDatabase(this.path, 'in-place')
+    } finally { await release() }
+    this.orderWriter = result.writer
+    return { mode: result.mode, writeMode: result.writer ? result.mode : 'inline' as const, expanded: result.expanded }
   }
 
   hasLegacyDatabaseName(): Promise<boolean> { return hasLegacySessionDatabaseName(this.path) }
@@ -3962,7 +3993,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       try {
         // A pre-upgrade operation can publish without another preparation.
         // Check its private copy before taking the live Session writer.
-        if (member.revision !== inlineSnapshotRevision(member.sha256)) await assertInlineSnapshot(source)
+        if (member.revision !== inlineSnapshotRevision(member.sha256)) {
+          await assertPortableOrder(source)
+          await assertInlineSnapshot(source)
+        }
         incarnation = String(source.prepare('SELECT incarnation FROM identity').get()!.incarnation)
       } finally { source.close() }
     }
@@ -6162,6 +6196,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
     const { DatabaseSync } = requireNative('node:sqlite') as typeof import('node:sqlite')
     const projection = new DatabaseSync(this.path)
+    if (this.orderWriter) admitOrderProjection(projection, this.orderWriter)
     this.capturedProjection = projection
     try { write(projection) } finally { this.releaseCapturedProjection() }
   }

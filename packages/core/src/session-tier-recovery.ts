@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { readCurrentSessionDatabase } from './agent-session-database.js'
+import { reconcileOrderFormat } from './captured-order-format.js'
 import { coldLocatorDigest, coldUnavailable, isColdFrame, locatorBytes } from './captured-cold-file.js'
 import { warmColdFrames } from './captured-cold-segments.js'
 import { AgentMuxError } from './errors.js'
@@ -84,6 +85,8 @@ export async function inlineRecoverySegments(file: string, sourcePath: string, i
   try {
     if (!db || db.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
       throw new AgentMuxError('The staged Session database changed before recovery capture.', 'RECOVERY_SOURCE_CHANGED')
+    // A portable snapshot must also be readable by a pre-reference Core.
+    await reconcileOrderFormat(db, file, incarnation, 'inline')
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_cold_segments'").get()) {
       // A lost registry and directory can leave committed locators behind.
       // Only an actual new snapshot pays for this check, never revision reuse.
