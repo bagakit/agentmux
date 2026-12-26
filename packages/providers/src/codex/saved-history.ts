@@ -8,7 +8,7 @@ import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequ
 import type { NativeHistoryArrayProjection, NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
-type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number; decodeTiming?(key: string): number | undefined }
+type HistoryContext = NativeHistoryTarget & { workspacePath: string; env: Readonly<NodeJS.ProcessEnv>; limit: number; decodeTiming?(key: string): number | undefined }
 type Diagnosis = { code: string; message: string }
 type SavedQuestionFields = {
   questionRequest?: AgentSessionHistoryQuestionRequest
@@ -41,6 +41,8 @@ export function codexSavedRecordProjection(isNativeText: (value: unknown) => boo
 }
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
   inputImageIdentity(value: NativeHistoryText<Text>): Promise<InputImage | undefined>
+  recentBefore(markers: readonly string[], maxBytes: number): AsyncIterable<Record<string, unknown> | null>
+  readonly recentChangesClipped: boolean
   sourceSizeBytes: number
   readAt(offset: number): Promise<SavedRecord | null>
   readBefore(offset: number): Promise<SavedRecord | null>
@@ -846,5 +848,17 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     })
   }
 
-  return { readCodexMessageCandidates, readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
+  async function readCodexTurnTiming(context: NativeHistoryReaderContext<Context>,
+    clock: (key: string) => { generationMs: number; engineMs?: number } | undefined) {
+    if (!context.transcriptPath) throw new AgentMuxError('Turn timing requires a saved transcript.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
+    const { reader, rollout } = await open(context)
+    try {
+      const { codexTurnTiming, timingMarkers } = await import('./turn-timing.js')
+      const report = await codexTurnTiming(reader.recentBefore(timingMarkers, 32 * 1024 * 1024), rollout, context, clock)
+      await reader.verifyUnchanged()
+      return { ...report, truncated: report.truncated || reader.recentChangesClipped }
+    } finally { await reader.close() }
+  }
+
+  return { readCodexTurnTiming, readCodexMessageCandidates, readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
 }
