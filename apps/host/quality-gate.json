@@ -45,6 +45,7 @@
     "automation-main": "apps/host/test/automation-main.test.ts",
     "automation-intake": "apps/host/test/automation-intake.test.ts",
     "automation-triage": "apps/host/test/automation-triage.test.ts",
+    "automation-matters": "apps/host/test/automation-matters.test.ts",
     "hook-original-versions": "apps/host/test/automation-live.test.ts",
     "hook-wait-recovery": "apps/host/test/automation-wait.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
@@ -135,6 +136,7 @@
       "automation-main",
       "automation-intake",
       "automation-triage",
+      "automation-matters",
       "automation-execution",
       "hook-original-versions",
       "hook-wait-recovery",
@@ -183,5 +185,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "7c8d644dd558be5a0834697e75b8d3719ce12484986bb97017692ae0b417f2d9"
+  "revision": "7863986c02f1ada9fb43f40b03615af87b2543763126f4c29d1a1a10b77ed303"
 }

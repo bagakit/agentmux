@@ -6,6 +6,7 @@ import { AgentMuxSpatialStateStore, type ContextSignal, type UserContextChannel 
 import { MoteDialogueStore } from '@agentmux/core/mote-dialogue-store'
 import { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
 import { createConnectionServices } from '@agentmux/connectors'
+import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { AgentMuxControlServer } from '../../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../../packages/core/src/public-rpc-client.js'
 import { createMoteInputFixture } from '../../../../packages/core/test/helpers/mote-input-owner.js'
@@ -52,7 +53,9 @@ export async function automationMainFixture() {
     await check()
     return {messageId:'unexpected-send'}
   })
-  const context = createHostContext({path:join(f.root,'events.sqlite'),configurationPath,main,
+  // arrive() explicitly polls each frozen wall-clock step. Real time spent
+  // starting a CLI process must not start a competing poll between those steps.
+  const context = createHostContext({path:join(f.root,'events.sqlite'),configurationPath,main,automation:new AutomationRuntime(()=>0),
     agentAudience:async()=>connections,channels:[{adapterId:source.adapterId,capabilities:['automation','history','send'],
       account:async()=>source.accountId,collect,send}]})
   onTestFinished(()=>context.close())

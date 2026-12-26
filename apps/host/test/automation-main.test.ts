@@ -114,6 +114,21 @@ it('delivers a private triage request through Core and lets only this Main stop 
   expect(latest.execution).toMatchObject({event:'mention',agentSessionId:'primary',observingUntil:expect.any(Number)})
   expect(entry.wire).toContain('Private triage.')
   expect(entry.wire).not.toContain('Sensitive update')
+  const item={target:f.ref.target,receiptId:latest.id}
+  const plan={title:'Review the release',state:'working' as const,commitments:[]}
+  const proposed=await f.cli(['automation','matter','--input','-'],
+    JSON.stringify({...item,change:{revision:0,action:'propose',plan}}))
+  expect(proposed.code,proposed.stdout+proposed.stderr).toBe(0)
+  expect(JSON.parse(proposed.stdout).result).toMatchObject({receiptId:latest.id,proposal:plan,revision:1})
+  expect(proposed.stdout).not.toContain('Sensitive update')
+  const personal=await f.user.call('automation.matter',{...item,change:{revision:1,action:'accept'}})
+  expect(personal).toMatchObject({source:f.source,plan,revision:2})
+  await expect(f.agent.call('automation.matters',{target:f.ref.target})).rejects.toMatchObject(denied)
+  await expect(f.successor.call('automation.matter',item)).rejects.toMatchObject(denied)
+  const read=await f.cli(['automation','matter','--input','-'],JSON.stringify(item))
+  expect(read.code,read.stdout+read.stderr).toBe(0)
+  expect(read.stdout).not.toContain(plan.title)
+  expect(JSON.parse(read.stdout).result).toMatchObject({receiptId:latest.id,revision:2})
   const requestLine=entry.wire.split('\n').find(line=>line.includes('"followUp"'))
   const stop=JSON.parse(requestLine!)
   expect(stop).toEqual({...f.ref,enabled:true,followUp:{receiptId:latest.id,action:'stop'}})
@@ -124,6 +139,8 @@ it('delivers a private triage request through Core and lets only this Main stop 
   const current=(await f.user.call('context.sharing',{source:f.source})).items[0]!
   expect(current.latest?.execution?.observingUntil).toBeGreaterThan(latest.execution!.observingUntil!)
   expect((await f.agent.call('automation.hook',stop)).enabled).toBe(false)
+  await expect(f.agent.call('automation.matter',item)).rejects.toMatchObject(denied)
+  expect((await f.user.call('automation.matter',item)).plan).toEqual(plan)
   const updated=(await f.user.call('context.sharing',{source:f.source})).items[0]!
   expect(updated.latest?.execution?.observingUntil).toBeUndefined()
   expect(updated.hook.rules?.[0]?.enabled).toBe(true)
