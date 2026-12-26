@@ -409,6 +409,8 @@ Result ready 与同类服务信息采用现代、轻量的状态表达：短文�
 
 ## Human Context 阅读器
 
+在 Sources 选择自动采集时，说明原 Host 运行时的空闲检查间隔、受支持会话的活跃加速、平台限速及两次检查间撤回的消息可能漏采。将个人检查与 Mote 的共享范围分开说明。
+
 聊天标题下显示个人采集方式。Background 只说明已配置后台检查，不加成功标记。待处理的日期补采独立显示，自动检查仍保留 Background。常规检查有异常时显示 Check source。保留原错误和重试入口，按需和暂停状态仍分别显示 On demand 与 Collection off。
 
 聊天标题旁有 Copy conversation link。消息操作区提供独立的 Copy message link，和复制原文可区分。悬停与键盘聚焦都能找到操作，说明仅在原个人存档打开，成功和失败在原处反馈。通过链接打开时标记目标消息，保留 Back to chat。

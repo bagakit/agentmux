@@ -343,12 +343,21 @@ Pass that account ID unchanged to account, discover and source, for example
 The ID binds the brand, profile, application and user. Omitting the ID for
 account checks the current profile. Use the confirmed ID for later requests.
 No user token goes into AgentMux. If the profile changes, check the original
-login and retry the same page. This connector advertises `on-demand`.
+login and retry the same page.
+
 Only the local user can enable automatic checks. Request
 `{"acceptCapabilities":["scheduled-history"]}` with connectors. When the
 connector reports both `history` and `scheduled-history`, set `continuous`
-to true on the original source for incremental checks about once a minute
-while its Host runs. With full retention, supported connectors also import
+to true on the original source for incremental checks while its Host runs.
+Idle chats are checked about once a minute. Supported chats check again
+about five seconds after saving recent messages and slow down as activity
+subsides. Queuing, rate limits and retries can delay the next check.
+Automatic reads can start with the latest page and revisit a small number
+of recent messages for edits and withdrawals. A message withdrawn between
+checks may never be seen. Existing page tokens and manual date windows
+keep their original ordering and bounds.
+
+With full retention, supported connectors also import
 replies to known threads and cache author photos for current and saved
 messages. Photos are eligible for refresh after 15 days. Background
 thread pages are separate from manual imports and regular page counts.
