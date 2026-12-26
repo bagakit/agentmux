@@ -1,8 +1,8 @@
 # Releasing @agentmux/timeline
 
-Run from this package directory. The package builds independently of the Desktop renderer. A source checkout includes the development lockfile and scripts. The archive contains only ESM, declarations, CSS, the manifest and consumer documentation.
+Run from this package directory. The package builds independently of the Desktop renderer. A source checkout includes the development lockfile and scripts. The archive contains ESM, declarations, CSS, the manifest, consumer documentation and the [Apache License, Version 2.0](./LICENSE).
 
-1. Confirm rights to distribute the code, the intended license and the npm scope owner. For an open-source release, set the approved SPDX identifier, include the corresponding LICENSE, and update the README and lockfile. The current UNLICENSED candidate does not grant reuse rights.
+1. Confirm distribution rights for all included files and verify the npm scope owner. Keep `Apache-2.0` in the manifest and root lockfile entry. The installed package must include the complete [official license text](https://www.apache.org/licenses/LICENSE-2.0.txt). Preserve any applicable third-party notices.
 2. Check the version, repository visibility and publication target. Use the approved npm identity or trusted publishing workflow for the scope. An anonymous registry miss cannot establish publish permission.
 3. Copy the directory into an empty development location, excluding node_modules, dist and old archives. Run the commands below. Check the exact archive listing and record its integrity value. Keep the archive local until release is authorized.
 4. Run the Focus and Goal integration checks against the same revision. Inspect a dense row, a narrow viewport, a compressed ruler, a keyboard target and the guide after scrolling. Compare benchmark distributions on the same machine.

@@ -145,4 +145,4 @@ Use Node 24 and npm 11. From a standalone source checkout run `npm ci`, `npm run
 
 ## License
 
-UNLICENSED. This release candidate does not grant an open-source license.
+[`@agentmux/timeline` is licensed under the Apache License, Version 2.0](./LICENSE). This license covers the files in this package directory. Other AgentMux components and third-party dependencies retain their own licenses.
