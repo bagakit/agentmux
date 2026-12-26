@@ -2506,8 +2506,8 @@ export type AgentMuxDesktopApi = {
      * and TerminalControlReceipt; inspect reads that original result without repeating Stop.
      */
     stop(session: SessionControl, operationId?: string): Promise<import('@agentmux/core').AgentMuxAgentStopReceipt | import('@agentmux/core').TerminalControlReceipt | undefined>
-    /** Read the original Stop receipt without reconnecting or repeating its side effect. */
-    inspectStop(session: AgentSessionControl, operationId: string): Promise<import('@agentmux/core').AgentMuxAgentStopInspection>
+    /** Inspect the exact Session and Run without issuing Stop. An operation ID also checks the original request. */
+    inspectStop(session: AgentSessionControl, operationId?: string): Promise<import('@agentmux/core').AgentMuxAgentStopInspection>
     /** Run control: exact terminal bytes/resize. Host observation: only that Host's connection/catalog events. Without: semantic/membership. */
     onEvent(listener: (event: RuntimeEvent) => void, control?: SessionControl | { kind: 'host-observation'; hostId: string }): () => void
   }

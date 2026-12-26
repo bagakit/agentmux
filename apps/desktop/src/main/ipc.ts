@@ -2647,7 +2647,7 @@ export async function registerIpc(args: {
     signalManualInputWithoutWaiting(session)
     return await sessionStopReply(() => args.runtime.stopSession(session, operationId))
   })
-  handle('sessions:inspectStop', async (session: AgentSessionControl, operationId: string) =>
+  handle('sessions:inspectStop', async (session: AgentSessionControl, operationId?: string) =>
     await sessionObservationResult(() => args.runtime.inspectSessionStop(session, operationId)))
   handle('browser:choosePageMenu', (id: string, input: BrowserPageMenuChoice) => pageMenus.choose(id, input))
   handle('browser:forgetAppLinkScheme', async (scheme: string, expected: AppLinkSchemeChoice) => {

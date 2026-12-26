@@ -2904,12 +2904,11 @@ export class RuntimeController {
     })
   }
 
-  /** Read the exact original Stop without preparing Native or changing its lifecycle. */
-  async inspectSessionStop(control: AgentSessionControl, operationId: string): Promise<import('@agentmux/core').AgentMuxAgentStopInspection> {
-    // Core reads its durable Stop rows. Native preparation, attachment changes and
-    // lifecycle dispatch are not prerequisites for observing this original operation.
+  /** Core can attest the exact Run's retirement even when its Stop operation ID is unknown. */
+  async inspectSessionStop(control: AgentSessionControl, operationId?: string): Promise<import('@agentmux/core').AgentMuxAgentStopInspection> {
     return await this.configuredClient(control.hostId).inspectAgentStop({
-      agentSessionId: control.agentSessionId, expectedRun: control.run, operationId
+      agentSessionId: control.agentSessionId, expectedRun: control.run,
+      ...(operationId === undefined ? {} : { operationId })
     })
   }
 
