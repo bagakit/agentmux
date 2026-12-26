@@ -4,6 +4,7 @@ import ts from 'typescript'
 import assert from 'node:assert/strict'
 
 const observed = new Map([
+  ['focus-work-history.ts', ['clipFocusWorkInterval']],
   ['FocusTrackMessages.tsx', ['prepareMarker']],
   ['GlobalFocusSurface.tsx', ['GlobalFocusSurface']],
   ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack', 'TrackSurface', 'FocusTrackIdentity']],
@@ -16,6 +17,7 @@ const observed = new Map([
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
+  'layout-parked': ['RecentFocusTimeline.tsx', 'skipped ? [] : visibleWork.map(', 'false ? [] : visibleWork.map('],
   'rebuild-marker': ['FocusTrackMessages.tsx', 'prior && sameMembers(', 'false && prior && sameMembers('],
   'stale-running-boundary': ['RecentFocusTimeline.tsx', 'if (before.hasNow !== after.hasNow) return false', ''],
   'repaint-parked': ['RecentFocusTimeline.tsx', 'if (!before.skipped ||', 'if (true || !before.skipped ||'],

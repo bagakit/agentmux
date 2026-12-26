@@ -578,6 +578,37 @@ it('updates the visible record total without rebuilding the track identity', asy
   expect(renders.FocusTrackIdentity ?? 0).toBe(0)
 })
 
+it('lays out only visible cuts when indexed history enters and leaves the window', async () => {
+  const { now, clips, mark } = await zoomScene()
+  const recent = clips()
+  expect(recent).toHaveLength(24)
+  const windowAt = (hours: number) => act(async () => {
+    useAppStore.setState({ focusTimelineWindow: { hours, anchor: now } })
+  })
+  for (const hours of [8, 4, 8]) {
+    reset()
+    await windowAt(hours)
+    const current = clips()
+    expect(current).toHaveLength(24 + (hours === 8 ? 12 * 32 : 0))
+    expect(recent.every(button => button.isConnected)).toBe(true)
+    const visible = current.filter(node => !node.closest('[data-clips-deferred]'))
+    expect(visible.length).toBeGreaterThan(0)
+    expect(renders.clipFocusWorkInterval).toBe(visible.length)
+  }
+  // A row that had only native stops must project the current window on reveal.
+  const target = clips().find(node => !recent.includes(node) && node.closest('[data-clips-deferred]'))!
+  expect(target.style.width).toBe('')
+  await mark(24)
+  expect(target.isConnected).toBe(true)
+  const row = target.parentElement!
+  const origin = parseFloat(row.style.left)
+  const span = parseFloat(row.style.width) / 100
+  const start = Number(target.dataset.workingEnteredAt)
+  const { start: left, end: right } = focusTimeWindow(now, 8)
+  expect(origin + span * parseFloat(target.style.left)).toBeCloseTo((start - left) * 100 / (right - left), 4)
+  expect(span * parseFloat(target.style.width)).toBeCloseTo(60_000 * 100 / (right - left), 4)
+})
+
 it('projects focus visits and their overview without rebuilding parked work and mail', async () => {
   const { now } = await zoomScene(true)
   const visits = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__segment')]
