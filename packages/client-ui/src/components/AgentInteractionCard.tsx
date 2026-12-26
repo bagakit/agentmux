@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { SemanticIcon } from '../theme/icons.js'
 import { useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
-import { agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch, agentPermissionDisplayCommand } from '@agentmux/core/agent-interaction-state'
+import { agentInteractionHandedToTerminal, agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch, agentPermissionDisplayCommand } from '@agentmux/core/agent-interaction-state'
 import type {
   AgentMuxAgentInteractionInput,
   AgentMuxInteractionRequest,
@@ -30,6 +30,7 @@ const defaultLabels = {
   permission: 'Agent permission request', native: 'Agent interaction needs native confirmation'
 }
 const defaultRecoveryLabels = {
+  terminalReview: 'Terminal outcome unknown', showReview: 'Review original permission request', closeReview: 'Close permission details',
   retryAnswers: 'Use “Send answers” to retry.',
   unanswered: 'Unanswered', goToQuestion: (number: number) => `Go to question ${number}`,
   receiptUnconfirmed: 'Response receipt association is unconfirmed. Check the original operation before retrying.',
@@ -246,35 +247,60 @@ export function AgentInteractionCard({
     </div> : null}
   </>
 
-  if (reason && !completed) return (
-    <section ref={surfaceRef} className="agent-interaction agent-interaction--native" aria-label={labels.native} data-request-id={request.id}>
-      <div className="agent-interaction__native-heading">
-        {request.kind === 'permission' ? <SemanticIcon name="status.permission" size={15} /> : <SemanticIcon name="status.unknown" size={15} />}
-        <div>
-          <strong>{request.kind === 'permission' ? request.title : request.questions[0]?.title || request.questions[0]?.prompt || labels.question}</strong>
-          {requestStatus}
+  const handedOff = agentInteractionHandedToTerminal(request)
+  if ((reason || handedOff) && !completed) {
+    // The disclosure is local to this request. A saved answer or a host-owned operation
+    // always keeps its own status and recovery controls visible.
+    const review = handedOff && phase === 'idle' && !awaitingReceipt && responseStatus == null && !failure
+    const reviewLabel = labels.terminalReview ?? defaultRecoveryLabels.terminalReview
+    const toggle = detailsOpen ? labels.closeReview ?? defaultRecoveryLabels.closeReview : labels.showReview ?? defaultRecoveryLabels.showReview
+    const tool = request.kind === 'permission' && request.toolName || labels.permission
+    const title = request.kind === 'permission' ? request.title : request.questions[0]?.title || request.questions[0]?.prompt || labels.question
+    const details = <>
+      {reason ? <p>{reason}</p> : null}
+      {sourceNotice ? <p>{sourceNotice}</p> : null}
+      {request.kind === 'permission' ? <>
+        {permissionAnswer}
+        <PermissionToolSummary request={request} labels={labels} />
+        {request.toolInput ? <pre>{request.toolInput}</pre> : null}
+      </> : request.questions.map(question => (
+        <div key={question.id}>
+          {question.title ? <strong>{question.title}</strong> : null}
+          <p>{question.prompt}</p>
         </div>
-      </div>
-      <details className="agent-interaction__native-details">
-        <summary>{labels.details}</summary>
-        <div>
-          <p>{reason}</p>
-          {sourceNotice ? <p>{sourceNotice}</p> : null}
-          {request.kind === 'permission' ? <>
-            {permissionAnswer}
-            <PermissionToolSummary request={request} labels={labels} />
-            {request.toolInput ? <pre>{request.toolInput}</pre> : null}
-          </> : request.questions.map(question => (
-            <div key={question.id}>
-              {question.title ? <strong>{question.title}</strong> : null}
-              <p>{question.prompt}</p>
-            </div>
-          ))}
+      ))}
+    </>
+    return <section ref={surfaceRef} className="agent-interaction agent-interaction--native"
+      aria-label={review ? reviewLabel : labels.native} data-request-id={request.id} data-review-open={review ? detailsOpen : undefined}
+      onKeyDown={event => {
+        if (!review || !detailsOpen || event.key !== 'Escape' || event.defaultPrevented) return
+        event.stopPropagation()
+        setDetailsOpen(false)
+        detailsRef.current?.focus()
+      }}>
+      {review ? <button type="button" ref={detailsRef} className="agent-interaction__review-toggle" title={toggle}
+        aria-label={`${toggle} · ${tool}`} aria-expanded={detailsOpen} aria-controls={detailsOpen ? panelId : undefined}
+        onClick={() => setDetailsOpen(!detailsOpen)}>
+        <SemanticIcon name={detailsOpen ? 'action.close' : 'status.permission'} size={14} />
+        {!detailsOpen ? <><span>{tool}</span><SemanticIcon name="navigation.disclosure" size={12} /></> : null}
+      </button> : null}
+      {!review || detailsOpen ? <>
+        <div className="agent-interaction__native-heading">
+          <SemanticIcon name={request.kind === 'permission' ? 'status.permission' : 'status.unknown'} size={15} />
+          <div>
+            <strong>{title}</strong>
+            {review ? <p className="agent-interaction__status">{reviewLabel}</p> : requestStatus}
+          </div>
         </div>
-      </details>
-      {!readOnly && onOpenTerminal ? <button className="agent-interaction__native-terminal" type="button" onClick={onOpenTerminal}>{labels.terminal}</button> : null}
+        {review ? <div id={panelId} className="agent-interaction__native-details">{details}</div>
+          : <details className="agent-interaction__native-details">
+            <summary>{labels.details}</summary>
+            <div>{details}</div>
+          </details>}
+        {!readOnly && onOpenTerminal ? <button className="agent-interaction__native-terminal" type="button" onClick={onOpenTerminal}>{labels.terminal}</button> : null}
+      </> : null}
     </section>
-  )
+  }
 
   const heading = request.kind === 'permission' ? request.title : request.questions[0]?.title || labels.question
   function card(content: ReactNode) {

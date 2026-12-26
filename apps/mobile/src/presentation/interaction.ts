@@ -1,6 +1,7 @@
 import type { AgentInteractionLabels } from '@agentmux/client-ui/components/AgentInteractionCard'
 
 export const mobileInteractionLabels: AgentInteractionLabels = {
+  terminalReview: '终端处理结果未知', showReview: '查看原权限请求', closeReview: '收起权限请求',
   unanswered: '未答', goToQuestion: number => `前往第 ${number} 题`,
   once: '仅本次', always: '持续', scopeUnknown: '效力未知',
   readOnly: '只读 · 请回到对应对话答复', sending: '正在发送答复…', completed: '请求已完成',
