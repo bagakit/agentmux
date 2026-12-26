@@ -45,7 +45,8 @@ it('keeps connector identity independent of the platform, the original conversat
   expect(groups.filter(group => group.domain === 'Organization').map(group => group.title)).toEqual(['Human', 'Mote', 'Connectors'])
   expect(ids('connectors')).toEqual(directories)
   expect(groups.find(item => item.id === 'human-context')?.icon).toBe('object.human')
-  expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-sharing', 'context-access'])
+  expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-sharing'])
+  expect(ids('agents')).toContain('context-access')
   expect(settingsCatalog.visibleSections('共享').map(item => item.id)).toContain('context-sharing')
   expect(ids('mote')).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
   expect(settingsCatalog.channelEntries.map(entry => entry.section)).toEqual(['lark', 'discord', 'telegram', 'slack'])
@@ -77,20 +78,20 @@ it('reopens the original profile editor from My Profile and its new About Me nam
 })
 
 it.each([
-  ['个人数据源', 'context-sources', 'Sources', 'Human / Human Context'],
-  ['共享总览', 'context-sharing', 'Sharing Overview', 'Human / Human Context'],
-  ['读取权限', 'context-access', 'Access & Permissions', 'Human'],
-  ['伙伴名册', 'mote', 'Motes', 'Mote'],
-  ['伙伴会话', 'mote-threads', 'Threads', 'Mote'],
-  ['Mote Context', 'context-subscriptions', 'Subscriptions', 'Mote / Agent Context'],
-  ['暂停接收', 'context-subscriptions', 'Subscriptions', 'Mote / Agent Context'],
-])('distinguishes the original organization destination for %s without loading accounts', async (query, id, title, category) => {
+  ['个人数据源', 'context-sources', 'Sources', 'Organization / Human / Human Context'],
+  ['共享总览', 'context-sharing', 'Sharing Overview', 'Organization / Human / Human Context'],
+  ['读取权限', 'context-access', 'Access & Permissions', 'Agent'],
+  ['伙伴名册', 'mote', 'Motes', 'Organization / Mote'],
+  ['伙伴会话', 'mote-threads', 'Threads', 'Organization / Mote'],
+  ['Mote Context', 'context-subscriptions', 'Subscriptions', 'Organization / Mote / Agent Context'],
+  ['暂停接收', 'context-subscriptions', 'Subscriptions', 'Organization / Mote / Agent Context'],
+])('distinguishes the settings destination for %s without loading accounts', async (query, id, title, category) => {
   const account = vi.spyOn(api.userContext, 'call')
   await dom.render(<SettingsPanel onClose={() => {}} />)
   await searchFor('Search settings', query)
   const row = dom.container.querySelector(`[data-settings-search-section="${id}"]`)
   expect(row?.querySelector('strong')?.textContent).toBe(title)
-  expect(row?.querySelector('small')?.textContent).toBe('Organization / ' + category)
+  expect(row?.querySelector('small')?.textContent).toBe(category)
   expect(account).not.toHaveBeenCalled()
 })
 
