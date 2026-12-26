@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { resolve, relative, dirname } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const mutants: Record<string, [string, string, string]> = {
+  'serial-claim-reads': ['prompt-submission.ts', "const receipt = observeInput(diagnostic, 'input-receipt', async", "await status\n          const receipt = observeInput(diagnostic, 'input-receipt', async"],
   'interaction-queue-disabled': ['prompt-submission.ts', 'selectedCarrier.plan.interactionQueue === true', 'false'],
   'interaction-queue-unqualified': ['prompt-submission.ts', 'selectedCarrier.plan.interactionQueue === true', 'true'],
   'interaction-queue-nonhuman': ['prompt-submission.ts', "inputKey.kind === 'prompt' && message?.authorHuman === true &&", "inputKey.kind === 'prompt' && true &&"],

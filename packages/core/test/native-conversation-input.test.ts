@@ -232,6 +232,28 @@ async function unavailableInput(h: Awaited<ReturnType<typeof owner>>, submission
   expect(await h.client.inspectAgentPromptSubmission(key(submissionId))).toBeNull()
 }
 
+it('overlaps the exact claim read with Run observation but waits for both before native dispatch', async () => {
+  const h = await owner()
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  const lock = h.store.withPromptSubmission.bind(h.store)
+  const read = vi.spyOn(h.store, 'readPromptAdmission')
+  const status = vi.fn(async (id: string) => { await blocked; return { ...h.run(id), pid: 1234 } })
+  vi.spyOn(h.store, 'withPromptSubmission').mockImplementationOnce((id, work) => lock(id, async () => {
+    read.mockClear()
+    h.inner.kernel.status = status
+    return work()
+  }))
+  const sending = h.client.submitAgentPrompt(input('overlap'))
+  try {
+    await vi.waitFor(() => expect(status).toHaveBeenCalledWith('run-recipient'))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith('recipient', { runId: 'run-recipient' }, 'overlap'))
+    expect(h.send).not.toHaveBeenCalled()
+  } finally { release(); await sending }
+  await expect.poll(async () => (await h.client.inspectAgentInput({ key: key('overlap') }))?.status).toBe('admitted')
+  expect(h.send).toHaveBeenCalledOnce()
+})
+
 it('freezes exact native input key and correlation in the original durable claim before dispatch; receipt-only retries never send', async () => {
   const h = await owner()
   const metadata = vi.spyOn(h.store, 'readMetadata')
