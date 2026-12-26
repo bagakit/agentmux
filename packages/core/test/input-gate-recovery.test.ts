@@ -31,7 +31,7 @@ async function restored(client: AgentMuxClient) {
 
 // Real journal, submission lock, Session Store and recovery subscription. The
 // native actor and the ordered byte interface are deterministic Runtime ports.
-async function fixture(carrier: 'pty' | 'native', phase: 'gate' | 'effect' | 'live-authority' | 'external' = 'gate') {
+async function fixture(carrier: 'pty' | 'native', phase: 'gate' | 'effect' | 'live-authority' | 'external' | 'new-queue' = 'gate') {
   const h = await rpcOwnerFixture(['recipient'])
   cleanup.push(h.close)
   const old = (await h.store.readMetadata('recipient'))!
@@ -52,7 +52,8 @@ async function fixture(carrier: 'pty' | 'native', phase: 'gate' | 'effect' | 'li
     if (phase === 'effect') throw new Error('Lost acknowledgement after applying bytes')
     return reply
   })
-  const native = vi.fn<AgentProviderPreparedNativeInput['send']>(async () => ({ outcome: 'admitted', queuedSubmissionId: 'same-queue' }))
+  const native = vi.fn<AgentProviderPreparedNativeInput['send']>(async () => phase === 'new-queue'
+    ? { outcome: 'admitted', turnId: 'same-turn' } : { outcome: 'admitted', queuedSubmissionId: 'same-queue' })
   const replan = vi.fn(() => { throw new Error('The persisted carrier must remain frozen') })
   async function install(client: AgentMuxClient) {
     const inner = client as unknown as typeof h.inner
@@ -68,7 +69,9 @@ async function fixture(carrier: 'pty' | 'native', phase: 'gate' | 'effect' | 'li
       expect(context.nativeActor).toEqual(nativeActor)
       expect(selected).toMatchObject({ providerId: 'codex', nativeSessionId: nativeHandle.sessionId })
       return { plan: { kind: 'native-rpc', protocolId: nativeActor.protocolId, actorId: nativeActor.actorId,
-        sourceId: JSON.stringify(['codex', nativeHandle.sessionId]), threadId: nativeHandle.sessionId, operation: 'queue-idle' },
+        sourceId: JSON.stringify(['codex', nativeHandle.sessionId]), threadId: nativeHandle.sessionId,
+        ...(phase === 'new-queue' ? { operation: 'start-or-steer' as const, ...(client !== h.client ? { interactionQueue: true as const } : {}) }
+          : { operation: 'queue-idle' as const }) },
         assertCurrent: async () => {}, send: native, dispose: () => {} }
     } })
     return client
@@ -131,6 +134,19 @@ it.each(['pty', 'native'] as const)('two reopened Cores resume one authorized %s
   const controls = (await queue(owners[0]!).readJournal())
     .filter(row => row.kind === 'input-control' && row.control.state === 'dispatch-authorized')
   expect(controls).toEqual([expect.objectContaining({ control: h.before.control })])
+})
+
+it('restores a frozen native send without borrowing the upgraded interaction queue', async () => {
+  const h = await fixture('native', 'new-queue')
+  const client = await h.reopen()
+  await restored(client)
+  await restored(client)
+  expect(await h.inspect(client)).toMatchObject({ ref: h.before.ref, status: 'admitted', control: h.before.control })
+  expect(h.native).toHaveBeenCalledTimes(1)
+  const plan = h.native.mock.calls[0]![1]
+  expect(nativeInputCorrelationKey(plan.clientCorrelation!)).toEqual(h.key)
+  expect(plan).not.toHaveProperty('interactionQueue')
+  expect(h.writes).not.toHaveBeenCalled()
 })
 
 it('does not resurrect a stopped gate after another Core reopens', async () => {
