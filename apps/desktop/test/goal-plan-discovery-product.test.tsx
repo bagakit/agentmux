@@ -680,10 +680,10 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
   }
   const report = (outcome: 'met' | 'gap') => ({ alignmentRevision: 1, summary: 'Existing work checked on the original version.',
     checks: [{ criterionId: 'original', outcome, note: 'Reproduced the original check.', evidence: ['checks/original.test.mjs'] }] })
-  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: report('gap') } }) })
-  const gap = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.grounding!
-  await expect(acceptAs(actor, gap.submissionId, 'gap-finish', saved.workRound!)).rejects.toThrow()
-  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress', grounding: report('met') } }) })
+  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, expectedUpdatedAt: readBack.goal.updatedAt, patch: { grounding: report('gap') } }) })
+  const gap = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await expect(acceptAs(actor, gap.grounding!.submissionId, 'gap-finish', saved.workRound!)).rejects.toThrow()
+  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, expectedUpdatedAt: gap.updatedAt, patch: { status: 'in_progress', grounding: report('met') } }) })
   const resolved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
   expect(resolved.workRound).toBe(saved.workRound)
   expect(resolved.closeoutHandoff?.operationId).toBe(handoff.operationId)
@@ -712,7 +712,11 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
   expect(lane()).toBe('done')
   await expect(acceptAs(actor, verified.submissionId, 'verified-finish', round)).resolves.toMatchObject({ receipt: { closure: closed.closures?.[0] } })
   expect((await fixture.host.demands.get(goalId))?.closures).toHaveLength(1)
-  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress', grounding: { ...report('met'), summary: 'Verified in a later round.' } } }) })
+  await act(async () => {
+    await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress' } })
+    const reopened = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+    await fixture.host.rpc.call('goal.update', { goalId, expectedUpdatedAt: reopened.updatedAt, patch: { grounding: { ...report('met'), summary: 'Verified in a later round.' } } })
+  })
   const later = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
   expect(later.closeoutHandoff).toBeUndefined()
   await expect(acceptAs(actor, later.grounding!.submissionId, 'stale-finish', later.workRound!)).rejects.toThrow(/matching closeout authorization/)
@@ -920,7 +924,8 @@ it('Mote closeout continues a proven unsubmitted input on the same Session and r
 
   await fixture.host.rpc.call('goal.update', { goalId, patch: { alignment: proposal } })
   await fixture.host.rpc.call('goal.confirm', { goalId, expectedRevision: 1 })
-  await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: { alignmentRevision: 1, summary: 'Original outcomes verified.',
+  const confirmed = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await fixture.host.rpc.call('goal.update', { goalId, expectedUpdatedAt: confirmed.updatedAt, patch: { grounding: { alignmentRevision: 1, summary: 'Original outcomes verified.',
     checks: [{ criterionId: 'original', outcome: 'met', note: 'Reproduced.', evidence: ['checks/original.test.mjs'] }] } } })
   const target: DemandSpaceMemberReference = { kind: 'space-member', source: { runtimeId: 'test-source', spaceId: 'space', regionId: 'region',
     admission: { kind: 'creation', operationId: 'independent-member' } }, execution: { runtimeId: 'test-runtime', agentSessionId: fixture.primary.agentSessionId } }
@@ -950,7 +955,8 @@ it('Mote closeout continues a proven unsubmitted input on the same Session and r
     basis: marked.closureBasis!, workRound: marked.workRound! + 1, confirmedRevision: 1 } })
   await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'done' } })
   await fixture.host.rpc.call('goal.accept', { goalId, expectedAlignmentRevision: 1, expectedSubmissionId: marked.grounding!.submissionId, acceptGaps: false })
-  await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: { alignmentRevision: 1, summary: 'A later report in the same round.',
+  const accepted = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await fixture.host.rpc.call('goal.update', { goalId, expectedUpdatedAt: accepted.updatedAt, patch: { grounding: { alignmentRevision: 1, summary: 'A later report in the same round.',
     checks: [{ criterionId: 'original', outcome: 'met', note: 'Reproduced.', evidence: ['checks/original.test.mjs'] }] } } })
   const later = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
   expect(later.workRound).toBe(marked.workRound! + 1)
@@ -960,4 +966,111 @@ it('Mote closeout continues a proven unsubmitted input on the same Session and r
   await expect(fixture.host.demands.prepareDispatch(goalId, { operationId: 'independent-start', target, execution: 'finite',
     prompt: pendingStart!.prompt!, runId: fixture.primary.run.runId })).rejects.toThrow(/Reopen the closed Goal/)
   expect(await fixture.host.demands.inspectDispatch(goalId, 'independent-start')).toEqual(pendingStart)
+})
+
+function exitDiscussionRuns() {
+  const { kernel } = fixture.core.core as unknown as { kernel: { status(id: string): Promise<Record<string, unknown>> } }
+  const status = kernel.status.bind(kernel), ended = new Set<string>()
+  vi.spyOn(kernel, 'status').mockImplementation(async id => ended.has(id)
+    ? { ...await status(id), state: { type: 'exited', code: 0, signal: null }, acceptedInputBytes: null } : status(id))
+  return ended
+}
+
+it('Mote closeout reconciles a late Core acknowledgement after exit without starting or sending twice', async () => {
+  const goalId = 'discovery', { core, start, writes } = fixture.core
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Reconcile the saved delivery', status: 'in_progress' })
+  const initial = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  const request = { goalId, mode: 'closeout' as const, operationId: 'late-receipt', expectedCloseoutBasis: initial.closureBasis! }
+  const ended = exitDiscussionRuns(), submit = core.submitAgentPrompt.bind(core)
+  const sent = vi.spyOn(core, 'submitAgentPrompt').mockImplementationOnce(async (...args) => {
+    await submit(...args)
+    ended.add(core.agentSession(args[0].agentSessionId).run.runId)
+    throw new Error('Lost the response after Core admission')
+  })
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toThrow(/Lost the response/)
+  const saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(saved.closeoutHandoff?.delivery).toBe('unconfirmed')
+  const starts = start.mock.calls.length, written = [...writes], recover = vi.spyOn(core, 'ensureAgentContinuity')
+  const inspect = vi.spyOn(core, 'inspectAgentPromptSubmission').mockResolvedValueOnce(null)
+  const receipt = await fixture.host.rpc.call('goal.discuss', request)
+  expect(receipt.goal.closeoutHandoff).toEqual({ ...saved.closeoutHandoff, delivery: 'confirmed' })
+  expect(inspect.mock.calls.slice(0, 2).map(([key]) => key.expectedRun.runId)).toEqual([...ended, ...ended])
+  expect(recover).not.toHaveBeenCalled()
+  expect(start).toHaveBeenCalledTimes(starts)
+  expect(sent).toHaveBeenCalledTimes(1)
+  expect(writes).toEqual(written)
+})
+
+it('Mote closeout restores the original exited recipient only after proving the exact handoff never entered Core', async () => {
+  const goalId = 'discovery', { core, store, start, writes } = fixture.core
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Recover original verification', status: 'in_progress',
+    supervisorSessionId: fixture.primary.agentSessionId, assigneeSessionIds: [fixture.primary.agentSessionId] })
+  const initial = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  const request = { goalId, mode: 'closeout' as const, operationId: 'recover-original', expectedCloseoutBasis: initial.closureBasis! }
+  // Only the private Native process exits. Let the original Core reject the actual input.
+  const ended = exitDiscussionRuns()
+  const submit = core.submitAgentPrompt.bind(core)
+  const sent = vi.spyOn(core, 'submitAgentPrompt').mockImplementationOnce(async (...args) => {
+    ended.add(core.agentSession(args[0].agentSessionId).run.runId)
+    return submit(...args)
+  })
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  const original = (await fixture.host.demands.get(goalId))!.discussionInputs![0]!
+  const row = (await store.readMetadata(original.agentSessionId))!
+  expect(row.agentSessionId).not.toBe(fixture.primary.agentSessionId)
+  const native = { kind: 'provider' as const, providerId: row.providerId, sessionId: 'original-verification-thread' }
+  await store.compareAndSwapMetadata(row, { ...row, nativeHandle: native, nativeBinding: { source: 'user-selected', run: row.run, observedAt: row.updatedAt } })
+  await (core as unknown as { registry: { load(host: string): Promise<void> } }).registry.load('local')
+  const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'verification-turn' }))
+  const provider = core.providers.get(row.providerId)
+  vi.spyOn(provider as Required<Pick<typeof provider, 'prepareNativeInput'>>, 'prepareNativeInput').mockImplementation(async (_context, source) => ({
+    plan: { kind: 'native-rpc', protocolId: 'verification-protocol', actorId: 'verification-actor',
+      sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' },
+    assertCurrent: async () => {}, send, dispose: async () => {}
+  }))
+  const key = { kind: 'prompt' as const, agentSessionId: row.agentSessionId, expectedRun: row.run, submissionId: request.operationId }
+  expect(await core.inspectAgentPromptSubmission(key)).toBeNull()
+  const starts = start.mock.calls.length, recover = vi.spyOn(core, 'ensureAgentContinuity')
+  const inspect = vi.spyOn(core, 'inspectAgentPromptSubmission')
+  inspect.mockResolvedValueOnce({ agentSessionId: row.agentSessionId, run: row.run })
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  vi.spyOn(core, 'readAgentInputEpoch').mockResolvedValueOnce('another-storage-generation')
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect(recover).not.toHaveBeenCalled()
+  expect(sent).toHaveBeenCalledTimes(1)
+  expect(writes).toHaveLength(0)
+
+  await useAppStore.getState().refreshDemand(goalId)
+  useAppStore.setState({ selectedDemandId: goalId })
+  fixture.host.clear()
+  await mount()
+  const action = container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff="unconfirmed"] .primary-button')!
+  await act(async () => { action.click(); action.click(); await fixture.host.settle() })
+  await vi.waitFor(() => expect(useAppStore.getState().demands[goalId]?.closeoutHandoff?.delivery).toBe('confirmed'))
+  const requests = fixture.host.executed('demand.discuss').filter(item => item.mode === 'closeout')
+  expect(requests.map(item => item.requestId)).toEqual([request.operationId])
+  const result = await fixture.host.rpc.call('goal.inspect', { goalId })
+  expect(result.goal!.closeoutHandoff).toMatchObject({ delivery: 'confirmed', operationId: request.operationId, agentSessionId: row.agentSessionId })
+  const resumed = core.agentSession(row.agentSessionId)
+  expect(resumed.run.runId).not.toBe(row.run.runId)
+  expect(resumed.nativeHandle).toEqual(native)
+  expect(resumed.continuity).toMatchObject({ kind: 'resumed', trigger: 'input', previousRun: row.run, recoveryInputs: { reminder: '', continuation: '' } })
+  expect(start).toHaveBeenCalledTimes(starts + 1)
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(sent).toHaveBeenCalledTimes(2)
+  expect(sent.mock.calls[1]![0]).toMatchObject({ agentSessionId: row.agentSessionId, expectedRun: resumed.run,
+    operationId: request.operationId, prompt: original.prompt, agentMuxNote: original.agentMuxNote })
+  expect((await core.inspectAgentPromptSubmission({ ...key, expectedRun: resumed.run }))?.admission?.acknowledged).toBe(true)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(writes).toHaveLength(0)
+  ended.add(resumed.run.runId)
+  inspect.mockRejectedValueOnce(new Error('Input journal temporarily unavailable'))
+  const checked = await fixture.host.rpc.call('goal.discuss', request)
+  expect(checked.goal.closeoutHandoff).toEqual(result.goal!.closeoutHandoff)
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(writes).toHaveLength(0)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(sent).toHaveBeenCalledTimes(2)
+  expect(fixture.core.stop).not.toHaveBeenCalled()
+  evidence.push({ phase: 'recovered-original-handoff', key, newRun: resumed.run, native, original: original.operationId, nativeSends: send.mock.calls.length, writes })
 })
