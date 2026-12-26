@@ -78,9 +78,24 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
         await until(() => document.querySelector('.goals-detail__properties[open] .goals-common-properties'))
         await read(() => document.querySelector('.goals-properties summary').click())
         await until(() => document.querySelector('.goals-properties[open] [aria-label="目标标签"]'))
-        await read(() => document.querySelector('.goals-detail__properties').scrollIntoView({block: 'center'}))
         await settle()
+        await until(() => {
+          const section = document.querySelector('.goals-detail__properties')
+          return getComputedStyle(section, '::details-content').opacity === '1' &&
+            !section.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity)
+        })
+        await read(() => document.querySelector('.goals-properties [aria-label="目标标签"]').scrollIntoView({ block: 'center', behavior: 'instant' }))
+        await settle()
+        const properties = await read(() => {
+          const tag = document.querySelector('.goals-properties [aria-label="目标标签"]')
+          const box = tag.getBoundingClientRect()
+          return { text: document.querySelector('.goals-detail__properties').innerText,
+            hit: tag.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) }
+        })
+        result.operations.push({ width, properties })
         await frame('properties-1240.png')
+        assert.ok(properties.hit)
+        assert.ok(properties.text.includes('上级目标'))
       }
       if (width === 410) {
         await read(() => { const detail = document.querySelector('.goals-detail'); detail.scrollTop = detail.scrollHeight })
