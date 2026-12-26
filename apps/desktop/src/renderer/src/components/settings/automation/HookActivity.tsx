@@ -7,7 +7,7 @@ import { hookLabels, hookStatus } from '../../../lib/mote-automation'
 import { GrantTarget } from '../context/ContextConversation'
 
 // A completed run can still have an active observation or open commitments.
-const activityStatus = { ...hookStatus, completed: 'Run completed' }
+export const activityStatus = { ...hookStatus, completed: 'Run completed' }
 
 type FollowUp = NonNullable<AutomationHookParamsMap['automation.hook']['followUp']>
 type Controls = { saving: boolean; onFollowUp(change: FollowUp): Promise<boolean> }
@@ -26,13 +26,14 @@ function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: Aut
     </p>}
     {execution?.following && <p>Following receipt #{execution.following}</p>}
     {execution?.observingUntil && <div className="context-line">
-      <p>Follow-up until <time>{new Date(execution.observingUntil).toLocaleString()}</time></p>
+      <p>Observing related activity until <time>{new Date(execution.observingUntil).toLocaleString()}</time></p>
       {onFollowUp && <div className="context-actions">
-        <Button disabled={saving} aria-label={'Renew follow-up for receipt ' + event.id}
+        <Button disabled={saving} aria-label={'Renew observation for receipt ' + event.id}
           onClick={() => void onFollowUp({ receiptId: event.id, action: 'renew' })}>Renew</Button>
-        <Button disabled={saving} aria-label={'Stop follow-up for receipt ' + event.id}
-          onClick={() => void onFollowUp({ receiptId: event.id, action: 'stop' })}>Stop follow-up</Button>
+        <Button disabled={saving} aria-label={'Stop observing for receipt ' + event.id}
+          onClick={() => void onFollowUp({ receiptId: event.id, action: 'stop' })}>Stop observing</Button>
       </div>}
+      <p>Stopping observation does not change any private plan or commitment.</p>
     </div>}
     {execution?.issue && <p role="alert">{execution.issue}</p>}
     <details>

@@ -27,7 +27,7 @@ export function followUpDuration(value: string, intake: boolean) {
 export function readTriage(event: Event, draft: TriageDraft, intake = false): { issue: string } | { value: Triage } {
   const followUpMs = followUpDuration(draft.minutes, intake)
   if (followUpMs === undefined)
-    return { issue: intake ? 'Use 1–1440 minutes for each new chat.' : 'Use 1–1440 minutes, or 0 for no follow-up.' }
+    return { issue: intake ? 'Use 1–1440 minutes for each new chat.' : 'Use 1–1440 minutes, or 0 for a single review.' }
   const value: Triage = { followUpMs }
   if (event === 'direct' && draft.excluded.trim()) {
     const ids = draft.excluded.split(/\r?\n/).filter(line => line.trim())
@@ -53,7 +53,7 @@ export function TriageSummary({ triage }: { triage: Triage }) {
     {triage.shortcuts?.map(({ key }) => <code key={key} className="hook-shortcut-key">{key}</code>)}
     {triage.shortcuts && ' · '}
     {triage.excludedSenderIds && <>{triage.excludedSenderIds.length} excluded · </>}
-    {triage.followUpMs ? 'Follow up for ' + triage.followUpMs / 60000 + ' min' : 'No follow-up'}
+    {triage.followUpMs ? 'Observe updates for ' + triage.followUpMs / 60000 + ' min' : 'Single review'}
   </>
 }
 
@@ -94,9 +94,9 @@ export function HookTriage({ event, draft, update, intake }: { event: Event; int
       <Textarea aria-label="Excluded sender IDs" rows={2} placeholder="One ID per line, up to 100"
         value={draft.excluded} onChange={e => update({ ...draft, excluded: e.target.value })} />
     </label>}
-    <label>Follow-up window (minutes)<TextInput aria-label="Follow-up window (minutes)" inputMode="decimal"
+    <label>Observation window (minutes)<TextInput aria-label="Observation window (minutes)" inputMode="decimal"
       value={draft.minutes} onChange={e => update({ ...draft, minutes: e.target.value })} /></label>
-    <p>{intake ? 'Choose 1–1440 minutes for each new chat. Follow-up continues only when related activity arrives.' :
+    <p>{intake ? 'Choose 1–1440 minutes for each new chat. Only related activity can trigger another review.' :
       'Use 0 for a single review. Related activity can resume review during this window. Use View activity to stop or renew.'}</p>
   </div>
 }

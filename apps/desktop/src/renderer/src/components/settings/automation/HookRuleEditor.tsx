@@ -176,7 +176,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
         <label>Max wait (s)<TextInput aria-label="Max wait (s)" inputMode="decimal" value={draft.limit}
           onChange={e => setDraft({ ...draft, limit: e.target.value })} /></label>
       </div>
-      <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.{triaging && ' These delays group incoming messages before review. They do not extend follow-up.'}</p>
+      <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.{triaging && ' These delays group incoming messages before review. They do not extend the observation window.'}</p>
       {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
       {!draft.prompt.trim() && <p role="status">Enter a prompt to save this rule.</p>}

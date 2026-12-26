@@ -16,15 +16,19 @@ export function useLocalMoteHomes(active: boolean) {
   const { scopes, directory, bindings, retry } = useMoteHomes(active)
   const homes = useMemo(() => scopes.flatMap(scope => {
     const target = moteConnectionTarget(scope, bindings)
-    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, scheduleScope: moteScheduleScope(scope), id: JSON.stringify(target),
+    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, summary: scope.topic.summary, path: scope.rootPath, scheduleScope: moteScheduleScope(scope), id: JSON.stringify(target),
       archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
   }), [scopes, bindings])
   return { homes, directory, retry }
 }
 
+type LocalHome = ReturnType<typeof useLocalMoteHomes>['homes'][number]
+export type HomeSelection = { homes: LocalHome[]; home: LocalHome | undefined; select(id: string): void }
+
 /** Navigation between grants, subscriptions and automation keeps the exact selected Home. */
-export function LocalMotePane({ active, onNavigate, children, intro, footer, navigationRequest }: Pick<SettingsPaneProps, 'active' | 'onNavigate' | 'navigationRequest'> & {
+export function LocalMotePane({ active, onNavigate, children, intro, footer, navigationRequest, renderHomes }: Pick<SettingsPaneProps, 'active' | 'onNavigate' | 'navigationRequest'> & {
   children(home: Home & { id: string }): ReactNode
+  renderHomes?(selection: HomeSelection): ReactNode
   intro?: ReactNode
   footer?: ReactNode
 }) {
@@ -44,7 +48,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
   return <div className="settings-pane-stack context-settings">
     {intro}
     <section className="mote-destination" data-settings-field={route && navigationRequest?.field}>
-      {homes.length ? <label>Mote
+      {homes.length ? renderHomes ? renderHomes({ homes, home, select }) : <label>Mote
         <NativeSelect title={home?.path} value={home?.id ?? ''} onChange={event => select(event.target.value)}>
           <option value="" disabled>Choose a Mote</option>
           {homes.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived ? ' (archived)' : ''} · {item.path}</option>)}
@@ -54,7 +58,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
           !retry ? 'The local Mote workspace is unavailable.' : 'No local Mote home is available.'}</p>
         {!directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
       </div>}
-      {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
+      {home?.archived && !renderHomes && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
       {home?.issue && <p role="alert">{home.issue}</p>}
       {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
       {directory.error && <p role="alert">{directory.error} {retry && <Button disabled={directory.reading} onClick={retry}>Retry directory</Button>}</p>}

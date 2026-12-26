@@ -23,9 +23,9 @@ type Picker = { selected: Selection; choose(selection: Selection): void }
 type Connection = Options & { allHistory: boolean; continuous: boolean }
 
 const modes = {
-  continuous: ['Keep collecting', 'Save all available history for yourself and keep collecting new messages after follow-up ends.'],
+  continuous: ['Keep collecting', 'Save all available history for yourself and keep collecting new messages after observation ends.'],
   snapshot: ['Import once', 'Save all available history for yourself once. Future collection is on demand.'],
-  temporary: ['Temporary only', 'Skip history. Collect new messages only during follow-up.']
+  temporary: ['Temporary only', 'Skip history. Collect new messages only during observation.']
 } satisfies Record<Draft['mode'], [string, string]>
 
 function IntakeEditor({ home, drafts, address, allHistory, continuous }: Connection & { address: Address }) {
@@ -111,7 +111,7 @@ function IntakeEditor({ home, drafts, address, allHistory, continuous }: Connect
         <Button disabled={save.saving} onClick={reload}>Refresh discovery</Button>
       </div>
     </div>
-    {policy?.enabled && <p>Pausing or saving changes ends these follow-ups. Personal history stays saved and continuous collection keeps running.</p>}
+    {policy?.enabled && <p>Pausing or saving changes ends observation of these chats. Private plans are unchanged. Personal history stays saved and continuous collection keeps running.</p>}
     {receipt.issue && <p role="alert">{receipt.issue}</p>}
     {save.error && <p role="alert">{save.error} Refresh discovery to check the saved settings. Your draft stays here.</p>}
     {!supported ? <p role="status">This account does not support discovery for {hookLabels[event].toLowerCase()}. You can still set up rules on supported subscriptions.</p> :
@@ -136,7 +136,7 @@ function IntakeEditor({ home, drafts, address, allHistory, continuous }: Connect
             <dt>Personal history · {modes[current.mode][0]}</dt>
             <dd>{collectionAvailable ? modes[current.mode][1] : 'Select an available collection mode.'}</dd>
             <dt>Private Main{followUpDuration(current.triage.minutes, true) !== undefined && ' · ' + current.triage.minutes + ' min'}</dt>
-            <dd>Allow account-wide search. {home.name} gets full message access in each new matching chat until follow-up ends. Sending replies requires separate permission.</dd>
+            <dd>Allow account-wide search. {home.name} gets full message access in each new matching chat until observation ends. Sending replies requires separate permission.</dd>
           </dl>
         </div>
         {stale && <p role="alert">The saved policy changed. Your draft is still here. Reset it to review the current settings.</p>}
@@ -217,7 +217,7 @@ export function HookIntake({ active, ...props }: Options & { active: boolean }) 
     <div className="context-line">
       <div>
         <h3>Discover new chats</h3>
-        <p>Let {props.home.name} find your commands or incoming direct messages beyond existing subscriptions. Each search is off by default.</p>
+        <p>Find your commands or incoming direct messages outside existing subscriptions. This needs separate permission to search your account.</p>
       </div>
       <Button aria-expanded={open} aria-controls={id} onClick={() => expand(!open)}>{open ? 'Hide discovery' : 'Set up discovery'}</Button>
     </div>

@@ -1,4 +1,4 @@
-.context-settings .hook-source { display: grid; min-width: 0; gap: var(--sp-4); }
+.context-settings .hook-source:not([hidden]), .hook-source-details:not([hidden]) { display: grid; min-width: 0; gap: var(--sp-4); }
 .hook-source strong { color: var(--text); }
 .hook-source .context-line > :first-child:not(:only-child) { flex-basis: 9rem; }
 .hook-source .hook-rule { padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
@@ -85,3 +85,6 @@
 .hook-source summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .hook-subscriptions > .hook-batch, .hook-subscriptions > .agent-button { margin-top: var(--sp-3); }
 .hook-rule-heading h4, .hook-intake-status h4, .hook-controls h4 { margin: 0; color: var(--text); font-size: var(--fs-body); }
+.hook-subscriptions .hook-source-filter { margin-top: var(--sp-3); max-width: 30rem; }
+.hook-source-summary { color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.hook-source-summary strong { font-weight: 500; }

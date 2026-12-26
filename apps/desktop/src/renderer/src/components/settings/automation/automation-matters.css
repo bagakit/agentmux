@@ -68,3 +68,5 @@
   .matter-terms, .matter-promises li { grid-template-columns: minmax(0, 1fr); }
   .matter-promises span { grid-column: 1; }
 }
+.matter-tools:has(> .matter-origin[open]) { align-items: start; }
+.matter-origin[open] > * + * { margin-top: var(--sp-2); }

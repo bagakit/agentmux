@@ -6,12 +6,14 @@ import type { AutomationMatter as Matter, AutomationMatterFilter as Filter, Auto
   AutomationMatterPlan as Plan, AutomationMatterRequest } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { forGrant, isTransientContextError, readContext } from '../../../lib/context-observation'
-import { hookLabels, hookStatus } from '../../../lib/mote-automation'
+import { hookLabels } from '../../../lib/mote-automation'
 import { ContextSyncStatus } from '../../ContextSyncStatus'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { LocalMotePane, type Home } from '../context/LocalMotePane'
 import { conversationLabel, GrantTarget } from '../context/ContextConversation'
 import { includeSaved, missingCommitments, moment, PlanFields, PlanSummary, stages, validateDraft } from './MatterPlan'
+import { AutomationOwner } from './AutomationOwner'
+import { activityStatus } from './HookActivity'
 import './automation-matters.css'
 
 const filters = {
@@ -26,19 +28,23 @@ type BoardProps = Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
   commit(row: Matter, change: NonNullable<AutomationMatterRequest['change']>): void
 }
 
-function Origin({ name, row }: { name: string; row: Matter }) {
+function Origin({ home, row, onNavigate }: Pick<BoardProps, 'home' | 'onNavigate'> & { row: Matter }) {
   return <details className="matter-origin">
     <summary>{hookLabels[row.event]} · {row.source && <><bdi>{conversationLabel(row.source, row.displayName)}</bdi> · </>}
-      #{row.receiptId} · Event delivery · <span>{hookStatus[row.status]}</span></summary>
-    <p>First event <time>{moment(row.at)}</time> · Latest receipt #{row.latestReceiptId} <time>{moment(row.latestAt)}</time></p>
+      <span>{activityStatus[row.status]}</span></summary>
+    <p>First event #{row.receiptId} <time>{moment(row.at)}</time> · Latest receipt #{row.latestReceiptId} <time>{moment(row.latestAt)}</time></p>
     <p>{row.observingUntil ? <>Observation until <time>{moment(row.observingUntil)}</time>.</> : 'No observation window reported.'}
-      {' '}Event delivery does not confirm that work is complete.</p>
-    {row.source && <GrantTarget name={name} source={row.source} displayName={row.displayName} />}
+      {' '}Watching for updates does not close the plan.</p>
+    {row.source && <GrantTarget name={home.name} source={row.source} displayName={row.displayName} />}
     <p>Subscription <code>{row.subscriptionId}</code></p>
+    <Button aria-label={'View source rules for ' + (row.displayName || hookLabels[row.event]) + ' · #' + row.receiptId}
+      onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target, subscriptionId: row.subscriptionId }))}>
+      View source rules
+    </Button>
   </details>
 }
 
-function Entry({ row, home, update, commit, disabled }: Pick<BoardProps, 'home' | 'update' | 'commit'> & {
+function Entry({ row, home, update, commit, disabled, onNavigate }: Pick<BoardProps, 'home' | 'update' | 'commit' | 'onNavigate'> & {
   row: Matter; disabled: boolean
 }) {
   const { proposal, plan, revision } = row
@@ -59,7 +65,7 @@ function Entry({ row, home, update, commit, disabled }: Pick<BoardProps, 'home' 
       </div>}
     </div>}
     <div className="matter-tools">
-      <Origin row={row} name={home.name} />
+      <Origin row={row} home={home} onNavigate={onNavigate} />
       {!home.archived && (plan || !proposal) && <div className="context-actions">
         {plan?.state === 'closed' && <Button disabled={disabled} onClick={() => edit({ ...plan, state: 'open' })}>Reopen</Button>}
         <Button disabled={disabled} onClick={() => edit(plan ?? { title: '', state: 'open', commitments: [] })}>
@@ -184,7 +190,6 @@ function Board({ home, active, onNavigate, session, update, commit }: BoardProps
       </NativeSelect>}
       <div className="context-actions">
         <Button disabled={busy} onClick={reload}>{issue || error ? 'Read latest' : 'Refresh'}</Button>
-        {!draft && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Event rules</Button>}
       </div>
     </div>
     {busy ? <p role="status">Saving follow-up #{saving}…</p> : error ? <p role="alert">Change unconfirmed. {error} Read the latest version before trying again.</p>
@@ -192,12 +197,12 @@ function Board({ home, active, onNavigate, session, update, commit }: BoardProps
     {reading && !busy && <p role="status">Checking follow-ups…</p>}
     {issue && <p role="alert">{issue} {page && 'Showing the last confirmed version.'}</p>}
     {draft ? <>
-      <Origin name={home.name} row={current ?? draft.base} />
+      <Origin home={home} onNavigate={onNavigate} row={current ?? draft.base} />
       <Editor draft={draft} latest={current} disabled={blocked || !current} busy={busy} update={update} commit={commit} />
     </> : <>
-      <p className="matter-hint">Keep track of who owes what. Plans are private. Event delivery and observation don’t mark commitments kept.</p>
+      <p className="matter-hint">Triggers can start a run. Track what still needs doing here, even after the run ends. Saving a plan never sends a reply or schedules work.</p>
       {page && (page.items.length ? <ul className="matter-list">
-        {page.items.map(row => <Entry key={row.receiptId} home={home} row={row} update={update} commit={commit} disabled={blocked} />)}
+        {page.items.map(row => <Entry onNavigate={onNavigate} key={row.receiptId} home={home} row={row} update={update} commit={commit} disabled={blocked} />)}
       </ul> : <p className="matter-empty">{before ? 'No older follow-ups in this view.' : filter === 'all' ?
         'No follow-ups yet. Review your event rules to see what can reach this Mote.' : 'No matching follow-ups. Try All follow-ups.'}</p>)}
       {(before || page?.next) && <div className="context-actions">
@@ -212,7 +217,8 @@ export function AutomationMattersPane({ active, navigationRequest, onNavigate }:
   // Keep drafts and in-flight operations scoped to their exact Home across navigation.
   const [sessions, setSessions] = useState(() => new Map<string, Session>())
   const pending = useRef(new Set<string>())
-  return <LocalMotePane active={active} navigationRequest={navigationRequest} onNavigate={onNavigate}>
+  return <LocalMotePane active={active} navigationRequest={navigationRequest} onNavigate={onNavigate}
+    renderHomes={selection => <AutomationOwner {...selection} onNavigate={onNavigate} board />}>
     {home => {
       const session = sessions.get(home.id) ?? {}
       const update = (next: Session) => setSessions(previous => new Map(previous).set(home.id, next))

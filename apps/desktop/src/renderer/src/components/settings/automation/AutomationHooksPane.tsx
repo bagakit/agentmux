@@ -5,8 +5,9 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
 import { sourceKey } from '../../../lib/context-source'
 import { hookEvents, hookLabels, isDocumentEvent, requiresTriage } from '../../../lib/mote-automation'
-import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
-import { GrantTarget, repeatedNames } from '../context/ContextConversation'
+import { AutomationOwner } from './AutomationOwner'
+import { HookSources } from './HookSources'
+import { GrantTarget } from '../context/ContextConversation'
 import { selectedSubscription } from '../context/ContextHome'
 import { BatchHooks, type HookReview } from './BatchHooks'
 import { HookPreview } from './HookPreview'
@@ -50,7 +51,6 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   const startRead = () => ++serial.current
   const [reads, update] = useState<HookInventory>({})
   const page = useMemo(() => currentPage(reads), [reads])
-  const duplicates = useMemo(() => repeatedNames(page?.hooks.map(hook => hook.displayName) ?? []), [page])
   const [after, setAfter] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [issue, setIssue] = useState('')
@@ -108,14 +108,13 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   return <section className="hook-subscriptions" aria-label="Existing subscriptions">
     <ContextSyncStatus />
     <div className="context-line">
-      <h3>Existing subscriptions</h3>
+      <h3>{selected ? 'Selected subscription' : 'Existing subscriptions'}</h3>
       <div className="context-actions">
-        <Button onClick={() => onNavigate('automation-matters')}>Follow-ups</Button>
         {selected && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Show all</Button>}
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Choose which new events start work for {home.name}. These rules use the access already granted to each subscription. Sending replies requires separate permission.</p>
+    <p>{selected ? 'These rules use the existing access for this source.' : 'Each rule pairs a trigger with a place to run. It uses the access already granted to that source.'} Sending replies requires separate permission.</p>
     {active && !selected && <BatchHooks key={after} home={home} page={page} cursor={after} issue={!!issue}
       startRead={startRead} onReviewed={reviewed => update(previous => ({ ...previous, reviewed }))}
       onSaved={() => refresh(after)} onInspect={(subscriptionId, receiving) => onNavigate(
@@ -124,7 +123,10 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
-      page.hooks.length ? <ul>{page.hooks.map(hook => {
+      page.hooks.length ? <HookSources hooks={page.hooks} stale={reading || !!issue}
+        pending={save.saving ? writeTarget?.subscriptionId : undefined}
+        editing={hook => Object.keys(hookLabels).some(event => drafts.has(JSON.stringify([key, hook.subscriptionId, event])))}>
+      {hook => {
         const { subscriptionId, source, displayName, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
         const known = hook.rules?.map(item => item.event) ?? []
@@ -136,32 +138,8 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         const observation = hook.delegatedObservation ?? ''
         const available = !home.archived && !!executable
         const route = JSON.stringify({ target: home.target, subscriptionId })
-        const status = !hook.context ? 'Status unknown' : hook.context.archive ? 'History only'
-          : hook.context.receiving ? 'Receiving' : 'Receiving off'
         const configured = hook.rules?.filter(item => item.enabled).length ?? 0
-        const access = hook.context?.read
-        return <li className="hook-source" key={subscriptionId}>
-          <div>
-            <div className="context-line">
-              <h3>
-                <HumanConnectorIcon adapterId={source.adapterId} />
-                {displayName ? <bdi>{displayName}</bdi> : humanConnectorName(source.adapterId)}
-                {(!displayName || duplicates.has(displayName)) && <> · <code>{source.channelId}</code></>}
-              </h3>
-              <strong className="hook-receiving">{reading || issue ? 'Last confirmed · ' : ''}{status}</strong>
-            </div>
-            <details className="context-home">
-              <summary>{displayName && humanConnectorName(source.adapterId) + ' · '}Account <code>{source.accountId}</code> · Subscription details</summary>
-              {displayName && <p>Source <code>{source.channelId}</code></p>}
-              <p>Subscription <code>{subscriptionId}</code></p>
-              <p>Reading limit · {!access ? 'Unconfirmed' : access === 'metadata' ? 'Details only' :
-                access === 'summary' ? 'Message previews' : 'Full messages'}</p>
-            </details>
-            {!hook.context ? <p>Refresh to check receiving and reading limits.</p> :
-              hook.context.archive ? <p>History only. New events need a live subscription.</p> :
-              !hook.context.receiving ? <p>Receiving is off. Turn it on in Subscriptions to process new events.</p> :
-              !executable && <p>Event execution unavailable for this source. Calendar records are separate.</p>}
-          </div>
+        return <>
           {writeTarget?.subscriptionId === subscriptionId && save.error && <p role="alert">{save.error} <Button onClick={() => refresh(after)}>Refresh rules</Button></p>}
           {active && <HookActivity name={home.name} displayName={displayName} target={home.target} source={source} subscriptionId={subscriptionId}
             saving={save.saving} onFollowUp={followUp => change(hook, { enabled: true, followUp })}>
@@ -222,8 +200,8 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <p>This Mote’s private Main can see the subscription ID, account, {document ? 'document' : 'chat'} and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
           </details>
           </details>
-        </li>
-      })}</ul> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
+        </>
+      }}</HookSources> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
         : after ? 'No more sources.' : 'Share a source with this Mote in Access & Permissions before setting up rules.'}</p>}
     <div className="context-actions">
       {!page?.hooks.length && <>
@@ -240,11 +218,12 @@ export function AutomationHooksPane({ active, onNavigate, navigationRequest }: S
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
   const [intake] = useState<IntakeDrafts>(() => ({ edits: new Map(), writes: new Map() }))
   const [drafts] = useState<HookDrafts>(() => new Map())
-  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}>
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
+    renderHomes={selection => <AutomationOwner {...selection} onNavigate={onNavigate} />}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)
       return <>
-        <HookIntake key={home.id} home={home} active={active} drafts={intake} />
+        {!selected && <HookIntake key={home.id} home={home} active={active} drafts={intake} />}
         <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />
       </>
     }}
