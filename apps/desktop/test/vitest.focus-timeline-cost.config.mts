@@ -17,6 +17,8 @@ const observed = new Map([
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
+  'far-cut-bounds': ['RecentFocusTimeline.tsx', 'window.compression && cuts.length > visibleWork.length', 'false'],
+  'renumber-cuts': ['RecentFocusTimeline.tsx', 'hasNow ? (index - visibleWork.length) * 2', 'false ? (index - visibleWork.length) * 2'],
   'layout-parked': ['RecentFocusTimeline.tsx', 'skipped ? [] : visibleWork.map(', 'false ? [] : visibleWork.map('],
   'rebuild-marker': ['FocusTrackMessages.tsx', 'prior && sameMembers(', 'false && prior && sameMembers('],
   'stale-running-boundary': ['RecentFocusTimeline.tsx', 'if (before.hasNow !== after.hasNow) return false', ''],

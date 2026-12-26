@@ -571,6 +571,24 @@ describe('Recent Focus timeline', () => {
     expect(project.querySelector('[data-band="online"]')?.getAttribute('d')).toBe('')
   })
 
+  function verifyRow(row: HTMLElement, visible: HTMLButtonElement[], compression: number) {
+    const [start, end] = range() as [number, number]
+    const scale = { start, end, compression, anchor: end - (end - start) / (3 * compression + 1) }
+    const x = parseFloat(row.style.left) || 0, width = parseFloat(row.style.width) || 100
+    expect(row.style.display === 'grid').toBe(compression > 1)
+    const columns = row.style.gridTemplateColumns.split(' ').map(parseFloat)
+    for (const clip of visible) {
+      expect(row.contains(clip)).toBe(true)
+      const line = parseInt(clip.style.gridColumn, 10)
+      const column = line < 0 ? columns.length + 1 + line : line - 1
+      const origin = row.style.gridTemplateColumns ? columns.slice(0, column).reduce((sum, size) => sum + size, 0) : 0
+      const span = row.style.gridTemplateColumns ? columns[column]! : 100
+      const left = x + (origin + parseFloat(clip.style.left) * span / 100) * width / 100
+      expect(left).toBeCloseTo(timePosition(Math.max(start, Number(clip.dataset.workingEnteredAt)), scale))
+      expect(left + parseFloat(clip.style.width) * span * width / 10_000).toBeCloseTo(timePosition(Math.min(end, Number(clip.dataset.workingThrough)), scale))
+    }
+  }
+
   it('moves a linear row once during a pan and keeps each observed interval aligned when the scale changes', async () => {
     const items = [2.75, 2, 1.5, 1].flatMap((hours, i) => [
       activity('run' + i, hours, 'working', i ? 'done' + (i - 1) : undefined),
@@ -582,22 +600,7 @@ describe('Recent Focus timeline', () => {
     const clips = [...row.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
     expect(clips).toHaveLength(4)
     const relative = () => [row.style.gridTemplateColumns, ...clips.map(c => [c.style.left, c.style.width, c.style.gridColumn])]
-    const verify = (compression = 1) => {
-      const [start, end] = range() as [number, number]
-      const scale = { start, end, compression, anchor: end - (end - start) / (3 * compression + 1) }
-      const x = parseFloat(row.style.left) || 0, width = parseFloat(row.style.width) || 100
-      expect(row.style.display === 'grid').toBe(compression > 1)
-      const columns = row.style.gridTemplateColumns.split(' ').map(parseFloat)
-      for (const clip of clips) {
-        expect(row.contains(clip)).toBe(true)
-        const column = parseInt(clip.style.gridColumn, 10) - 1
-        const origin = row.style.gridTemplateColumns ? columns.slice(0, column).reduce((sum, size) => sum + size, 0) : 0
-        const span = row.style.gridTemplateColumns ? columns[column]! : 100
-        const left = x + (origin + parseFloat(clip.style.left) * span / 100) * width / 100
-        expect(left).toBeCloseTo(timePosition(Number(clip.dataset.workingEnteredAt), scale))
-        expect(left + parseFloat(clip.style.width) * span * width / 10_000).toBeCloseTo(timePosition(Number(clip.dataset.workingThrough), scale))
-      }
-    }
+    const verify = (compression = 1) => verifyRow(row, clips, compression)
     verify()
     const origin = row.style.left, initial = relative()
     const ruler = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
@@ -636,6 +639,42 @@ describe('Recent Focus timeline', () => {
     expect(row.style.gridTemplateColumns).toBe('')
     expect(clips.every(clip => !clip.style.gridColumn)).toBe(true)
     verify()
+  })
+
+  it('keeps retained buttons in place as earlier cuts cross the window and overscan', async () => {
+    const items = [2.75, 2.375, 1, .65, .3].flatMap((hours, i) => [
+      activity('run' + i, hours, 'working', i ? 'done' + (i - 1) : undefined),
+      activity('done' + i, hours - .25, 'done', 'run' + i)
+    ])
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } },
+      timelineScales: { goal: 1, focus: 3 }, focusTimelineWindow: { hours: 2, anchor: NOW } })
+    await render()
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"] .recent-focus__work-row')!
+    const clips = () => [...row.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
+    expect(clips()).toHaveLength(5)
+    const retained = clips().slice(-3)
+    const before = retained.map(clip => clip.style.cssText)
+    for (const [direction, count] of [['in', 4], ['in', 3], ['out', 4], ['out', 5]] as const) {
+      await click(`Zoom ${direction} Focus timeline`)
+      const visible = clips()
+      expect(visible).toHaveLength(count)
+      expect(visible.slice(-3).every((clip, i) => clip === retained[i])).toBe(true)
+      expect(retained.map(clip => clip.style.cssText)).toEqual(before)
+      verifyRow(row, visible, 3)
+    }
+    // Let the preceding zoom commit before moving the saved anchor.
+    // In this history window only the last cut is clipped, then removed.
+    await act(async () => { vi.advanceTimersByTime(180) })
+    await act(async () => useAppStore.setState({ focusTimelineWindow: { hours: 2, anchor: ago(.625) } }))
+    expect(range()).toEqual([ago(5.125), ago(.125)])
+    expect(clips()).toHaveLength(5)
+    verifyRow(row, clips(), 3)
+    const leading = clips().slice(0, 4).map(clip => clip.style.cssText)
+    await click('Zoom in Focus timeline')
+    expect(range()).toEqual([ago(2.875), ago(.375)])
+    expect(clips()).toHaveLength(4)
+    expect(clips().map(clip => clip.style.cssText)).toEqual(leading)
+    verifyRow(row, clips(), 3)
   })
 
   it('uses the complete maximum window before clipping a long observation', () => {
