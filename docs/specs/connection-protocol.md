@@ -26,7 +26,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 原 Host 上的本机用户或本机 Agent 可调用 `context.access`，传 `{method}`，例如 `amux context access --method context.sources`。方法名须完整，允许 `context.watch`，不能查询诊断本身。仅 `context.events` 可加 `withContext:true`，对应 `--with-context`。原调用的身份校验、Unix 通路和禁止路由委托的条件保持不变。
 
-回执保留方法和选项，另给出 `caller`、`required`、`decision` 和 `next`。`denied` 表示需要本人或当前私有 Main。`unverified` 要求 Agent 在原 Home 用 `context.ls` 核验当前私有 Main、订阅范围与接收状态。`eligible` 仅表示本人通过调用者检查。诊断不接受链接、账号、来源、订阅或授权参数，不查询这些对象，不执行目标操作。实际访问仍核实原对象、权限和必要批准。诊断成功不证明原账号可用，也不能判断来源是否已采集。
+回执保留方法和选项，另给出 `caller`、`required`、`decision` 和 `next`。`denied` 表示调用者身份不适用。`unverified` 表示仍须核验实际权限。对 `context.read-link`，`required: "local-agent"` 与 `next: "check-message-grant"` 表示指定 Agent 仍须有单条消息授权。本人调用该方法时提示 `use-authorized-agent`。对订阅操作，Agent 在原 Home 用 `context.ls` 核验当前私有 Main、订阅范围与接收状态。`eligible` 仅表示本人通过调用者检查。诊断不接受链接、账号、来源、订阅或授权参数，不查询这些对象，不执行目标操作。实际访问仍核实原对象、权限和必要批准。诊断成功不证明原账号可用，也不能判断来源是否已采集。
 
 ### 核验账号与发现会话
 
@@ -50,6 +50,10 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 `app.focus` 以 `{kind:"human-chat",chatId,messageId?}` 定位，保留输入。Agent 仍需原 Session、Run 和窗口文档下的 Human Context 页面定位授权。成功回执须在 Human Context 主页面确认 `presentation.humanChat` 的同一地址。导航只确认位置，不返回聊天内容或平台标识。CLI 对应 `amux context link`、`amux context resolve-link` 和 `amux app focus --human-chat URI`。
 
+原 Host 本机用户用 `amux context share-link --input FILE|-` 或 `context.share-link` 传 `{url,agentSessionId,sequence,allow}`。必须使用消息地址和本人刚核对的 `message.sequence`。允许时传 `allow:true`，返回 `{url,agentSessionId,sequence,allowed:true,expiresAt}`，到期时间为 Unix 毫秒。仅限启用、保留全文的本人消息，排除已删除、仅详情和文档记录。授权只在原 Host 进程保存五分钟，按 Session 和版本隔离。传 `allow:false` 撤销对应版本，返回 `allowed:false,expiresAt:null`，不要求目标仍然在线。
+
+指定本机 Agent 可用 `amux context read-link --input FILE|-` 或 `context.read-link` 传 `{url}`，返回 `{url,sequence,kind,at,updatedAt?,text,truncated,hasParent,hasThreadKey}`。原件文本最多 16384 个 UTF-16 单元，可能包含平台格式或外部输入。`hasThreadKey` 只说明已保存归组标识，直接回复也可能有该值。读取及交付前按当前版本、原主体、来源代次和有效期限复核，不返回聊天历史和资源。撤权不改变原账号的读取能力。两项操作都不触发平台请求。
+
 ### 保存个人来源
 
 `source` 由 `adapterId, accountId, channelId` 共同定位。名称、头像和识别本人用的 `selfSenderId` 不参与授权或合并。连接器标识及[文档来源](../architecture/context/connectors/human.md#飞书文档)沿各自协议。`on-demand` 允许本人手动采集和分享指定日期的本机存档，禁止实时订阅、Hook 和代发。仅在同时支持 `history` 和 `scheduled-history` 时，本人还可开启定时检查。读端在 `context.connectors` 或带 `includeCapabilities:true` 的 `context.sources` 中用 `acceptCapabilities` 明确接收新增能力。原本支持后台历史读取的连接器保留原能力。
@@ -64,6 +68,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | 建立独立后台来源 | `context.background-source` 传原 `source` 和 `expectedRevision`。Host 决定候选 `backgroundSource` 并[复核两个账号](../architecture/context/connectors/human.md#从本人会话建立独立后台来源)。目标已存在时保持原设置并返回 `existing:true`。 |
 
 ### 采集页与恢复
+
+可选内部接入能力 `recheckTopics` 对最多二十个同源原件批量复查话题。输入原账号、会话、消息标识、创建时间与发言人，返回确证的消息与话题标识对。缺项不代表删除，不把普通引用根映射为新话题。仅供自动全文来源核对已存的个人消息，读取链接与手动检索不触发此复查。
 
 `context.collect` 每次请求一页。停用时返回 `CONTROL_PERMISSION_DENIED`。用 `expectedRevision` 锁定所见进度，每次继续前更新修订。所有 `range` 按原消息时间取 Unix 毫秒，含 `from`、不含 `to`。
 
