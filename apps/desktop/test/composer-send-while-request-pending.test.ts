@@ -9,9 +9,8 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 
-// The composer's Send while a question or permission is pending. The store must hold the message
-// unbound until Core settles that exact request: no Core input call while it is known to be pending,
-// one delivery after it ends, and a second card keeps it waiting.
+// Fresh Send may bind an independent conversation queue. A parked message keeps its original condition
+// until Core settles the request, including when a second card opens or capabilities change.
 const initial = useAppStore.getState(), sid = 'pending-send-session', runId = 'pending-send-run'
 const idle: Extract<SessionSnapshot, { kind: 'agent' }> = { id: sid, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
   workspacePath: _hygiene_fixturePath('private'), label: 'Original', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, promptSubmissionPredecessor: null,
@@ -186,8 +185,17 @@ it('without a pending request fresh Send gives Core its exact direct input in on
 const queuedNative = (): typeof idle => ({ ...pending(), nativeHandle: { kind: 'provider', providerId: idle.providerId, sessionId: 'original-native' },
   capabilities: { ...idle.capabilities, nativeConversationInput: { managedRuns: true, interactionQueue: true, idleQueue: false } } })
 
-it('the mounted native queue composer keeps its empty input prompt consistent with fresh Send', async () => {
-  useAppStore.setState({ sessions: [queuedNative()], agentComposerDrafts: {} })
+function managedQueue(): typeof idle {
+  return { ...queuedNative(), nativeBinding: { source: 'process-witness', run: idle.control.run, observedAt: 1 },
+    capabilities: { ...idle.capabilities, nativeConversationInput: { managedRuns: true, interactionQueue: 'managed' } },
+    terminalFrontend: { frontendId: 'original', run: idle.control.run, state: 'attached',
+      backendState: 'running', source: 'managed-process', observedAt: 1 } }
+}
+
+const queues = [{ name: 'native', build: queuedNative }, { name: 'managed', build: managedQueue }]
+
+it.each(queues)('the mounted $name queue composer keeps its empty input prompt consistent with fresh Send', async ({ build }) => {
+  useAppStore.setState({ sessions: [build()], agentComposerDrafts: {} })
   const container = document.createElement('div'); document.body.append(container)
   const root = createClientUiRoot(container)
   try {
@@ -196,8 +204,8 @@ it('the mounted native queue composer keeps its empty input prompt consistent wi
   } finally { await act(async () => root.unmount()); container.remove() }
 })
 
-it('fresh Send uses the exact native queue without settling the request; unknown input releases the next Send', async () => {
-  useAppStore.setState({ sessions: [queuedNative()] })
+it.each(queues)('fresh Send uses the exact $name queue without settling the request and unknown input releases the next Send', async ({ build }) => {
+  useAppStore.setState({ sessions: [build()] })
   vi.mocked(api.sessions.submitPrompt).mockImplementation(async (_control, _text, submissionId, binding) => {
     return promptCarrierUnknown(sid, binding.expectedRun.runId, submissionId)
   })
@@ -236,4 +244,17 @@ it('new native queue capability never drains old after-request messages in the b
   await vi.waitFor(() => expect(queue()).toEqual([]))
   expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
   expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 3)).toEqual([idle.control, original.text, original.operationId])
+})
+
+it('keeps commands, other Runs and unmanaged input out of a managed interaction queue', () => {
+  const { terminalFrontend, ...session } = managedQueue()
+  const enqueue = (body: string, id: string) => useAppStore.getState().enqueueAgentSteer(sid, body, undefined, id, 'manual', undefined, { execution: 'immediate' })
+  useAppStore.setState({ sessions: [{ ...session, terminalFrontend }] })
+  enqueue('/compact', 'command')
+  enqueue('!pwd', 'shell')
+  useAppStore.setState({ sessions: [{ ...session, terminalFrontend: { ...terminalFrontend!, run: { runId: 'stale' } } }] })
+  enqueue('Wait for original', 'changed')
+  useAppStore.setState({ sessions: [session] })
+  enqueue('No managed backend', 'unmanaged')
+  expect(queue().map(entry => entry.directInputBinding)).toEqual([undefined, undefined, undefined, undefined])
 })
