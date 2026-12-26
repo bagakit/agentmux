@@ -82,7 +82,7 @@ type ContextPreparation = {
   range: ChannelQuoteRange; gaps: ChannelTranscriptQuote['gaps']; quote?: ChannelTranscriptQuote
 }
 type IngressRejoinRecord = { actor: RoomBindingCallContext['actor']; action: ConnectionIngressRejoinAction; preparationRevision?: number }
-type RetryDelay = { failures: number; nextAt: number; refusal?: AgentMuxError }
+type RetryDelay = { failures: number; nextAt: number; refusal?: { error: AgentMuxError; ref?: import('@agentmux/core').AgentInputWaitRef } }
 type IngressWork = { capture?: Promise<ConnectionIngressMessage>; promise?: Promise<ConnectionIngressInspection>; observer?: {
   observationId: string; abort: AbortController; snapshot?: () => ChannelTranscriptQuote
 } }
@@ -99,6 +99,9 @@ const unfinishedMessage = `(json_extract(record_json,'$.state')='received' OR (
 const unfinishedAction = "json_extract(record_json,'$.state')='received'"
 const recoveryOperationId = (ref: import('@agentmux/core').AgentInputWaitRef) => createHash('sha256')
   .update(JSON.stringify(['connector-input', ref.key, ref.waitGeneration])).digest('hex')
+export function isIngressAuthorityRefusal(error: unknown): boolean {
+  return error instanceof AgentMuxError && ['INGRESS_BINDING_UNAVAILABLE', 'INGRESS_ACTOR_NOT_AUTHORIZED', 'INGRESS_AUTHORITY_REVISED'].includes(error.code)
+}
 function receiverAction(receipt: import('@agentmux/core').AgentInputSubmissionReceipt) {
   if (receipt.control.state === 'stopped-before-dispatch' || receipt.status === 'not-applied') return 'backoff'
   // An ambiguous effect is not an invitation to prepare a recipient again.
@@ -851,7 +854,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     // Core observed no record of this exact operation, so its stated refusal is the outcome.
     // The frozen claim stays for explicit continuation; the bounded retry keeps the same refusal visible.
     if (surfaceRefusal && refusal && inspection.observation === 'observed' && !inspection.inputReceipt) {
-      (this.recoveryDelay.get(record.ingressId) ?? this.backOff(record.ingressId, undefined)).refusal = refusal
+      (this.recoveryDelay.get(record.ingressId) ?? this.backOff(record.ingressId, undefined)).refusal = { error: refusal }
       throw refusal
     }
     return inspection
@@ -926,25 +929,43 @@ export class DurableIngressHost implements ConnectionIngressPort {
     // Only an exact original receipt grants continuation; silence or an absent reply never does.
     if (!record || record.kind === 'action' || !record.input) return original
     const delay = this.recoveryDelay.get(ingressId)
+    const action = receipt && receiverAction(receipt)
+    // A duplicate can observe a settled or replaced wait immediately. Merely
+    // reading the same blocked wait cannot clear its dispatch refusal.
+    const refusal = delay?.refusal
+    const sameWait = refusal?.ref && isDeepStrictEqual(receipt?.ref, refusal.ref)
+    if (action === 'settled') return original
+    if (receipt && refusal?.ref && !sameWait) {
+      // A manual replacement gets its own first retry, never an immediate wake
+      // or the refused generation's longer observation interval.
+      this.backOff(ingressId, undefined)
+      return original
+    }
+    if (delay && refusal && delay.nextAt > Date.now() && !signal?.aborted &&
+      (refusal.ref ? sameWait && action === 'wake' : !receipt && original.observation === 'observed')) throw refusal.error
     // Unavailable is not confirmed absence. Only an explicit Core action can
     // advance a stopped or not-applied generation; revisit it without replay.
-    const action = receipt && receiverAction(receipt)
     if (action === 'backoff' || action === 'observe' || !receipt && original.observation !== 'observed') {
-      if (!delay || delay.nextAt <= Date.now()) this.backOff(ingressId, delay, this.recoveryDelay, action === 'observe')
+      if (!delay || delay.nextAt <= Date.now()) {
+        const next = this.backOff(ingressId, delay, this.recoveryDelay, action === 'observe')
+        if (!receipt && refusal?.ref) next.refusal = refusal
+      }
       return original
     }
-    if (action === 'settled') return original
-    if (delay && delay.nextAt > Date.now() || signal?.aborted) {
-      // Core's stated refusal of this exact operation stays the outcome while its bounded retry waits.
-      if (!receipt && delay?.refusal && !signal?.aborted) throw delay.refusal
-      return original
-    }
+    if (delay && delay.nextAt > Date.now() || signal?.aborted) return original
     if (!receipt) {
       // Bound repeated confirmed-absent ensures with the same delay; a settled receipt clears it in inspect.
       this.backOff(ingressId, delay)
       return await this.ensureOriginalInput(record, true)
     }
+    let denied: AgentMuxError | undefined
     try {
+      // Only recheck a previously refused original. Core still verifies the
+      // exact generation and current authorization before any input effect.
+      if (sameWait) {
+        this.assertInputAudience(record)
+        this.safe(() => this.authorize(record, record.input))
+      }
       const client = this.options.core(record.input.hostId, record.input.author.authoritySource?.executionRuntimeId)
       if (!client) fail('INGRESS_CORE_UNAVAILABLE')
       const waiting = await client.rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, this.context(record))
@@ -954,16 +975,18 @@ export class DurableIngressHost implements ConnectionIngressPort {
         await client.rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, this.context(record))
       }
     } catch (error) {
+      if (error instanceof AgentMuxError && isIngressAuthorityRefusal(error)) denied = error
       // Stop or an explicit retry may have won during Run observation. Read its result without following it.
       if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_INPUT_WAIT_STOPPED' && error.code !== 'AGENT_INPUT_WAIT_GENERATION_STALE') throw error
     } finally {
       // Keep the original pending work while bounding repeated unavailable/not-applied attempts.
-      this.backOff(ingressId, delay)
+      const next = this.backOff(ingressId, delay, this.recoveryDelay, !!denied)
+      if (denied) next.refusal = { error: denied, ref: receipt.ref }
     }
     return await this.inspect({ ingressId })
   }
-  // Slow only repeated observations of an existing effect or an unavailable
-  // recording target. Explicit inspection and unrelated work bypass the timer.
+  // Slow repeated observations of an existing effect, an unavailable recording
+  // target or refused authority. Explicit inspection and unrelated work bypass the timer.
   private backOff(ingressId: string, delay: RetryDelay | undefined, retries = this.recoveryDelay, observationOnly = false): RetryDelay {
     const failures = Math.min((delay?.failures ?? 0) + 1, observationOnly ? 9 : 5)
     const next = { failures, nextAt: Date.now() + Math.min(observationOnly ? 900_000 : 60_000, 5_000 * 2 ** (failures - 1)) }
