@@ -20,6 +20,7 @@ export function AnnotationOriginalMenu({ active, busy, loaded, onOpen, onSave }:
       align="start" sideOffset={4} collisionPadding={8}
       onEscapeKeyDown={event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault(); else event.stopPropagation() }}
       onCloseAutoFocus={event => { if (selectedAction.current) event.preventDefault() }}>
+      <DropdownMenu.Label className="image-annotation-original-menu__hint">Originals include the unredacted image and editable annotations.</DropdownMenu.Label>
       {onOpen ? <DropdownMenu.Item className="tab-context-menu__item" disabled={busy} onSelect={() => { selectedAction.current = true; onOpen(trigger.current) }}>Open original…</DropdownMenu.Item> : null}
       {onSave ? <DropdownMenu.Item className="tab-context-menu__item" disabled={busy || !loaded} onSelect={() => { selectedAction.current = true; onSave(trigger.current) }}>Save original…</DropdownMenu.Item> : null}
     </DropdownMenu.Content></DropdownMenu.Portal>

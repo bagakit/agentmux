@@ -1,7 +1,9 @@
 @import '../src/styles/tokens.css';
+@import '../src/styles/window-overlay-host.css';
 @import '../src/styles/context-menu.css';
 @import '@agentmux/client-ui/styles/theme-transition.css';
 @import '@agentmux/client-ui/styles/semantic-icons.css';
+@import '@agentmux/client-ui/styles/buttons.css';
 @import '@agentmux/client-ui/input/styles.css';
 
 * { box-sizing: border-box; }

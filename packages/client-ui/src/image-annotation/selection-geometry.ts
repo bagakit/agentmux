@@ -14,7 +14,9 @@ export function selectionHandles(shape: ScreenshotShape): SelectionHandle[] {
   if (shape.kind !== 'rect' && shape.kind !== 'ellipse' && shape.kind !== 'note' && shape.kind !== 'pixelate' && shape.kind !== 'cover' && shape.kind !== 'blur' && shape.kind !== 'spotlight') return []
   // A wand outline follows the image's pixels; stretching it would no longer match them, so it only moves.
   if ('outline' in shape && shape.outline) return []
-  return corners(normalizeRect(shape.from, shape.to))
+  // The number sits on the anchor itself. Place the grips outside its disk,
+  // including on a point note where all four image corners coincide.
+  return corners(shape.kind === 'note' ? shapeBounds(shape) : normalizeRect(shape.from, shape.to))
 }
 
 function corners(rect: NormalizedRect): { id: Corner; point: ScreenshotPoint }[] {
@@ -67,6 +69,15 @@ export function resizeShapeFromHandle(original: ScreenshotShape, handle: Selecti
   const from = { ...original.from }, to = { ...original.to }
   const left = handle === 'nw' || handle === 'sw'
   const top = handle === 'nw' || handle === 'ne'
+  if (original.kind === 'note') {
+    // Map the grip on the outside of the badge back to the original region.
+    // Use the drag's initial bounds even when the pointer crosses a corner.
+    const area = normalizeRect(from, to), box = shapeBounds(original)
+    point = {
+      x: point.x + area.x - box.x + (left ? 0 : area.width - box.width),
+      y: point.y + area.y - box.y + (top ? 0 : area.height - box.height)
+    }
+  }
   if (constrained && (original.kind === 'rect' || original.kind === 'ellipse')) {
     const box = normalizeRect(original.from, original.to)
     point = constrainedEndpoint(original.kind, { x: box.x + (left ? box.width : 0), y: box.y + (top ? box.height : 0) }, point)

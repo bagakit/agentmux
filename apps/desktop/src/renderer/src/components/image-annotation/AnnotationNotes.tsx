@@ -21,7 +21,7 @@ export function AnnotationNotes({ notes, selected, draft, busy, onSelect, onDraf
       <button type="button" title="Number the notes 1 to n in their current order" disabled={busy || continuous} onClick={onRenumber}>Renumber</button></header>
     <div className="image-annotation-editor__note-list">{notes.map(note => <button type="button" key={note.id}
       className={note.id === selected?.id ? 'selected' : ''} aria-label={'Note ' + note.number} disabled={busy} onClick={() => onSelect(note)}>
-      <b>{note.number}</b><span>{note.note || 'Add a note…'}</span>
+      <b>{note.number}</b><span>{(note.id === selected?.id ? draft : note.note) || 'Add a note…'}</span>
     </button>)}</div>
     {selected ? <>
       <div className="image-annotation-editor__note-actions"><label>Intent<select aria-label="Note template" value={selected.template ?? ''}

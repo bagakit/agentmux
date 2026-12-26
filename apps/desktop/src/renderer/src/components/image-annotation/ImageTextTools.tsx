@@ -1,4 +1,5 @@
 import { isSensitiveImageText } from '@agentmux/core/image-text'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { BrowserPng } from '../../../../shared/contracts'
@@ -10,10 +11,11 @@ export type ImageTextPort = {
   recognize(image: BrowserPng): Promise<NativeRecognizedText>
   copy(text: string): Promise<void>
 }
-export function ExplainedButton({ reason, children, onClick }: { reason?: string | undefined; children: ReactNode; onClick(): void }) {
+const ExtractIcon = semanticIconComponent('action.select-text'), InspectIcon = semanticIconComponent('action.inspect')
+export function ExplainedButton({ reason, icon, children, onClick }: { reason?: string | undefined; icon?: ReactNode; children: ReactNode; onClick(): void }) {
   const id = useId()
   return <span className="image-text-tools__explain" tabIndex={reason ? 0 : undefined} aria-label={reason ? `${children}: ${reason}` : undefined} aria-describedby={reason ? id : undefined}>
-    <button type="button" disabled={!!reason} aria-describedby={reason ? id : undefined} onClick={onClick}>{children}</button>
+    <button type="button" disabled={!!reason} aria-describedby={reason ? id : undefined} onClick={onClick}>{icon}{children}</button>
     {reason ? <span id={id} role="tooltip">{reason}</span> : null}
   </span>
 }
@@ -46,7 +48,11 @@ export function ImageTextTools({ port, loaded, busy, revision, image, apply }: {
   }
   const valid = result?.revision === revision
   return <section className="image-text-tools" aria-label="Image text tools">
-    <div className="image-text-tools__actions"><ExplainedButton reason={reason} onClick={() => void scan('ocr')}>Extract text</ExplainedButton><ExplainedButton reason={reason} onClick={() => void scan('sensitive')}>Find sensitive text</ExplainedButton><small>{pending ? 'Recognizing locally...' : 'On-device recognition'}</small></div>
+    <div className="image-text-tools__actions" title="On-device recognition">
+      <ExplainedButton reason={reason} icon={<ExtractIcon size={14} />} onClick={() => void scan('ocr')}>Extract text</ExplainedButton>
+      <ExplainedButton reason={reason} icon={<InspectIcon size={14} />} onClick={() => void scan('sensitive')}>Find sensitive text</ExplainedButton>
+    </div>
+    {pending ? <p role="status">Recognizing locally...</p> : null}
     {message ? <p role="status">{message}</p> : null}
     {result && valid && result.lines.length ? <div className="image-text-tools__results">
       {result.mode === 'ocr' ? <><textarea aria-label="Recognized text" readOnly value={result.text} /><button type="button" onClick={() => void port.copy(result.text).then(() => setMessage('Recognized text copied.'), error => setMessage(presentError(error)))}>Copy text</button></> : <>
