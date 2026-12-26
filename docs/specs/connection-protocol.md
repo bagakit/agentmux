@@ -209,6 +209,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 | 方法 | 请求与回执 |
 | --- | --- |
+| `automation.matters` | 原本机用户传 `target,filter?,before?,limit?`。按根回执降序返回 `items,next`。`filter` 为 `active`（默认未结）、`all`、`review`（无计划或有建议）、`open`、`working`、`waiting`、`closed`、`promises`（有未结承诺）、`overdue`（未结承诺已到期）。默认 20，至多 50，下一页用原筛选和 `next` 作排他 `before`。仅逾期筛选可带 `nextDueAt` 指示下一条将到期的时间。本人可见的事项与规则可带精确来源的本地 `displayName`，读取及授权仍按原账号和来源标识核对。 |
+| `automation.matter` | `target,receiptId` 精确读根或跟帖。可传 `change:{revision,action,plan?}`。本人 `save` 整份计划、`accept` 采纳建议、`dismiss` 忽略建议。有效的私有 Main 只可对原事项 `propose`，不返回用户私人计划。只有 `save`、`propose` 传计划。返回根 `receiptId`、跟帖请求时的 `requestedReceiptId`、原订阅、事件、首末活动、最近投递状态、可选观察期限、`revision,updatedAt` 和有权读取的 `plan,proposal`。 |
 | `automation.intake` | 原本机用户按 `target, adapterId, accountId, event` 查询账号发现。事件为 `command` 或 `direct`。提交 `policy:{enabled,revision,mode,prompt,triage}` 才更改。模式为 `continuous`、`snapshot`、`temporary`。创建修订为 0。返回原账号、事件、`supported,active` 和已有策略，可带 `checkedAt,issue`。只限支持发现的账号，搜索结果不能证明覆盖全部会话。 |
 | `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。当前私有 Main 未获委托时只见 `subscriptionId, source, enabled`，获委托后可见该订阅的规则详情。 |
 | `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改该 Mote 订阅的管理委托，换任后仍有效。撤回后暂停最后由 Main 保存的规则并取消其待投递批次，不改变用户管理的规则和日历开关。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。仅本人新建启用规则（`rule.revision: 0`）可附 `expectedContext`，原样传入已确认的 `receiving, archive, read, retention`。Host 在同一事务核对接收已开启、非历史限定且两个级别均未变化。校验失败须重新查看原订阅，不能去掉条件自动重试。 |
@@ -229,6 +231,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 `eventTypes` 给出来源可用的事件，缺省沿用三种聊天事件。Host 在启用时复核支持范围。原本机用户看到 `triageSupported:true` 时可为私有主对话规则指定 `triage:{followUpMs,shortcuts?,excludedSenderIds?}`。观察期限为 0 表示单次，其他为 60000 至 86400000 毫秒。账号发现要求正期限。私聊可排除 1 至 100 个不同的原生发件人。
 
 `command`、`reaction`、`broadcast`、`document-mention` 分别表示本人命令、本人新增的表情、全体通知和文档评论点名，均要求私人分诊。前两种必须配置 1 至 20 项 `{key,prompt}`。键唯一，模板非空且最多 2000 字符。命令为 `!` 或紧随英文字母开头、最多 32 位的字母数字、下划线和连字符。表情键最多 64 字符且无空白。内部 `automationKey` 仅作核验，不存入消息。聊天分诊需要全文保留与读取，文档仍只有元数据。个人归档、历史补采、展示表情和旧事件不会触发派工。
+
+`automation.matter` 的计划为 `{title,state,nextStep?,commitments}`。标题至多 160 字符，状态为 `open|working|waiting|closed`，下一步至多 1000 字符。至多 20 条 `{id,text,owner,dueAt?,state}`，每条标识是唯一的 1–64 位英文字母、数字、下划线或连字符，内容单行至多 500 字符。责任方 `me|mote|other`，可选到期时间为正 Unix 毫秒，状态为 `open|kept|cancelled`。已有承诺不能直接丢弃。结案时不得留下未结承诺。初始修订为 0，成功变更加 1，失去回执后先查原事项。CLI 使用 `amux automation matters --input -` 和 `amux automation matter --input -`。不附带发送、续期、安排任务或修改订阅的能力。
 
 `automation.hook` 可单独用 `target,subscriptionId,enabled:true,followUp:{receiptId,action}` 停止（`stop`）或续期（`renew`）原事项。仅本人或当前私有 Main，不能同时改变规则、管理委托或日历。历史的 `execution.observingUntil` 是截止毫秒，`following` 指向原回执。续期不超过初始窗口三倍且最长一天。调用方先核对当前回执。CLI 沿 `amux automation intake|hooks|hook|history --input FILE` 传同一请求。
 
