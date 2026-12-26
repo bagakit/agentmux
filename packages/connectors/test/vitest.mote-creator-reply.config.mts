@@ -41,5 +41,5 @@ export default defineConfig({ ...main, cacheDir: '.local/state/mote-link-chat-re
       originalSHA256: createHash('sha256').update(code).digest('hex'), loadedSHA256: createHash('sha256').update(loaded).digest('hex'), ...(path === change?.path ? { mutation: mutant } : {}) }) + '\n')
     if (loaded !== code) return loaded
   } }, ...main.plugins!],
-  test: { ...main.test, include: ['packages/connectors/test/mote-creator-reply.integration.test.ts', 'packages/connectors/test/mote-creator-main.integration.test.ts'],
+  test: { ...main.test, include: ['packages/connectors/test/mote-reply-wait.integration.test.ts', 'packages/connectors/test/mote-creator-reply.integration.test.ts', 'packages/connectors/test/mote-creator-main.integration.test.ts'],
     passWithNoTests: false, fileParallelism: false, testTimeout: 20000 } })

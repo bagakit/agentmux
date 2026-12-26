@@ -52,10 +52,11 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(empty, JSON.stringify(empty)).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
   expect(await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention', 'ou_other_person']))
     .toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE' } })
-  const reply = await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention-back'])
-  expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true, result: { sourceMessageId: mid, operationId: input.operationId } })
+  const reply = await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention-back', '--wait-ms', '3000'])
+  expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true, result: { sourceMessageId: mid, operationId: input.operationId,
+    deliveries: [{ state: 'confirmed', receipt: { state: 'confirmed', mapping: { address: { replyToMessageId: source.externalMessageId } } } }] } })
   expect(reply.result).not.toHaveProperty('body')
-  await vi.waitFor(() => expect(speechEffects()).toHaveLength(1))
+  expect(speechEffects()).toHaveLength(1)
   expect(speechEffects()[0]!.path).toBe('/open-apis/im/v1/messages/' + encodeURIComponent(source.externalMessageId) + '/reply')
   expect(JSON.parse(speechEffects()[0]!.body)).not.toHaveProperty('receive_id')
   expect(speechEffects()[0]!.body).toContain(input.body)
@@ -152,6 +153,9 @@ it('refuses a crossed saved reply source, actor, payload or delivery without pub
     const saved = db.prepare(`SELECT ${column} AS original FROM ${table} WHERE operation_id=?`).get(id)!
     db.prepare(`UPDATE ${table} SET ${column}=json_set(${column},?,'unrelated') WHERE operation_id=?`).run(path, id)
     try {
+      if (table === 'connector_publication_operation' && path === '$.payload.text')
+        await expect(f.sdk.call('space.mote.chat.reply', { ...input, waitMs: 3000 }, { credentials: f.credentials(0) }))
+          .rejects.toMatchObject({ code: 'MOTE_CHAT_STORAGE_UNCONFIRMED' })
       expect(await read(), path).toEqual({ ...scope, replies: [neighbor], unavailable: 1, next: null })
       const page = await f.sdk.call('space.mote.chat.replies', { ...scope, limit: 1 })
       expect(page).toEqual({ ...scope, replies: [], unavailable: 1, next: expect.any(String) })
@@ -351,8 +355,9 @@ it('uses the execution CLI to reply and read the same operation at the original 
   const input = { operationId: '工单/原答复-1', ingressId: original.ingressId, body: 'Replies use the original conversation', sourceMessageId: original.input!.messageId }
   expect(await cli('reply', { ...input, ingressId: other.ingressId })).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
   expect(f.wire.effects).toHaveLength(0)
-  const saved = await cli('reply', input)
-  expect(saved).toMatchObject({ ok: true, result: { operation: { operationId: input.operationId, ingressId: original.ingressId } } })
+  const saved = await cli('reply', { ...input, waitMs: 3000 })
+  expect(saved).toMatchObject({ ok: true, result: { operation: { operationId: input.operationId, ingressId: original.ingressId },
+    deliveries: [{ receipt: { state: 'confirmed' } }] } })
   await vi.waitFor(() => expect(f.wire.effects).toEqual([expect.objectContaining({ room: original.externalConversationId, text: input.body })]))
   const selector = { operationId: input.operationId, sourceMessageId: input.sourceMessageId }
   f.setExecutionReplyRoute(false)
@@ -376,9 +381,10 @@ it('uses a second wire protocol and preserves every long reply fragment without 
   await delivered(f, source.ingressId)
   const sdk = await connectAgentMuxRpc({ endpoint: f.endpoint, credentials: f.credentials(0) })
   try {
-    const reply = await sdk.call('space.mote.chat.reply', { operationId: 'fragmented-reply', ingressId: source.ingressId, body })
+    const reply = await sdk.call('space.mote.chat.reply', { operationId: 'fragmented-reply', ingressId: source.ingressId, body, waitMs: 3000 })
     expect(reply.operation.deliveryOperationIds.length).toBeGreaterThan(1)
-    await vi.waitFor(() => expect(f.wire.effects).toHaveLength(reply.operation.deliveryOperationIds.length))
+    expect(reply.deliveries.map(d => d.receipt?.state)).toEqual(reply.operation.deliveryOperationIds.map(() => 'confirmed'))
+    expect(f.wire.effects).toHaveLength(reply.operation.deliveryOperationIds.length)
     expect(f.wire.effects.map(effect => effect.text).join('')).toBe(body)
     expect(f.wire.effects.every(effect => effect.room === source.externalConversationId)).toBe(true)
     await f.reply('original-main', 'unrelated-private-result', 'Do not include this unrelated private text')
@@ -418,6 +424,20 @@ it('requires the original claim and recipient while allowing its exact native se
   expect(f.wire.effects).toHaveLength(1)
 })
 
+it('returns a definitive failure promptly without another platform attempt', async () => {
+  const f = await fixture('signed-room')
+  expect(await f.wire.post(f.message('platform-refusal'))).toBe(202)
+  const source = await f.claimed('platform-refusal')
+  await delivered(f, source.ingressId)
+  const effects = vi.spyOn(f.wire.adapter.publication!, 'dispatch').mockResolvedValue({ state: 'not-applied', reason: 'platform-rejected' })
+  try {
+    const receipt = await f.sdk.call('connection.reply', { operationId: 'platform-refusal', sourceMessageId: source.input!.messageId,
+      body: 'Private answer', waitMs: 30000 }, { credentials: f.credentials(0) })
+    expect(receipt.deliveries).toMatchObject([{ state: 'not-applied', receipt: { state: 'not-applied', reason: 'platform-rejected' } }])
+    expect(effects).toHaveBeenCalledOnce()
+  } finally { effects.mockRestore() }
+}, 15000)
+
 it('keeps an applied reply with lost ACK inspect-only across owner restart without repeating its dispatch', async () => {
   const f = await fixture('signed-room')
   expect(await f.wire.post(f.message('unknown-reply'))).toBe(202)
@@ -445,7 +465,14 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
   ]))
   const redacted = await f.cli('diagnose', { target: f.target }, f.credentials(0))
   expect(redacted.incoming.rows.every((row: { reply?: unknown }) => row.reply === undefined)).toBe(true)
+  const subscription = vi.spyOn(f.services.publication!.store, 'waitForReply')
+  const waiting = f.services.moteChat!.reply({ ...input, waitMs: 30000 }, {
+    actor: { kind: 'agent', id: f.credentials(0).agentSessionId }, agentHostId: source.input!.hostId
+  })
+  const stopped = expect(waiting).rejects.toMatchObject({ code: 'MOTE_CHAT_STORAGE_UNCONFIRMED' })
+  await vi.waitFor(() => expect(subscription).toHaveBeenCalledOnce())
   await f.restart()
+  await stopped
   expect(await replies()).toEqual([{ ...input, messageId: source.input!.messageId, observedAt: null, state: 'unconfirmed', confirmed: 0, total: 1 }])
   expect((await f.cli('reply', input, f.credentials(0))).operation).toEqual(reply.operation)
   expect(effects).toHaveBeenCalledOnce()
