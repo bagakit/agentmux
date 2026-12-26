@@ -71,7 +71,7 @@ export function agentPresentationState(session: AgentPresentationFacts, observat
   const label = statusLabels[language]
   const stateLabel = session.runUnobserved && bucket === 'idle' ? label.unobserved
     : session.processState === 'interrupted' && bucket === 'idle' ? label.interrupted
-      : session.processState === 'running' && bucket === 'idle' && activity === 'unknown'
+      : session.processState === 'running' && bucket === 'idle' && observation?.semantic === 'unknown'
         ? observation.reason === 'activity-stale' ? label.stale : label.unconfirmed
         : session.processState === 'running' && bucket === 'idle' && activity === 'unsupported' ? label.unsupported
           : session.processState === 'running' && bucket === 'idle' && activity === 'idle' ? label.idle
