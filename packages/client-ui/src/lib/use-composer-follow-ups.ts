@@ -10,9 +10,9 @@ const failed = '追问读取失败，未写入'
 export function useComposerFollowUps(source: ComposerFollowUpSource, surface: RefObject<HTMLElement | null>) {
   const [reply, setReply] = useState<FollowUpReply>()
   const [checking, setChecking] = useState<string>()
-  const [connection, reconnect] = useState(0)
+  const [connection, reconnect] = useState<{ afterSelection: boolean }>()
   const [notice, setNotice] = useState<Notice>()
-  const reader = useRef<{ choose(selection: Selection): void; retry(): void; recover(invalidate?: boolean): void; cancelRecovery(): void } | null>(null)
+  const reader = useRef<{ choose(selection: Selection): void; retry(afterSelection: boolean): void; recover(invalidate?: boolean): void; cancelRecovery(): void } | null>(null)
   const port = useEffectEvent(() => source)
   useEffect(() => {
     const lifetime = new AbortController()
@@ -30,20 +30,15 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
       setNotice(notice)
     }
 
-    async function retryRead() {
-      if (signal.aborted) return
-      if (availability !== 'ready') {
-        setNotice(undefined)
-        reconnect(value => value + 1)
-        return
-      }
-      if (!pending) {
-        setNotice(undefined)
-        return refresh(true)
-      }
+    function retryRead(afterSelection: boolean) {
+      if (signal.aborted || pending) return
+      // Reopening the source does not imply an attempt to insert a suggestion.
+      if (afterSelection) setNotice(undefined)
+      if (availability !== 'ready') reconnect({ afterSelection })
+      else void refresh(afterSelection)
     }
 
-    async function refresh(retry = false): Promise<void> {
+    async function refresh(afterSelection = false): Promise<void> {
       if (signal.aborted || availability !== 'ready' || pending) return
       const request = new AbortController()
       pending = request
@@ -64,19 +59,19 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
       if (invalidated) {
         pending = undefined
         setReply(undefined)
-        stop(queue.length || retry ? { message: '回复持续更新，未写入', retry: 'changed' } : unavailable)
+        stop(queue.length || afterSelection ? { message: '回复持续更新，未写入', retry: 'changed' } : unavailable)
         return
       }
 
       if (latest === null || latest === 'source-changed') {
         pending = undefined
         setReply(undefined)
-        if (queue.length || retry) stop({ message: failed, retry: 'interrupted' })
+        if (queue.length || afterSelection) stop({ message: failed, retry: 'interrupted' })
         else stop(latest === null ? unavailable : undefined)
         return
       }
       setReply(latest)
-      if (retry) setNotice(latest ? undefined : { message: '建议已撤回，未写入' })
+      if (afterSelection) setNotice(latest ? undefined : { message: '建议已撤回，未写入' })
       else setNotice(previous => {
         if (previous?.retry === 'unavailable') return undefined
         if (!latest || !previous?.retry) return previous
@@ -126,7 +121,7 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
       pending = undefined
       setReply(undefined)
       if (queue.length) stop({ message: '来源中断，未写入', retry: 'interrupted' })
-      else if (closed || handle || connection > 0) stop(unavailable)
+      else if (closed || handle || connection) stop(unavailable)
     }
 
     // A transient outage can resume on this handle. A closed handle needs a
@@ -143,13 +138,13 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
       if (signal.aborted) { opened?.dispose(); return }
       if (!opened) {
         availability = 'ready'
-        void refresh()
+        void refresh(connection?.afterSelection)
         return
       }
       handle = opened
       if (opened.closed?.aborted) { disconnected(); return }
       opened.closed?.addEventListener('abort', disconnected, { once: true })
-      void refresh(connection > 0)
+      void refresh(connection?.afterSelection)
     }, disconnected)
     return () => {
       reader.current = null
@@ -163,7 +158,8 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
 
   // A finished turn normally needs one snapshot. Only a failed snapshot borrows
   // an observation. Its availability never gates an explicit history read.
-  const recovering = source.settled && notice?.retry === 'unavailable'
+  const passiveOutage = notice?.retry === 'unavailable'
+  const recovering = source.settled && passiveOutage
   useEffect(() => {
     if (!recovering) return
     const lifetime = new AbortController()
@@ -196,9 +192,9 @@ export function useComposerFollowUps(source: ComposerFollowUpSource, surface: Re
 
   return { reply, checking, notice,
     dismiss() {
-      if (recovering) reader.current?.cancelRecovery()
+      if (passiveOutage) reader.current?.cancelRecovery()
       setNotice(undefined)
     },
-    retry: () => recovering ? reader.current?.recover() : reader.current?.retry(),
+    retry: () => recovering ? reader.current?.recover() : reader.current?.retry(!passiveOutage),
     choose: (original: FollowUpReply, text: string) => reader.current?.choose({ original, text }) }
 }

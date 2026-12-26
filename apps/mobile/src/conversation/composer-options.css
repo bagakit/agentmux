@@ -48,7 +48,8 @@
 .mobile-app .composer-follow-ups__choice > svg { flex: none; color: var(--text-muted); }
 .mobile-app .composer-follow-ups__choice[data-in-draft='true'] > svg { color: var(--green); }
 .mobile-app .composer-follow-ups__more { border-inline-start: 1px solid var(--mobile-hairline); }
-.mobile-app .composer-follow-ups__status .composer-follow-ups__retry { text-decoration: underline; margin-inline-start: auto; }
+.mobile-app .composer-follow-ups__availability { display: flex; align-items: center; }
+.mobile-app .composer-follow-ups__status .composer-follow-ups__retry { flex: none; text-decoration: underline; margin-inline-start: auto; }
 .mobile-app .composer-follow-ups ul:not([hidden]) {
   position: absolute;
   inset: auto 0 calc(100% + var(--sp-1));

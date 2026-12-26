@@ -18,11 +18,43 @@ export function ComposerFollowUps({ source, draft, surface, onSurface, language 
   if (!reply && !notice) return null
   return <FollowUpChoices onSurface={onSurface} language={language} key={reply?.recordId} prompts={reply?.prompts ?? []} draft={draft} checking={checking}
     onChoose={text => { if (reply) choose(reply, text) }}
-    status={notice ? <div role="status" className="composer-follow-ups__status">
-      {notice.message}
-      {notice.retry ? <button type="button" className="composer-follow-ups__retry" onClick={retry}>重新读取</button> : null}
-      <button type="button" className="icon-button" aria-label="关闭追问提示" onClick={dismiss}><SemanticIcon name="action.close" size={12} /></button>
-    </div> : null} />
+    status={notice ? <FollowUpNotice message={notice.message} compact={notice.retry === 'unavailable'}
+      retry={notice.retry ? retry : undefined} dismiss={dismiss} /> : null} />
+}
+
+function FollowUpNotice({ message, compact, retry, dismiss }: {
+  message: string; compact: boolean; retry: (() => void) | undefined; dismiss(): void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const collapse = () => {
+    setExpanded(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  const status = <div role="status" className="composer-follow-ups__status">
+    <span>{message}</span>
+    {retry ? <button type="button" className="composer-follow-ups__retry" onClick={() => {
+      if (compact) collapse()
+      retry()
+    }}>重新读取</button> : null}
+    <button type="button" className="icon-button" aria-label="关闭追问提示" onClick={dismiss}><SemanticIcon name="action.close" size={12} /></button>
+  </div>
+  // Keep the outcome of an explicit insertion visible. Only passive outages start collapsed.
+  if (!compact) return status
+  return <div className="composer-follow-ups__availability"
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false) }}
+    onKeyDown={event => {
+      if (!expanded || event.key !== 'Escape' || isImeOwnedKeyboardEvent(event.nativeEvent)) return
+      event.preventDefault()
+      event.stopPropagation()
+      collapse()
+    }}>
+    <button ref={trigger} type="button" className="composer-follow-ups__info" aria-label={message} title={message}
+      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      <SemanticIcon name="status.info" size={14} aria-hidden="true" />
+    </button>
+    {expanded ? status : null}
+  </div>
 }
 
 function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface, language }: {
