@@ -236,7 +236,7 @@ import { parseRpcNativeResult } from './rpc-native-codec.js'
 import { parseNativeHistoryParams, parseNativeHistoryResult, parseNativeHistoryResourceParams, parseNativeHistoryResourceResult } from './public-rpc-native-history.js'
 import { parseAgentRestartInput } from './agent-session-recovery/restart-contract.js'
 import { parseAgentStopIdentity, parseAgentStopInspection, parseAgentStopReceipt } from './agent-stop-receipt.js'
-import { observeHostRuntime, parseTailcatListenerObservation } from './host-runtime-observation.js'
+import { observeHostRuntime, type ReadHostListener } from './host-runtime-observation.js'
 import { observeHostAgentResources } from './host-agent-resources.js'
 import { observeRead } from './observation-read.js'
 import { observeHostNetwork } from './host-network-observation.js'
@@ -416,7 +416,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   /** Borrow the original Host configuration owner; no configuration is stored by this service. */
   hostConfiguration?(hostId: string): import('./control.js').AgentMuxControlSettingsResourceFields | null
   /** Read the selected Host's original listener owner. Missing observation remains unknown. */
-  hostTailcat?(hostId: string, signal?: AbortSignal): import('./host-runtime-observation.js').TailcatListenerObservation | undefined | Promise<import('./host-runtime-observation.js').TailcatListenerObservation | undefined>
+  hostTailcat?: ReadHostListener
   /** Original configuration owner's exact maintenance requests; this grants no standing Agent authority. */
   spaceClose?: import('./space-close.js').SpaceClosePort
   hostMaintenance?: import('./public-rpc-host-maintenance.js').HostMaintenanceAdministration
@@ -3575,7 +3575,7 @@ export class AgentMuxRpcService {
         const result = method === 'settings.hosts.agent-resources'
           ? await observeHostAgentResources(parseHostSettingsParams('settings.hosts.agent-resources', params), client, readOwner, context.signal)
           : method === 'settings.hosts.inspect'
-          ? await observeHostRuntime(input.hostId, client, readOwner, context.signal, configuration)
+          ? await observeHostRuntime(input.hostId, client, readOwner, context.signal, configuration, this.ports.hostTailcat?.bind(this.ports))
           : await observeHostNetwork(input.hostId, configuration!, readOwner, async (fence, signal) => {
             // The aggregate authenticated its caller above. Only this fixed read
             // borrows the Host transport; source Agent credentials are not a target identity.
@@ -3585,18 +3585,6 @@ export class AgentMuxRpcService {
             if (owner?.client !== client) throw new AgentMuxError('The original network owner is unavailable. No other Runtime was queried.', 'RUNTIME_OWNER_UNCONFIRMED')
             return await owner.call('runtime.network.inspect', { fence }, originalContext)
           }, context.signal)
-        if (method === 'settings.hosts.inspect' && this.ports.hostTailcat) {
-          try {
-            const tailcat = await observeRead(Promise.resolve().then(() => this.ports.hostTailcat!(input.hostId, context.signal)), context.signal)
-            if (tailcat !== undefined) (result as import('./host-runtime-observation.js').HostRuntimeObservation).tailcat = parseTailcatListenerObservation(tailcat)
-          } catch {
-            context.signal?.throwIfAborted()
-            ;(result as import('./host-runtime-observation.js').HostRuntimeObservation).tailcat = {
-              state: 'unknown', detail: 'The Tailcat listener observation is unavailable. Original Host facts and Agents are retained; refresh this observation.'
-            }
-          }
-          ;(result as import('./host-runtime-observation.js').HostRuntimeObservation).completedAt = Date.now()
-        }
         const current = await source()
         if (current.length !== 1 || current[0]!.client !== client || !isDeepStrictEqual(configuration, this.ports.hostConfiguration?.(input.hostId) ?? null)) throw new AgentMuxError(
           'The original Host route changed during this observation. Read the current saved connection again.', 'HOST_CONFIGURATION_CHANGED')

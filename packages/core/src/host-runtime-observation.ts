@@ -19,6 +19,8 @@ export type TailcatListenerObservation = {
   address?: string
   detail?: string
 }
+export type ReadHostListener = (hostId: string, signal?: AbortSignal) =>
+  TailcatListenerObservation | undefined | Promise<TailcatListenerObservation | undefined>
 export type HostRuntimeObservation = {
   routeHostId: string
   /** Original route configuration; null when this endpoint has no Host configuration owner. */
@@ -78,7 +80,7 @@ function unavailable(error: unknown): HostRuntimeSource<never> {
 export async function observeHostRuntime(routeHostId: string,
   client: Pick<AgentMuxClient, 'runtimeIdentity' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot'> & Partial<Pick<AgentMuxClient, 'remoteTransportObservation'>>,
   readOwner: () => AgentMuxRuntimeOwnerIdentity | null | Promise<AgentMuxRuntimeOwnerIdentity | null>, signal?: AbortSignal,
-  configuration: AgentMuxControlSettingsResourceFields | null = null): Promise<HostRuntimeObservation> {
+  configuration: AgentMuxControlSettingsResourceFields | null = null, readListener?: ReadHostListener): Promise<HostRuntimeObservation> {
   signal?.throwIfAborted()
   const requestedAt = Date.now()
   const read = async <T>(operation: () => T | Promise<T>, validate?: (value: unknown) => T): Promise<HostRuntimeSource<T>> => {
@@ -130,7 +132,21 @@ export async function observeHostRuntime(routeHostId: string,
     const observation = client.remoteTransportObservation?.()
     if (observation != null) remoteTransport = parseRemoteTransportObservation(observation)
   } catch { /* Missing passive metadata must not revoke any existing capability. */ }
+  // Listener status belongs to the management channel. A paired workface
+  // cannot carry this read, and an inspection must not reopen a failed route.
+  let tailcat: TailcatListenerObservation | undefined
+  if (readListener) {
+    if (remoteTransport && (remoteTransport.state !== 'connected' || remoteTransport.transport === 'mesh')) {
+      tailcat = { state: 'unknown', detail: 'Refresh listener status when the configured management channel reconnects.' }
+    } else {
+      const listener = await read(() => readListener(routeHostId, signal),
+        value => value === undefined ? undefined : parseTailcatListenerObservation(value))
+      tailcat = listener.state === 'available' ? listener.value
+        : { state: 'unknown', detail: 'The Tailcat listener observation is unavailable. Original Host facts and Agents are retained; refresh this observation.' }
+    }
+  }
   return parseHostRuntimeObservation({ routeHostId, configuration, requestedAt, completedAt: Date.now(), owner,
+    ...(tailcat === undefined ? {} : { tailcat }),
     nativeIdentity, diagnostics: diagnosticSource, resources: resourceSource,
     ...(remoteTransport === undefined ? {} : { remoteTransport }) }, routeHostId)
 }
