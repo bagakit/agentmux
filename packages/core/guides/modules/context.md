@@ -343,7 +343,12 @@ Pass that account ID unchanged to account, discover and source, for example
 The ID binds the brand, profile, application and user. Omitting the ID for
 account checks the current profile. Use the confirmed ID for later requests.
 No user token goes into AgentMux. If the profile changes, check the original
-login and retry the same page.
+login and retry the same page. In Sources, use Review account on the failed
+row to find the original profile. Check that profile with
+`lark-cli auth status --json --profile NAME` on the same Host. A bot can be
+ready while the user has no usable credentials. A temporary credential read
+or refresh failure alone does not establish that the user signed out.
+Keep the original source and its saved progress.
 
 Only the local user can enable automatic checks. Request
 `{"acceptCapabilities":["scheduled-history"]}` with connectors. When the
