@@ -384,7 +384,7 @@ describe('local progressive AgentMux module skills', () => {
         'Wiki: selected startup instructions and context', 'do not require a new taxonomy or moving old',
         'confirmed decision, important correction, reusable result or open commitment',
         'relevant original knowledge as needed', 'source, date, scope and evidence links',
-        'Correct the relevant existing note or entry', 'mark superseded conclusions clearly',
+        'update the authorized method and its short index once', 'mark superseded conclusions clearly',
         'No extra note is needed when nothing', 'save with its revision/CAS and read back before',
         'needed update that was not saved or confirmed', 'after an unknown result instead of blindly writing again',
         'delivery to a new Session and actual model use remain separate facts'
@@ -399,8 +399,9 @@ describe('local progressive AgentMux module skills', () => {
 
   it('gives Topic and Mote one shared rule for updating the working summary', () => {
     const rule = getAmuxProtocolTemplate('knowledge-consolidation', 'maintain')
-    expect(rule).toContain('On confirmed closure')
-    expect(rule).toContain('Link a recurring log once')
+    expect(rule).toContain('Update topic.md only for a changed goal, next action, decision or evidence path')
+    expect(rule).toContain('Replace closed items with outcomes or links')
+    expect(rule).toContain('Link recurring logs once')
     for (const name of ['topic', 'mote'] as const)
       expect(agentMuxModuleSkill(name)!.split(rule), name).toHaveLength(2)
   })
