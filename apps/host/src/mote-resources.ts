@@ -922,13 +922,13 @@ export async function readMoteResourceConfiguration(path: string, resource: Pick
 /** The same original graph, MOTE files and directory witnesses serve Desktop and Headless. */
 export function createMoteChatResources(options: {
   configuration(resource: import('@agentmux/core/mote-chat').MoteChatTarget['expectedResource']): Promise<MoteResourceConfiguration>
-  catalog(): Promise<import('@agentmux/core/control').AgentMuxSpaceCatalog | null>
+  catalog(target: import('@agentmux/core/mote-chat').MoteChatTarget): Promise<Pick<import('@agentmux/core/control').AgentMuxSpaceCatalog, 'spaces' | 'zones' | 'bindings'> | null>
   topics?: Pick<ScratchTopics, 'readForDirectory' | 'read' | 'prepareAgent'>
 }): MoteChatResourcePort {
   const topics = options.topics ?? new ScratchTopics()
   const fail = (): never => { throw new AgentMuxError('The exact original Mote resource is unconfirmed. Retain its files, conversations and saved route; refresh the original resource.', 'MOTE_CHAT_TARGET_UNCONFIRMED') }
   async function read(target: import('@agentmux/core/mote-chat').MoteChatTarget): Promise<MoteChatResource> {
-    const [configuration, catalog] = await Promise.all([options.configuration(target.expectedResource), options.catalog()])
+    const [configuration, catalog] = await Promise.all([options.configuration(target.expectedResource), options.catalog(target)])
     const spaces = catalog?.spaces.filter(space => space.spaceId === target.spaceId), zones = catalog?.zones.filter(zone => zone.zoneId === target.zoneId)
     const mote = spaces?.length === 1 ? spaces[0] : null, zone = zones?.length === 1 ? zones[0] : null, workspace = configuration.workspace
     if (!mote || mote.kind !== 'mote' || !zone || zone.kind !== 'home' || !workspace || workspace.id !== SCRATCH_WORKSPACE_ID || workspace.hostId !== 'local' ||

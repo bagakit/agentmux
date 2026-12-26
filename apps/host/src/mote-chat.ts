@@ -1,7 +1,14 @@
-import { AgentMuxError, executorLaunchConfiguration, spatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxError, executorLaunchConfiguration, type AgentMuxHeadlessRuntime, type AgentMuxSpatialStateStore } from '@agentmux/core'
 import { createMoteChatAgents } from './mote-chat-agents.js'
 import { createHostMoteMembership } from './mote-membership.js'
 import { createMoteChatResources, readConfiguredExecutor, readMoteResourceConfiguration } from './mote-resources.js'
+
+export function createHostMoteChatResources(configurationPath: string, spatial: AgentMuxSpatialStateStore) {
+  return createMoteChatResources({
+    configuration: resource => readMoteResourceConfiguration(configurationPath, resource),
+    catalog: target => spatial.readSpaceZone(target.zoneId, target.spaceId)
+  })
+}
 
 /** Read the saved Mote's original configuration; no configuration or environment goes on RPC. */
 export function createHostMoteChat(options: {
@@ -9,10 +16,7 @@ export function createHostMoteChat(options: {
   spatial: AgentMuxSpatialStateStore
   runtime(): AgentMuxHeadlessRuntime
 }) {
-  const resources = createMoteChatResources({
-    configuration: resource => readMoteResourceConfiguration(options.configurationPath, resource),
-    catalog: async () => { const original = await options.spatial.read(); return original ? spatialCatalog(original.graph) : null }
-  })
+  const resources = createHostMoteChatResources(options.configurationPath, options.spatial)
   const exact = (hostId: string) => {
     if (hostId !== 'local') throw new AgentMuxError('The original Mote resource belongs to another Host. Its saved route and existing conversations are retained.', 'MOTE_CHAT_HOST_UNAVAILABLE')
     return options.runtime()

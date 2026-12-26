@@ -1,4 +1,4 @@
-import { AgentMuxError, AgentMuxSpatialStateStore, spatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxClient } from '@agentmux/core'
+import { AgentMuxError, AgentMuxSpatialStateStore, type AgentMuxHeadlessRuntime, type AgentMuxClient } from '@agentmux/core'
 import { createHash } from 'node:crypto'
 import { displayLabel, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { createConnectionServices, createPublicationConversationPort, createHostedIngressCorePort, type ConnectionServices, type PublicationSpeakerDetails, type PublicationSpeakerPortrait } from '@agentmux/connectors'
@@ -7,11 +7,11 @@ import type { ConnectionPort } from '@agentmux/core/connections'
 import type { MoteChatPort, MoteChatTarget } from '@agentmux/core/mote-chat'
 import { createConnectionExternalInputAuthority } from './external-input-authority.js'
 import { connectionProxy } from './connection-egress.js'
-import { createHostMoteChat } from './mote-chat.js'
+import { createHostMoteChat, createHostMoteChatResources } from './mote-chat.js'
 import { createCredentialAdministration } from './credential-administration.js'
 import { createHostMoteConnections } from './mote-connections.js'
 import { createHostMoteAvatarRead } from './mote-avatar-read.js'
-import { createMoteChatResources, readMoteResourceConfiguration, readOriginalMoteConfiguration } from './mote-resources.js'
+import { readMoteResourceConfiguration, readOriginalMoteConfiguration } from './mote-resources.js'
 import { homeZoneId } from './mote-model.js'
 import { rasterizeStaticAvatar, savedAgentAvatarDrawing } from './static-avatar.js'
 
@@ -80,10 +80,7 @@ export function createHostConnectionOwner(options: HostConnectionOptions) {
     return executionRuntimeId ? { hostingRuntimeId, executionRuntimeId } : undefined
   }
   const publication = createPublicationConversationPort(clients)
-  const resources = options.moteConfigurationPath === undefined ? undefined : createMoteChatResources({
-    configuration: resource => readMoteResourceConfiguration(options.moteConfigurationPath!, resource),
-    catalog: async () => { const original = await spatial.read(); return original ? spatialCatalog(original.graph) : null }
-  })
+  const resources = options.moteConfigurationPath === undefined ? undefined : createHostMoteChatResources(options.moteConfigurationPath, spatial)
   const avatars = options.moteConfigurationPath === undefined ? undefined : createHostMoteAvatarRead({ configurationPath: options.moteConfigurationPath })
   const remoteIngress = createHostedIngressCorePort(clients)
   const moteChat = options.moteChat ?? (options.moteConfigurationPath !== undefined ? createHostMoteChat({
