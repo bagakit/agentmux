@@ -339,7 +339,7 @@ export function SpaceMemberWorkface({
   const recovery = mode === 'terminal' && !terminalSession && !session && runtimeRecovery && hasIssue
     ? runtimeRecovery('surface', [...new Set([observed?.terminalIssue, observed?.watchIssue, observed?.readIssue].filter(Boolean))].join(' · '), refresh) : null
   const revealRequest = useMemberRecordReveal(reveal, ownerKey, readingReady, readingReady ? undefined : revealIssue, conversationIdentity)
-  return <LoadedConversationProseScope><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
+  return <LoadedConversationProseScope terminal={mode === 'terminal'}><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
     {!(mode === 'terminal' && !terminalSession) && (hasIssue || session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
       disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.terminalIssue, observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
       title="Agent observation unconfirmed"

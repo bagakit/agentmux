@@ -117,7 +117,7 @@ function PrimarySessionSurface({ surfaceRef, mode, composer, children }: {
   children: ReactNode
 }) {
   const inputMode = mode === 'terminal' || mode === 'activity' ? mode : undefined
-  return <LoadedConversationProseScope><ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
+  return <LoadedConversationProseScope terminal={mode === 'terminal'}><ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
     {children}
     {composer ? <div className={inputMode ? 'agent-input-stack' : 'agent-input-stack--connecting'} data-input-surface={inputMode}
       aria-label={inputMode === 'terminal' ? 'Agent input channel' : undefined}>{composer}</div> : null}

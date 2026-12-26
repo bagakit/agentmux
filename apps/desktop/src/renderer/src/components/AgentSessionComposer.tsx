@@ -55,6 +55,7 @@ import { moteRolloverStart } from '../lib/mote-main-rollover'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
 import { ComposerFollowUps } from '@agentmux/client-ui/components/ComposerFollowUps'
+import { useConversationContentReady } from '../lib/loaded-conversation-prose'
 import { composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
@@ -516,7 +517,8 @@ export function AgentSessionComposer({
     session.capabilities.promptExecution?.immediate === 'terminal-submit' &&
     !session.capabilities.nativeConversationInput?.managedRuns
   const originalHistory = source?.inputReading
-  const followUp = visible && submitMode.canType && !readOnly && !sendingId && (!source || originalHistory)
+  const contentReady = useConversationContentReady(session?.kind === 'agent' ? session.control : undefined)
+  const followUp = visible && contentReady && submitMode.canType && !readOnly && !sendingId && (!source || originalHistory)
     ? followUpTarget(session?.kind === 'agent' ? session : undefined) : undefined
   const followUpScope = followUp ? JSON.stringify([followUp.key, draftOwner, originalHistory?.conversation.identity]) : undefined
   const currentFollowUpScope = useRef(followUpScope)

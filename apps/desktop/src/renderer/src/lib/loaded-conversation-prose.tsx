@@ -2,7 +2,7 @@ import { conversationItemRef, type ConversationItemRef } from '@agentmux/core/co
 import { excludesReadingText, readableReadingBody, readingBlockSelector } from '@agentmux/client-ui/reading-find'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { createContext, useRef, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react'
 
 export type LoadedProse = {
   reference: ConversationItemRef
@@ -22,9 +22,34 @@ export type LoadedConversationProse = {
 
 export const LoadedConversationProseContext = createContext<RefObject<LoadedConversationProse | null> | null>(null)
 
-export function LoadedConversationProseScope({ children }: { children: ReactNode }) {
+type ConversationTarget = Pick<LoadedConversationProse, 'hostId' | 'agentSessionId'>
+const PublishContent = createContext<Dispatch<SetStateAction<ConversationTarget | null>> | null>(null)
+// A terminal has no conversation prerequisite. An empty reader has one, even before it mounts.
+const LoadedContent = createContext<ConversationTarget | null | undefined>(undefined)
+
+export function LoadedConversationProseScope({ children, terminal = false }: { children: ReactNode, terminal?: boolean }) {
   const reader = useRef<LoadedConversationProse | null>(null)
-  return <LoadedConversationProseContext.Provider value={reader}>{children}</LoadedConversationProseContext.Provider>
+  const [content, setContent] = useState<ConversationTarget | null>(null)
+  return <LoadedConversationProseContext.Provider value={reader}>
+    <PublishContent.Provider value={terminal ? null : setContent}>
+      <LoadedContent.Provider value={terminal ? undefined : content}>{children}</LoadedContent.Provider>
+    </PublishContent.Provider>
+  </LoadedConversationProseContext.Provider>
+}
+
+export function usePublishConversationContent(hostId: string | undefined, agentSessionId: string, available: boolean) {
+  const publish = useContext(PublishContent)
+  useLayoutEffect(() => {
+    if (!publish || !hostId || !available) return
+    const target = { hostId, agentSessionId }
+    publish(target)
+    return () => publish(current => current === target ? null : current)
+  }, [publish, hostId, agentSessionId, available])
+}
+
+export function useConversationContentReady(target: ConversationTarget | undefined) {
+  const content = useContext(LoadedContent)
+  return content === undefined || Boolean(content && content.hostId === target?.hostId && content.agentSessionId === target.agentSessionId)
 }
 
 const proseLimit = 3

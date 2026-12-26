@@ -20,7 +20,7 @@ import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
-import { inspectLoadedConversationProse, LoadedConversationProseContext, type LoadedConversationProse } from '../lib/loaded-conversation-prose'
+import { inspectLoadedConversationProse, LoadedConversationProseContext, usePublishConversationContent, type LoadedConversationProse } from '../lib/loaded-conversation-prose'
 import type { AgentDisplayState, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentObservation } from '@agentmux/core/agent-status'
 import type { AgentTimelineItem } from '../../../shared/contracts'
@@ -1081,9 +1081,9 @@ export const ActivityView = memo(function ActivityView({
     })
   }
 
-  const hasConversationContent = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
+  const hasConversationRecords = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
     || nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
-    || conversationCoverage.some(source => source.gaps.some(isCapturedProcessDetailGap))
+  const hasConversationContent = hasConversationRecords || conversationCoverage.some(source => source.gaps.some(isCapturedProcessDetailGap))
   useLayoutEffect(() => {
     const previous = positionedFrame.current
     if (!readingActive || !feedEl) {
@@ -1115,6 +1115,7 @@ export const ActivityView = memo(function ActivityView({
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
   const hasReadContent = hasConversationContent || rulerRecords.length > 0
+  usePublishConversationContent(executionHostId ?? conversationReading?.reference.hostId, sessionId, readingActive && hasConversationRecords)
   const readingIssues: ConversationReadIssue[] = []
   const savedInputIssue = hasReadContent && readingWindow.issue?.kind === 'saved-input' ? readingWindow.issue : null
   const coverageNotice = savedInputIssue ? { message: `部分已保存的输入待核实。${savedInputIssue.message}`,
