@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ChannelMetadataEntry, type ConnectionActor, type ConnectionApplicationAccess, type ConnectionApplicationAccessOperation, type ConnectionApplicationGrant, type ConnectionGrant, type ConnectionRecord } from '@agentmux/core/connections'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { TextInput } from '@agentmux/client-ui/input'
+import { ExactMemberAccount, useExactMemberAccount } from '../ExactMemberAccount'
 import { ConnectorProfileUpdates } from '../ConnectorEntityIdentity'
 import { useConnectorEntityProfiles } from '../../lib/use-connector-room-name'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -35,7 +35,7 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
   // Only coalesce work in this reading window. An old write must not block a new inspection.
   const inFlight = useMemo(() => new Map<string, 'checking' | 'saving'>(), [scope, active, source])
   const [flights, setFlights] = useState(inFlight)
-  const [account, setAccount] = useState({ idType: '', userId: '' }), [issue, setIssue] = useState('')
+  const account = useExactMemberAccount(), [issue, setIssue] = useState('')
   const context = useRef<typeof inFlight | null>(null), order = useRef(0)
   context.current = active ? inFlight : null
   const current = () => context.current === inFlight
@@ -125,7 +125,7 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
     if (active && hostingTarget) { void read(); void people(); for (const request of requests) void work(request) }
     return () => { order.current++; context.current = null }
   }, [scope, active, source])
-  useEffect(() => { setAccount({ idType: '', userId: '' }) }, [scope, active])
+  useEffect(() => { account.change('', '') }, [scope, active])
   useEffect(() => {
     const creator = creatorReading.creator
     if (!active || !creator || !value || readIssue) return
@@ -157,8 +157,10 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
   for (const draft of Object.values(retained.drafts)) if (belongs(draft)) include(draft.actor)
   for (const request of requests) include(request.input.actor)
   if (creatorReading.creator) include({ application, ...creatorReading.creator })
-  if (account.idType && account.userId) include({ application, ...account })
+  if (account.requested) include({ application, ...account.value })
   const visibleProfiles = useConnectorEntityProfiles(record.config, [...rows.values()].map(row => ({ kind: 'actor', actor: row.actor })), hostingTarget, active)
+  // Exact access editing does not require permission to query the directory.
+  if (account.complete && !account.requested) include({ application, ...account.value })
   for (const [key, row] of rows) {
     const observation = visibleProfiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor }))?.observation
     if (observation) {
@@ -217,7 +219,7 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
     })}</div>
     {next ? <button className="small-button" onClick={() => void people(next)}>More saved people</button> : null}
     {profileIssue ? <p className="agent-connector-note">Saved people could not be fully read. Exact accounts and access rules remain available.</p> : null}
-    <details className="agent-connector-disclosure"><summary>Exact account details</summary><label className="agent-connector-field">ID type<TextInput aria-label="Application member ID type" value={account.idType} onChange={event => setAccount(previous => ({ ...previous, idType: event.target.value }))} /></label><label className="agent-connector-field">Member ID<TextInput aria-label="Application member ID" value={account.userId} onChange={event => setAccount(previous => ({ ...previous, userId: event.target.value }))} /></label></details>
+    <ExactMemberAccount account={account} application={application} profiles={visibleProfiles} scope="application" />
     {issue ? <p role="status" className="surface-inline-error">{issue}</p> : null}
   </section>
 }

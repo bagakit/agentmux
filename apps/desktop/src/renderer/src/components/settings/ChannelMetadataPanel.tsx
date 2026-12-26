@@ -57,7 +57,7 @@ function ProfileSource({ read, entry }: { read: () => Promise<ChannelProfileTrac
       <dt>Latest check</dt><dd>{originText(source.latest)}</dd>
       {profile?.name && <><dt>Name</dt><dd>{originText(source.name, source.latest)}</dd></>}
       {profile?.avatarUrl && <><dt>Avatar</dt><dd>{originText(source.avatar, source.latest)}</dd></>}
-    </dl> : <p role="status">{issue || (source === null ? 'No source recorded for this saved profile.' : 'Reading source…')}</p>)}
+    </dl> : <p role="status">{issue || (source === null ? 'No source recorded for this lookup.' : 'Reading source…')}</p>)}
   </details>
 }
 
@@ -137,6 +137,7 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
         </div>
         <button className="small-button" disabled={!!busy} onClick={() => void read()}><RefreshIcon size={13} />Reload saved</button>
       </div>
+      {entries.length && kind === 'actor' ? <p>These are profile lookups for this bot. Viewing group members can add people here even if they’ve never sent a message.</p> : null}
       {entries.length ? <ul aria-busy={!!busy}>{entries.map(entry => {
         const { profile, reason, freshness } = entry.observation
         const subject = entry.subject, person = subject.kind === 'actor'

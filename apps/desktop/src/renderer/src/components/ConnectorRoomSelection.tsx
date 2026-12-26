@@ -58,8 +58,27 @@ export function ConnectorRoomSelection({ connection, value, onChange, disabled, 
   </div>
 }
 
+// A status preview, a members page and a collapsed panel must agree about which
+// people are represented. Neither the raw page nor the whole directory is a lookup queue.
+type PeopleView = 'hidden' | 'preview' | readonly ConnectionActor[]
+function roomPeople(connection: Connection, page: RoomMembersResult | null | undefined, view: PeopleView) {
+  const members = page?.observation.state === 'ready' && page.application &&
+    sameConnectionApplication(page.application, connection.config.application) ? page.members : []
+  const visible = view === 'hidden' ? [] : view === 'preview' ? members.slice(0, 5) : members
+  const subjects = new Map<string, ChannelMetadataSubject>()
+  function include(actor: ConnectionActor) {
+    if (!sameConnectionApplication(actor.application, connection.config.application)) return
+    const subject: ChannelMetadataSubject = { kind: 'actor', actor }
+    subjects.set(channelMetadataSubjectKey(subject), subject)
+  }
+  if (typeof view !== 'string') for (const actor of view) include(actor)
+  for (const { idType, userId } of visible) include({ application: connection.config.application, idType, userId })
+  return { visible, subjects }
+}
+
 /** Exact visible room only. Changing the application, revision or room releases this read window. */
-export function useConnectorRoomFacts(connection: Connection | undefined, externalConversationId: string, hostingTarget?: ConnectionHostingTarget | null, visibleActors: readonly ConnectionActor[] = [], peopleVisible = true) {
+export function useConnectorRoomFacts(connection: Connection | undefined, externalConversationId: string, hostingTarget?: ConnectionHostingTarget | null, people: PeopleView = 'hidden') {
+  const peopleVisible = people !== 'hidden'
   const identity = JSON.stringify([connection?.config.connectionId, connection?.revision, externalConversationId, hostingTarget])
   const [read, setRead] = useState<{ identity: string; room: RoomGetResult | null; people: RoomMembersResult | null; issue: string } | null>(null)
   const current = useRef(identity), flight = useRef<object | null>(null), [pending, setPending] = useState(false)
@@ -82,25 +101,16 @@ export function useConnectorRoomFacts(connection: Connection | undefined, extern
       try { await Promise.race([work, new Promise<void>(resolve => { cancelled = () => resolve(); profileAbort.signal.addEventListener('abort', cancelled, { once: true }); if (profileAbort.signal.aborted) resolve() })]) }
       finally { if (cancelled) profileAbort.signal.removeEventListener('abort', cancelled) }
     }
-    const represented = (people: RoomMembersResult | null | undefined) => {
-      const subjects = new Map<string, ChannelMetadataSubject>()
-      for (const actor of [...visibleActors, ...(people?.members ?? []).map(member => ({ application: connection.config.application, idType: member.idType, userId: member.userId }))]) {
-        if (!sameConnectionApplication(actor.application, connection.config.application)) continue
-        const subject: ChannelMetadataSubject = { kind: 'actor', actor }
-        subjects.set(channelMetadataSubjectKey(subject), subject)
-      }
-      return subjects
-    }
     try {
       if (profileAbort.signal.aborted || current.current !== original || occurrence.current !== originalOccurrence) return
-      let people: RoomMembersResult | undefined
+      let page: RoomMembersResult | undefined
       const reads = cursor ? [] : [api.connections.call('connection.room.get', input, hostingTarget).then(room => update({ room }))]
-      reads.push(api.connections.call('connection.room.members', { ...input, limit: 20, ...(cursor ? { cursor } : {}) }, hostingTarget).then(result => { people = result; update({ people: result }) }))
+      reads.push(api.connections.call('connection.room.members', { ...input, limit: 20, ...(cursor ? { cursor } : {}) }, hostingTarget).then(result => { page = result; update({ people: result }) }))
       const results = await Promise.allSettled(reads)
       const failed = results.find(result => result.status === 'rejected')
       update({ issue: failed?.status === 'rejected' ? presentError(failed.reason) : '' })
       if (refreshProfiles && peopleVisible && active()) {
-        const subjects = represented(people)
+        const { subjects } = roomPeople(connection, page, people)
         const remaining = subjects.values()
         // The panel's complete represented set, with bounded concurrency and no off-panel queue.
         let profileFailed = false
@@ -119,13 +129,12 @@ export function useConnectorRoomFacts(connection: Connection | undefined, extern
   }
   useEffect(() => { current.current = identity; occurrence.current = {}; void refresh(undefined, false); return () => { current.current = ''; occurrence.current = {}; flight.current = null } }, [identity])
   const facts = read?.identity === identity ? read : { room: null, people: null, issue: '' }
-  const subjects: ChannelMetadataSubject[] = connection && externalConversationId ? [
-    { kind: 'conversation', externalConversationId },
-    ...(peopleVisible ? visibleActors : []).filter(actor => sameConnectionApplication(actor.application, connection.config.application)).map(actor => ({ kind: 'actor' as const, actor })),
-    ...(peopleVisible ? facts.people?.members ?? [] : []).map(member => ({ kind: 'actor' as const, actor: { application: connection.config.application, idType: member.idType, userId: member.userId } }))
+  const represented = connection && externalConversationId ? roomPeople(connection, facts.people, people) : null
+  const subjects: ChannelMetadataSubject[] = represented ? [
+    { kind: 'conversation', externalConversationId }, ...represented.subjects.values()
   ] : []
   const profiles = useConnectorEntityProfiles(connection?.config ?? null, subjects, hostingTarget)
-  return { ...facts, identity, profiles, pending, refresh }
+  return { ...facts, identity, profiles, members: represented?.visible ?? [], pending, refresh }
 }
 
 type ConnectorRoomOverviewProps = {

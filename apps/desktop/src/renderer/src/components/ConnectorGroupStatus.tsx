@@ -7,7 +7,6 @@ import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { connectorConnectionPresentation } from '../lib/connector-connection-presentation'
 import { useConnectorRoomFacts } from './ConnectorRoomSelection'
-import { useConnectorEntityProfiles } from '../lib/use-connector-room-name'
 import { ConnectorConnectionOverview } from './ConnectorConnectionOverview'
 import type { ConnectorGroupAction } from '../lib/connector-group-status'
 import '../styles/connector-group-status.css'
@@ -54,12 +53,11 @@ export function ConnectorGroupStatus({ binding, hostingTarget, report, onCheck, 
     return () => { live = false }
   }, [identity, request, source])
   const visible = read?.identity === identity ? read : null, connection = visible?.connection
-  const facts = useConnectorRoomFacts(connection, binding.externalConversationId, hostingTarget, [], false)
+  const facts = useConnectorRoomFacts(connection, binding.externalConversationId, hostingTarget, 'preview')
   const model = connectorConnectionPresentation(report), incoming = visible?.activity?.incoming, outgoing = visible?.activity?.outgoing
   const received = incoming?.value?.latest, sent = outgoing?.value?.latest
   const permissions = visible?.access ? new Map(visible.access.map(access => [actorKey(access.actor), access])) : null
-  const members = facts.people?.observation.state === 'ready' && facts.people.application ? facts.people.members.slice(0, 5) : []
-  const profiles = useConnectorEntityProfiles(connection?.config ?? null, members.map(member => ({ kind: 'actor' as const, actor: { application: facts.people!.application!, idType: member.idType, userId: member.userId } })), hostingTarget)
+  const { members, profiles } = facts
   const needsAction = model.state !== 'online' || model.primary !== 'check'
   const receivedValue = incoming?.issue || !incoming?.value ? null : received ? trafficTime(received.receivedAt) : 'No recent record'
   const sentValue = outgoing?.issue || !outgoing?.value ? null : sent ? sent.receipt === 'confirmed' ? trafficTime(sent.receiptObservedAt) : sent.state === 'pending' ? 'Pending' :
@@ -78,7 +76,7 @@ export function ConnectorGroupStatus({ binding, hostingTarget, report, onCheck, 
     <div className="connector-group-status__people" role="table" aria-label="Members">
       <div className="connector-group-status__people-title" role="row"><strong role="columnheader">Members</strong><small role="columnheader">Messages</small><small role="columnheader">Agent access</small></div>
       {members.map(member => {
-        const actor = { application: facts.people!.application!, idType: member.idType, userId: member.userId }
+        const actor = { application: binding.application, idType: member.idType, userId: member.userId }
         const profile = profiles.get(channelMetadataSubjectKey({ kind: 'actor', actor }))?.observation?.profile
         const access = permissions?.get(actorKey(actor)), effective = access?.effective
         const labels = effective?.state === 'active' ? effective.capabilities.map(capability => capabilities[capability]) : []
@@ -94,7 +92,7 @@ export function ConnectorGroupStatus({ binding, hostingTarget, report, onCheck, 
     </div>
     {!members.length ? <small className="connector-group-status__note">{peopleReady ? 'No members in this page' : 'Members not checked'}</small> : null}
     <div className="connector-group-status__scope">
-      <small>{unchecked ? 'Some details could not be checked' : incoming?.value ? `${incoming.value.included} recent messages${moreMembers ? ' · more members' : ''}` : 'Activity not checked'}{visible ? <span className="connector-group-status__checked"> · checked {clock(visible.checkedAt)}</span> : null}</small>
+      <small>{unchecked ? 'Some details could not be checked' : incoming?.value ? `${incoming.value.included} recent ${incoming.value.included === 1 ? 'message' : 'messages'}${moreMembers ? ' · more members' : ''}` : 'Activity not checked'}{visible ? <span className="connector-group-status__checked"> · checked {clock(visible.checkedAt)}</span> : null}</small>
       {menuItem(<button type="button" className="agent-connector-text-action" aria-label="Refresh group status" disabled={checking} onClick={() => { setRequest(value => value + 1); void facts.refresh(undefined, false) }}><RefreshIcon size={12} /></button>)}
     </div>
   </section>

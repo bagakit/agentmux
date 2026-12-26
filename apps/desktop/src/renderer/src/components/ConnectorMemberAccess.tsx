@@ -1,7 +1,7 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConnectorIdentityField, ConnectorProfileUpdates } from './ConnectorEntityIdentity'
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { TextInput } from '@agentmux/client-ui/input'
+import { ExactMemberAccount, type MemberAccount } from './ExactMemberAccount'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { canChangeRoomAccess, sameConnectionApplication, channelMetadataSubjectKey, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type RoomBinding, type RoomBindingInheritInput } from '@agentmux/core/connections'
 import type { ConnectorRoomIntent } from '../lib/connector-room-intent'
@@ -30,7 +30,8 @@ type Props = {
   creator: { idType: string; userId: string } | null
   drafts: ConnectorMemberDrafts
   changeDrafts: Dispatch<SetStateAction<ConnectorMemberDrafts>>
-  account: { idType: string; userId: string; change(idType: string, userId: string): void }
+  visibleActors: readonly ConnectionActor[]
+  account: MemberAccount
   requests: ConnectorMemberRequest[]
   flights: Map<string, 'checking' | 'saving'>
   save(actor: ConnectionActor, capabilities: ConnectionGrant['capabilities'], baseline: ConnectionGrant | null, edit: MemberEdit): void
@@ -112,13 +113,9 @@ export function ConnectorMemberAccess(props: Props) {
     const profile = facts.profiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: value }))?.observation?.profile
     rows.set(key, { actor: value, name: previous?.observed ? previous.name : profile?.name ?? name, observed: observed || previous?.observed || false })
   }
-  for (const member of facts.people?.members ?? []) include(actor(member.idType, member.userId), member.name ?? member.userId, true)
-  for (const grant of grants ?? []) include(grant.actor)
-  for (const item of access ?? []) include(item.actor)
-  for (const draft of Object.values(drafts)) if (draft.bindingId === binding.bindingId && draft.bindingRevision === binding.revision) include(draft.actor)
-  for (const request of props.requests) include(request.intent.input.actor)
-  if (props.creator) include(actor(props.creator.idType, props.creator.userId))
-  if (props.account.idType && props.account.userId) include(actor(props.account.idType, props.account.userId))
+  for (const member of facts.members) include(actor(member.idType, member.userId), member.name ?? member.userId, true)
+  for (const value of props.visibleActors) include(value)
+  if (props.account.complete && !props.account.requested) include({ application: binding.application, ...props.account.value })
   const earlier = Object.entries(drafts).filter(([, draft]) => draft.bindingId === binding.bindingId && draft.bindingRevision !== binding.revision && sameApplication(draft.actor))
   const displayName = memberLabels(rows.values())
   function discard(key: string) { props.changeDrafts(current => { const next = { ...current }; delete next[key]; return next }) }
@@ -202,7 +199,7 @@ export function ConnectorMemberAccess(props: Props) {
       </ConnectorMemberRow>
     })}</div>
     {facts.people?.next ? <button className="agent-connector-text-action" disabled={facts.pending} onClick={() => void facts.refresh(facts.people!.next!)}>More members</button> : null}
-    <details className="agent-connector-disclosure"><summary>Exact account details</summary><div className="agent-connector-fields"><label className="agent-connector-field">Member ID type<TextInput aria-label="Member access ID type" value={props.account.idType} onChange={event => props.account.change(event.target.value, props.account.userId)} /></label><label className="agent-connector-field">Member ID<TextInput aria-label="Member access ID" value={props.account.userId} onChange={event => props.account.change(props.account.idType, event.target.value)} /></label></div></details>
+    <ExactMemberAccount account={props.account} application={binding.application} profiles={facts.profiles} scope="group" />
     {earlier.length ? <div className="connector-member-earlier"><h4>Earlier unsaved member changes</h4>{earlier.map(([key, draft]) => <div key={key} className="connector-member-row" data-member-earlier={key}><strong>{displayName(rows.get(JSON.stringify([draft.actor.idType, draft.actor.userId]))?.name ?? draft.actor.userId, draft.actor)}</strong><p className="agent-connector-note">Saved settings changed. Original group revision {draft.bindingRevision}: {draft.source === 'application' ? 'Use bot settings' : capabilitySummary(draft.capabilities)}. Review current access before applying these choices.</p><details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={key} label={draft.actor.idType} value={draft.actor.userId} /></details><div className="connector-member-row__actions"><button className="small-button" disabled={props.flights.has(connectorMemberKey(binding, draft.actor))} onClick={() => props.review(draft.actor, key)}>Review current access</button><button className="agent-connector-text-action" onClick={() => discard(key)}>Discard changes</button></div></div>)}</div> : null}
   </section>
 }

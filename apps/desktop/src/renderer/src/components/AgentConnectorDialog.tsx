@@ -33,6 +33,7 @@ import { parseMotePreferencesReadResult, type MoteConnectionRef } from '@agentmu
 import { connectionIdentityObservation, connectionNeedsInitialSetup, moteConnectionChoice, type AgentMoteConnectionSource } from '../lib/mote-connection-default'
 import { useMoteIdentityReadings } from './settings/MoteIdentityCards'
 import { linkedMoteUses } from './settings/ConnectionIdentityFacts'
+import { useExactMemberAccount } from './ExactMemberAccount'
 import { ConnectorMemberAccess, type MemberEdit } from './ConnectorMemberAccess'
 import { acknowledgeConnectorMemberDraft, connectorMemberKey, reviewConnectorMemberDraft, type ConnectorMemberDrafts } from '../lib/connector-member-draft'
 
@@ -125,7 +126,8 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
   const [connectionId, setConnectionId] = useState(original.connectionId ?? (original.bindingId ? '' : savedDraft?.connectionId) ?? ''), [name, setName] = useState(savedDraft?.name ?? original.name + ' · AgentMux')
   const [group, setGroup] = useState(savedDraft?.group ?? ''), [members, setMembers] = useState(savedDraft?.members ?? ''), [memberType, setMemberType] = useState(savedDraft?.memberType ?? '')
   const [scope, setScope] = useState<'mentions-and-replies' | 'all-messages'>(savedDraft?.scope ?? (initialMode === 'create' ? 'all-messages' : 'mentions-and-replies')), [confirmed, setConfirmed] = useState(false)
-  const [actorId, setActorId] = useState(savedDraft?.actorId ?? ''), [actorType, setActorType] = useState(savedDraft?.actorType ?? '')
+  const account = useExactMemberAccount(savedDraft?.actorType, savedDraft?.actorId)
+  const { idType: actorType, userId: actorId } = account.value
   const [memberDrafts, setMemberDrafts] = useState<ConnectorMemberDrafts>(savedDraft?.memberDrafts ?? {})
   const [facts, setFacts] = useState<Record<string, Fact>>({}), [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
   const [bindingChecks, setBindingChecks] = useState<Record<string, RoomBindingInspection>>({})
@@ -211,7 +213,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     setGroup(binding?.externalConversationId ?? '')
     setScope(binding?.scope.input ?? (mode === 'create' ? 'all-messages' : 'mentions-and-replies'))
     setConfirmed(false); setChangingGroup(false); setDisconnecting(false)
-    setActorId(''); setActorType('')
+    account.change('', '')
   }, [loaded, connectionId, binding?.bindingId, binding?.revision])
   useEffect(() => {
     if (!loaded) return
@@ -227,9 +229,10 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     ...Object.values(memberDrafts).filter(draft => draft.bindingId === binding.bindingId && draft.bindingRevision === binding.revision).map(draft => draft.actor),
     ...currentMemberIntents.map(intent => intent.input.actor),
     ...(creatorInvitation.creator ? [{ application: binding.application, ...creatorInvitation.creator }] : []),
-    ...(actorType && actorId ? [{ application: binding.application, idType: actorType, userId: actorId }] : [])
+    ...(account.requested ? [{ application: binding.application, ...account.value }] : [])
   ] : []
-  const roomFacts = useConnectorRoomFacts(connection, audience, hostingTarget, visibleActors, showingCurrentBinding ? section === 'members' : !!audience && !binding && !detached)
+  const showPeople = showingCurrentBinding ? section === 'members' : !!audience && !binding && !detached
+  const roomFacts = useConnectorRoomFacts(connection, audience, hostingTarget, showPeople ? visibleActors : 'hidden')
   const currentGroupProfile = roomFacts.profiles.get(channelMetadataSubjectKey({ kind: 'conversation', externalConversationId: audience }))
   const currentGroupName = currentGroupProfile?.observation?.profile?.name ?? roomFacts.room?.room?.name
   function observeBinding(bindingId: string, current: RoomBinding | null) {
@@ -587,7 +590,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     defaultsUnknown={actors?.bindingId === binding.bindingId && actors.revision === binding.revision && !!actors.accessIssue}
     access={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? actors.access : null}
     creator={creatorInvitation.creator} drafts={memberDrafts} changeDrafts={setMemberDrafts}
-    account={{ idType: actorType, userId: actorId, change: (idType, userId) => { setActorType(idType); setActorId(userId) } }}
+    visibleActors={visibleActors} account={account}
     requests={currentMemberIntents.map(intent => {
       const result = facts[intent.input.operationId]
       return { intent, state: memberReceiptState(intent), previewChanged: !!result && 'code' in result && result.code === 'ROOM_APPLICATION_REVISION_CONFLICT' }
