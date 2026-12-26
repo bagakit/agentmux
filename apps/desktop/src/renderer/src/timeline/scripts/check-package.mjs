@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,14 +28,19 @@ function checkTypes(module, resolution) {
 try {
   const [pack] = JSON.parse(npm(root, 'pack', '--json', '--pack-destination', project))
   const files = [
-    'package.json', 'README.md', 'styles.css', 'styles.css.d.ts',
-    ...['LICENSE', 'CHANGELOG.md'].filter(file => existsSync(join(root, file))),
+    'package.json', 'README.md', 'LICENSE', 'styles.css', 'styles.css.d.ts',
+    ...(existsSync(join(root, 'CHANGELOG.md')) ? ['CHANGELOG.md'] : []),
     ...['index', 'intervals', 'markers', 'react'].flatMap(name => [`dist/${name}.js`, `dist/${name}.d.ts`])
   ]
   assert.deepEqual(pack.files.map(file => file.path).sort(), files.sort(), 'Unexpected npm archive contents')
 
   writeFileSync(join(project, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   npm(project, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', `./${pack.filename}`)
+  const installed = join(project, 'node_modules/@agentmux/timeline')
+  const { license } = require(join(installed, 'package.json'))
+  assert.equal(license, 'Apache-2.0')
+  assert.equal(require('../package-lock.json').packages[''].license, license)
+  assert.deepEqual(readFileSync(join(installed, 'LICENSE')), readFileSync(join(root, 'LICENSE')))
   writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: {
     target: 'ES2022', types: [], strict: true, noEmit: true, jsx: 'react-jsx', noUncheckedSideEffectImports: true
   } }))
@@ -45,7 +50,7 @@ try {
   assert.throws(() => consumer.resolve('react'), { code: 'MODULE_NOT_FOUND' })
   const stylesEntry = '@agentmux/timeline/styles.css'
   assert.equal(consumer.resolve(stylesEntry),
-    realpathSync(join(project, 'node_modules/@agentmux/timeline/styles.css')))
+    realpathSync(join(installed, 'styles.css')))
   const core = `
     import { createTimelineIntervalIndex, timePosition } from '@agentmux/timeline'
     const clip = { from: 10, to: 20 }
