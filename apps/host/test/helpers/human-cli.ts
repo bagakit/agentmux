@@ -32,12 +32,12 @@ if (command === 'whoami') {
   const data = JSON.parse(fs.readFileSync(local('response'), 'utf8'))
   fs.appendFileSync(local('downloads'), JSON.stringify({ args: [route, ...args], cwd: process.cwd() }) + '\\n')
   if (data.exit) { console.error('private-error'); process.exit(data.exit) }
-  if (data.oversize) {
+  if (data.oversize || data.large) {
     const out = fs.openSync('resource.bin','w')
     const block = Buffer.alloc(1024 * 1024)
-    for (let i=0;i<9;i++) fs.writeSync(out,block)
+    for (let i=0;i<9;i++) fs.writeSync(out,block.fill(i))
     fs.closeSync(out)
-    fs.writeFileSync(local('changed'),'oversized')
+    if (data.oversize) fs.writeFileSync(local('changed'),'oversized')
   }
   if (data.bytes) fs.writeFileSync('resource.bin', Buffer.from(data.bytes, 'base64'))
   if (data.change) fs.writeFileSync(local('changed'), '')

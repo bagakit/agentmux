@@ -1,5 +1,6 @@
+import { downloadContextResource } from '@agentmux/core'
 import { existsSync } from 'node:fs'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { humanCliFixture } from './helpers/human-cli.js'
 
 const person = { assertCurrent: async () => {} }
@@ -83,3 +84,34 @@ it('reopens the saved native image without a second CLI download and still check
   await expect(reader.call('context.resource',f.input,person)).rejects.toThrow()
   expect(f.downloads()).toHaveLength(2)
 })
+
+it('streams a 9 MiB attachment through the CLI reader and Host exactly once, then removes its staged file', async () => {
+  const f = await conversation()
+  f.respond({ large: true })
+  let position = 0
+  const size = await downloadContextResource(f.input, request => f.owner.call('context.resource', request, person), async data => {
+    expect(data.byteLength).toBeLessThanOrEqual(256 * 1024)
+    expect(data.every((value, index) => value === Math.floor((position + index) / 1048576))).toBe(true)
+    position += data.byteLength
+  })
+  expect(position).toBe(9 * 1024 * 1024)
+  expect(size).toBe(position)
+  const downloads = f.downloads()
+  expect(downloads).toHaveLength(1)
+  expect(existsSync(downloads[0]!.cwd)).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('backfills a saved CLI image and reuses the original while offline', async () => {
+  const f = await conversation()
+  const before = await f.owner.call('context.sources', {source}, person)
+  f.respond({ bytes })
+  await f.owner.call('context.media-archive',{source,update:{enabled:true,expectedRevision:0,quotaBytes:1048576}},person)
+  await vi.waitFor(async()=>expect(await f.owner.call('context.media-archive',{source},person))
+    .toMatchObject({state:'idle',count:1}),{timeout:10000})
+  f.respond({exit:3})
+  expect((await f.owner.call('context.resource',f.input,person)).base64).toBe(bytes)
+  expect(f.downloads()).toHaveLength(1)
+  expect(existsSync(f.downloads()[0]!.cwd)).toBe(false)
+  expect(await f.owner.call('context.sources', {source}, person)).toEqual(before)
+},15000)

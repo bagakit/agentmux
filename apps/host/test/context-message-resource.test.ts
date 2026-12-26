@@ -3,7 +3,9 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { PersonalImagePreviews } from '../src/context/human/image-previews.js'
 import { sourceKey } from '../src/context/human/sources.js'
 import { it, expect, vi } from 'vitest'
-import { type UserContextChannel } from '@agentmux/core'
+import { CONTEXT_RESOURCE_CHUNK_LIMIT as chunkSize, downloadContextResource, type UserContextChannel,
+  type ContextReplyCheck } from '@agentmux/core'
+import { ContextStore } from '../src/context/store.js'
 import { ContextMux } from '../src/context/amux/index.js'
 
 const source = { adapterId:'test', accountId:'owner', channelId:'channel' }
@@ -282,4 +284,215 @@ it('limits queued preview references across pages, de-duplicates active work and
     hold.resolve()
     db.close()
   }
+})
+
+const attachment = { source, sequence: 1, resourceId: 'movie' }
+const firstBlock = { ...attachment, transfer: { offset: 0 } }
+
+async function downloads(reader: Pick<UserContextChannel, 'resource' | 'streamResource'>, store?: ContextStore) {
+  const event = { id: 'item', at: 10, kind: 'post' as const, senderId: 'person', text: '' }
+  const channel: UserContextChannel = {
+    ...reader, adapterId: source.adapterId, account: async () => source.accountId,
+    collect: async (_, cursor) => ({ cursor: (cursor ?? '') + 'x', more: false,
+      events: [cursor ? { ...event, deleted: true } : { ...event, resources: ['movie', 'other'] }] })
+  }
+  const owner = new ContextMux({ path: ':memory:', channels: [channel], authorize: vi.fn(), profile: vi.fn() }, store)
+  await owner.call('context.source', { source, enabled: true, retention: 'full' }, user)
+  await owner.call('context.collect', { source }, user)
+  return owner
+}
+
+it.each([2, 34])('pulls only on demand with %i blocks, including more than 8 MiB, through the public consumer', async count => {
+  const held = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
+  const resource = vi.fn(async () => Buffer.from('inline'))
+  let pulls = 0, written = 0, released = false
+  const owner = await downloads({ resource, async *streamResource(_source, event, key, current) {
+    expect([event.id, key]).toEqual(['item', 'movie'])
+    try {
+      for (let i = 0; i < count; i++) {
+        pulls++
+        await current()
+        yield Buffer.alloc(chunkSize, i)
+      }
+    } finally { released = true }
+  } })
+  try {
+    const result = downloadContextResource(attachment, p => owner.call('context.resource', p, user), async chunk => {
+      expect(pulls).toBe(written + 1)
+      expect(chunk.byteLength).toBe(chunkSize)
+      expect(Buffer.from(chunk).equals(Buffer.alloc(chunkSize, written))).toBe(true)
+      started.resolve()
+      await held.promise
+      written++
+    })
+    await started.promise
+    await nextTurn()
+    expect(pulls).toBe(1)
+    held.resolve()
+    expect(await result).toBe(count * chunkSize)
+    expect(written).toBe(count)
+    expect(released).toBe(true)
+    expect(resource).not.toHaveBeenCalled()
+  } finally { held.resolve(); owner.close() }
+})
+
+it('uses a single bounded legacy read for all blocks and rejects invalid stream payloads without a completion receipt', async () => {
+  const resource = vi.fn(async () => Buffer.alloc(chunkSize + 7, 23))
+  const owner = await downloads({ resource })
+  try {
+    const chunks: number[] = []
+    const size = await downloadContextResource(attachment, p => owner.call('context.resource', p, user), async chunk => {
+      chunks.push(chunk.byteLength)
+    })
+    expect(size).toBe(chunkSize + 7)
+    expect(chunks).toEqual([chunkSize, 7])
+    expect(resource).toHaveBeenCalledOnce()
+    resource.mockResolvedValue(Buffer.alloc(8 * 1024 * 1024 + 1))
+    await expect(owner.call('context.resource', firstBlock, user)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    await expect(owner.call('context.resource', attachment, user)).rejects.toThrow('Use Save')
+  } finally { owner.close() }
+
+  for (const size of [-1, 0, chunkSize + 1]) {
+    const provider = await downloads({ async *streamResource() { if (size >= 0) yield Buffer.alloc(size) } })
+    try {
+      await expect(provider.call('context.resource', firstBlock, user)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    } finally { provider.close() }
+  }
+})
+
+it('binds each pull to its exact target, current offset and local user, without keeping a previous RPC alive', async () => {
+  const previous = new AbortController()
+  let pulls = 0
+  const owner = await downloads({ async *streamResource(_source, _event, _key, current, signal) {
+    pulls++
+    yield Buffer.from('a')
+    signal.throwIfAborted()
+    await current()
+    pulls++
+    yield Buffer.from('bc')
+  } })
+  const agent = { ...user, agent: { hostId: 'host', agentSessionId: 'agent' } }
+  try {
+    await expect(owner.call('context.resource', firstBlock, agent)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    expect(pulls).toBe(0)
+    const first = await owner.call('context.resource', firstBlock,
+      { signal: previous.signal, assertCurrent: async () => previous.signal.throwIfAborted() })
+    previous.abort()
+    const id = first.transfer!.id
+    const next = { ...attachment, transfer: { id, offset: 1 } }
+    await expect(owner.call('context.resource', next, agent)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    for (const wrong of [{ sequence: 2 }, { source: { ...source, accountId: 'other' } }, { resourceId: 'other' },
+      { transfer: { id, offset: 0 } }, { transfer: { id: 'unknown', offset: 1 } }])
+      await expect(owner.call('context.resource', { ...next, ...wrong }, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    expect(pulls).toBe(1)
+    expect(await owner.call('context.resource', next, user)).toMatchObject({
+      base64: Buffer.from('bc').toString('base64'), transfer: { id, offset: 1, done: false }
+    })
+    const end = { ...attachment, transfer: { id, offset: 3 } }
+    expect(await owner.call('context.resource', end, user)).toMatchObject({ base64: '', transfer: { id, offset: 3, done: true } })
+    await expect(owner.call('context.resource', end, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  } finally { owner.close() }
+})
+
+it.each(['policy', 'withdrawal', 'shutdown', 'reader abort', 'cancel'])('interrupts a pending download on %s and withholds late results', async reason => {
+  const held = Promise.withResolvers<void>(), started = Promise.withResolvers<AbortSignal>()
+  let guard: ContextReplyCheck | undefined
+  const owner = await downloads({ async *streamResource(_source, _event, _key, _current, signal) {
+    yield Buffer.from('a')
+    started.resolve(signal)
+    await held.promise
+    yield Buffer.from('b')
+  } })
+  const rpc = new AbortController()
+  try {
+    const first = await owner.call('context.resource', firstBlock, { ...user, beforeReply: check => { guard = check } })
+    guard!.check()
+    const transfer = { id: first.transfer!.id, offset: 1 }
+    const next = { ...attachment, transfer }
+    const pending = owner.call('context.resource', next, { ...user, signal: rpc.signal })
+    const signal = await started.promise
+    await expect(owner.call('context.resource', next, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    expect(signal.aborted).toBe(false)
+    const withheld = expect(pending).rejects.toThrow()
+    if (reason === 'shutdown') owner.close()
+    if (reason === 'reader abort') rpc.abort()
+    if (reason === 'cancel') {
+      const response = await owner.call('context.resource', { ...next, transfer: { ...transfer, cancel: true } }, user)
+      expect(response).toMatchObject({ base64: '', transfer: { ...transfer, done: true, cancelled: true } })
+    }
+    if (reason === 'withdrawal') await owner.call('context.collect', { source }, user)
+    if (reason === 'policy') await owner.call('context.source', { source, enabled: true, retention: 'metadata' }, user)
+    await withheld
+    expect(signal.aborted).toBe(true)
+    if (reason === 'withdrawal' || reason === 'policy') expect(() => guard!.check()).toThrow()
+    if (reason !== 'shutdown')
+      await expect(owner.call('context.resource', next, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  } finally {
+    held.resolve()
+    if (reason !== 'shutdown') owner.close()
+  }
+})
+
+it('keeps a staged download alive across observation deadlines without repeating the read and releases abandoned slots', async () => {
+  vi.useFakeTimers()
+  const held = Promise.withResolvers<void>()
+  const started: AbortSignal[] = []
+  const owner = await downloads({ async *streamResource(_source, _event, _key, current, signal) {
+    started.push(signal)
+    await held.promise
+    await current()
+    yield Buffer.from('ok')
+  } })
+  try {
+    const first = owner.call('context.resource', firstBlock, user)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const waiting = await first
+    expect(waiting).toMatchObject({ base64: '', transfer: { offset: 0, pending: true, done: false } })
+    const retry = { ...attachment, transfer: { id: waiting.transfer!.id, offset: 0 } }
+    for (let i = 0; i < 10; i++) {
+      const more = owner.call('context.resource', retry, user)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await more).toEqual(waiting)
+    }
+    expect(started).toHaveLength(1)
+    held.resolve()
+    const part = await owner.call('context.resource', retry, user)
+    expect(part).toMatchObject({ base64: Buffer.from('ok').toString('base64'), transfer: { ...retry.transfer, done: false } })
+    for (let i = 0; i < 3; i++) await owner.call('context.resource', firstBlock, user)
+    await expect(owner.call('context.resource', firstBlock, user)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(started).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(started.every(signal => signal.aborted)).toBe(true)
+    await expect(owner.call('context.resource', { ...attachment, transfer: { ...retry.transfer, offset: 2 } }, user))
+      .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    await owner.call('context.resource', firstBlock, user)
+    expect(started).toHaveLength(5)
+  } finally { held.resolve(); owner.close(); vi.useRealTimers() }
+})
+
+it('does not reread or pull a paused download on unrelated changes and survives the loss of change hints', async () => {
+  const store = new ContextStore(':memory:')
+  const reads = vi.spyOn(store, 'resourceEvent')
+  let pulled = 0
+  const owner = await downloads({ async *streamResource() {
+    while (true) yield Buffer.from([++pulled])
+  } }, store)
+  try {
+    const { transfer } = await owner.call('context.resource', firstBlock, user)
+    const next = { ...attachment, transfer: { id: transfer!.id, offset: 1 } }
+    reads.mockClear()
+    for (let i = 0; i < 50; i++)
+      await owner.call('context.source', { source: { ...source, channelId: String(i) }, enabled: true, retention: 'full' }, user)
+    expect(reads).not.toHaveBeenCalled()
+    expect(pulled).toBe(1)
+    store.changes.close(new Error('lost notifications'))
+    expect(await owner.call('context.resource', next, user)).toMatchObject({ base64: 'Ag==' })
+    expect(pulled).toBe(2)
+    expect(reads).toHaveBeenCalled()
+    await owner.call('context.source', { source, enabled: false, retention: 'full' }, user)
+    await owner.call('context.source', { source, enabled: true, retention: 'full' }, user)
+    await expect(owner.call('context.resource', { ...next, transfer: { id: transfer!.id, offset: 2 } }, user))
+      .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    expect(pulled).toBe(2)
+  } finally { owner.close() }
 })
