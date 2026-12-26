@@ -12,7 +12,10 @@ For a request to watch a conversation or stop watching, read [mote-watch](../act
 
 ## Review arrangements on this Host
 
-Only the original local user can read the inventory, rename a rule or manage batches. An Agent cannot
+A current local managed Session can list its own arrangements using
+`amux automation list --input FILE` with `{"scope":{"kind":"agent","id":"AGENT_ID"},"view":"all"}`.
+Use the persistent Agent ID. This listing carries no management actions.
+Only the original local user can read the full inventory, rename a rule or manage batches. An Agent cannot
 inherit these rights from a plan. Existing single-target controls keep their own rules.
 
 1. Read `amux automation list --input FILE` with `{"scope":{"kind":"authorized"},"view":"all"}`.

@@ -7,6 +7,9 @@ when: "Inspect, open, communicate with or recover an Agent"
 # agent
 
 <!-- amux:content -->
+Use `amux agent recovery activity --host local` to check the recovery queues
+and the calling Session’s own retained events without starting a Run.
+
 ## Find the right Session
 
 Use `amux agent ls` to discover the full Session ID and `routeHostId`. On the same
@@ -245,7 +248,8 @@ original creation operation before any retry.
 
 Run `amux agent creation path --host HOST --runtime RUNTIME --session CHILD` on the
 execution Host. Get its Runtime ID from `amux runtime owner identity`. A managed
-Agent can read only its own direct parent. A person or authorized device can trace
+Agent can trace its own ancestry on this Runtime. At a page boundary it receives
+`scope` and can increase `--limit` to 100 from its own Session. A person or authorized device can trace
 ancestors on that Runtime, optionally stopping at `--ancestor SID`. Edges run from
 ancestor to child and survive retirement. On `end: more`, continue with the Session
 in `next` and the same filters. Check adjoining endpoints before adding page distances.
@@ -305,8 +309,8 @@ owner. Never mint a second operation for an unknown outcome. To explicitly conti
 repeat the same delivery request. The recipient keeps its own Session, parent
 and Mote roles. This operation has no creation record in `agent takeover ls`.
 
-To find a handoff without the original request, an authenticated person or
-device can run `agent takeover deliver ls --input FILE|-` at the original
+A managed Agent can find incoming and outgoing handoffs for its own exact
+Runtime and Session. Other subjects require a person or device. Run `agent takeover deliver ls --input FILE|-` at the original
 ingress Core. For example, read the handoffs sent by Session S on Runtime R.
 
 ```json
@@ -325,7 +329,7 @@ A native-only source can have a null Session ID. This read never resends work.
 For a new Agent taking over at a chosen destination, read `amux --help --full agent open`
 and [space](space.md "amux:ref args"). Core qualifies the source and supplies its context.
 Keep the exact operation for inspection. `agent takeover ls` reads selected-owner
-creation relations. A managed Agent can read its own incoming relations with its exact
+creation relations. A managed Agent can read its own incoming and outgoing relations with its exact
 execution Runtime and Session. Consult the original user or device for private
 source evidence or diagnostics according to their existing authorization.
 

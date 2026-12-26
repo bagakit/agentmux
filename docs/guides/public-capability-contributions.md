@@ -2,6 +2,8 @@
 
 用户或 Agent 获得新能力时，必须能在实际产品和获授权的公共入口发现目标、执行动作并核对结果。开工前把 JSON-RPC、CLI、发现与回执的影响写入同一 Feature。签名与命令见[公共能力源码入口](../specs/public-capabilities.md)。
 
+权限遵循[Agent 日常权限](../design/behavior/shared-rules.md#agent-日常权限)。评审每个公开动作时，说明默认允许的主体与范围、用户在哪里关停和恢复，以及如何验证关闭后不能经另一入口重新打开。对自己参与的协作，优先提供可核验的只读回执。
+
 ## 开工前判断接口影响
 
 在已评审计划中说明业务对象与事实来源、RPC 的复用或改动、Agent 实际可用的命令，以及验证权限和结果的方法。没有接口变化也要指出仍然成立的合同与理由。沿[系统职责](../architecture/system-ownership.md)和[空间绑定](../architecture/spatial-state.md)找原对象，无需另建清单或扩充 Tracker。

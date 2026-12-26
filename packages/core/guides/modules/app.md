@@ -155,7 +155,9 @@ from the original window. To require a particular main surface, add target.surfa
 app inspect. To crop one presented Region instead, add the full occurrence identity
 target.region:{kind:"region",displayWorkspaceId,groupId,tabId,regionId} from space inspect.
 Capture preserves input and navigation and never starts an Agent. Desktop must confirm a visible notification before
-taking a screenshot or starting a recording. Pixels come from this Renderer and its actual
+taking a screenshot or starting a recording. If a system notification cannot be
+confirmed for a screenshot, Desktop can display a passive notice on the original
+visible window. Recordings still require system notification. Pixels come from this Renderer and its actual
 native child views, with a capture interval and source identities, without a system screen picker.
 
 app record start takes {operationId,target,durationMs,fps}. The original Desktop owner

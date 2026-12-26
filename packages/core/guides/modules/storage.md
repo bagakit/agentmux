@@ -1,6 +1,6 @@
 ---
 summary: "Session history archives, disk reclamation and full recovery points"
-roles: "The original local Unix user"
+roles: "The original local Unix user and local managed Agents checking storage health"
 when: "Read Session history, inspect disk use or maintain backups without starting Agents"
 ---
 
@@ -16,7 +16,11 @@ Callers of `startHeadlessAgentMux` can enable automatic backups by setting
 Use `amux storage backup list` to see the retained generations. Run
 `amux storage recovery status` to check capture state and coverage gaps.
 
-These commands require the original local Unix user, with no managed Agent caller
+A local managed Agent can read the revision with `amux storage source inspect`
+and the health summary with `amux storage recovery status`. In a summary, a null
+lastGeneration withholds details. It does not establish that there are no backups.
+
+Full recovery details and backup operations require the original local Unix user, with no managed Agent caller
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 

@@ -31,6 +31,8 @@ Agent、自建工具和手机怎样找到原对象、请求操作并核对回执
 - AgentMux 的 Computer Use 与已有自操作 Control、Browser CDP 各有清晰职责：已有产品语义操作仍走其现有 owner；系统桌面能力的实际执行属于 Desktop／平台适配边界，不把 Electron、系统窗口或辅助功能实现带入无 UI 的 Core，也不复制 Agent／Run 生命周期。
 - 桌面权限缺失、目标窗口消失或操作失败必须如实反馈，不能冒充成功；该能力不可用不能阻断健康 Agent 的输入、启动与恢复。外部桌面自动化工具仍可用于独立开发验收，但不是产品启动或发布的前置条件。
 
+本机受管 Agent 沿[日常权限](shared-rules.md#agent-日常权限)观察自身工作。恢复活动保留公共队列计数和本 Session 的事件，存储仅提供修订和健康摘要。当前 Session 可按持久 Agent 身份只读自己的本地安排，不能据此修改规则、读取其他人的安排或导出备份。身份或 Run 变化后重新核对。
+
 ## Agent 操作桌面主画面与保留对话输入
 
 Agent CLI 能操作 AgentMux 桌面应用本身：Agent 和用户交流时能切换界面；理想情况下，Mote 在浮窗里交流的同时，可以改变主画面当前聚焦的 Space 或某个 Goal，也方便 Agent 自行迭代、调试和观察。该能力沿同一公共业务服务的 `app focus`／`app inspect`、`space focus` 与 `goal focus` 接入，具体呈现与输入仍由原 Client owner 执行；不把系统桌面 Computer Use、Browser 操作或 Agent／Run 生命周期并成另一条 Runtime。
