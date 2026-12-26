@@ -166,6 +166,37 @@ to add a personal source and backfill once, or "continuous" to keep collecting a
 backfill. Disabling the policy ends those temporary grants and pending backfills.
 Check the separate personal source controls to stop an existing collection.
 
+## Private follow-ups and commitments
+
+<!-- amux:generated command:automation.matters -->
+<!-- amux:generated command:automation.matter -->
+
+Only the original local user can list matters. The active view includes undecided
+and unfinished work. Review shows unplanned items and Main suggestions. Promises
+and overdue use the user's confirmed open commitments. Keep the same filter
+and pass next as before. The latest input status describes delivery only.
+
+With an original receipt, the current private Main may read one follow-up within
+its access and propose a private update. Keep target and receiptId unchanged even
+when a reply resolves to an earlier root. Read revision, then add a change such as
+
+`{"revision":0,"action":"propose","plan":{"title":"Confirm release timing","state":"waiting","nextStep":"Wait for the test report","commitments":[{"id":"confirm","text":"Confirm the window after tests","owner":"me","state":"open"}]}}`
+
+Use a title of up to 160 characters and an optional nextStep of up to 1000.
+Include up to 20 commitments, each with a stable ID of 1–64 ASCII letters,
+digits, underscores or hyphens and a single line of text up to 500 characters.
+Set owner to me (the user), mote or other. Use dueAt in Unix milliseconds
+only for an established deadline. Keep user-authored notes private.
+Use a short paraphrase for review. A promise is evidence of an obligation,
+never permission to speak or schedule work.
+
+Only the user can save a plan, accept a proposal or dismiss it. A save replaces
+the plan and clears any proposal. Preserve previous IDs and record kept or
+cancelled on settled commitments. Resolve open commitments before closing.
+A user can reopen a closed item. Each change needs the latest revision.
+After a lost result read the same original before deciding whether to retry.
+Closing a plan and stopping an observation are independent actions.
+
 ## Inspect the matches
 
 - The current private Main can check this Mote's Main receipts after a handover

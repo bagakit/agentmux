@@ -21,6 +21,12 @@ take the next authorized step. A quiet update can still change what needs doing.
    A page edit cannot confirm notification. Report a new change once, with its impact
    and a useful next step, in the agreed conversation.
 
+For a private Human Context triage receipt, [Automation](../modules/automation.md "amux:ref code")
+can hold a proposal for that exact follow-up. Only the original user confirms
+a plan. Reuse authorized Project, Goal and Mote records for cross-conversation
+work. Do not publish a private proposal to the wiki or copy the user's decisions
+into another audience. A follow-up deadline does not schedule a reminder.
+
 ## Keep one page per matter
 
 Check permission to save and the audience of **both** the page and index.
