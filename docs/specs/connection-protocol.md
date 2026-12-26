@@ -311,6 +311,8 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 ## 投递
 
+在 `space.mote.chat.diagnose` 和 `amux space mote chat diagnose` 中，`readiness` 只说明目标与配置的准入情况。先核对服务开关，再看同一修订的 `connection.transport` 与可选的 `connection.receiver`。接收器只返回 `state` 和已确认的 `reason`、`nextAttemptAt`，不返回用于恢复的引用。传输明确不可用或接收器已结束时，`issues` 含 `receiver-unavailable`。若接收模块加载失败，传输原因为 `adapter-unavailable`，认证仍为未测试。启动中、恢复中和缺少观察本身均不能证明收件失败。读取不重启接收器，也不补发消息。
+
 私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。未保存过显式回复为 `not-started`，读取失败为 `unavailable`。其他状态的分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
 
 `connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。Core 验证原收件身份和原托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。Mote 创建者私聊提交 `body`，可附 `mention: {kind: "requester"}` 或 `{kind: "user", userId}`。共享群提交 `mention` 并由原时间线承担正文。CLI 分别用 `--text`、`--mention-back`、`--mention` 表达。跨 Host 的精确转发保留同一 MID、原 ingress 和调用者的执行 Runtime。持有 ingress ID 不授予权限。
