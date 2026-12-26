@@ -2,6 +2,7 @@ import { goalLanguage, goalText } from '../lib/goal-text'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { GoalCloseoutHandoff as Handoff } from '@agentmux/demand/goals'
+import type { DemandRecord } from '../lib/global-demand-board'
 import { requestAgentConversationFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { useGoalRecipientStatus } from '../lib/use-goal-recipient-status'
 import { goalDiscussionRequestKey } from '../lib/goal-discussion-request'
@@ -11,47 +12,72 @@ import { useGoalAgentName, useGoalDiscussionRecipient } from '../lib/goal-discus
 const ConversationIcon = semanticIconComponent('object.conversation')
 const RefreshIcon = semanticIconComponent('action.refresh')
 
-type Props = {
-  goalId: string
-  handoff: Handoff | undefined
-  detail: boolean
+type ActionProps = {
   pending: boolean
   error: string | undefined
   compact?: boolean
   tone?: 'you' | 'attention'
-  onHandoff(): void
-  onOpen(): void
+}
+type Props = ActionProps & {
+  goal: DemandRecord
+  detail: boolean
+  onHandoff(replace: boolean): void
 }
 
 export function GoalCloseoutHandoff(props: Props) {
-  const { goalId, handoff, pending, error, compact = false, tone, onHandoff, onOpen } = props
-  const delivery = handoff?.delivery
-  const retained = useAppStore(state => state.goalDiscussionRequests[goalDiscussionRequestKey(goalId, 'closeout')] !== undefined)
+  const { goal, onHandoff } = props
+  const handoff = goal.closeoutHandoff
+  const key = goalDiscussionRequestKey(goal.id, 'closeout')
+  const held = useAppStore(state => state.goalDiscussionRequests[key])
   const assigned = useGoalAgentName(handoff?.agentSessionId, handoff?.hostId)
-  const recipient = useGoalDiscussionRecipient(goalId)
-  const name = handoff ? assigned ?? handoff.agentSessionId : recipient.name ?? (recipient.kind === 'new' ? 'Mote' : goalText('goal discussion', '目标讨论'))
-  if (props.detail && handoff) return <SavedHandoff {...props} handoff={handoff} name={assigned} />
-  const recover = retained || Boolean(error) || delivery === 'unconfirmed'
-  const delivered = delivery === 'confirmed'
-  const open = handoff || recipient.name || recipient.kind === 'new' ? goalText(`Open ${name} discussion`, `打开与 ${name} 的讨论`) : goalText('Open original discussion', '打开原讨论')
+  if (handoff) {
+    // A current grant wins even when a different device created it. Keep the older local reference.
+    const check = () => onHandoff(!!held && handoff.operationId !== held.requestId)
+    if (props.detail) return <SavedHandoff {...props} handoff={handoff} name={assigned} onHandoff={check} />
+    return <HandoffAction {...props} handoff={handoff} name={assigned ?? goalText('original reviewer', '原核验人')} onHandoff={check} />
+  }
+  // Only a new, explicit handoff can replace an old scope. Missing delivery alone never does.
+  const renew = !!held?.expectedCloseoutBasis && !!goal.closureBasis && (held.expectedCloseoutBasis !== goal.closureBasis ||
+    !!goal.participations?.some(item => item.kind === 'discussion' && item.operationId === held.requestId))
+  return <HandoffOffer {...props} action={renew ? 'renew' : held || props.error ? 'check' : 'send'} />
+}
+
+function HandoffOffer(props: Props & { action: 'renew' | 'check' | 'send' }) {
+  const recipient = useGoalDiscussionRecipient(props.goal.id)
+  const name = recipient.name ?? (recipient.kind === 'new' ? 'Mote' : goalText('goal discussion', '目标讨论'))
+  return <HandoffAction {...props} name={name} onHandoff={() => props.onHandoff(props.action === 'renew')}
+    description={!recipient.name && recipient.kind !== 'new' ? recipient.description : ''} />
+}
+
+function HandoffAction({ handoff, pending, error, compact, tone, onHandoff, name, description, action }:
+  ActionProps & { onHandoff(): void; name: string; description?: string; handoff?: Handoff; action?: 'renew' | 'check' | 'send' }) {
+  const delivery = handoff?.delivery
+  const recover = action === 'check' || delivery === 'unconfirmed'
+  const renew = action === 'renew'
+  const delivered = handoff?.delivery === 'confirmed'
+  const open = goalText(`Open ${name} discussion`, `打开与 ${name} 的讨论`)
+  const label = renew ? goalText(`Start a new handoff to ${name} to verify and finish`, `发起新交接，交给 ${name} 核验并结案`)
+    : recover ? goalText(`Check the original ${name} handoff`, `核对原先交给 ${name} 的请求`)
+    : goalText(`Hand off to ${name} to verify and finish`, `交给 ${name} 核验并结案`)
   const title = delivered ? goalText(`Handoff delivered · ${open}`, `交接已送达 · ${open}`)
     : goalText(`${name} will verify existing work, coordinate remaining work and finish verified results.`, `${name} 会核验现有成果，协调剩余工作，通过后结束目标。`)
   return <div className="goal-next-action goal-closeout-handoff" data-goal-closeout-handoff={delivery ?? (recover ? 'unconfirmed' : 'available')}
     data-goal-action-tone={delivered ? 'delivered' : tone} data-goal-action-error={error ? '' : undefined}>
-    {delivered ? <Button type="button" onClick={handoff ? () => requestAgentConversationFloatingOpen(handoff.agentSessionId, handoff.hostId) : onOpen} title={compact ? title : undefined} aria-label={compact ? open : undefined}>
+    {delivered ? <Button type="button" onClick={() => requestAgentConversationFloatingOpen(handoff.agentSessionId, handoff.hostId)} title={compact ? title : undefined} aria-label={compact ? open : undefined}>
         {compact ? <><ConversationIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">{goalText('Open', '打开')} {name}</span></> : open}
       </Button>
       : <Button type="button" disabled={pending} onClick={onHandoff}
           title={title}
-          aria-label={pending ? undefined : recover ? goalText(`Check the original ${name} handoff`, `核对原先交给 ${name} 的请求`) : goalText(`Hand off to ${name} to verify and finish`, `交给 ${name} 核验并结案`)}>
+          aria-label={pending ? undefined : label}>
           {pending ? (compact ? <span className="goal-next-action__label">{goalText('Sending…', '正在发送…')}</span> : goalText('Sending handoff…', '正在交接…'))
             : recover ? (compact ? <><RefreshIcon size={12} aria-hidden="true" /><span className="goal-next-action__label">{goalText('Check', '核对')} {name}</span></> : goalText('Check and continue handoff', '核对并继续交接'))
-            : goalText(`Hand off to ${name}`, `交给 ${name}`)}
+            : renew ? goalText('Start a new handoff', '发起新交接') : goalText(`Hand off to ${name}`, `交给 ${name}`)}
         </Button>}
-    {error && !delivered ? <span role="status">{error}</span>
+    {renew && !compact ? <span>{goalText(`The previous request is saved. ${name} will verify and finish this goal under a new authorization.`, `旧请求已保留。将重新授权 ${name} 核验成果，通过后结束目标。`)}</span>
+      : error && !delivered ? <span role="status">{error}</span>
       : compact ? null
       : delivered ? <span role="status">{goalText('Handoff delivered', '交接已送达')}</span>
-      : !pending && !recover ? <span>{!recipient.name && recipient.kind !== 'new' ? recipient.description + ' ' : ''}{goalText('Coordinate remaining work, verify results and finish the goal', '协调剩余工作，核验成果，通过后结束目标')}</span> : null}
+      : !pending && !recover ? <span>{description ? description + ' ' : ''}{goalText('Coordinate remaining work, verify results and finish the goal', '协调剩余工作，核验成果，通过后结束目标')}</span> : null}
   </div>
 }
 

@@ -198,16 +198,16 @@ export function GlobalBoardSurface() {
       else newGoalRef.current?.focus()
     })
   }
-  async function openMote(demandId: string, mode?: GoalDiscussionTaskMode, target?: GoalVerificationOptions['verificationTarget']): Promise<GoalVerificationReceipt | undefined> {
+  async function openMote(demandId: string, mode?: GoalDiscussionTaskMode, options?: GoalVerificationOptions & { newRequest?: boolean }): Promise<GoalVerificationReceipt | undefined> {
     if (moteRequests.current.has(demandId)) return
     moteRequests.current.add(demandId); setMotePending(current => ({ ...current, [demandId]: mode ?? 'open' }))
     try {
       if (mode === 'grounding') {
         let receipt: GoalVerificationReceipt | undefined
-        await requestDemandPmoTask(demandId, mode, { ...(target ? { verificationTarget: target } : {}), onVerification: value => { receipt = value } })
+        await requestDemandPmoTask(demandId, mode, { ...options, onVerification: value => { receipt = value } })
         return receipt
       }
-      const tabId = mode ? await requestDemandPmoTask(demandId, mode) : await openDemandPmo(demandId)
+      const tabId = mode ? await requestDemandPmoTask(demandId, mode, options) : await openDemandPmo(demandId)
       if (tabId && mode !== 'closeout') requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId })
       setMoteErrors(current => { const next = { ...current }; delete next[demandId]; return next })
     } catch (error) {
@@ -233,9 +233,9 @@ export function GlobalBoardSurface() {
   function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action, compact = false, tone?: 'you' | 'attention') {
     if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
         action !== 'handoff' && action !== 'assign') return null
-    return <GoalCloseoutHandoff goalId={demand.id} handoff={demand.closeoutHandoff} detail={selectedDemandId === demand.id} pending={Boolean(motePending[demand.id])}
+    return <GoalCloseoutHandoff goal={demand} detail={selectedDemandId === demand.id} pending={Boolean(motePending[demand.id])}
       error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} {...(tone ? { tone } : {})}
-      onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
+      onHandoff={replace => void openMote(demand.id, 'closeout', replace ? { newRequest: true } : undefined)} />
   }
   function openEntry(trigger: HTMLElement, id: string, action: GoalNextStepFact['action']) {
     selectedRowRef.current = trigger
@@ -378,7 +378,7 @@ export function GlobalBoardSurface() {
       onClose={closeDetail}
       onOpenMote={() => void openMote(selectedDemand.id)}
       onGrill={() => void openMote(selectedDemand.id, 'grill')}
-      onGrounding={target => openMote(selectedDemand.id, 'grounding', target)}
+      onGrounding={target => openMote(selectedDemand.id, 'grounding', target ? { verificationTarget: target } : undefined)}
       onPlan={() => void openMote(selectedDemand.id, 'plan')}
       motePending={selectedMotePending === 'closeout' ? null : selectedMotePending ?? null}
       moteError={selectedMoteError && selectedMoteError.mode !== 'closeout' ? { mode: selectedMoteError.mode, message: selectedMoteError.message } : null}
