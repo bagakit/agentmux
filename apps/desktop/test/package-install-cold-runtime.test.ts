@@ -98,10 +98,10 @@ async function listen(path: string) {
   const server = createServer(connection => connection.destroy()); servers.push(server)
   await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(path, done) })
 }
-async function install(f: Awaited<ReturnType<typeof fixture>>) {
+async function install(f: Awaited<ReturnType<typeof fixture>>, maintainStoppedHost?: () => Promise<void>) {
   vi.resetModules()
   const { installApplication } = await import('../scripts/package-macos.mjs')
-  return installApplication(f.candidate, { intent: 'full', coldRuntime: true, homeDirectory: f.home })
+  return installApplication(f.candidate, { intent: 'full', coldRuntime: true, homeDirectory: f.home, maintainStoppedHost })
 }
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -113,7 +113,9 @@ afterEach(async () => {
 })
 it('cold-only actual installer admits two dead preflights up to the private cutover boundary', async () => {
   const f = await fixture()
-  await expect(install(f)).rejects.toThrow('PRIVATE_CUTOVER_BOUNDARY')
+  const maintain = vi.fn(async () => {})
+  await expect(install(f, maintain)).rejects.toThrow('PRIVATE_CUTOVER_BOUNDARY')
+  expect(maintain).not.toHaveBeenCalled()
   expect(boundary.preflights).toMatchObject([{ coldOnly: true }, { coldOnly: true }])
   expect(boundary.cutovers).toBe(1); expect(boundary.signals).toEqual([])
   expect(await readFile(f.sentinel, 'utf8')).toBe('NONEMPTY ORIGINAL DURABLE STATE\n')

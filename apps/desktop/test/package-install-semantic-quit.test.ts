@@ -268,7 +268,7 @@ async function fixture({ host = true, worker = false, sameSource = false } = {})
   return f
 }
 type Maintenance = (owner: { hostProcessId: number; storePath: string; runtimeId: string; ownerInstanceId: string;
-  originalSource: string; candidateSource: string }) => Promise<void>
+  originalSource: string; candidateSource: string }) => Promise<{ safeToOpen: boolean } | void>
 async function install(f: Scope, intent = 'full', maintainStoppedHost?: Maintenance) {
   const { installApplication } = await import('../scripts/package-macos.mjs')
   // Deliberately omit quit and launch overrides: this is the default production IO.
@@ -446,6 +446,7 @@ it('awaits opted-in maintenance only between the original Host exit and full cut
     expect([f.gui, f.host, f.cutover]).toEqual([null, null, false])
     await new Promise(resolve => setTimeout(resolve, 15))
     f.events.push('maintenance-complete')
+    return { safeToOpen: true }
   })
   expect(result.error).toBeNull()
   expect(f.events.filter(event => event !== 'public-owner')).toEqual([
@@ -470,12 +471,21 @@ it.each(['authority', 'authority and error', 'login profile'])(
     expect(f.events).not.toContain('candidate-launched')
   })
 
-it('leaves the original directory in place when maintenance cannot confirm the exchange', async () => {
-  const f = await fixture()
-  const result = await install(f, 'full', async () => { throw new Error('Exchange unconfirmed') })
-  expect(result.transaction).toMatchObject({ ui: { failure: { stage: 'maintain-stopped-host', reason: 'Exchange unconfirmed' } } })
-  expect(f.cutover).toBe(false)
-})
+it.each(['rejected', 'cancelled', 'timeout', 'no receipt'])(
+  'does not reopen either application after %s maintenance', async outcome => {
+    const f = await fixture()
+    f.completeActivation = true
+    const result = await install(f, 'full', async () => {
+      if (outcome === 'rejected') throw new Error('Exchange unconfirmed')
+      if (outcome === 'timeout') throw new DOMException('Writer still active', 'TimeoutError')
+      if (outcome === 'cancelled') return { safeToOpen: false }
+    })
+    expect(result.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'maintain-stopped-host' } } })
+    if (outcome === 'rejected') expect(result.error).toBe('Exchange unconfirmed')
+    expect([f.gui, f.host, f.cutover]).toEqual([null, null, false])
+    expect(f.events).not.toContain('candidate-launched')
+    expect(f.signals).toEqual([[211, 'SIGTERM']])
+  })
 
 it('skips maintenance if a replacement Host is already serving after shutdown', async () => {
   const f = await fixture(), host = f.host!
@@ -501,8 +511,9 @@ it.each(['GUI', 'Host'])('retains a %s that starts during maintenance without re
   expect(f.cutover).toBe(false)
 })
 
-it.each(['ui-only', 'no-host'])('skips stopped Host maintenance with %s', async mode => {
-  const f = await fixture({ host: mode !== 'no-host' })
+it.each(['ui-only', 'dormant', 'background-only'])('skips stopped Host maintenance with %s', async mode => {
+  const f = await fixture({ host: mode !== 'dormant' })
+  if (mode === 'background-only') { f.gui = null; f.host!.ppid = 1 }
   const maintain = vi.fn(async () => {})
   const result = await install(f, mode === 'ui-only' ? mode : 'full', maintain)
   expect(result.error).toBe('OWNED_CUTOVER_BOUNDARY')
