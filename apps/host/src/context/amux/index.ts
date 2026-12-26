@@ -26,6 +26,24 @@ type Options = {
   authorize(target: MotePreferencesTarget, caller: UserContextCaller): Promise<string>
 }
 
+// Keep the original compact wire format until the reader explicitly
+// accepts child layouts. Never mutate the archive or connector output.
+function readerParts(parts: ContextMessagePart[] | undefined, expanded: boolean) {
+  if (expanded || !parts?.some(part => 'style' in part && part.style?.glyph)) return parts
+  return parts.map(part => {
+    if (!('style' in part) || !part.style?.glyph) return part
+    const { glyph: _, ...style } = part.style
+    return { ...part, style }
+  })
+}
+
+function readerPresentation(view: ContextMessagePresentation, expanded: boolean): ContextMessagePresentation {
+  if (expanded || view.kind !== 'forward') return view
+  return { ...view, ...(view.entries.some(entry => entry.truncated) && { truncated:true }),
+    entries: view.entries.map(({ text, author, at }) =>
+    ({ text, ...(author !== undefined && {author}), ...(at !== undefined && {at}) })) }
+}
+
 /** AMUX owns cross-identity grants, review positions and single-use action claims. */
 export class ContextMux implements UserContextPort {
   private readonly human: HumanContext
@@ -124,7 +142,7 @@ export class ContextMux implements UserContextPort {
     }, input)
   }
 
-  private presentations(source: ContextSource, originals: (ContextSignal & { sequence: number })[]) {
+  private presentations(source: ContextSource, originals: (ContextSignal & { sequence: number })[], expanded: boolean) {
     const details = this.store.extras.readDetails(source, originals)
     let remaining = CONTEXT_PRESENTATION_PAGE_BYTES
     return (event: ContextSignal, parts: readonly ContextMessagePart[] = []): ContextMessagePresentation | undefined => {
@@ -132,7 +150,7 @@ export class ContextMux implements UserContextPort {
       try {
         const view = details.get(event.id) ?? this.adapters.messagePresentation(source.adapterId, event, parts)
         if (!view) return
-        const parsed = parseContextMessagePresentation(view, parts)
+        const parsed = readerPresentation(parseContextMessagePresentation(view, parts), expanded)
         const size = Buffer.byteLength(JSON.stringify(parsed))
         if (size > remaining) return
         remaining -= size
@@ -247,11 +265,13 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.history']
         const page = this.store.history(request)
         if (!request.bodies) return page
-        const describe = request.presentation ? this.presentations(page.source, page.events.filter(row => !row.truncated)) : undefined
+        const expanded = request.presentation === 'expanded'
+        const describe = request.presentation ? this.presentations(page.source, page.events.filter(row => !row.truncated), expanded) : undefined
         const events = page.events.map(event => {
           if (event.truncated) return withoutLabels(event)
-          const parts = this.adapters.messageParts(page.source.adapterId, event, request.rich)
-          const presentation = describe?.(event, parts)
+          const projected = this.adapters.messageParts(page.source.adapterId, event, request.rich)
+          const presentation = describe?.(event, projected)
+          const parts = readerParts(projected, expanded)
           return { ...withoutLabels(event), ...(parts && { parts }), ...(presentation && { presentation }) }
         })
         const people = request.rich ? this.store.people.read(page.source, page.events, request.rich) : undefined
@@ -262,9 +282,11 @@ export class ContextMux implements UserContextPort {
       case 'context.item': {
         const request = input as UserContextParamsMap['context.item']
         const item = this.store.item(request)
-        const parts = this.adapters.messageParts(item.source.adapterId, item.event, request.rich)
+        const expanded = request.presentation === 'expanded'
+        const projected = this.adapters.messageParts(item.source.adapterId, item.event, request.rich)
         const presentation = request.presentation &&
-          this.presentations(item.source, [{ ...item.event, sequence: item.sequence }])(item.event, parts)
+          this.presentations(item.source, [{ ...item.event, sequence: item.sequence }], expanded)(item.event, projected)
+        const parts = readerParts(projected, expanded)
         return { ...item, event: withoutLabels(item.event), ...(parts && { parts }), ...(presentation && { presentation }) }
       }
       case 'context.resource': {

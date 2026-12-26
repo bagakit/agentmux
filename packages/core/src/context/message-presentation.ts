@@ -1,12 +1,23 @@
 import { rpcRecord } from '../rpc-data.js'
 import { id, integer, invalid, protocol } from './human.js'
-import { isContextTone, type ContextMessagePart, type ContextMessageStyle } from './message-content.js'
+import { checkParts, isContextTone, type ContextMessagePart, type ContextMessageStyle } from './message-content.js'
+
+type Card = { kind: 'card'; headerSize: number; tone?: NonNullable<ContextMessageStyle['tone']>
+  actions?: { index: number; appearance: 'primary' | 'danger' | 'default' }[] }
+type Forward = { kind: 'forward'; title?: string; entries: ForwardEntry[]; total?: number; truncated?: true }
+type ForwardEntry = {
+  author?: string; text: string; at?: number; truncated?: true
+  /** Index in this group only. Null means the quoted original is unavailable. */
+  replyTo?: number | null
+  parts?: Exclude<ContextMessagePart, { resourceId: string }>[]
+  card?: Card
+  forward?: Forward
+}
 
 /** Inert layout hints. Indices refer only to the verified parts of this original. */
 export type ContextMessagePresentation =
-  | { kind: 'card'; headerSize: number; tone?: NonNullable<ContextMessageStyle['tone']>
-      actions?: { index: number; appearance: 'primary' | 'danger' | 'default' }[] }
-  | { kind: 'forward'; title?: string; entries: { author?: string; text: string; at?: number }[]; total?: number; truncated?: true }
+  | Card
+  | Forward
   | { kind: 'chat' | 'contact'; title: string; description?: string }
 
 /** Supplemental observations cannot supply executable fields or change an original's card layout. */
@@ -22,7 +33,37 @@ function label(value: unknown, limit: number) {
 function prose(value: unknown, limit: number) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(value)) invalid()
 }
-export function parseContextMessagePresentation(value: unknown, parts?: readonly ContextMessagePart[]): ContextMessagePresentation {
+function checkForward(value: unknown, allowRich: boolean, depth = 1, budget = { remaining:50 }) {
+  const row = rpcRecord(value, ['kind','title','entries','total','truncated'], protocol)
+  if (row.kind !== 'forward' || depth > 3) invalid()
+  if ('title' in row) label(row.title, 256)
+  if (!Array.isArray(row.entries) || !row.entries.length && !row.title) invalid()
+  budget.remaining -= row.entries.length
+  if (budget.remaining < 0) invalid()
+  if ('total' in row) integer(row.total, protocol, row.entries.length)
+  if ('truncated' in row && row.truncated !== true) invalid()
+  for (const [index, entry] of row.entries.entries()) {
+    const item = rpcRecord(entry, allowRich ? ['author','text','at','parts','card','forward','replyTo','truncated']
+      : ['author','text','at'], protocol)
+    if ('author' in item) label(item.author, 128)
+    if ('at' in item && integer(item.at) > 8_640_000_000_000_000) invalid()
+    prose(item.text, 2048)
+    if ('truncated' in item && item.truncated !== true) invalid()
+    if ('replyTo' in item && item.replyTo !== null && integer(item.replyTo) >= index) invalid()
+    if ('forward' in item) {
+      if ('parts' in item || 'card' in item) invalid()
+      checkForward(item.forward, allowRich, depth + 1, budget)
+    }
+    // Supplemental observations have no resource grants, including the parent's.
+    if ('parts' in item) checkParts(item.parts, {kind:'other'}, 'structured')
+    if ('card' in item) {
+      if (rpcRecord(item.card, undefined, protocol).kind !== 'card') invalid()
+      parseContextMessagePresentation(item.card, item.parts as ContextMessagePart[])
+    }
+  }
+}
+
+export function parseContextMessagePresentation(value: unknown, parts?: readonly ContextMessagePart[], allowRich = true): ContextMessagePresentation {
   const { kind } = rpcRecord(value, undefined, protocol)
   if (kind === 'card') {
     const row = rpcRecord(value, ['kind','headerSize','tone','actions'], protocol)
@@ -45,17 +86,7 @@ export function parseContextMessagePresentation(value: unknown, parts?: readonly
       }
     }
   } else if (kind === 'forward') {
-    const row = rpcRecord(value, ['kind','title','entries','total','truncated'], protocol)
-    if ('title' in row) label(row.title, 256)
-    if (!Array.isArray(row.entries) || row.entries.length > 50 || !row.entries.length && !row.title) invalid()
-    if ('total' in row) integer(row.total, protocol, row.entries.length)
-    if ('truncated' in row && row.truncated !== true) invalid()
-    for (const entry of row.entries) {
-      const item = rpcRecord(entry, ['author','text','at'], protocol)
-      if ('author' in item) label(item.author, 128)
-      if ('at' in item && integer(item.at) > 8_640_000_000_000_000) invalid()
-      prose(item.text, 2048)
-    }
+    checkForward(value, allowRich)
   } else if (kind === 'chat' || kind === 'contact') {
     const row = rpcRecord(value, ['kind','title','description'], protocol)
     label(row.title, 256)

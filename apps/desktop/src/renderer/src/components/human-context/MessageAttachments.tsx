@@ -118,8 +118,11 @@ type MediaPolicy = {
   previewRevision: string | undefined
   reader: ReturnType<typeof createReader>
 }
+type GalleryRow = Pick<Message, 'sequence' | 'parts' | 'deleted' | 'retained' | 'truncated'>
 const Media = createContext<MediaPolicy & {
-  gallery(id: string, input: Attachment, name: string): ConversationAttachmentGallery
+  rows: readonly GalleryRow[]
+  sourceId: string
+  gallery(id: string, index: number, input: Attachment, name: string): { path: string; images: ConversationAttachmentGallery }
 } | null>(null)
 
 export function MessageMediaScope({ source, revision, rows, children, previewRevision, autoImages = false }: {
@@ -137,25 +140,47 @@ export function ExpandedMessageGallery({ source, sequence, parts, children }: {
   source: ContextSource; sequence: number; parts: Message['parts']; children: ReactNode
 }) {
   const scope = useContext(Media)
-  const rows = useMemo(() => parts?.length ? [{ sequence, parts, truncated: false }] : undefined, [sequence, parts])
+  const rows = useMemo(() => {
+    if (!parts?.some(part => part.kind === 'image')) return
+    const full = { sequence, parts, truncated: false }
+    // Only splice into a list which actually owns this exact preview.
+    // Search results and separate conversations keep their original bounds.
+    if (!scope || scope.sourceId !== sourceKey(source)) return [full]
+    const index = scope.rows.findIndex(row => row.sequence === sequence && row.truncated && !row.deleted && !row.retained)
+    if (index < 0) return [full]
+    const visible = scope.rows.slice()
+    visible[index] = full
+    return visible
+  }, [sequence, parts, scope, source])
   if (!scope || !rows) return children
   return <GalleryScope {...scope} source={source} rows={rows}>{children}</GalleryScope>
 }
 
 function GalleryScope({ source, rows, reader, autoImages, previewRevision, children }: MediaPolicy & {
-  source: ContextSource; rows: readonly Pick<Message, 'sequence' | 'parts' | 'deleted' | 'retained' | 'truncated'>[]; children: ReactNode
+  source: ContextSource; rows: readonly GalleryRow[]; children: ReactNode
 }) {
   const key = sourceKey(source)
   const scope = useMemo(() => {
     const inputs = new Map<string, Attachment>()
+    const aliases = new Map<string, string>()
     const references: ConversationAttachmentGallery['references'][number][] = []
     for (const row of rows) {
       if (row.deleted || row.retained || row.truncated) continue
-      for (const part of row.parts ?? []) {
+      let previous: { id: string; index: number; path: string } | undefined
+      for (const [index, part] of (row.parts ?? []).entries()) {
         if (part.kind !== 'image') continue
         const input = { source, sequence: row.sequence, resourceId: part.resourceId }
-        const path = identity(input)
-        if (inputs.has(path)) continue
+        // A, B, A has three reading positions and two underlying resources.
+        // Preserve the existing single stop for adjacent duplicate references.
+        const id = identity(input)
+        const path = id + ':' + index
+        if (inputs.has(path) || aliases.has(path)) continue
+        if (previous?.id === id && previous.index === index - 1) {
+          aliases.set(path, previous.path)
+          previous.index = index
+          continue
+        }
+        previous = { id, index, path }
         inputs.set(path, input)
         const label = messageAttachmentName(part)
         references.push({ path, text: label, label })
@@ -167,25 +192,30 @@ function GalleryScope({ source, rows, reader, autoImages, previewRevision, child
       return { dataUrl: 'data:' + file.mimeType + ';base64,' + file.base64 }
     }
     const images: ConversationAttachmentGallery = {
-      references, onWithdraw: reader.onWithdraw,
+      references, onWithdraw(path, hide) {
+        const input = inputs.get(path)
+        return input ? reader.onWithdraw(identity(input), hide) : () => {}
+      },
       async readImage(key) {
         const input = inputs.get(key)
         if (!input) throw Error('This image is no longer in this conversation.')
         return original(input)
       }
     }
-    function gallery(id: string, input: Attachment, name: string) {
-      if (inputs.has(id)) return images
-      return { references: [{ path: id, text: name, label: name }],
-        onWithdraw: reader.onWithdraw, readImage: () => original(input) }
+    function gallery(id: string, index: number, input: Attachment, name: string) {
+      const key = id + ':' + index
+      const path = aliases.get(key) ?? key
+      if (inputs.has(path)) return {path, images}
+      return { path: id, images: {references: [{ path: id, text: name, label: name }],
+        onWithdraw: reader.onWithdraw, readImage: () => original(input) } }
     }
-    return { reader, gallery, autoImages, previewRevision }
+    return { reader, gallery, autoImages, previewRevision, rows, sourceId: key }
   }, [reader, autoImages, previewRevision, rows, key])
   return <Media.Provider value={scope}>{children}</Media.Provider>
 }
 
-export function MessageResource({ source, sequence, part, children }: {
-  source: ContextSource; sequence: number; part: Part; children: ReactNode
+export function MessageResource({ source, sequence, part, index, children }: {
+  source: ContextSource; sequence: number; part: Part; index: number; children: ReactNode
 }) {
   const scope = useContext(Media)
   const [view, preview] = useState<{ bytes?: Blob; thumbnail?: boolean; loading?: 'thumbnail' | 'original'; error?: string }>({})
@@ -264,10 +294,11 @@ export function MessageResource({ source, sequence, part, children }: {
       else preview({ error })
     }
   }
-  return <ConversationAttachment className="hi-resource" id={id} name={name} label={children} kind={part.kind}
+  const image = part.kind === 'image' ? scope?.gallery(id, index, input, name) : undefined
+  return <ConversationAttachment className="hi-resource" id={image?.path ?? id} name={name} label={children} kind={part.kind}
     savedBytes={save.bytes} onCancelSave={save.controller && (() => save.controller?.abort())}
     busy={view.loading ?? false} preview={view.bytes} error={save.controller ? undefined : view.error} saving={!!save.busy} saveError={save.error}
-    images={part.kind === 'image' ? scope?.gallery(id, input, name) : undefined} previewRef={target} thumbnail={!!view.thumbnail}
+    images={image?.images} previewRef={target} thumbnail={!!view.thumbnail}
     onPreview={button => {
       takeOver(true)
       if (view.bytes) preview({})

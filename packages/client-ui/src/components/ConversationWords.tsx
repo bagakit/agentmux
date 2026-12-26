@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
-import type { ContextMessageStyle } from '@agentmux/core'
+import type { ContextMessagePart, ContextMessageStyle } from '@agentmux/core'
 import type { MessageProse } from '../lib/conversation-reading.js'
 import type { ReadingText } from '../lib/markdown-reading.js'
 import { literalReadingMatches, readingQuery } from '../lib/reading-find.js'
@@ -40,6 +40,26 @@ export function highlightConversationText(text: string, term: string) {
   return highlightWords({ text, words: [{ node, text, start: 0 }] }, term)?.get(node) ?? text
 }
 
+function emojiGlyph(text: string, style?: ContextMessageStyle) {
+  if (style?.role === 'emoji' && style.glyph && !style.marks?.includes('code'))
+    return <span role="img" aria-label={text} title={text}>{style.glyph}</span>
+}
+
+/** Preview text is inert. Only use native emoji when every run still
+ * matches the saved excerpt, including separators and repeated labels. */
+export function conversationPreviewText(text: string, parts?: readonly ContextMessagePart[]) {
+  if (!parts?.some(part => part.kind === 'text' && part.style?.glyph)) return text
+  const words: ReactNode[] = []
+  let offset = 0
+  for (const part of parts) {
+    if (!('text' in part) || !text.startsWith(part.text,offset)) return text
+    const glyph = part.kind === 'text' && !part.format && emojiGlyph(part.text,part.style)
+    words.push(glyph ? <Fragment key={offset}>{glyph}</Fragment> : part.text)
+    offset += part.text.length
+  }
+  return offset === text.length ? words : text
+}
+
 export function styledWords(content: ReactNode, marks: ContextMessageStyle['marks']) {
   if (marks?.includes('code')) content = <code className="md-code">{content}</code>
   if (marks?.includes('bold')) content = <strong>{content}</strong>
@@ -67,7 +87,9 @@ export function ConversationWords({ prose, highlighted, openLink }: {
   const align = first && prose.tokens.every(token => token.fragments.every(piece => piece.style?.align === first)) ? first : undefined
   const tokens = prose.tokens.map(({ link, fragments }, index) => {
     const content = fragments.map((piece, position) => {
-      const words = styledWords(highlighted?.get(piece) ?? piece.text, piece.style?.marks)
+      const hit = highlighted?.get(piece)
+      const glyph = !link && !hit && emojiGlyph(piece.text,piece.style)
+      const words = glyph || styledWords(hit ?? piece.text, piece.style?.marks)
       let style = piece.style
       if (align && style) {
         const { align: _, ...inline } = style

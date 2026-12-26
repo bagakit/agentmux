@@ -1,4 +1,5 @@
 import type { ContextMessageStyle } from '@agentmux/core'
+import { feishuEmoji } from './feishu-emoji.js'
 
 export type FeishuNode = Record<string, unknown>
 export type MediaKind = 'image' | 'file' | 'audio' | 'video'
@@ -40,7 +41,8 @@ export function alignment(value: unknown) {
 export function emoji(node: FeishuNode, out: FeishuProjection, style?: FeishuStyle, label?: string) {
   const key = line(node.emoji_type ?? node.key)
   const text = label || (key ? '[' + key + ']' : line(node.token))
-  if (text) out.text(text, out.rich === 'structured' ? { ...style, role:'emoji' } : style)
+  const glyph = key && !style?.marks?.includes('code') && text === '[' + key + ']' && feishuEmoji(key)
+  if (text) out.text(text, out.rich === 'structured' ? { ...style, role:'emoji', ...(glyph && {glyph}) } : style)
 }
 
 export function object(value: unknown): value is FeishuNode {

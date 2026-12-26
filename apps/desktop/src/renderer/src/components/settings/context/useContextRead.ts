@@ -12,6 +12,7 @@ export function readContextPage<M extends ReadMethod>(method: M, input: UserCont
     // An older directory reader may reject the projection. Keep the exact filter and cursor.
     if (!invalidRequest(error) || !current()) throw error
     if (method === 'context.item' && 'presentation' in input) {
+      if (input.presentation === 'expanded') return readContextPage(method, { ...input, presentation:true }, current)
       const { presentation: _, ...original } = input
       return api.userContext.call(method, original as UserContextParamsMap[M])
     }

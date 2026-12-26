@@ -1,4 +1,5 @@
-import { hasContextAuthor } from '@agentmux/core/context-capabilities'
+import { contextSystemSender, hasContextAuthor } from '@agentmux/core/context-capabilities'
+import { ConversationDisclosureVersion, useConversationDisclosure } from '@agentmux/client-ui/components/ConversationParts'
 import { createContext, useContext, useId, useRef, useState } from 'react'
 import './HumanMessage.css'
 import type { ContextSource } from '@agentmux/core'
@@ -8,7 +9,7 @@ import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationReactionSummary, ConversationMessageBody, ConversationMessageSurface, ConversationMessageText, ConversationThreadPreview,
-  ConversationSpeechCard, ConversationQuote, ConversationProfileTrigger } from '@agentmux/client-ui/components/ConversationMessageCard'
+  ConversationEventCard, ConversationSpeechCard, ConversationQuote, ConversationProfileTrigger } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
@@ -45,12 +46,12 @@ export function editedMessage(event: Message) {
 export const ReadingVisible = createContext(true)
 
 function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
-  const [expanded, expand] = useState(false)
+  const [expanded, expand] = useConversationDisclosure('full', false)
   const visible = useContext(ReadingVisible)
   const wantsFull = expanded && event.truncated
   const { page, error, reload } = useContextRead(visible && wantsFull, 'context.item', {
     source, sequence: event.sequence, ...(event.rich && { rich: event.rich }),
-    ...(event.rich === 'structured' && { presentation: true as const })
+    ...(event.rich === 'structured' && { presentation: 'expanded' as const })
   })
   const full = wantsFull ? page : undefined
   const item = full?.event ?? event
@@ -133,10 +134,10 @@ function Avatar({ event, self }: { event: Message; self: string | undefined }) {
 
 type SenderSearch = { findSender?: ((id: string, label: string) => void) | undefined }
 
-function Sender({ event, self, source, findSender }: SenderSearch & { event: Message; self: string | undefined; source: ContextSource }) {
+function Sender({ event, self, source, findSender, avatar }: SenderSearch & { event: Message; self: string | undefined; source: ContextSource; avatar?: boolean }) {
   const label = senderLabel(event, self)
   const recorded = recordedName(event)
-  const caption = <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
+  const caption = avatar ? <Avatar event={event} self={self} /> : <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
     <MatchText text={label} />
   </bdi>
   if (!event.person && (!findSender || !event.rich || !hasContextAuthor(event))) return caption
@@ -146,7 +147,7 @@ function Sender({ event, self, source, findSender }: SenderSearch & { event: Mes
   const origin = signature && heading === signature ? 'On this message' : !name && alternateName ? 'Alias' : undefined
   const profile = !!(name || alternateName || jobTitle || avatarDataUrl)
   const details = name && name !== signature || alternateName || jobTitle || avatarDataUrl
-  return <ConversationProfileTrigger className="hi-profile-trigger" label={(profile ? 'View profile · ' : 'View sender · ') + label}
+  return <ConversationProfileTrigger className={avatar ? 'hi-avatar-trigger' : 'hi-profile-trigger'} label={(avatar ? 'Sender avatar · ' : profile ? 'View profile · ' : 'View sender · ') + label}
     title={profile ? 'Sender profile' : 'Message sender'}
     profile={close => <div className="hi-profile-card">
       <div className="hi-profile-heading">
@@ -218,8 +219,9 @@ export function ThreadLink({ thread, event, account, parent, selected, open, sum
     }))} />
 }
 
-export function HumanMessage({ event, source, revision, canReadEdits, self, parent, topic, continuation, showInChat, findSender, children }: SenderSearch & {
+export function HumanMessage({ event, source, revision, canReadEdits, self, parent, topic, continuation, showInChat, findSender, children, jumpToParent }: SenderSearch & {
   canReadEdits?: boolean
+  jumpToParent?: ((id: string) => void) | undefined
   children?: React.ReactNode
   showInChat?: ((button: HTMLButtonElement) => void) | undefined
   revision: string
@@ -238,33 +240,45 @@ export function HumanMessage({ event, source, revision, canReadEdits, self, pare
     expand(false)
     trigger.current?.focus({ preventScroll: true })
   }
-  const body = children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)
+  const system = event.senderId === contextSystemSender
+  const identity = JSON.stringify([revision, event.id, event.sequence])
+  const body = children ?? (!missing && <ConversationDisclosureVersion.Provider value={identity}>
+    <MessageText key={identity} source={source} event={event} revision={revision} />
+  </ConversationDisclosureVersion.Provider>)
+  const badges = <>
+    {showEdits ? <button type="button" className="hi-edit-trigger" ref={trigger} aria-expanded={expanded}
+      aria-controls={expanded ? panel : undefined} title={editTime ? 'Edit history · ' + editTime : 'Edit history'}
+      onKeyDown={e => { if (expanded && e.key === 'Escape') { e.stopPropagation(); close() } }}
+      onClick={() => expand(!expanded)}>{changeLabel}</button> : edited && <small title={editTime}>{changeLabel}</small>}
+    {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
+  </>
+  const actions = showInChat && <button className="hi-show-chat" title="Show in chat" aria-label="Show in chat"
+          onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>
+  const renderBody = () => <ConversationMessageBody>
+    {event.parentId && link}
+    {parent && jumpToParent && <ConversationQuote className="hi-quote" title="Go to quoted reply" selected={false}
+      onOpen={() => jumpToParent(parent.id)}>
+      <bdi>{senderLabel(parent, self)}</bdi> · {quotePreview(parent)}
+    </ConversationQuote>}
+    {showEdits && expanded && <ReadingVisible.Consumer>{visible => visible &&
+      <MessageEdits key={JSON.stringify([revision, event.sequence])} id={panel} source={source} sequence={event.sequence} close={close} />
+    }</ReadingVisible.Consumer>}
+    {event.deleted ? body : <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
+      {body}
+    </CopyContextLink>}
+    {!!event.reactions?.length && <ConversationReactionSummary groups={event.reactions} />}
+    <HookActivity event={event} />
+    {!event.parentId && link}
+  </ConversationMessageBody>
+  const time = <time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at, continuation ? minute : undefined)}</time>
+  const shared = { time, badges, actions, renderBody, metadata:null, details:null }
   return <ConversationMessageSurface data-compact="true" data-message-continuation={continuation}
-    data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
-    <ConversationSpeechCard
-      avatar={<Avatar event={event} self={self} />}
-      sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} findSender={findSender} />}
-      time={<time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at, continuation ? minute : undefined)}</time>}
-      badges={<>
-        {showEdits ? <button type="button" className="hi-edit-trigger" ref={trigger} aria-expanded={expanded}
-          aria-controls={expanded ? panel : undefined} title={editTime ? 'Edit history · ' + editTime : 'Edit history'}
-          onKeyDown={e => { if (expanded && e.key === 'Escape') { e.stopPropagation(); close() } }}
-          onClick={() => expand(!expanded)}>{changeLabel}</button> : edited && <small title={editTime}>{changeLabel}</small>}
-        {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
-      </>}
-      senderIdentity={null} bodyFirst={false} actions={showInChat && <button className="hi-show-chat" title="Show in chat" aria-label="Show in chat"
-          onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
-      renderBody={() => <ConversationMessageBody>
-        {event.parentId && link}
-        {showEdits && expanded && <ReadingVisible.Consumer>{visible => visible &&
-          <MessageEdits key={JSON.stringify([revision, event.sequence])} id={panel} source={source} sequence={event.sequence} close={close} />
-        }</ReadingVisible.Consumer>}
-        {event.deleted ? body : <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
-          {body}
-        </CopyContextLink>}
-        {!!event.reactions?.length && <ConversationReactionSummary groups={event.reactions} />}
-        <HookActivity event={event} />
-        {!event.parentId && link}
-      </ConversationMessageBody>} />
+    data-missing={missing} data-kind={event.kind} data-notice={system || undefined} className="hi-message" role="article">
+    {system ? <ConversationEventCard {...shared} identity={event} title="System" icon="object.notifications"
+      avatar={null} summary={undefined} receipt={null} fold={false} reveal={false} />
+      : <ConversationSpeechCard {...shared} senderIdentity={null} bodyFirst={false}
+        interactiveAvatar={!continuation}
+        avatar={!continuation && <Sender avatar event={event} self={self} source={source} findSender={findSender} />}
+        sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} findSender={findSender} />} />}
   </ConversationMessageSurface>
 }

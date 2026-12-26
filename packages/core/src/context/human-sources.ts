@@ -13,6 +13,8 @@ import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSenderProfile, type ContextSignal, type ContextSource } from './human.js'
 
+type SentPosition = { at: number; sequence: number }
+
 /** Observation of the original Host's automatic checks. Dates are Unix milliseconds.
  * A pending manual date window is independent of this progress. */
 export type HumanCheckStatus = {
@@ -82,9 +84,10 @@ export type HumanSourceParamsMap = {
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; initialHistory?: 'all'; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
-  /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
-  'context.history': { source: ContextSource; recent?: true; bodies?: true; reactions?: true; presentation?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
-  'context.item': { source: ContextSource; sequence: number; presentation?: true; rich?: ContextHistoryFormat; expectedVersion?: string }
+  /** Use newer:true with a sent-order anchor to request both cursors. Keep
+   * the anchor only when following newer. Older pages use after and beforeAt. */
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; reactions?: true; presentation?: true | 'expanded'; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; newer?: true | SentPosition; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
+  'context.item': { source: ContextSource; sequence: number; presentation?: true | 'expanded'; rich?: ContextHistoryFormat; expectedVersion?: string }
   'context.versions': { source: ContextSource; sequence: number; before?: number; limit?: number }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview'; transfer?: ResourcePull }
 }
@@ -104,7 +107,7 @@ export type HumanSourceResultMap = {
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
   'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
-  'context.history': { source: ContextSource; reactions?: ContextMessageReactions[]; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { presentation?: ContextMessagePresentation; parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
+  'context.history': { source: ContextSource; reactions?: ContextMessageReactions[]; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { presentation?: ContextMessagePresentation; parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null; newer?: SentPosition | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; presentation?: ContextMessagePresentation; parts?: ContextMessagePart[] }
   'context.versions': {
     source: ContextSource; sequence: number; next: number | null
@@ -134,7 +137,7 @@ const fields = {
   'context.source': ['source', 'displayName', 'createOnly', 'initialHistory', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'presentation', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'presentation', 'order', 'beforeAt', 'topicId', 'anchor', 'newer', 'referencesOf', 'rich', 'expectedVersion'],
   'context.item': ['source', 'sequence', 'rich', 'presentation', 'expectedVersion'],
   'context.versions': ['source', 'sequence', 'before', 'limit'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose', 'transfer']
@@ -236,7 +239,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       }
       if ('purpose' in p && p.purpose !== 'preview') invalid(code)
       if ('rich' in p && method === 'context.history' && !p.bodies) invalid(code)
-      if ('presentation' in p && (p.presentation !== true || p.rich !== 'structured' ||
+      if ('presentation' in p && (p.presentation !== true && p.presentation !== 'expanded' || p.rich !== 'structured' ||
           method === 'context.history' && (!p.bodies || !p.recent))) invalid(code)
       if ('reactions' in p && (p.reactions !== true || p.rich !== 'structured' || !p.bodies || !p.recent)) invalid(code)
       if ('bodies' in p && (p.bodies !== true || !p.recent)) invalid(code)
@@ -255,6 +258,14 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
       if ('recent' in p && p.recent !== true) invalid(code)
+      if ('newer' in p) {
+        if (!('anchor' in p)) invalid(code)
+        if (p.newer !== true) {
+          const cursor = rpcRecord(p.newer, ['at','sequence'], code)
+          integer(cursor.at,code)
+          integer(cursor.sequence,code,1)
+        }
+      }
       if ('referencesOf' in p) {
         integer(p.referencesOf, code, 1)
         if (p.order !== 'sent' || !isStyledHistory(p.rich) || 'topicId' in p || 'anchor' in p ||
@@ -338,17 +349,17 @@ function connectors(value: unknown, accept?: string[]) {
   }
 }
 
-function recentPreview(value: unknown, bodies = false, rich?: ContextHistoryFormat, presentationBudget?: { remaining: number }) {
+function recentPreview(value: unknown, bodies = false, rich?: ContextHistoryFormat, presentationBudget?: { remaining: number; expanded: boolean }) {
   const row = rpcRecord(value, undefined, protocol)
   const { hooks, moreHooks, parts, presentation, ...preview } = row
   if ('parts' in row) {
     if (!bodies || preview.truncated) invalid()
-    checkParts(parts, preview as ContextSignal, rich)
+    checkParts(parts, preview as ContextSignal, rich, !!presentationBudget?.expanded)
   }
   if ('presentation' in row) {
     if (!presentationBudget || !bodies || rich !== 'structured' || preview.truncated || preview.deleted ||
         preview.retained || preview.kind === 'document') invalid()
-    parseContextMessagePresentation(presentation, parts as ContextMessagePart[] | undefined)
+    parseContextMessagePresentation(presentation, parts as ContextMessagePart[] | undefined, presentationBudget.expanded)
     presentationBudget.remaining -= new TextEncoder().encode(JSON.stringify(presentation)).length
     if (presentationBudget.remaining < 0) invalid()
   }
@@ -464,14 +475,15 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if ('existing' in receipt ? existing !== true :
         !current.enabled || !current.continuous || current.retention !== 'metadata') invalid()
   } else if (method === 'context.history') {
-    const p = rpcRecord(value, ['source', 'events', 'next', 'people', 'reactions'], protocol)
+    const p = rpcRecord(value, ['source', 'events', 'next', 'newer', 'people', 'reactions'], protocol)
     const request = input as HumanSourceParamsMap['context.history']
+    if (('newer' in p) !== !!request.newer) invalid()
     if (!sameSource(parseContextSource(p.source), request.source)) invalid()
     if ('reactions' in p && (!request.reactions || !request.recent || !request.bodies || request.rich !== 'structured')) invalid()
     if ('people' in p && (!request.rich || !request.recent || !request.bodies)) invalid()
     if (request.recent) {
       if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
-      const budget = request.presentation ? { remaining: CONTEXT_PRESENTATION_PAGE_BYTES } : undefined
+      const budget = request.presentation ? { remaining: CONTEXT_PRESENTATION_PAGE_BYTES, expanded: request.presentation === 'expanded' } : undefined
       const events = p.events.map(row => recentPreview(row, request.bodies, request.rich, budget))
       checkContextPreviews(events, p.next, request.after, request.limit, request.range, request)
       if ('reactions' in p) checkReactionPage(p.reactions, events)
@@ -508,7 +520,15 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
           }
         }
       }
-      if (request.anchor !== undefined && !events.some(row => row.sequence === request.anchor)) invalid()
+      if (request.newer && p.newer !== null) {
+        const edge = rpcRecord(p.newer, ['at','sequence'], protocol)
+        if (!events.length || edge.at !== events[0]!.at || edge.sequence !== events[0]!.sequence) invalid()
+      }
+      const edge = request.newer
+      if (edge && edge !== true) {
+        if (p.next !== null || events.some(row => row.sequence === request.anchor || row.sequence === edge.sequence ||
+            row.at < edge.at || row.at === edge.at && row.sequence < edge.sequence)) invalid()
+      } else if (request.anchor !== undefined && !events.some(row => row.sequence === request.anchor)) invalid()
       if (request.topicId && events.some(row => (row.threadId ?? row.parentId ?? row.id) !== request.topicId)) invalid()
     } else checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
   } else if (method === 'context.item') {
@@ -516,10 +536,10 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     const request = input as HumanSourceParamsMap['context.item']
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence) invalid()
     const event = parsePublicContextSignal(p.event)
-    if ('parts' in p) checkParts(p.parts, event, request.rich)
+    if ('parts' in p) checkParts(p.parts, event, request.rich, request.presentation === 'expanded')
     if ('presentation' in p) {
       if (!request.presentation || request.rich !== 'structured' || event.retained || event.deleted || event.kind === 'document') invalid()
-      parseContextMessagePresentation(p.presentation, p.parts as ContextMessagePart[] | undefined)
+      parseContextMessagePresentation(p.presentation, p.parts as ContextMessagePart[] | undefined, request.presentation === 'expanded')
     }
   } else if (method === 'context.versions') {
     const p = rpcRecord(value, ['source', 'sequence', 'versions', 'next'], protocol)

@@ -3,6 +3,8 @@ import type { HumanSource } from '@agentmux/core'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
+import { ConversationDisclosures, createConversationDisclosures } from '@agentmux/client-ui/components/ConversationParts'
+import { contextSystemSender } from '@agentmux/core/context-capabilities'
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { hasPendingCollection, sourceKey } from '../../lib/context-source'
 import { HumanMessage, ThreadLink, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
@@ -26,7 +28,7 @@ function dateBreak(event: Message, previous: Message | undefined) {
 }
 
 function continues(row: Message, previous?: Message) {
-  return !!previous && row.senderId === previous.senderId && row.senderName === previous.senderName &&
+  return !!previous && row.senderId !== contextSystemSender && row.senderId === previous.senderId && row.senderName === previous.senderName &&
     !row.deleted && !previous.deleted && !row.retained && !previous.retained &&
     row.kind !== 'document' && previous.kind !== 'document' && !editedMessage(row) && row.at - previous.at < 300_000 &&
     new Date(row.at).toDateString() === new Date(previous.at).toDateString()
@@ -146,14 +148,21 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const { adapterId, accountId, channelId } = item.source
   const key = sourceKey(item.source)
   const [saved] = useState(() => fromLatest ? undefined : memory?.restore(key, item.revision))
+  const [localDisclosures] = useState(createConversationDisclosures)
+  const [threadDisclosures] = useState(createConversationDisclosures)
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId
   const visible = useRef(!hidden)
   useLayoutEffect(() => { visible.current = !hidden }, [hidden])
-  const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean) =>
-    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
-      (initial || anchor?.hitTerm !== undefined) && current ? () => visible.current && current() : undefined, expectedVersion),
-    [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
+  // Negotiate once for the original location. A rejected recheck of an
+  // already verified page must not reopen an expired version in another mode.
+  const supportsNewer = useRef(initial && initial.newer !== undefined)
+  const load = useCallback(async (after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean, newer?: NonNullable<LocatedPage['newer']>) => {
+    const result = await readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
+      (initial || anchor?.hitTerm !== undefined) && current ? () => visible.current && current() : undefined, expectedVersion, newer, supportsNewer.current)
+    if (anchor && !newer && after === undefined && current?.()) supportsNewer.current = result.newer !== undefined
+    return result
+  }, [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
   const { canReadRichHistory } = item
   const readingRevision = published ?? item.revision
   const previous = useRef({ hidden, collected, refreshKey, liveKey, readingRevision, canReadRichHistory, refreshing: false })
@@ -213,7 +222,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const folded = allMissing && !expanded && !active && !anchor
 
   const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
-  const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing, chat?.collapsed)
+  const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing, chat?.collapsed, !!page.newer)
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
   const scan = useEarlierPages(page, hidden ? { scope: '', count: 0, limit: 0 } : savedTopic.pageRows
     ? { scope: 'thread:' + selected, count: savedTopic.pageRows.length, limit: threadPageLimit }
@@ -237,9 +246,15 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
     savedTopic.timeline.byId.get(selected)?.parentId === active.root.id ? active.root.id : selected
   // Only an explicit excerpt click requests a new landing. A refresh or
   // restored selection must leave the reader's current offset alone.
-  const [threadLanding, landThread] = useState<{ id: string; offset: number }>()
+  const [threadLanding, landThread] = useState<{ owner: string; id: string; offset: number }>()
+  const withinThread = selected && threadLanding?.owner === selected ? threadLanding : undefined
   const thread = useReadingPosition('thread', active?.rows ?? emptyRows, focus, saved?.thread,
-    selected && threadLanding?.id === selected ? threadLanding : undefined)
+    withinThread)
+  function jumpToParent(id: string) {
+    if (!selected) return
+    thread.log.current?.focus({ preventScroll: true })
+    landThread({ owner: selected, id, offset: 40 })
+  }
   const filteredHit = useRef(saved?.filteredHit)
   const reading = useRef(saved)
   useLayoutEffect(() => {
@@ -313,7 +328,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   }, [selected, stream.entries, stream.log])
 
   if (expired) return onExpired ? null : <p className="hi-info" role="alert">This saved message changed or is unavailable. Open the original link again.</p>
-  const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
+  const earlier = page.busy && !page.forwarding || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
     {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
   </p> : page.next !== null && <>
     {paused === 'chat' && <p className="hi-info" role="status">Reading position not found yet. Load earlier messages to continue.</p>}
@@ -324,6 +339,16 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
 
   function earlierAtTop(view: HTMLElement) {
     if (!hidden && !inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
+  }
+  function readNewer() {
+    // The browser can clamp a landing near the bottom. Pin where the reader
+    // actually landed before adding enough space to reach the requested offset.
+    stream.pinVisible()
+    page.forward()
+  }
+  function newerAtBottom(view: HTMLElement) {
+    if (!hidden && !inResults && !page.busy && !page.error && !page.forwardError && page.newer &&
+        view.scrollHeight - view.scrollTop - view.clientHeight < 72) readNewer()
   }
 
   const previews = !hidden && !refreshing && !anchor && autoImages(item)
@@ -350,8 +375,15 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
       </MessageSearchBar>
       <div className="hi-log" data-folded={folded} data-app-page-viewport={hidden || folded ? undefined : 'main'}
         ref={stream.log} tabIndex={0} aria-label="Saved messages" role="region"
-        onScroll={({ currentTarget }) => { if (stream.scroll(currentTarget)) earlierAtTop(currentTarget) }}
-        onWheel={({ currentTarget, deltaY }) => { if (deltaY < 0 && currentTarget.scrollTop <= 0) earlierAtTop(currentTarget) }}>
+        onScroll={({ currentTarget }) => {
+          const upward = stream.scroll(currentTarget)
+          if (upward) earlierAtTop(currentTarget)
+          else if (upward === false) newerAtBottom(currentTarget)
+        }}
+        onWheel={({ currentTarget, deltaY }) => {
+          if (deltaY < 0 && currentTarget.scrollTop <= 0) earlierAtTop(currentTarget)
+          if (deltaY > 0 && currentTarget.scrollHeight - currentTarget.scrollTop <= currentTarget.clientHeight + 1) newerAtBottom(currentTarget)
+        }}>
         <div>
           {!inResults && earlier}
           {!messages.length && !page.error && !page.busy && !scan.running && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
@@ -363,6 +395,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
           {unavailable.length > 0 && <DetailsOverview rows={unavailable} withText={withText} onImport={onImport} pending={pendingImport}
             collecting={collecting} folded={folded}
             toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
+          <ConversationDisclosures.Provider value={memory?.disclosures ?? localDisclosures}>
           <MatchTerm.Provider value={term}><div ref={stream.entries} style={stream.window.style}>{!folded && stream.window.map((event, index, layout) => {
             const thread = byMessage.get(event.id)
             const summary = chat?.summaries.has(event)
@@ -371,7 +404,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
                 scan.stop()
                 trigger.current = button
                 const target = id && paged.has(id) && byMessage.get(id) === thread ? id : undefined
-                landThread(target ? { id: target, offset: 40 } : undefined)
+                landThread(target ? { owner: target, id: target, offset: 40 } : undefined)
                 select(target ?? event.id)
               }
             }
@@ -391,6 +424,13 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
                 topic={topic} />)}
             </div>
           })}</div></MatchTerm.Provider>
+          {!inResults && page.newer && (page.forwardError
+            ? <p className="hi-info" role="alert">{page.forwardError} <Button onClick={readNewer}>Retry newer messages</Button></p>
+            : <button className="hi-earlier hi-link hi-newer" disabled={page.busy} onClick={readNewer}>
+              <SemanticIcon name="navigation.down" size={13} aria-hidden="true" />
+              {page.forwarding ? 'Reading newer messages…' : 'Newer messages'}
+            </button>)}
+          </ConversationDisclosures.Provider>
         </div>
       </div>
     </div>
@@ -413,12 +453,17 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
           {(!savedTopic.current || savedTopic.current.error || !active.root) && <EarlierReplies page={page} scan={scan} />}
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
           <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
+          <ConversationDisclosures.Provider value={threadDisclosures}>
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
-            data-selected={event.id === focus} data-message-id={event.id}>
+            data-selected={event.id === (withinThread?.id ?? focus)} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
             {highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
+              parent={savedTopic.parent(event)}
+              jumpToParent={event.parentId && event.parentId !== event.id && event.parentId !== active.root?.id &&
+                byMessage.get(event.parentId) === active ? jumpToParent : undefined}
               continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />)}
           </div>)}</div>
+          </ConversationDisclosures.Provider>
           </MessageMediaScope>
         </div>
       </div>

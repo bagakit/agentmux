@@ -75,7 +75,7 @@ export function MessageContent({ source, sequence, text, parts, cardReading }: M
 }) {
   const term = useContext(MatchTerm)
   const reading = useMemo(() => cardReading ?? readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts, cardReading])
-  return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={(part, label) =>
-    <MessageResource source={source} sequence={sequence} part={part}>{label}</MessageResource>
+  return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={(part, label, index) =>
+    <MessageResource source={source} sequence={sequence} part={part} index={index}>{label}</MessageResource>
   } />
 }

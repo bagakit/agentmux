@@ -393,11 +393,15 @@ function referenceRows(db: DatabaseSync, key: string, sequence: number) {
   return rows
 }
 
+export function sentRows(db: DatabaseSync, key: string, request: PersonalHistory, count: number) {
+  return sentPage(db,key,request,count).rows
+}
+
 // seq is the rowid suffix of both (source, savedTime) indexes. SQLite does not
 // seek a tuple bound on an expression index. Seek the remaining ties by rowid
 // first, then seek earlier times only if the page still needs more records.
-export function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor, referencesOf }: PersonalHistory, count: number) {
-  if (referencesOf !== undefined) return referenceRows(db,key,referencesOf)
+function sentPage(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor, referencesOf, newer }: PersonalHistory, count: number) {
+  if (referencesOf !== undefined) return { rows: referenceRows(db,key,referencesOf) }
   function read(where: string, values: number[], take: number, ties = false, order: 'ASC' | 'DESC' = 'DESC') {
     const select = ['signals','personal_signals'].flatMap(table => {
       const base = `SELECT seq,data,${savedTime} AS at FROM ${table} WHERE source=?`
@@ -412,8 +416,21 @@ export function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range
     if (!target) throw new AgentMuxError('This version is no longer in the chat. Refresh the results.', 'INVALID_CONTROL_REQUEST')
     beforeAt = Number(target.at)
     after = anchor
+    if (newer && newer !== true) {
+      const {at,sequence} = newer
+      if (at < beforeAt || at === beforeAt && sequence < anchor || sequence === anchor && at !== beforeAt)
+        throw new AgentMuxError('Choose a newer cursor from this saved chat.', 'INVALID_CONTROL_REQUEST')
+      // Fetch the closest neighbors, then restore descending wire order. The
+      // lookahead belongs to the next request and must never displace a tie.
+      const rows = adjacent(at, sequence, count, 'ASC')
+      const more = rows.length === count
+      if (more) rows.pop()
+      return {rows: rows.reverse(), newer: more ? edge(rows[0]!) : null}
+    }
   }
-  const newer = anchor === undefined ? [] : adjacent(Number(beforeAt),anchor,Math.floor((count-1)/2),'ASC')
+  function edge(row: Record<string,SQLOutputValue>) {
+    return {at:Number(row.at), sequence:Number(row.seq)}
+  }
   // Center and both half-windows must stay on the same source. Include the
   // center on the older side so even a one-row request returns the hit.
   function adjacent(at:number, seq:number, take:number, order:'ASC'|'DESC') {
@@ -423,14 +440,21 @@ export function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range
     if (tied.length >= take) return tied
     return tied.concat(read(` AND ${savedTime}${op}?`,[at],take-tied.length,false,order))
   }
-  if (!range && beforeAt !== undefined && after !== undefined)
-    return newer.reverse().concat(adjacent(beforeAt,after,count-newer.length,'DESC'))
+  if (!range && beforeAt !== undefined && after !== undefined) {
+    const above = Math.floor((count-1)/2)
+    const rows = anchor === undefined ? [] : adjacent(beforeAt,anchor,above + Number(!!newer),'ASC')
+    const more = !!newer && rows.length > above
+    if (more) rows.pop()
+    rows.reverse()
+    rows.push(...adjacent(beforeAt,after,count-rows.length,'DESC'))
+    return {rows, ...(newer && {newer: more ? edge(rows[0]!) : null})}
+  }
   const rows = beforeAt !== undefined && after !== undefined && range && beforeAt >= range.from && beforeAt < range.to
     ? read(` AND ${savedTime}=? AND seq<?`, [beforeAt,after],count,true) : []
-  if (rows.length === count) return rows
-  if (!range) return read('',[],count)
+  if (rows.length === count) return {rows}
+  if (!range) return {rows:read('',[],count)}
   const end = Math.min(range.to,beforeAt ?? range.to)
-  return rows.concat(read(` AND ${savedTime}>=? AND ${savedTime}<?`,[range.from,end],count-rows.length))
+  return {rows:rows.concat(read(` AND ${savedTime}>=? AND ${savedTime}<?`,[range.from,end],count-rows.length))}
 }
 
 export type SignalRead = { event: ContextSignal; withheld: boolean }
@@ -458,8 +482,8 @@ function arrivalRows(db: DatabaseSync, key: string, after: number | undefined, c
 
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
   personal?: PersonalHistory) {
-  const rows = personal?.order === 'sent' ? sentRows(db,key,personal,limit+1) :
-    arrivalRows(db,key,after,limit+1,scope,personal)
+  const {rows,newer} = personal?.order === 'sent' ? sentPage(db,key,personal,limit+1) :
+    {rows:arrivalRows(db,key,after,limit+1,scope,personal),newer:undefined}
   let remaining = 512 * 1024
   const read = scope?.read ?? 'full'
   const decode = signalReader(db,key,read)
@@ -477,7 +501,7 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
     return { ...preview(event,withheld ? 'metadata' : read), sequence,
       ...(personal?.bodies && event.edited && !event.deleted && !event.retained && { edited:true as const }) }
   })
-  return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
+  return { events, next: rows.length > limit ? events.at(-1)!.sequence : null, ...(newer !== undefined && {newer}) }
 }
 
 export function withoutLabels<T extends ContextSignal>({mentionLabels:_,nativeType:__,...signal}:T) { return signal }

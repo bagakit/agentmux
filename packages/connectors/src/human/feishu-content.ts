@@ -482,7 +482,7 @@ function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], ca
   return result
 }
 
-export function feishuMessagePresentation(event: ContextSignal, parts: readonly ContextMessagePart[]) {
+export function feishuMessagePresentation(event: ContextSignal, parts: readonly ContextMessagePart[]): ContextMessagePresentation | undefined {
   const scheduled = event.kind === 'other' && scheduleLabels.has(event.nativeType ?? '')
   if (event.kind !== 'card' && !scheduled) {
     const body = shareBody(event)

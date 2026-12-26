@@ -12,6 +12,7 @@ export { ConversationLink, ConversationQuote, conversationLinkTarget } from './C
 
 type MessageCardSlots = {
   avatar: ReactNode
+  interactiveAvatar?: boolean
   badges: ReactNode
   time: ReactNode
   actions: ReactNode
@@ -44,11 +45,11 @@ export function ConversationMessageText(props: Omit<ComponentPropsWithRef<'div'>
 }
 
 /** Card chrome does not own record identity, body readers, copying or source details. */
-function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst, personInHeading }: MessageCardSlots & {
+function MessageCardFrame({ avatar, interactiveAvatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst, personInHeading }: MessageCardSlots & {
   heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean; bodyFirst?: boolean; personInHeading?: boolean
 }) {
   return <>
-    {bodyFirst ? <>{children}{metadata}</> : personInHeading ? null : <span className="log-turn__node" aria-hidden="true">{avatar}</span>}
+    {bodyFirst ? <>{children}{metadata}</> : personInHeading ? null : <span className="log-turn__node" aria-hidden={interactiveAvatar ? undefined : true}>{avatar}</span>}
     <div className="log-turn__head" data-speech-heading={!bodyFirst || undefined} data-sender-identity={hasSenderIdentity || undefined}>
       <div className="log-turn__identity"><div className="log-turn__title">{heading}{badges}</div>{time}</div>
       {actions}{details}{feedback}

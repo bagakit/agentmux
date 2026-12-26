@@ -11,10 +11,10 @@ type FragmentText = { text: string; style?: ContextMessageStyle | undefined }
 type Token = { link?: AuthoredLink | undefined; fragments: FragmentText[] }
 export type MessageProse = { kind: 'prose'; tokens: Token[]; style: ContextMessageStyle | undefined }
 export type MessageSection = {
-  kind: 'section'; title: MessageSegment[]; body: MessageSegment[]; expanded: boolean
+  kind: 'section'; index: number; title: MessageSegment[]; body: MessageSegment[]; expanded: boolean
   firstPiece: number; afterPiece: number; firstLink: number; afterLink: number
 }
-type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string }
+type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string; index: number }
 type MessageColumns = { kind: 'columns'; columns: { weight: number; body: MessageSegment[] }[] }
 export type MessageCard = Extract<ContextMessagePresentation, { kind: 'card' }>
 type Action = NonNullable<MessageCard['actions']>[number]
@@ -126,7 +126,7 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
         const firstPiece = pieces.length
         const firstLink = links.length
         const children = group(content, after, 'details')
-        body.push({ kind:'section', title, expanded, body:children, firstPiece, afterPiece:pieces.length, firstLink, afterLink:links.length })
+        body.push({ kind:'section', index, title, expanded, body:children, firstPiece, afterPiece:pieces.length, firstLink, afterLink:links.length })
         index = after - 1
         continue
       }
@@ -154,7 +154,7 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
       if ('resourceId' in part) {
         const text = resourceLabel(part)
         if (text === undefined) continue
-        const label: AttachmentLabel = { kind: 'attachment', resource: part, text }
+        const label: AttachmentLabel = { kind: 'attachment', resource: part, text, index }
         body.push(label)
         pieces.push({ node: label, text })
         continue

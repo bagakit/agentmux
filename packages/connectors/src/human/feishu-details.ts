@@ -1,6 +1,6 @@
 import { AgentMuxError, CONTEXT_PRESENTATION_BYTES, contextTableText, type ContextMessageDetail,
   type ContextMessagePresentation, type ContextSignal } from '@agentmux/core'
-import { feishuMessageParts } from './feishu-content.js'
+import { feishuMessageParts, feishuMessagePresentation } from './feishu-content.js'
 import { projectFeishuMessage } from './feishu-history.js'
 import { object, type FeishuNode } from './feishu-projection.js'
 import { shareBody, shareLabel, sharePresentation } from './feishu-shares.js'
@@ -48,6 +48,88 @@ function excerpt(child: ContextSignal) {
   return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/gu, ' ').trim()
 }
 
+type Entry = Forward['entries'][number]
+type Remaining = { count:number; bytes:number }
+const bytes = (value:unknown) => Buffer.byteLength(JSON.stringify(value))
+
+function richEntry(child: ContextSignal, clipped: boolean) {
+  const parts = feishuMessageParts(child, 'structured')
+  if (!parts) return child.kind === 'text' && clipped
+    ? {parts:[{kind:'text' as const, text:child.text, format:'literal' as const}]} : undefined
+  // The supplemental GET grants no resource handles. Keep each slot in
+  // place so column, disclosure and action indices still match the card.
+  const visible = parts.map(part => {
+    if (!('resourceId' in part)) return part
+    const type = {image:'Image',file:'File',video:'Video',audio:'Audio'}[part.kind]
+    const text = type + ' not saved' + (part.name && part.name !== part.resourceId ? ' · ' + part.name : '')
+    return {kind:'text' as const, text, format:'literal' as const, style:{role:'note' as const}}
+  })
+  const card = feishuMessagePresentation(child, parts)
+  return {parts:visible, ...(card?.kind === 'card' && {card})}
+}
+
+// Reserve direct summaries before spending the remaining budget on any
+// structured entry. Embedded groups share the outer byte and count limits.
+function group(parent: ContextSignal, rows: FeishuNode[], budget: Remaining, depth: number, partial = false): Forward | undefined {
+  const children = rows.filter(row => row.upper_message_id === parent.id)
+  const title = shareBody(parent)?.title
+  const view: Forward = {kind:'forward',entries:[], ...(!partial && {total:children.length}),
+    ...(shareLabel(title) && {title:title.trim()}), ...(partial && {truncated:true})}
+  const local = {...budget, bytes:budget.bytes - bytes({...view,truncated:true})}
+  const indices = new Map<string, number>()
+  const saved: {child: ContextSignal; clipped:boolean}[] = []
+  for (const row of children) {
+    if (!local.count) break
+    const child = original(row)
+    if (!child || child.kind === 'other' && !child.nativeType && row.msg_type !== 'system') continue
+    let text = excerpt(child)
+    if (!text) continue
+    const clipped = text.length > 2048
+    if (clipped) text = text.slice(0, 2047).replace(/[\ud800-\udbff]$/u, '') + '…'
+    const author = child.senderName
+    const entry: Entry = {text,at:child.at,...(shareLabel(author) && author.length <= 128 && {author}),
+      ...(child.parentId && {replyTo:indices.get(child.parentId) ?? null})}
+    const size = bytes(entry) + 1
+    if (size > local.bytes) break
+    local.bytes -= size
+    local.count--
+    indices.set(child.id, view.entries.length)
+    view.entries.push(entry)
+    saved.push({child,clipped})
+  }
+  if (!saved.length) return
+  if (saved.length < children.length) view.truncated = true
+  for (const [i,{child,clipped}] of saved.entries()) {
+    const entry = view.entries[i]!
+    if (child.nativeType === 'merge_forward') {
+      const field = bytes({forward:{}}) - 2
+      const nested = {...local, bytes:local.bytes-field}
+      const forward = depth < 3 && nested.count && group(child,rows,nested,depth+1)
+      if (forward) {
+        entry.forward = forward
+        Object.assign(local,nested)
+        continue
+      }
+    } else {
+      const extra = richEntry(child,clipped)
+      if (!extra && !clipped) continue
+      if (extra && bytes(extra) <= local.bytes) {
+        local.bytes -= bytes(extra)
+        Object.assign(entry,extra)
+        continue
+      }
+    }
+    view.truncated = true
+    const flag = bytes({truncated:true})
+    if (local.bytes >= flag) {
+      entry.truncated = true
+      local.bytes -= flag
+    }
+  }
+  Object.assign(budget,local)
+  return view
+}
+
 // GET message returns one root and its native children. Neither adjacency,
 // parent_id (replies), nor a body-supplied list proves a forward relationship.
 function forward(event: ContextSignal, channelId: string, data: FeishuNode): Forward | undefined {
@@ -58,36 +140,15 @@ function forward(event: ContextSignal, channelId: string, data: FeishuNode): For
   const root = original(roots[0]!)
   if (!root || root.nativeType !== 'merge_forward' || root.at !== event.at || root.senderId !== event.senderId ||
     root.edited !== event.edited || (root.updatedAt ?? root.at) !== (event.updatedAt ?? event.at)) return
-  const children = new Map<string, FeishuNode>()
+  const seen = new Set<string>()
+  const accepted: FeishuNode[] = []
   for (const row of rows) {
-    if (row.upper_message_id !== event.id || typeof row.message_id !== 'string' || !/^om_[\w-]+$/u.test(row.message_id)) continue
-    if (children.has(row.message_id)) return
-    children.set(row.message_id, row)
+    if (typeof row.message_id !== 'string' || !/^om_[\w-]+$/u.test(row.message_id)) continue
+    if (seen.has(row.message_id)) return
+    seen.add(row.message_id)
+    accepted.push(row)
   }
-  const title = shareBody(event)?.title
-  const view: Forward = { kind:'forward', entries:[], total:children.size, ...(shareLabel(title) && {title:title.trim()}) }
-  // Reserve the flag and array separators before decoding previews. Keep
-  // plain display text only. Never issue reads for nested groups or resources.
-  let remaining = CONTEXT_PRESENTATION_BYTES - Buffer.byteLength(JSON.stringify({ ...view, truncated:true }))
-  for (const row of children.values()) {
-    if (view.entries.length >= 50) break
-    const child = original(row)
-    if (!child || child.kind === 'other' && !child.nativeType && row.msg_type !== 'system') continue
-    let text = excerpt(child)
-    if (!text) continue
-    if (text.length > 2048) {
-      text = text.slice(0, 2047).replace(/[\ud800-\udbff]$/u, '') + '…'
-      view.truncated = true
-    }
-    const author = child.senderName
-    const entry = { text, at:child.at, ...(shareLabel(author) && author.length <= 128 && {author}) }
-    remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1
-    if (remaining < 0) break
-    view.entries.push(entry)
-  }
-  if (!view.entries.length) return
-  if (view.entries.length < children.size) view.truncated = true
-  return view
+  return group(event,accepted,{count:50,bytes:CONTEXT_PRESENTATION_BYTES},1,data.has_more === true)
 }
 
 export async function feishuMessageDetails(channelId: string, events: readonly ContextSignal[], open: () => Promise<Read>,

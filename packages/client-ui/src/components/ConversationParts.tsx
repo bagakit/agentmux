@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { ContextMessagePart } from '@agentmux/core'
 import { readConversationMarkdown } from '../lib/agent-markdown.js'
 import { messageAttachmentLabel, readConversationParts,
@@ -9,7 +9,41 @@ import { ConversationLink, conversationLinkTarget } from './ConversationProse.js
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import { ConversationWords, highlightWords, styledWords, withMessageRole } from './ConversationWords.js'
 
-export { highlightConversationText } from './ConversationWords.js'
+export { conversationPreviewText, highlightConversationText } from './ConversationWords.js'
+
+/** Keep only manual choices, never a message, resource, or search reveal.
+ * The reader owns this memory and supplies an immutable original version. */
+export function createConversationDisclosures() {
+  const choices = new Map<string, boolean>()
+  return {
+    read: (key: string) => choices.get(key),
+    remember(key: string, open: boolean, initial: boolean) {
+      choices.delete(key)
+      if (open !== initial) choices.set(key, open)
+      // Eviction only affects future remounts, never a visible section.
+      if (choices.size > 512) choices.delete(choices.keys().next().value!)
+    }
+  }
+}
+
+type Choices = ReturnType<typeof createConversationDisclosures>
+export const ConversationDisclosures = createContext<Choices | undefined>(undefined)
+export const ConversationDisclosureVersion = createContext<string | undefined>(undefined)
+
+export function useConversationDisclosure(name: string, initial: boolean) {
+  const choices = useContext(ConversationDisclosures)
+  const version = useContext(ConversationDisclosureVersion)
+  const key = choices && version !== undefined ? JSON.stringify([version, name]) : undefined
+  const read = () => ({ choices, key, initial, open: key ? choices?.read(key) ?? initial : initial })
+  const [saved, set] = useState(read)
+  const current = saved.choices === choices && saved.key === key && saved.initial === initial ? saved : read()
+  if (saved !== current) set(current)
+  return [current.open, (open: boolean) => {
+    if (open === current.open) return
+    if (key) choices?.remember(key, open, initial)
+    set({ ...current, open })
+  }] as const
+}
 
 export function createConversationReader(httpLinkText?: (token: string) => string | null, resourceLabel?: (part: MessageResource) => string) {
   const cache = new WeakMap<readonly ContextMessagePart[], ConversationReading>()
@@ -22,10 +56,10 @@ export function createConversationReader(httpLinkText?: (token: string) => strin
   }
 }
 
-function ConversationSection({ section, matching, render }: {
-  section: MessageSection; matching: boolean; render(part: MessageSegment, index: number): ReactNode
+function ConversationSection({ section, matching, render, disclosureKey }: {
+  section: MessageSection; matching: boolean; disclosureKey: string; render(part: MessageSegment, index: number): ReactNode
 }) {
-  const [expanded, setExpanded] = useState(section.expanded)
+  const [expanded, setExpanded] = useConversationDisclosure(disclosureKey + ':' + section.index, section.expanded)
   const open = matching || expanded
   return <details className="conversation-section" open={open} onToggle={event => {
     if (!matching) setExpanded(event.currentTarget.open)
@@ -44,11 +78,12 @@ function matchCounts<Value>(items: Value[], matches: (value: Value) => boolean) 
   return counts
 }
 
-export function ConversationParts({ reading, term = '', openLink, renderResource }: {
+export function ConversationParts({ reading, term = '', openLink, renderResource, disclosureKey = 'body' }: {
   reading: ConversationReading
   term?: string
+  disclosureKey?: string
   openLink(url: string): Promise<void>
-  renderResource(part: MessageResource, label: ReactNode): ReactNode
+  renderResource(part: MessageResource, label: ReactNode, index: number): ReactNode
 }) {
   const highlighted = useMemo(() => highlightWords(reading, term), [reading, term])
   const hits = useMemo(() => {
@@ -75,7 +110,7 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
       {part.columns.map(({ weight, body }, column) =>
         <div className="conversation-column" key={column} style={{ flexGrow: weight }}>{body.map(render)}</div>)}
     </div>
-    if (part.kind === 'section') return <ConversationSection key={index} section={part} matching={!!hits?.(part)} render={render} />
+    if (part.kind === 'section') return <ConversationSection key={index} section={part} disclosureKey={disclosureKey} matching={!!hits?.(part)} render={render} />
     if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'table' || part.kind === 'text') return <ConversationFormattedText key={index} part={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'link') {
@@ -86,7 +121,7 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
         </ConversationLink>, part.style)}
       </Fragment>
     }
-    return <Fragment key={index + ':' + part.resource.resourceId}>{renderResource(part.resource, highlighted?.get(part) ?? part.text)}</Fragment>
+    return <Fragment key={index + ':' + part.resource.resourceId}>{renderResource(part.resource, highlighted?.get(part) ?? part.text, part.index)}</Fragment>
   }
   if (!reading.card) return reading.segments.map(render)
   const { header, tone } = reading.card

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { createConversationDisclosures } from '@agentmux/client-ui/components/ConversationParts'
 import { useMessageWindow } from './messageWindow'
 import type { Message } from './inboxPages'
 
@@ -15,6 +16,7 @@ type Reading = {
 export function createReadingMemory() {
   const visits = new Map<string, Reading>()
   return {
+    disclosures: createConversationDisclosures(),
     restore(key: string, revision: string) {
       const visit = visits.get(key)
       return visit?.revision === revision ? visit : undefined
@@ -50,7 +52,7 @@ type Jump = 'Latest' | 'New messages'
 /** A day divider can move independently of its message, and edits can be
  * inserted on either side. Pin the message itself, never the list height. */
 export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Message[], scope?: string, saved?: Anchor, landing?: Anchor,
-  collapsed?: ReadonlyMap<string, string>) {
+  collapsed?: ReadonlyMap<string, string>, hasNewer = false) {
   const log = useRef<HTMLDivElement>(null)
   const entries = useRef<HTMLDivElement>(null)
   const window = useMessageWindow(log,rows)
@@ -74,12 +76,12 @@ export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Me
 
   function scroll(view: HTMLElement) {
     // Ignore programmatic corrections, including the initial jump to latest.
-    if (!entries.current || !view.clientHeight || top.current === view.scrollTop) return false
+    if (!entries.current || !view.clientHeight || top.current === view.scrollTop) return
     const upward = view.scrollTop < top.current
     top.current = view.scrollTop
     const above = view.scrollHeight - view.scrollTop - view.clientHeight > 2
     // The archive appends older hits. Reaching the end never opts into following them.
-    anchor.current = above || mode === 'archive' ? visibleAnchor(view, entries.current) : undefined
+    anchor.current = above || hasNewer || mode === 'archive' ? visibleAnchor(view, entries.current) : undefined
     setJump(last => above ? last ?? 'Latest' : undefined)
     return upward
   }
@@ -150,5 +152,11 @@ export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Me
     return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame) }
   }, [rows, scope, mode, landing, virtual, collapsed])
 
-  return { log, entries, anchor, scroll, latest, jump, window }
+  function pinVisible() {
+    const view = log.current
+    const list = entries.current
+    if (view?.clientHeight && list) anchor.current = visibleAnchor(view, list) ?? anchor.current
+  }
+
+  return { log, entries, anchor, scroll, latest, jump, window, pinVisible }
 }
