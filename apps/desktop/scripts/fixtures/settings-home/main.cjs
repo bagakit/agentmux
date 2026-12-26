@@ -641,10 +641,11 @@ app.whenReady().then(async () => {
       await theme('dark'); await resize(1440,940)
 
     } else if (id==='browser') {
-      const automation = pane+' [data-settings-field="agent-automation"] input', memory = pane+' [data-settings-field="automatic-memory-release"] input'
-      const saved = `${node(automation)}.closest('section').querySelector('header small').textContent.match(/Saved: (On|Off)/)[0]`
+      await click(node(pane+' [data-open-browser-permissions]'))
+      const automation = '[data-settings-pane="context-access"] [data-settings-field="agent-automation"] input', memory = pane+' [data-settings-field="automatic-memory-release"] input'
+      const saved = `${node(automation)}.closest('label').textContent.match(/Saved: (On|Off)/)[0]`
       const original = await read(`({automation:${node(automation)}.checked,memory:${node(memory)}.checked,summary:${saved}})`)
-      await choose(automation); await choose(memory)
+      await choose(automation); await nav(id); await choose(memory)
       await nav('overview'); await nav(id)
       assert.equal(await read(`${node(automation)}.checked`),!original.automation)
       assert.equal(await read(`${node(memory)}.checked`),!original.memory)
@@ -1105,8 +1106,8 @@ app.whenReady().then(async () => {
           await capture('a2a-guide-' + color, id, color, 'Delivery guide')
           await click(disclosure)
         }
-        if (id !== 'capsule' && id !== 'browser') return
-        const fields = id === 'capsule' ? ['capsule-service','capsule-runtime','capsule-pages'] : ['agent-automation','default-browser','browser-resources']
+        if (id !== 'capsule' && id !== 'browser' && id !== 'context-access') return
+        const fields = id === 'capsule' ? ['capsule-service','capsule-runtime','capsule-pages'] : id === 'context-access' ? ['agent-automation'] : ['default-browser','browser-resources']
         const heading = await title()
         for (const field of fields) {
           await click(node(pane + ' [data-settings-jump="' + field + '"]'))
@@ -1115,7 +1116,7 @@ app.whenReady().then(async () => {
           assert.equal(await read(`${node(pane + ' [data-settings-field="' + field + '"]')}.checkVisibility()`), true)
           if (field === 'agent-automation') {
             const toggle = node(pane + ' [data-settings-field="agent-automation"]')
-            assert.ok(await read(`${toggle}.closest('section').querySelector('header').getBoundingClientRect().top >= ${node(pane)}.getBoundingClientRect().top`), 'Browser Use includes saved state above the focused control')
+            assert.ok(await read(`${toggle}.closest('section').querySelector('h3').getBoundingClientRect().top >= ${node(pane)}.getBoundingClientRect().top`), 'Browser Use includes saved state above the focused control')
             assert.equal(await read(`getComputedStyle(${toggle}).outlineStyle`), 'solid')
           }
           if (field === 'capsule-pages' || field === 'agent-automation' || field === 'browser-resources')

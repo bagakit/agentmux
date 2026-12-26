@@ -42,7 +42,10 @@ Object.assign(window, { goalHostProbe: {
     return updateThemeSelection({ ...useAppStore.getState().config!.appearance })
   },
   ready: () => Boolean(document.querySelector('[data-resource-editor="goal-worker"] [data-host-panel="agents"]')),
-  open: () => document.querySelector<HTMLButtonElement>('[data-resource-editor="goal-worker"] [data-host-panel="agents"]')!.click(),
+  open: () => {
+    flushSync(() => document.querySelector<HTMLButtonElement>('[data-resource-editor="goal-worker"] [data-host-panel="agents"]')!.click())
+    document.querySelector<HTMLButtonElement>('[data-host-access="goal-worker"] button')!.click()
+  },
   scroll: () => document.querySelector('.host-message-trust')!.scrollIntoView({ block: 'start' }),
   expand: () => { document.querySelector<HTMLDetailsElement>('.host-message-trust__identities')!.open = true },
   allow: async (index: number) => {

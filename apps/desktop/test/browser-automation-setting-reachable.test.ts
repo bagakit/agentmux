@@ -25,13 +25,17 @@ it('finds Browser from the real refusal and saves screenshot and interaction cho
   expect(refusal).toMatchObject({ code: 'BROWSER_AUTOMATION_DISABLED' })
   const name = (refusal as Error).message.match(/Settings › ([^.]+)/u)?.[1]
   expect(name).toBeTruthy()
-  expect(visibleSettingsSections(name!).map(section => section.id)).toContain('browser')
+  expect(visibleSettingsSections(name!).map(section => section.id)).toContain('context-access')
   expect(visibleSettingsSections('zzzznotakeyword')).toEqual([])
   await capture('page', caller)
 
   await dom.render(createElement(SettingsPanel, { initialSection: 'browser', onClose() {} }))
+  expect(dom.container.querySelector('[data-settings-field="agent-automation"]')).toBeNull()
+  await dom.click('[data-open-browser-permissions]')
+  expect(dom.container.querySelector('[data-settings-pane="context-access"]:not([hidden]) [data-settings-field="agent-page"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-settings-field="host-access"]')).not.toBeNull()
   const submit = async () => {
-    await dom.click('[data-settings-pane="browser"] [data-settings-save-bar] button')
+    await dom.click('[data-settings-pane="context-access"] [data-settings-save-bar] button')
     await act(async () => { await save.mock.results.at(-1)?.value })
   }
   await dom.click('[aria-label="Allow page screenshots"]')

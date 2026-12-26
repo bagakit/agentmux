@@ -74,8 +74,8 @@ it('Browser Use finds the existing access toggle and keeps its draft separate fr
   const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
   const operate = vi.spyOn(api.browser, 'runScript')
   await dom.render(<SettingsPanel onClose={() => {}} />)
-  const result = '[data-settings-search-result="browser:agent-automation"]'
-  const toggle = '[data-settings-pane="browser"] [data-settings-field="agent-automation"] input'
+  const result = '[data-settings-search-result="context-access:agent-automation"]'
+  const toggle = '[data-settings-pane="context-access"] [data-settings-field="agent-automation"] input'
   await search('浏览器操作权限')
   expect(dom.container.querySelector(result + ' strong')?.textContent).toBe('Browser Use')
   await dom.click(result)
@@ -88,8 +88,9 @@ it('Browser Use finds the existing access toggle and keeps its draft separate fr
   expect(dom.container.querySelector('[data-settings-pane="browser-agent-control"]:not([hidden])')).not.toBeNull()
   await dom.click('nav [data-settings-target="browser"]')
   expect(dom.container.querySelector('nav [data-settings-target^="browser:"]')).toBeNull()
+  await dom.click('[data-open-browser-permissions]')
   await dom.click('[data-settings-jump="agent-automation"]')
-  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Pages & Resources')
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Access & Permissions')
   expect(dom.container.querySelector(toggle)).toBe(original)
   expect(document.activeElement?.closest('[data-settings-field]')).toBe(original.closest('[data-settings-field]'))
   expect(original.checked).toBe(!before)
@@ -128,8 +129,30 @@ it('a Profile opens global Browser Use in place without changing either access p
   const save = vi.spyOn(api.config, 'save'), update = vi.spyOn(api.browser, 'updateProfile')
   await dom.render(<SettingsPanel initialSection="browser-profiles" onClose={() => {}} />)
   await dom.click('[data-open-browser-use]')
-  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Pages & Resources')
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Access & Permissions')
   expect(document.activeElement?.closest('[data-settings-field]')?.getAttribute('data-settings-field')).toBe('agent-automation')
   expect(save).not.toHaveBeenCalled()
   expect(update).not.toHaveBeenCalled()
+})
+
+it('edits the selected Profile on the permissions page without saving the global browser draft', async () => {
+  const profile = { id: 'p-browser', revision: 'specific-revision', label: 'Work', createdAt: 1, isDefault: true, source: null }
+  let blocked = false
+  const read = vi.spyOn(api.browser, 'readProfiles').mockImplementation(async () => ({ revision: 12, sequence: 12,
+    folders: [], views: [], profiles: [{ ...profile, ...(blocked ? { agentAccess: false as const } : {}) }] }))
+  const update = vi.spyOn(api.browser, 'updateProfile').mockImplementation(async () => {
+    blocked = true
+    return { ...profile, agentAccess: false }
+  })
+  const save = vi.spyOn(api.config, 'save')
+  await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
+  await dom.click('[data-settings-field="agent-automation"] input')
+  expect(read).not.toHaveBeenCalled()
+  const details = dom.container.querySelector<HTMLDetailsElement>('.agent-permissions details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  const selector = '[aria-label="Agent access to Work"]'
+  await dom.click(selector)
+  expect(update).toHaveBeenCalledExactlyOnceWith(profile.id, { agentAccess: false }, profile.revision)
+  expect(dom.container.querySelector<HTMLInputElement>(selector)!.checked).toBe(false)
+  expect(save).not.toHaveBeenCalled()
 })

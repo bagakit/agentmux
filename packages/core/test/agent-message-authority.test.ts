@@ -35,11 +35,21 @@ async function fixture() {
   return { root, source, target, approval, packet: { ...payload, provenance }, a, b }
 }
 
-it('keeps creation approval separate and authenticates the exact message purpose and target', async () => {
+it('uses a verified Host by default without registering a message pin and honors a durable opt-out', async () => {
   const f = await fixture()
-  await f.target.trust(f.approval, { kind: 'user', id: 'person' })
+  const person = { kind: 'user' as const, id: 'person' }
   await expect(f.target.verifyMessageProof(f.packet.provenance)).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_UNTRUSTED' })
-  const pin = await f.target.trustMessageSource(f.approval, { kind: 'user', id: 'person' })
+  const known = await f.target.trust(f.approval, person)
+  expect(await f.target.verifyMessageProof(f.packet.provenance)).toEqual(known)
+  expect(await f.target.listTrustedMessageSources()).toEqual([])
+  await f.target.trustMessageSource({ ...f.approval, disabled: true }, person)
+  const reopened = new AgentMuxCreationAuthority({ stateDirectory: join(f.root, 'b'), runtimeId: f.b.runtimeId })
+  await expect(reopened.verifyMessageProof(f.packet.provenance)).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_DISABLED' })
+  await expect(reopened.trustMessageSource(f.approval, person)).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_KEY_CONFLICT' })
+  const pin = await reopened.trustMessageSource({ ...f.approval, disabled: false, expectedSourceKeyFingerprint: known.fingerprint }, person)
+  expect((await reopened.authorityHistory()).events.slice(0, 2)).toMatchObject([
+    { purpose: 'agent-message', kind: 'enabled' }, { purpose: 'agent-message', kind: 'disabled' }
+  ])
   expect(pin).toMatchObject({ purpose: 'agent-message', sourceRuntimeId: f.a.runtimeId, targetRuntimeId: f.b.runtimeId })
   expect(await f.target.verifyMessageProof(f.packet.provenance)).toEqual(pin)
   await expect(f.target.verifyMessageProof({ ...f.packet.provenance, target: { ...f.packet.provenance.target, runtimeId: 'other-runtime' } })).rejects.toMatchObject({ code: 'AGENT_MESSAGE_TARGET_MISMATCH' })
@@ -131,6 +141,63 @@ it('persists only the exact target Core signed inbox proof without changing outb
   expect((await queue.messageChanges(boundary.cut)).changes.map(change => change.recordKind)).toContain('message-peer-inbox')
   expect((await queue.listMessageEvents({ participantSessionId: 'same-session' }, async () => {}, f.a.runtimeId)).events.map(event => event.kind)).toContain('message-peer-inbox')
   expect(await f.source.listTrustedMessageSources()).toEqual([])
+})
+
+it('sets and restores the original direction through the user CLI and rejects an Agent changing it', async () => {
+  const f = await fixture()
+  const to = await rpcOwnerFixture(['recipient'], undefined, undefined, () => ({ creationAuthority: f.target }))
+  const server = new AgentMuxControlServer({ socketPath: join(to.root, 'access.sock'), coreClients: to.coreClients })
+  try {
+    await server.start()
+    const set = (disabled: boolean, env: NodeJS.ProcessEnv = {}) => runSourceObjectCli(['--endpoint', 'unix://' + server.path,
+      'settings', 'hosts', 'trust-message-source', '--host', 'local', '--input', '-'],
+      objectCliEnvironment(to.root, { NODE_NO_WARNINGS: '1', ...env }), JSON.stringify({ ...f.approval, disabled,
+        ...(disabled ? {} : { expectedSourceKeyFingerprint: f.a.fingerprint }) }))
+    const off = await set(true)
+    expect(off.code, off.stderr).toBe(0)
+    expect(JSON.parse(off.stdout).result.source.disabled).toBe(true)
+    const denied = await set(false, { AGENTMUX_AGENT_SESSION_ID: to.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: to.credentials.capability })
+    expect(denied.code).not.toBe(0)
+    await expect(f.target.verifyMessageProof(f.packet.provenance)).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_DISABLED' })
+    const on = await set(false)
+    expect(on.code, on.stderr).toBe(0)
+    await expect(f.target.verifyMessageProof(f.packet.provenance)).resolves.toMatchObject({ fingerprint: f.a.fingerprint })
+  } finally { await server.stop(); await to.close() }
+}, 30000)
+
+it('accepts signed replies only for the original pair and thread with a confirmed peer Inbox, unless explicitly off', async () => {
+  const authority = (root: string, runtimeId: string) => new AgentMuxCreationAuthority({ stateDirectory: join(root, 'authority'), runtimeId })
+  const a = await rpcOwnerFixture(['sender'], undefined, undefined, root => ({ creationAuthority: authority(root, 'runtime-a') }))
+  const b = await rpcOwnerFixture(['recipient'], undefined, undefined, root => ({ creationAuthority: authority(root, 'runtime-b') }))
+  try {
+    const sender = await a.client.agentMessageAuthority(), receiver = await b.client.agentMessageAuthority()
+    const person = { kind: 'user' as const, id: 'owner' }
+    await b.client.trustCreationSource({ sourceRuntimeId: sender.runtimeId, publicKey: sender.publicKey,
+      targetRuntimeId: receiver.runtimeId, targetKeyFingerprint: receiver.fingerprint }, person)
+    const { packet } = await a.client.prepareFederatedMessage({ caller: a.credentials,
+      target: { runtimeId: receiver.runtimeId, agentSessionId: 'recipient', runId: 'run-recipient' },
+      targetKeyFingerprint: receiver.fingerprint, operationId: 'request-op', messageId: 'request-mid', text: 'task', sourceChannel: 'cli' })
+    const received = await b.client.intakeFederatedMessage(packet)
+    const reply = async (messageId: string) => (await b.client.prepareFederatedMessage({ caller: b.credentials,
+      replySourceMessageId: packet.envelope.messageId, operationId: 'op-' + messageId, messageId, text: 'reply', sourceChannel: 'cli' })).packet
+    const direct = await reply('response')
+    await expect(a.client.intakeFederatedMessage(direct)).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_UNTRUSTED' })
+    await a.client.recordFederatedInboxReceipt(received.recipientInbox!)
+    const other = { envelope: { ...direct.envelope, threadId: 'wrong-thread' }, sourceChannel: direct.sourceChannel, execution: direct.execution }
+    const provenance = await authority(b.root, receiver.runtimeId).attestMessage({ agentSessionId: 'recipient', runId: 'run-recipient' },
+      direct.provenance.target, messagePacketDigest(other), sender.fingerprint)
+    await expect(a.client.intakeFederatedMessage({ ...other, provenance })).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_UNTRUSTED' })
+    const accepted = await a.client.intakeFederatedMessage(direct)
+    expect(accepted.recipientInbox.messageId).toBe('response')
+    const report = await b.client.recordFederatedDispatchEvent({ capability: b.credentials.capability,
+      callerAgentSessionId: 'recipient', sourceMessageId: 'request-mid', replyMessageId: 'response', kind: 'worker_done' })
+    expect((await a.client.intakeFederatedDispatchEvent(report.event)).event).toEqual(report.event)
+    expect(await a.client.listTrustedMessageSources()).toEqual([])
+    await a.client.trustMessageSource({ sourceRuntimeId: receiver.runtimeId, publicKey: receiver.publicKey, disabled: true,
+      targetRuntimeId: sender.runtimeId, targetKeyFingerprint: sender.fingerprint }, person)
+    await expect(a.client.intakeFederatedMessage(await reply('blocked'))).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_DISABLED' })
+    expect((await a.client.intakeFederatedMessage(direct)).sequence).toBe(accepted.sequence)
+  } finally { await a.close(); await b.close() }
 })
 
 it('uses one reviewed outbox packet through the public CLI and target Inbox without creating message-source trust', async () => {

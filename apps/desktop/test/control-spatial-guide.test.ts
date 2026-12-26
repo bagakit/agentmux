@@ -104,15 +104,15 @@ describe('T-006 注入引导：可发现自定义 Executor 与移动命令', () 
 
   it('从启动引导到 Browser 手册再到页面程序的实际用法和授权', () => {
     expect(launchGuide).toContain('browser --skill')
-    expect(launchGuide).toContain('reuse the confirmed Browser')
     expect(launchGuide).not.toContain('browser run --browser')
     const browser = agentMuxModuleSkill('browser')!
+    expect(browser).toContain('Reuse the Browser already confirmed for this task')
     expect(browser).toContain('Read its actual target/capabilities before')
     expect(browser).toContain('amux --help --full browser run')
     const run = agentMuxCommandHelp('browser.run', 'full')!
     expect(run).toContain('amux browser run --browser')
     expect(run).toContain('snapshot()')
-    expect(run).toContain('Settings › Browser')
+    expect(run).toContain('Settings › Agent › Access & Permissions')
   })
 })
 
@@ -137,16 +137,17 @@ describe('T-006 区分"导航到 Tab"与"可见的 Region"', () => {
     expect(section).toMatch(/not the\s+same/i) // 明说是两个不同的位置
     expect(section).toMatch(/Up and down never name a Tab/i)
     expect(launchGuide).toContain('inspect your exact Region')
-    expect(launchGuide).toContain('Inspect the Tab and neighbors')
+    expect(agentMuxBaseSkill()).toContain('Inspect the whole Tab and neighbors')
   })
 })
 
 describe('T-006 以方向、可读性、最小扰动决策并回读', () => {
-  it('启动提示提供空间入口并要求核对身份与回执', () => {
+  it('启动提示提供空间入口，空间手册要求核对身份与回执', () => {
     expect(launchGuide).toContain('space --skill')
-    expect(launchGuide).toContain('readable Region')
-    expect(launchGuide).toContain('Preserve content, input and focus')
-    expect(launchGuide).toContain('Confirm returned identities/receipts')
+    expect(SPACE_SKILL).toMatch(/directional Region in that same Tab[\s\S]*readable together/)
+    expect(SPACE_SKILL).toContain('Preserve existing content, readable text/actions and later human focus')
+    expect(SPACE_SKILL).toContain('Keep the original page, user input')
+    expect(SPACE_SKILL).toContain('confirm the returned Browser, Tab, Region and navigation receipt')
   })
 
   it('空间手册要求以实际回执确认移动落点', () => {

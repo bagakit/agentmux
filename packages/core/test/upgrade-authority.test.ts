@@ -123,6 +123,14 @@ it.each(['creation', 'messages'] as const)('rejects a missing, added or replaced
   const retained = await register(original, f.user)
   const before = await f.inspect()
   expect(() => assertUpgradeAuthority(other, before)).toThrow(purpose)
+  if (purpose === 'messages') {
+    const expected = { ...original, expectedSourceKeyFingerprint: retained.fingerprint }
+    await f.target.trustMessageSource({ ...expected, disabled: true }, f.user)
+    const blocked = await f.inspect()
+    expect(() => assertUpgradeAuthority(before, blocked)).toThrow('messages')
+    await f.target.trustMessageSource({ ...expected, disabled: false }, f.user)
+    expect(await f.inspect()).toEqual(before)
+  }
   const next = await f.approval('b')
   await register({ ...next, expectedSourceKeyFingerprint: retained.fingerprint }, f.user)
   const changed = await f.inspect()

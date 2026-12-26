@@ -18,7 +18,7 @@ describe('Browser automation gate', () => {
   it('the global switch refuses Agents and people alike, by code', async () => {
     const { check, profileOf } = gate({ automation: false })
     for (const caller of [agent, undefined]) {
-      await expect(check('b-open', caller)).rejects.toMatchObject({ code: 'BROWSER_AUTOMATION_DISABLED', message: expect.stringContaining('Settings › Browser') })
+      await expect(check('b-open', caller)).rejects.toMatchObject({ code: 'BROWSER_AUTOMATION_DISABLED', message: expect.stringContaining('Settings › Access & Permissions') })
     }
     expect(profileOf).not.toHaveBeenCalled()
   })

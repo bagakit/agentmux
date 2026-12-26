@@ -111,13 +111,23 @@ it('carries real user approval through Unix RPC to each original durable purpose
   expect(await b.client.listTrustedMessageSources()).toEqual([])
   let reading!: Promise<HostMessageTrustSnapshot>, approving!: Promise<HostMessageTrustSnapshot>
   read.mockImplementation(input => reading = readHostMessageTrust(input, ports))
-  approve.mockImplementation((input, expected, direction) => approving = approveHostMessageTrust(input, expected, direction, ports))
+  approve.mockImplementation((input, expected, direction, disabled) => approving = approveHostMessageTrust(input, expected, direction, ports, disabled))
   await render(); await act(async () => { await reading })
   await act(async () => direction(0).querySelector<HTMLInputElement>('input')!.click())
   await act(async () => { direction(0).querySelector<HTMLButtonElement>('button')!.click(); await approving })
   const outbound = await approving
   expect(outbound.remote.sources[0]).toMatchObject({ purpose: 'agent-message', sourceRuntimeId: 'local-runtime', targetRuntimeId: host.runtimeId, registeredBy: { kind: 'user' } })
   expect(await a.client.listTrustedMessageSources()).toEqual([])
+  const toggle = async () => act(async () => {
+    direction(0).querySelector<HTMLInputElement>('[role=switch]')!.click()
+    await approving
+  })
+  await toggle()
+  expect((await b.client.listTrustedMessageSources())[0]?.disabled).toBe(true)
+  expect(direction(0).textContent).toContain('Off for new messages')
+  await expect(approveHostMessageTrust(host, outbound, 'outbound', ports, false)).rejects.toThrow('Message access changed')
+  await toggle()
+  expect((await b.client.listTrustedMessageSources())[0]?.disabled).toBeUndefined()
   await act(async () => direction(1).querySelector<HTMLInputElement>('input')!.click())
   await act(async () => { direction(1).querySelector<HTMLButtonElement>('button')!.click(); await approving })
   expect((await a.client.listTrustedMessageSources())[0]).toMatchObject({ sourceRuntimeId: host.runtimeId, targetRuntimeId: 'local-runtime' })

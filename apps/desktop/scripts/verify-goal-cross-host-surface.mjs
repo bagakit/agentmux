@@ -14,11 +14,11 @@ assert.ok(values.evidence, 'Supply --evidence DIR for this capture output.')
 const evidence = resolve(values.evidence), privateRoot = await mkdtemp(join(tmpdir(), 'amx-goal-message-visual-'))
 await mkdir(evidence, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const files = ['apps/desktop/src/renderer/src/components/settings/HostMessageTrustPanel.tsx', 'apps/desktop/src/renderer/src/components/settings/HostSettingsPane.tsx',
+const files = ['apps/desktop/src/renderer/src/components/settings/HostPermissions.tsx', 'apps/desktop/src/renderer/src/components/settings/HostMessageTrustPanel.tsx', 'apps/desktop/src/renderer/src/components/settings/HostSettingsPane.tsx',
   'apps/desktop/src/renderer/src/styles/settings-connections.css', 'apps/desktop/src/shared/contracts.ts',
   'apps/desktop/scripts/fixtures/goal-cross-host/entry.tsx', 'apps/desktop/scripts/fixtures/goal-cross-host/capture.cjs']
 const sources = async () => Object.fromEntries(await Promise.all(files.map(async file => [file, hash(await readFile(join(repository, file)))])))
-const receipt = { captureOnly: true, aestheticReview: 'not-performed', scope: 'Original HostSettingsPane / preview facts only; no real approval, Session or input mutation.', evidence, privateRoot, sourceBefore: await sources() }
+const receipt = { captureOnly: true, aestheticReview: 'not-performed', scope: 'HostSettingsPane to Access & Permissions / preview facts only; no real approval, Session or input mutation.', evidence, privateRoot, sourceBefore: await sources() }
 await writeFile(join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2))
 try {
   const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, join(repository, 'apps/desktop/test/vitest.goals-workflow.config.mts'))

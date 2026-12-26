@@ -27,10 +27,11 @@ beforeEach(async () => {
   vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => await f.owner.edit(expected!, next))
   vi.spyOn(api.browser, 'forgetAppLinkScheme').mockImplementation(async (scheme, expected) => { await forgetBrowserAppLink(f.owner, scheme, expected) })
 })
-const pane = () => dom.render(<SettingsPanel initialSection="browser" onClose={() => {}} />)
+const permissions = () => dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
+const pane = () => dom.render(<SettingsPanel initialSection="browser"  onClose={() => {}} />)
 const automation = '[data-settings-field="agent-automation"] input[type="checkbox"]'
 const checkbox = () => dom.container.querySelector<HTMLInputElement>(automation)!
-const saveButton = () => dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="browser"] .settings-pane-actions button')!
+const saveButton = () => dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="context-access"] .settings-pane-actions button')!
 it('keeps public Browser settings operations with Main before any Renderer surface action', async () => {
   const before = useAppStore.getState().tabs
   for (const request of [
@@ -43,7 +44,7 @@ it('keeps public Browser settings operations with Main before any Renderer surfa
 async function settled() {
   for (let n = 0; n < 100; n++) {
     await act(async () => { await new Promise(done => setTimeout(done, 5)) })
-    const saving = dom.container.querySelector('[data-settings-pane="browser"] .settings-pane-actions [role="status"]')?.textContent?.includes('Saving')
+    const saving = dom.container.querySelector('[data-settings-pane="context-access"] .settings-pane-actions [role="status"]')?.textContent?.includes('Saving')
     const forgetting = [...dom.container.querySelectorAll('.app-link-scheme-list button')].some(button => button.textContent?.includes('Forgetting'))
     if (!saving && !forgetting) return
   }
@@ -51,7 +52,7 @@ async function settled() {
 }
 
 it('keeps matching external automation dirty until the user explicitly saves', async () => {
-  await pane()
+  await permissions()
   expect(checkbox().checked).toBe(false)
   await dom.click(automation)
   expect(saveButton().disabled).toBe(false)
@@ -60,7 +61,7 @@ it('keeps matching external automation dirty until the user explicitly saves', a
   expect(checkbox().checked).toBe(true)
   expect(saveButton().disabled).toBe(false)
   const bytes = await f.bytes(), publications = f.publish.mock.calls.length, preparations = vi.mocked(f.runtime.prepare).mock.calls.length
-  await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
+  await dom.click('[data-settings-pane="context-access"] .settings-pane-actions button'); await settled()
   expect(saveButton().disabled).toBe(true)
   expect(vi.mocked(api.config.save).mock.calls[0]![1]!.browser.agentAutomation).toBe(false)
   expect(await f.bytes()).toBe(bytes); expect(f.publish).toHaveBeenCalledTimes(publications)
@@ -74,9 +75,9 @@ it('enables a missing effective false against its authored baseline and keeps re
     return { ...current, browser: { ...browser, appLinkSchemes: answers } }
   })
   expect(Object.hasOwn(f.owner.current.browser, 'agentAutomation')).toBe(false)
-  await pane(); expect(checkbox().checked).toBe(false)
+  await permissions(); expect(checkbox().checked).toBe(false)
   await dom.click(automation)
-  await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
+  await dom.click('[data-settings-pane="context-access"] .settings-pane-actions button'); await settled()
   expect(dom.container.querySelector('[role="alert"]')).toBeNull()
   expect(vi.mocked(api.config.save).mock.calls[0]![1]!.browser.agentAutomation).toBe(false)
   expect((await f.disk()).browser.agentAutomation).toBe(true)
@@ -85,25 +86,25 @@ it('enables a missing effective false against its authored baseline and keeps re
 })
 
 it('keeps a failed automation draft and retries its original expectation without changing permissions', async () => {
-  await pane(); await dom.click(automation)
+  await permissions(); await dom.click(automation)
   const bytes = await f.bytes(), publications = f.publish.mock.calls.length
   f.save.mockRejectedValueOnce(new Error('Private disk unavailable'))
-  await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
+  await dom.click('[data-settings-pane="context-access"] .settings-pane-actions button'); await settled()
   expect(dom.container.querySelector('[role="alert"]')!.textContent).toBe('Private disk unavailable')
   expect(checkbox().checked).toBe(true); expect(saveButton().disabled).toBe(false)
   expect(await f.bytes()).toBe(bytes); expect(f.publish).toHaveBeenCalledTimes(publications)
-  await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
+  await dom.click('[data-settings-pane="context-access"] .settings-pane-actions button'); await settled()
   expect(vi.mocked(api.config.save).mock.calls.map(([, expected]) => expected!.browser.agentAutomation)).toEqual([false, false])
   expect((await f.disk()).browser.agentAutomation).toBe(true)
 })
 
 it('retains a later edit back to baseline while the first automation save awaits persistence', async () => {
-  await pane()
+  await permissions()
   const held = deferred<void>(), original = vi.mocked(f.runtime.prepare).getMockImplementation()!
   vi.mocked(f.runtime.prepare).mockImplementationOnce(async (...args) => { await held.promise; return original(...args) })
   await dom.click(automation)
-  await dom.click('[data-settings-pane="browser"] .settings-pane-actions button')
-  expect(dom.container.querySelector('[data-settings-pane="browser"] [data-settings-save-bar] [role="status"]')!.textContent).toContain('Saving')
+  await dom.click('[data-settings-pane="context-access"] .settings-pane-actions button')
+  expect(dom.container.querySelector('[data-settings-pane="context-access"] [data-settings-save-bar] [role="status"]')!.textContent).toContain('Saving')
   await dom.click(automation)
   expect(checkbox().checked).toBe(false)
   await act(async () => held.resolve())

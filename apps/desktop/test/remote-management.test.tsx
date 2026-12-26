@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { ClusterNodeSettingsPane } from '../src/renderer/src/components/settings/ClusterNodeSettingsPane'
+import { HostPermissions } from '../src/renderer/src/components/settings/HostPermissions'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -25,7 +26,8 @@ beforeEach(() => {
   useAppStore.setState({ config, sessions: [], hostChecks: {} })
   onSave.mockClear(); onClose.mockClear()
 })
-const show = (active = true) => dom.render(<HostSettingsPane config={config} active={active} onSave={onSave} onClose={onClose} />)
+const onPermissions = vi.fn()
+const show = (active = true) => dom.render(<HostSettingsPane onPermissions={onPermissions} config={config} active={active} onSave={onSave} onClose={onClose} />)
 const editor = () => dom.container.querySelector<HTMLElement>('[data-resource-editor]')!
 async function mode(name: 'Topology' | 'List') {
   await dom.click(`[aria-label="${name}"]`)
@@ -249,19 +251,21 @@ it('Agent configuration Refresh uses original local detection and exact remote d
 })
 
 
-it('access: source trust belongs to the exact Apps & access facet and retains its owner across navigation', async () => {
+it('access: Apps & access opens the selected Host in the unified page without probing hidden connections', async () => {
   const trust = vi.spyOn(api.hosts, 'creationTrust').mockRejectedValue(new Error('Controlled trust read unavailable'))
   await show(); await leaf(H, 'agents')
   expect(editor().textContent).toContain('Apps & access')
   const access = dom.container.querySelector<HTMLElement>(`[data-host-access="${H}"]`)!
   expect(access.hidden, 'Source trust belongs to the Apps & access facet').toBe(false)
-  expect(trust).toHaveBeenCalledExactlyOnceWith(config.hosts.find(host => host.id === H))
-  const original = access.querySelector('.host-creation-trust')
+  const original = access.querySelector('button')!
+  await act(async () => original.click())
+  expect(onPermissions).toHaveBeenCalledExactlyOnceWith(H)
+  expect(trust).not.toHaveBeenCalled()
   await leaf(J, 'connection')
   expect(access.hidden).toBe(true)
   await leaf(H, 'agents')
-  expect(access.querySelector('.host-creation-trust')).toBe(original)
-  expect(access.textContent).toContain('Controlled trust read unavailable')
+  expect(access.querySelector('button')).toBe(original)
+  expect(trust).not.toHaveBeenCalled()
   await leaf(H, 'connection')
   expect(access.hidden).toBe(true)
   expect(dom.container.querySelector('[data-host-access="host-02"]')?.hasAttribute('hidden')).toBe(true)
@@ -283,23 +287,27 @@ it('connection action: a typed failed check opens its exact original connection 
 })
 
 
-it('keeps an unconfirmed original approval across Apps, Connection, other Host and inactive Settings without replay', async () => {
+it('keeps an unconfirmed original approval across Host selection and inactive Settings without replay', async () => {
   const input = config.hosts.find(host => host.id === H)!
   const snapshot = { source: { runtimeId: 'source-runtime', publicKey: 'source-key', fingerprint: 'a'.repeat(64) },
     target: { routeHostId: H, authority: { runtimeId: 'target-runtime', publicKey: 'target-key', fingerprint: 'b'.repeat(64) }, sources: [] } }
   const read = vi.spyOn(api.hosts, 'creationTrust').mockResolvedValue(snapshot)
   const approve = vi.spyOn(api.hosts, 'trustCreationSource').mockRejectedValue(new Error('Original response lost'))
-  await show(); await leaf(H, 'agents')
-  const access = `[data-host-access="${H}"]`
+  const visit = (id: string, active = true) => dom.render(<HostPermissions active={active} hosts={config.hosts} onNavigate={vi.fn()}
+    request={{ section: 'context-access', field: 'host-access', hostId: id }} />)
+  await visit(H)
+  const access = `[data-settings-host="${H}"] .host-creation-trust:not(.host-message-trust)`
   await dom.click(`${access} input[type="checkbox"]`)
   await dom.click(`${access} .primary-button`)
   expect(approve).toHaveBeenCalledExactlyOnceWith(input, snapshot)
   expect(dom.container.querySelector(access)?.textContent).toContain('Approval result unconfirmed')
-  await leaf(H, 'connection'); await leaf(J, 'overview'); await show(false); await show(true); await leaf(H, 'agents')
+  await visit(J)
+  expect(dom.container.querySelector(access)?.closest('[hidden]')).not.toBeNull()
+  await visit(H, false); await visit(H)
   expect(dom.container.querySelector(access)?.textContent).toContain('Approval result unconfirmed')
   expect(dom.container.querySelector(access)?.textContent).toContain('Original response lost')
   expect(dom.container.querySelector<HTMLInputElement>(`${access} input[type="checkbox"]`)?.checked).toBe(false)
-  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls.map(([host]) => host.id)).toEqual([H, J])
   expect(approve).toHaveBeenCalledTimes(1)
   expect(onSave).not.toHaveBeenCalled()
 })
