@@ -4,6 +4,7 @@ import { ConversationAttachment, type ConversationAttachmentGallery } from '@age
 import { messageAttachmentName } from '@agentmux/client-ui/agent-markdown'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
+import { useWorkbenchWindowDocument } from '../../lib/workbench-document'
 import { sourceKey } from '../../lib/context-source'
 import type { Message } from './inboxPages'
 import { createImagePreviews } from './imagePreviews'
@@ -52,16 +53,15 @@ function createReader(source?: string) {
     events.addEventListener(key, listener)
     return () => events.removeEventListener(key, listener)
   }
-  async function read(input: Attachment, purpose?: 'preview') {
+  async function guarded<T>(input: Attachment, operation: () => Promise<T>, abort?: () => void) {
     const started = generation
     const key = identity(input)
     let withdrawn = false
-    const stop = onWithdraw(key, () => { withdrawn = true })
+    const stop = onWithdraw(key, () => { withdrawn = true; abort?.() })
     try {
-      const file = await api.userContext.call('context.resource', purpose ? { ...input, purpose } : input)
+      const result = await operation()
       if (withdrawn || started !== generation) throw Error(changed)
-      if (identity(file) !== key || file.purpose !== purpose) throw Object.assign(Error(changed), { code: 'INVALID_CONTROL_REQUEST' })
-      return file
+      return result
     } catch (cause) {
       const reason = presentError(cause) || 'Could not read the attachment.'
       if (!withdrawn && started === generation && invalidates(cause)) {
@@ -71,7 +71,14 @@ function createReader(source?: string) {
       throw Error(reason)
     } finally { stop() }
   }
-  return { source, onWithdraw, read, previews, revise }
+  function read(input: Attachment, purpose?: 'preview') {
+    return guarded(input, async () => {
+      const file = await api.userContext.call('context.resource', purpose ? { ...input, purpose } : input)
+      if (identity(file) !== identity(input) || file.purpose !== purpose) throw Object.assign(Error(changed), { code: 'INVALID_CONTROL_REQUEST' })
+      return file
+    })
+  }
+  return { source, onWithdraw, read, guarded, previews, revise }
 }
 
 function verifyMedia(file: Resource, kind: Part['kind']) {
@@ -85,6 +92,7 @@ function blob(file: Resource, type: string) {
   return new Blob([bytes], { type })
 }
 
+// Web readers without the desktop save bridge keep bounded inline downloads.
 function download(file: Resource, name: string) {
   const url = URL.createObjectURL(blob(file, 'application/octet-stream'))
   try {
@@ -181,7 +189,8 @@ export function MessageResource({ source, sequence, part, children }: {
 }) {
   const scope = useContext(Media)
   const [view, preview] = useState<{ bytes?: Blob; thumbnail?: boolean; loading?: 'thumbnail' | 'original'; error?: string }>({})
-  const [save, setSave] = useState<{ busy?: boolean; error?: string }>({})
+  const document = useWorkbenchWindowDocument() ?? undefined
+  const [save, setSave] = useState<{ busy?: boolean; error?: string; controller?: AbortController; bytes?: number }>({})
   const [manual, takeOver] = useState(false)
   const target = useRef<HTMLSpanElement>(null)
   const input = { source, sequence, resourceId: part.resourceId }
@@ -222,9 +231,25 @@ export function MessageResource({ source, sequence, part, children }: {
     else preview({ loading: 'original' })
     try {
       if (!reader) throw Error('Reopen the conversation to read this attachment.')
-      const data = await reader.read(input)
       // A virtual row may be recycled while saving. An explicit download
-      // belongs to this request, not the button's lifetime.
+      // belongs to this request and the owning document, not the button.
+      const saveResource = api.userContext.saveResource
+      if (action === 'save' && saveResource) {
+        const controller = new AbortController()
+        setSave({ busy: true, controller })
+        const progress = (bytes: number) => setSave({ busy: true, controller, bytes })
+        // A thumbnail may be re-encoded. Only a verified original can
+        // supply a missing suffix without an extra fetch or a format guess.
+        const suffix = !part.name && !view.thumbnail && view.bytes && media.get(view.bytes.type)
+        const result = await reader.guarded(input,
+          () => saveResource(input, suffix ? name + '.' + suffix : name, progress, controller.signal, document), () => controller.abort())
+        // A previous preview failure may recommend Save. Retire that prompt
+        // only after a confirmed save. Cancellation and failure keep its retry.
+        if (result.status === 'saved') preview(current => current.error ? {} : current)
+        setSave(result.status === 'saved' ? { bytes: result.bytes } : {})
+        return
+      }
+      const data = await reader.read(input)
       if (action === 'save') {
         download(data, name === part.kind ? name + '.' + (media.get(data.mimeType) ?? 'bin') : name)
         setSave({})
@@ -240,7 +265,8 @@ export function MessageResource({ source, sequence, part, children }: {
     }
   }
   return <ConversationAttachment className="hi-resource" id={id} name={name} label={children} kind={part.kind}
-    busy={view.loading ?? false} preview={view.bytes} error={view.error} saving={!!save.busy} saveError={save.error}
+    savedBytes={save.bytes} onCancelSave={save.controller && (() => save.controller?.abort())}
+    busy={view.loading ?? false} preview={view.bytes} error={save.controller ? undefined : view.error} saving={!!save.busy} saveError={save.error}
     images={part.kind === 'image' ? scope?.gallery(id, input, name) : undefined} previewRef={target} thumbnail={!!view.thumbnail}
     onPreview={button => {
       takeOver(true)

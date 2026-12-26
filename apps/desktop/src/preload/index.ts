@@ -7,7 +7,7 @@ import { executeRendererCache } from './renderer-cache'
 import { createExecutionBindingApi } from './execution-binding'
 import { unwrapSessionInputOperationResult } from '../shared/session-input-result.js'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { createUserContextObserver } from './user-context'
+import { createUserContextObserver, createContextSave } from './user-context'
 import { createPreloadConversationRead } from './conversation-read'
 import { WORKBENCH_WINDOW_REQUEST, WORKBENCH_WINDOW_RESPONSE, WORKBENCH_WINDOW_CHANGED } from '../shared/workbench-windows'
 import { createPreloadNotebookObservation } from './notebook-observation'
@@ -433,6 +433,8 @@ const api: AgentMuxPreloadApi = {
   },
   userContext: {
     onChange: createUserContextObserver(ipcRenderer),
+    saveResource: createContextSave(ipcRenderer),
+    cancelSave: token => ipcRenderer.invoke('userContext:cancel', token),
     configureAccount: input => ipcRenderer.invoke('userContext:configureAccount', input),
     openDefaultFolder: () => ipcRenderer.invoke('userContext:openDefaultFolder'),
     call: (method, input) => ipcRenderer.invoke('userContext:call', method, input)

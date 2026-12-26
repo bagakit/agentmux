@@ -3197,7 +3197,8 @@ export async function registerIpc(args: {
     const error = await shell.openPath(dirname(desktopAgentSessionStorePath()))
     if (error) throw new Error('Could not open the default folder. Check your file manager or use a custom token path.')
   }))
-  const contextReads = registerUserContextIpc({ handle: handleWithEvent, runtime: args.runtime })
+  const contextReads = registerUserContextIpc({ handle: handleWithEvent, runtime: args.runtime,
+    windowForDocument: scope => scope ? args.workbenchWindows.windowForDocument(scope) : args.window })
   handle('moteGroup:call', (method: unknown, params: unknown) => ipcResult(async () => {
     if (method === 'space.mote.direct.list' || method === 'space.mote.direct.inspect' || method === 'space.mote.direct.image.read')
       return args.runtime.callOriginalCore('local', method, parseMoteDirectParams(method, params), { transport: 'unix' })

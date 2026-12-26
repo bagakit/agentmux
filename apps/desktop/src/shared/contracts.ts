@@ -1880,6 +1880,9 @@ export type ConnectionHostingTarget = { hostId: string; runtimeId: string }
 export const CONNECTION_METADATA_CHANGED_CHANNEL = 'connections:metadataChanged'
 export const CONNECTION_METADATA_OBSERVATION_CHANNEL = 'connections:metadataObservation'
 export const USER_CONTEXT_EVENT = 'userContext:event'
+export const USER_CONTEXT_SAVE_PROGRESS = 'userContext:saveProgress'
+export type ContextSaveTarget = Pick<UserContextParamsMap['context.resource'], 'source' | 'sequence' | 'resourceId'>
+export type ContextSaveResult = { status: 'cancelled' } | { status: 'saved'; bytes: number }
 export type UserContextEvent = { token: string } & ({ ready: true } | { change: UserContextChange })
 /** Main -> renderer: one embedded-browser lifecycle/navigation event. */
 export const BROWSER_EVENT_CHANNEL = 'agentmux:browser-event'
@@ -1915,7 +1918,7 @@ export type ThemeFileExportResult = { status: 'saved'; path: string } | { status
 
 // Settings can grant and inspect individual approvals. Sending and advancing a Mote's review position stay outside this bridge.
 export const DESKTOP_CONTEXT_METHODS = [
-  'context.connectors', 'context.accounts', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.background-source', 'context.collect', 'context.history', 'context.search', 'context.item', 'context.resource', 'context.link', 'context.resolve-link',
+  'context.connectors', 'context.accounts', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.background-source', 'context.collect', 'context.history', 'context.search', 'context.item', 'context.resource', 'context.media-archive', 'context.link', 'context.resolve-link',
   'context.sharing', 'context.delivery', 'context.ls', 'context.subscribe', 'context.revoke', 'context.sync', 'context.events', 'context.read',
   'context.disclose', 'context.approve', 'context.inspect'
 ] as const satisfies readonly UserContextMethod[]
@@ -2130,6 +2133,8 @@ export type AgentMuxDesktopApi = {
   }
   userContext: {
     onChange(listener: (change: UserContextChange) => void, observation: (state: 'ready' | 'unavailable') => void): () => void
+    saveResource?(target: ContextSaveTarget, name: string, progress: (bytes: number) => void, signal: AbortSignal,
+      document?: import('./workbench-windows.js').WorkbenchWindowDocument): Promise<ContextSaveResult>
     configureAccount(input: PersonalAccountInput): Promise<UserContextResultMap['context.account']>
     openDefaultFolder(): Promise<void>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]>
@@ -2746,6 +2751,9 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'goals' | 'schedule' |
   }
   userContext: {
     onChange: AgentMuxDesktopApi['userContext']['onChange']
+    saveResource(token: string, target: ContextSaveTarget, name: string, progress: (bytes: number) => void,
+      document?: import('./workbench-windows.js').WorkbenchWindowDocument): Promise<IpcResult<ContextSaveResult>>
+    cancelSave(token: string): Promise<void>
     configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>
     openDefaultFolder(): Promise<import('./ipc-result').IpcResult<void>>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>>

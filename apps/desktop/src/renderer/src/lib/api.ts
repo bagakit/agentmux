@@ -1926,6 +1926,14 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     },
     userContext: {
       onChange: preload.userContext.onChange,
+      async saveResource(target, name, progress, signal, document) {
+        if (signal.aborted) return { status: 'cancelled' }
+        const token = mintObjectId()
+        const cancel = () => { void preload.userContext.cancelSave(token).catch(() => {}) }
+        signal.addEventListener('abort', cancel, { once: true })
+        try { return unwrapIpcResult(await preload.userContext.saveResource(token, target, name, progress, document)) }
+        finally { signal.removeEventListener('abort', cancel) }
+      },
       configureAccount: input => preload.userContext.configureAccount(input).then(unwrapIpcResult),
       openDefaultFolder: () => preload.userContext.openDefaultFolder().then(unwrapIpcResult),
       call: (method, input) => preload.userContext.call(method, input).then(unwrapIpcResult)

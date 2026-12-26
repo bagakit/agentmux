@@ -23,6 +23,7 @@ import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
 import { HumanConnectorIcon, humanConnectorName, humanConnectorPage, sourceCapabilities } from './HumanConnectorCatalog'
+import { SourceMediaArchive } from './SourceMediaArchive'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { useContextSyncUnavailable } from '../../../lib/context-observation'
@@ -105,7 +106,7 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
   useLayoutEffect(() => {
     if (interrupted) retire(item.checkStatus)
   }, [interrupted, item.checkStatus])
-  const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
+  const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'archive' | 'range' | 'cancel'>()
   const backfill = useInlinePanel()
   const [editor, setEditor] = useState<{ name: string; policy: Policy }>()
   const name = editor?.name ?? item.displayName ?? ''
@@ -174,6 +175,7 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
     })
   }
   const { document, onDemand, canBackfill } = sourceCapabilities(source.adapterId, item.capabilities)
+  const supportsArchive = item.capabilities?.includes('media-archive')
   const accountPage = humanConnectorPage(source.adapterId)
   const target = item.backgroundSource
   function createBackground() {
@@ -290,7 +292,9 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
           canBackfill && enabled && item.coverage !== 'partial' && <SourceAction disabled={changingTiming} detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
           ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
-        <SourceAction disabled={changingTiming} icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
+        {supportsArchive && <SourceAction detail="Manage local copies of original images and videos for this source."
+          aria-expanded={tool === 'archive'} onClick={() => choose('archive')}>Media archive</SourceAction>}
+        <SourceAction disabled={changingTiming} icon="action.edit" detail="Change the name, collection timing or what gets saved. Review changes before saving."
           aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
         {target && <SourceAction disabled={changingTiming} detail={`Verify ${humanConnectorName(target.adapterId)} for this chat. The new source keeps details only and needs its own sharing permissions.`}
           aria-expanded={tool === 'background'} onClick={() => choose('background')}>Create separate source…</SourceAction>}
@@ -314,12 +318,16 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
           <TextInput value={name} maxLength={4096} placeholder={source.channelId} onChange={event => setEditor({ name: event.target.value, policy })} />
         </label>
         {invalidName && <p role="alert">Enter a name without control characters.</p>}
+        {supportsArchive && retention === 'full' && (policy.retention === 'metadata'
+          ? <p role="alert">Saving details only removes archived images and videos for this source. Files you saved separately stay in place.</p>
+          : enabled && !policy.enabled && <p>Pausing also turns off media archiving and keeps saved files. Turn archiving back on separately after resuming.</p>)}
         <PolicyFields adapterId={source.adapterId} reported={item.capabilities} value={policy} onChange={policy => setEditor({ name, policy })} />
         <div className="context-actions">
           <Button variant="primary" disabled={changed || invalidName || !dirty} onClick={() => save(policy)}>Save changes</Button>
           <Button onClick={discard}>Cancel</Button>
         </div>
       </div>}
+      {tool === 'archive' && supportsArchive && <SourceMediaArchive source={source} available={enabled && retention === 'full'} close={() => choose()} />}
       {tool === 'history' && <SourceHistory source={source} />}
       {canBackfill && tool === 'range' && <div ref={backfill.panel} className="context-detail">
         <h3>Collect a custom date range</h3>
@@ -406,7 +414,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       : { section: 'context-access', humanSources: values })
   }
   const interrupted = useContextSyncUnavailable()
-  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'], ...(after && { after }) })
+  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'], ...(after && { after }) })
   const listed = new Map(page?.sources.map(item => [sourceKey(item.source), item]))
   const pinned = new Set<string>()
   if (active && (page || error)) for (const [key, entry] of saved) {
