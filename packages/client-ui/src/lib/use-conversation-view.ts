@@ -553,14 +553,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
       })
       return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
     }
-    // A held first page can contain records but cannot replace the focused
-    // original. Finish its own opening without waiting for that replacement.
-    // The displayed native page may still lack its first captured epoch.
-    // A known epoch must match, just as when returning to that source.
+    // A protected original can be on either side of the opening.
+    // When native arrives first, read the missing captured epoch with
+    // the new window's cursor and verify it against the displayed one.
     const unpresentedOpening = (frame: ConversationWindowSnapshot | null) => {
       const displayed = committed.current.snapshot
-      if (current.held && frame && displayed && !current.historical && sameConversationReadingScope(displayed, frame, true))
-        return sourceOpeningCursor(frame)
+      if (current.held && frame && displayed && !current.historical) {
+        return sameConversationReadingScope(displayed, frame, true)
+          ? sourceOpeningCursor(frame) : reopenedEpochCursor(displayed, frame)
+      }
       return firstContentCursor(frame)
     }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
@@ -611,7 +612,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const openingCursor = kind === 'changes' && !liveSource ? unpresentedOpening(prior) : undefined
       const retainedLatest = latestOfAcceptedSource && latest ? prior?.window.navigation.latest : undefined
       const locatedFrame = kind === 'reopen' && selection.record ? committed.current.snapshot : null
-      const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' && !selection.record ? prior : null
+      const originalFrame = latestOfAcceptedSource || openingCursor && current.held
+        ? committed.current.snapshot : kind === 'reopen' && !selection.record ? prior : null
       const originalNative = (originalFrame ?? prior)?.scope.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
