@@ -10805,7 +10805,8 @@ export class AgentMuxClient {
     if (input.expectedRun && !sameRun(session.run, input.expectedRun)) throw new AgentMuxError('The original future intent belongs to another Run. No later automatic intent was changed.', 'STALE_AGENT_SESSION')
     await this.store.withPromptSubmission(session.agentSessionId, async () => {
       // Observe the original Store cut before evaluating this already-frozen request; never fill its epoch from this read.
-      await this.registry.refresh(session.agentSessionId, session.run)
+      // An Agent caller must be authorized before any pending message is read.
+      const snapshot = await this.registry.refresh(session.agentSessionId, session.run, input.caller ? undefined : intentId)
       let authorAgentSessionId: string | undefined
       if (input.caller) {
         const sender = await this.authorizeAgentCaller(input.caller.capability, input.caller.agentSessionId)
@@ -10823,7 +10824,7 @@ export class AgentMuxClient {
         message: previous?.message ?? { ...(input.prompt.trim() ? { userContent: input.prompt } : {}), ...(composed.systemContext ? { systemContext: composed.systemContext } : {}),
           ...(authorAgentSessionId ? { authorAgentSessionId } : {}), ...(input.sourceDevice ? { sourceDevice: structuredClone(input.sourceDevice) } : {}) } }
       return { ...current, futurePromptIntents: intents, updatedAt: Date.now() }
-      }, intentId)
+      }, input.caller ? intentId : { intentId, expected: snapshot.futurePromptIntents?.[intentId] ?? null })
     })
   }
 
@@ -13912,19 +13913,21 @@ export class AgentMuxClient {
     agentSessionId: string,
     expectedRun: AgentMuxRunRef,
     update: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession,
-    futureIntentId?: string,
+    futureIntent?: import('./agent-session-registry.js').FutureIntentRead,
     author?: Readonly<AgentCapabilityBinding>,
     signal?: AbortSignal
   ): Promise<AgentMuxStoredAgentSession> {
     try {
-      return await this.registry.update(agentSessionId, expectedRun, update, signal, futureIntentId, author)
+      return await this.registry.update(agentSessionId, expectedRun, update, signal, futureIntent, author)
     } catch (error) {
       if (!(error instanceof AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') throw error
       const canonical = await this.registry.refresh(agentSessionId, expectedRun, undefined, signal)
       if (!sameRun(canonical.run, expectedRun)) {
         throw new AgentMuxError('Agent Session changed while semantic state was persisted.', 'STALE_AGENT_SESSION')
       }
-      return await this.registry.update(agentSessionId, expectedRun, update, signal, futureIntentId, author)
+      // A failed CAS invalidates the paired read as well as the metadata.
+      const intentId = typeof futureIntent === 'string' ? futureIntent : futureIntent?.intentId
+      return await this.registry.update(agentSessionId, expectedRun, update, signal, intentId, author)
     }
   }
 

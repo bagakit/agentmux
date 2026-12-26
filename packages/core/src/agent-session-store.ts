@@ -397,6 +397,11 @@ export type AgentMuxAgentSessionStore = {
   readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]>
   loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]>
   readMetadata(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxStoredAgentSession | null>
+  /** One committed read of the original owner and a single pending input. */
+  readMetadataWithFutureIntent?(agentSessionId: string, intentId: string): Promise<{
+    session: AgentMuxStoredAgentSession | null
+    intent: AgentFuturePromptIntent | null
+  }>
   readMetadataForContinuity?(agentSessionId: string, operationId: string): Promise<{
     session: AgentMuxStoredAgentSession | null
     archivedObservation: ArchivedStartupObservation | null
@@ -4354,6 +4359,18 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       return sessionUsageMeasurement(window, rows.map(row => ({ sequence: Number(row.sequence), logicalBytes: Number(row.logicalBytes) })), limit)
     }, () => ({ status: 'not-measured', reason: 'The original store is readable through rescue, but captured storage usage is unconfirmed.' }), signal, true)
   }
+  async readMetadataWithFutureIntent(agentSessionId: string, intentId: string) {
+    await this.sessionWrites(agentSessionId)
+    return this.withReadDatabase(db => {
+      this.assertRecordReadable(db, agentSessionId)
+      return { session: this.sessionMetadata(db, agentSessionId), intent: this.futureIntent(db, agentSessionId, intentId) }
+    }, document => {
+      this.assertRecordReadable(document, agentSessionId)
+      const value = document.sessions.find(session => session.agentSessionId === agentSessionId)
+      return { session: value ? agentSessionMetadata(value) : null, intent: structuredClone(value?.futurePromptIntents?.[intentId] ?? null) }
+    }, undefined, true)
+  }
+
   async readFuturePromptIntent(agentSessionId: string, intentId: string): Promise<AgentFuturePromptIntent | null> {
     await this.sessionWrites(agentSessionId)
     return await this.withReadDatabase(db => { this.assertRecordReadable(db, agentSessionId); return this.futureIntent(db, agentSessionId, intentId) },

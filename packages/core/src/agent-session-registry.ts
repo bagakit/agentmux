@@ -33,6 +33,9 @@ function nativeKey(session: AgentMuxAgentSession): string | null {
     : JSON.stringify(['acp', handle.adapterId, handle.sessionId])
 }
 
+/** A read may be carried only into its exact CAS. Never cache a message body in the registry. */
+export type FutureIntentRead = string | Pick<import('./agent-session-store.js').AgentMuxSessionFutureChange, 'intentId' | 'expected'>
+
 export type AgentMuxAgentSessionLookup =
   | { kind: 'agent-session'; agentSessionId: string }
   | { kind: 'run'; run: AgentMuxRunRef }
@@ -652,12 +655,12 @@ export class AgentMuxAgentSessionRegistry {
     expectedCurrentRun: AgentMuxRunRef,
     operation: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession,
     signal?: AbortSignal,
-    futureIntentId?: string,
+    futureIntent?: FutureIntentRead,
     author?: Readonly<AgentCapabilityBinding>,
     scope?: TerminalMetadataWrite
   ): Promise<AgentMuxStoredAgentSession> {
     const result = await this.updateSession(agentSessionId, expectedCurrentRun,
-      current => ({ session: operation(current) }), signal, futureIntentId, author, scope)
+      current => ({ session: operation(current) }), signal, futureIntent, author, scope)
     return result.session
   }
 
@@ -669,7 +672,7 @@ export class AgentMuxAgentSessionRegistry {
 
   private async updateSession(agentSessionId: string, expectedCurrentRun: AgentMuxRunRef,
     operation: (current: AgentMuxStoredAgentSession) => { session: AgentMuxStoredAgentSession; mutation?: AgentTimelineMutation },
-    signal?: AbortSignal, futureIntentId?: string, author?: Readonly<AgentCapabilityBinding>, scope?: TerminalMetadataWrite
+    signal?: AbortSignal, futureIntent?: FutureIntentRead, author?: Readonly<AgentCapabilityBinding>, scope?: TerminalMetadataWrite
   ): Promise<{ session: AgentMuxStoredAgentSession; timeline?: AgentMuxMetadataTimelineResult }> {
     return await this.enqueue(agentSessionId, async (writeSignal) => {
       writeSignal.throwIfAborted()
@@ -680,7 +683,9 @@ export class AgentMuxAgentSessionRegistry {
           'STALE_AGENT_SESSION'
         )
       }
-      const future = futureIntentId === undefined ? undefined : await this.store.readFuturePromptIntent(agentSessionId, futureIntentId)
+      const futureIntentId = typeof futureIntent === 'string' ? futureIntent : futureIntent?.intentId
+      const future = typeof futureIntent === 'string'
+        ? await this.store.readFuturePromptIntent(agentSessionId, futureIntent) : futureIntent?.expected
       const current = { ...previous, ...(futureIntentId === undefined || !future ? {} : { futurePromptIntents: { [futureIntentId]: future } }) }
       const selected = operation(structuredClone(current))
       const normalized = normalizeStoredAgentSession(selected.session)
@@ -727,7 +732,10 @@ export class AgentMuxAgentSessionRegistry {
       const previous = this.get(agentSessionId)
       // Cancelling this reader releases its queue entry, never a Store writer.
       // The original read owns cleanup; no late result may publish a projection.
-      let current = await observeRead(this.store.readMetadata(agentSessionId), signal ? readSignal : undefined)
+      const pair = futureIntentId !== undefined && this.store.readMetadataWithFutureIntent
+        ? await observeRead(this.store.readMetadataWithFutureIntent(agentSessionId, futureIntentId), signal ? readSignal : undefined)
+        : undefined
+      let current = pair ? pair.session : await observeRead(this.store.readMetadata(agentSessionId), signal ? readSignal : undefined)
       readSignal.throwIfAborted()
       if (expectedRun === 'stored-local' && (!current || current.hostId !== 'local')) {
         throw new AgentMuxError('Agent Session is unknown.', 'UNKNOWN_AGENT_SESSION')
@@ -753,7 +761,7 @@ export class AgentMuxAgentSessionRegistry {
         throw new AgentMuxError('Agent Session changed before prompt Input.', 'STALE_AGENT_SESSION')
       }
       if (futureIntentId === undefined) return this.get(agentSessionId)
-      const future = await observeRead(this.store.readFuturePromptIntent(agentSessionId, futureIntentId), signal ? readSignal : undefined)
+      const future = pair ? pair.intent : await observeRead(this.store.readFuturePromptIntent(agentSessionId, futureIntentId), signal ? readSignal : undefined)
       readSignal.throwIfAborted()
       return { ...current, ...(future ? { futurePromptIntents: { [futureIntentId]: future } } : {}) }
     }, signal)
