@@ -38,7 +38,7 @@ it('discovers, writes, observes and reopens the same reading choice through the 
     const templates = await cli(['inspect', template])
     expect(templates.code, templates.stderr).toBe(0)
     expect(JSON.parse(templates.stdout).result.entries).toEqual([expect.objectContaining({
-      key: template, enum: ['aurora', 'sunrise', 'paper'], default: 'aurora', value: 'aurora'
+      key: template, enum: ['aurora', 'sunrise', 'orbit', 'bloom', 'blueprint', 'paper'], default: 'aurora', value: 'aurora'
     })])
     const found = await cli(['inspect', 'appearance.conversationDetailLevel'])
     expect(found.code, found.stderr).toBe(0)
@@ -60,6 +60,10 @@ it('discovers, writes, observes and reopens the same reading choice through the 
     expect((await reopen()).appearance.conversationImageTemplate).toBe('sunrise')
     await rpc.call('settings.set', { key: template, value: 'paper' })
     expect((await reopen()).appearance.conversationImageTemplate).toBe('paper')
+    for (const value of ['orbit', 'bloom', 'blueprint']) {
+      await rpc.call('settings.set', { key: template, value })
+      expect((await reopen()).appearance.conversationImageTemplate).toBe(value)
+    }
     const bytes = await f.bytes()
     expect((await cli(['set', template, 'unknown'])).code).not.toBe(0)
     expect((await cli(['set', 'appearance.conversationDetailLevel', 'title-impostor'])).code).not.toBe(0)

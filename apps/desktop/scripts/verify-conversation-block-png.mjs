@@ -49,7 +49,7 @@ try {
     await writeFile(path, original)
   }
   await rejectMutation('.edgeLabel .label rect.background { opacity: 1; rx: 3px; }', '', /Connector ink must not cross the label/, 'edge-labels')
-  await rejectMutation('name: "action.save-image"', 'name: "action.download"', /Save PNG needs its own image and arrow icon in the menu/)
+  await rejectMutation('name: "action.save-image", size: 14', 'name: "action.download", size: 14', /Save PNG needs its own image and arrow icon in the menu/)
   await rejectMutation(/previewMarkdownPng: \(request\) => setPng\(\{ \.\.\.request, style: exportStyle\(\) \}\)/, 'previewMarkdownPng: undefined', /Original Conversation table must offer copy and save/)
   await rejectMutation(/\.copy\(node\d*\.source\)/, '.copy("changed")', /Default copy preserves the selected Markdown source/)
   await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)
@@ -58,6 +58,7 @@ try {
   await rejectMutation(/\.copy\((node\d*)\.source\)/, '.copy($1.kind === "code" ? "truncated" : $1.source)', /code copies only the original fence contents/)
   await rejectMutation(/\.copy\((node\d*)\.source\)/, '.copy($1.kind === "mermaid" ? "truncated" : $1.source)', /diagram copies only the original fence contents/)
   await rejectMutation('resolveConversationImageTemplate(appearance?.conversationImageTemplate)', '"aurora"', /Different templates change the exported pixels/, 'templates')
+  await rejectMutation('{ ...request.style, template }', 'request.style', /Temporary template changes the displayed PNG/)
   await rejectMutation('image.src = appIconUrl(icon)', 'image.src = appIconUrl()', /Changing the App icon changes the signature/, 'templates')
   const current = probe('current')
   assert.equal(current.status,0,current.stderr)

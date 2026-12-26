@@ -91,6 +91,14 @@ app.whenReady().then(async () => {
       await run('pngScene.updateThemeSelection({appAppearance:"dark"})')
       assert.ok(await run('[...document.querySelectorAll(".md-table-scroll")].every(e=>e.scrollWidth<=e.clientWidth+1)'), 'Both examples fit the wide reading column')
       assert.ok(await run('[...document.querySelectorAll(".md-table tbody tr")].every(row=>row.clientHeight <= row.closest("table").querySelector("thead tr").clientHeight+1)'), 'The controls do not force either example to wrap')
+      const compact = `[...document.querySelectorAll('.md-block-copy')].every(group=>{
+        const [copy, options] = [...group.querySelectorAll('button')].map(e=>e.getBoundingClientRect())
+        const [a,b] = [...group.querySelectorAll('svg')].map(e=>e.getBoundingClientRect())
+        return getComputedStyle(group).backgroundColor==='rgba(0, 0, 0, 0)' &&
+          copy.width>=24 && options.width>=24 && copy.right<=options.left &&
+          (matchMedia('(pointer: coarse)').matches ? copy.width>=44 && options.width>=44 : b.x+b.width/2-a.x-a.width/2<=18)
+      })`
+      assert.ok(await run(compact), 'Compact table actions have separate targets without a shared fill')
       await capture('comparison-dark')
       if (mode === 'current') {
         const row = '.md-table tbody tr:nth-child(3)'
@@ -270,9 +278,17 @@ app.whenReady().then(async () => {
           await wait('document.querySelector("dialog")?.innerText.includes("Diagram source unavailable")','generation failure must keep a local retry')
           await run(`[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Retry preview').click()`)
         }
-        await wait(`!!(${findButton}) && !(${findButton}).disabled`,'the actual image editor must display a decoded PNG')
+        await wait(`!!(${findButton}) && !(${findButton}).disabled`,'preview must display a decoded PNG')
         assert.equal(await run('pngScene.painted.filter(p => p.text === "AMUX").length'), 1, 'One AMUX signature per exported block')
+        assert.ok(await run('!document.querySelector("dialog .image-annotation-editor")'), 'Preview defers markup until requested')
         if(subject==='table' && !unrelated) await capture('preview-table')
+        if(subject==='long') {
+          await wait('document.querySelector("dialog img").naturalHeight>0','Decoded long image')
+          assert.ok(await run('document.querySelector("dialog img").height <= document.querySelector("dialog").clientHeight'), 'Long image fits by default')
+          await click('dialog [aria-label="Actual image size"]')
+          await wait('document.querySelector("dialog img").height===document.querySelector("dialog img").naturalHeight', 'Long image at original scale')
+          await click('dialog [aria-label="Fit image"]')
+        }
         if (readings[subject]) {
           const painted = await run('pngScene.painted.map(p=>p.text).join("")')
           assert.ok(painted.includes(readings[subject]),'complete edge source present: '+readings[subject])
@@ -304,18 +320,49 @@ app.whenReady().then(async () => {
         if(subject==='wide') assert.ok(await run('pngScene.painted.some(p=>p.text==="1 row  ·  4 columns")'),'singular data row')
         report.lazy.push({ unrelated, offscreenTextBefore:0, paintedRuns:work })
         if (subject==='table' && !unrelated) {
+          const button = label => `[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='${label}')`
+          await run(`(${button('Annotate')}).click()`)
+          await wait(`!!(${button('Done')}) && !(${button('Done')}).disabled`, 'Markup tools available on demand')
           await click('dialog [aria-label="Rectangle"]')
           const at = await run(`(() => {const r=document.querySelector('dialog .image-annotation-editor__canvas-area').getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`)
           win.webContents.sendInputEvent({type:'mouseDown',...at,button:'left',clickCount:1})
           win.webContents.sendInputEvent({type:'mouseMove',x:at.x+65,y:at.y+28,button:'left'})
           win.webContents.sendInputEvent({type:'mouseUp',x:at.x+65,y:at.y+28,button:'left',clickCount:1})
           await wait(`!document.querySelector('dialog [aria-label="Undo"]').disabled`,'shared editor must commit the mark')
+          await capture('preview-annotate')
+          await run(`(${button('Done')}).click()`)
+          const ready = `!!(${findButton}) && !(${findButton}).disabled`
+          await wait(ready, 'Done returns to preview')
+          const marked = await run('document.querySelector("dialog img").src')
+          await click('dialog input[value="bloom"]')
+          await wait(ready, 'Second template ready')
+          assert.ok(await run('document.querySelector("dialog img").src!=='+JSON.stringify('data:image/png;base64,'+bytes.toString('base64'))), 'Temporary template changes the displayed PNG')
+          await key('Escape',27)
+          await wait('document.querySelector("dialog").innerText.includes("Aurora") && document.querySelector("dialog").innerText.includes("Keep editing")', 'Protect annotations on other templates')
+          await key('Escape',27)
+          await wait('!document.querySelector("dialog").innerText.includes("Keep editing")','Escape keeps annotations')
+          await click('dialog input[value="aurora"]')
+          await wait(ready, 'First template ready again')
+          await capture('preview-restored')
+          assert.equal(await run('document.querySelector("dialog img").src===('+JSON.stringify(marked)+')'),true,'Restore the original annotation geometry')
           await run(`(${findButton}).click()`)
           await wait('document.querySelector("dialog").innerText.includes("PNG copied")','edited clipboard receipt')
+          assert.ok(copied.dataUrl===marked, 'Copy the applied markup shown in preview')
           assert.notDeepEqual(Buffer.from(copied.dataUrl.split(',')[1],'base64'),bytes,'shared image editor composites the added markup')
           report.editedCopyConfirmed = true
         }
-        await click('dialog .image-annotation-editor__cancel')
+        if (subject==='diagram' && mode==='current') {
+          failRender=true
+          await click('dialog input[value="bloom"]')
+          await wait('document.querySelector("dialog").innerText.includes("Diagram source unavailable")','Temporary render failure offers retry')
+          assert.ok(await run('document.querySelector("dialog input:checked").value==="aurora" && document.querySelector("dialog img").src==='+JSON.stringify(copied.dataUrl)), 'Failed switch keeps the last usable preview')
+          await run(`[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Retry preview').click()`)
+          await wait(`!(${findButton}).disabled && document.querySelector("dialog input:checked").value==="bloom"`, 'Retry the exact temporary choice')
+          await run(`document.querySelector('dialog input[value="orbit"]').click();document.querySelector('dialog input[value="paper"]').click()`)
+          await wait(`!(${findButton}).disabled && document.querySelector("dialog input:checked").value==="paper"`, 'Last selection wins')
+          await capture('preview-diagram')
+        }
+        await click('dialog [aria-label="Close preview"]')
         await wait('!document.querySelector("dialog")','return to original message')
         assert.ok(await run(`document.activeElement===document.querySelector('${actions}')`),'Closing preview returns to the menu trigger')
       }
@@ -323,6 +370,7 @@ app.whenReady().then(async () => {
       await run('pngScene.updateThemeSelection({appAppearance:"dark"});pngScene.show("combined")')
       await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth && !!document.querySelector(".md-block-code .hljs-keyword")', 'Both blocks on the same narrow workface')
       await wait(`document.querySelectorAll('${sourceButton}').length === 2`, 'Independent copy actions')
+      assert.ok(await run(compact), 'Compact code and Mermaid actions retain separate targets')
       await capture('combined-before-narrow')
       const codeScroller = 'document.querySelector(".md-block-code")'
       await run(`${codeScroller}.scrollLeft=${codeScroller}.scrollWidth`)
@@ -340,12 +388,12 @@ app.whenReady().then(async () => {
       assert.ok(await run(`document.activeElement===document.querySelectorAll('${actions}')[1] && ${codeScroller}.scrollLeft>0 && !document.querySelector("dialog")`), 'Focus and code scroll position retained')
       await capture('combined-copied-narrow')
       if (mode === 'current' || mode === 'templates') {
-        win.setContentSize(880,480)
+        win.setContentSize(880,650)
         const styles = {}
-        for (const [template, icon] of [['aurora','qingzhuan'],['sunrise','qingzhuan'],['paper','qingzhuan'],['paper','classic']]) {
+        for (const [template, icon] of [['aurora','qingzhuan'],['sunrise','qingzhuan'],['orbit','qingzhuan'],['bloom','qingzhuan'],['blueprint','qingzhuan'],['paper','qingzhuan'],['paper','classic']]) {
           await run(`pngScene.updateThemeSelection({appAppearance:'${template==='sunrise'?'dark':'light'}'}); pngScene.settings('${icon}')`)
           const choice = '[data-settings-field="image-template"] input[value="'+template+'"]'
-          await wait('document.querySelectorAll(".conversation-templates img").length===3 && [...document.querySelectorAll(".conversation-templates img")].every(e=>e.naturalWidth>0)', 'Three real template previews')
+          await wait('document.querySelectorAll(".conversation-templates img").length===6 && [...document.querySelectorAll(".conversation-templates img")].every(e=>e.naturalWidth>0)', 'Six real template previews')
           await click(choice)
           await wait(`document.querySelector('${choice}').checked`, 'Template selected')
           if (icon==='qingzhuan') {
@@ -381,7 +429,49 @@ app.whenReady().then(async () => {
                 await click('dialog [aria-label="Save PNG"]')
                 await wait('document.querySelector("dialog").innerText.includes("PNG saved")','Template saved')
                 assert.ok(bytes.equals(await readFile(join(out,subject+'.png'))),'Copy and save use the same selected template')
-                await click('dialog .image-annotation-editor__cancel')
+                if (template==='blueprint') {
+                  await run('pngScene.updateThemeSelection({appAppearance:"dark"})')
+                  win.setContentSize(390,650)
+                  await capture('preview-narrow')
+                  const annotate = `[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Annotate')`
+                  await run(`(${annotate}).click()`)
+                  await wait('!!document.querySelector(\'dialog [aria-label="Markup tool"]\')','Compact toolbar loaded')
+                  await click('dialog [aria-label="Markup tool"]')
+                  await wait('!!document.querySelector(".image-annotation-tools-menu")','Compact tool menu opens')
+                  await capture('preview-narrow-tools')
+                  assert.ok(await run(`(() => {const e=document.querySelector('.image-annotation-tools-menu [aria-label="Arrow"]'),r=e.getBoundingClientRect()
+                    return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`), 'Tool menu must be interactive inside modal preview')
+                  await click('.image-annotation-tools-menu [aria-label="Arrow"]')
+                  await wait('document.querySelector(\'dialog [aria-label="Markup tool"]\').innerText.includes("Arrow")', 'Choose markup tool')
+                  await click('dialog .image-annotation-editor__cancel')
+                  await wait(`!!(${annotate})`, 'Cancel returns to preview')
+                  assert.ok(await run('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth && document.querySelector(".png-export").scrollWidth<=document.querySelector(".png-export").clientWidth'), 'All actions fit narrow preview')
+                  const ready = `!!(${findButton}) && !(${findButton}).disabled`
+                  await run('document.querySelector("dialog input:checked").focus()')
+                  await key('ArrowLeft',37)
+                  await wait('document.querySelector("dialog input:checked").value==="bloom"','Keyboard selects the adjacent template')
+                  await click('dialog input[value="orbit"]')
+                  await wait(ready, 'Temporary selection ready')
+                  assert.ok(await run('document.querySelector("dialog img").src===('+JSON.stringify('data:image/png;base64,'+styles.orbit.toString('base64'))+')'), 'Temporary template changes the displayed PNG')
+                  await capture('preview-orbit-narrow')
+                  await run(`(${findButton}).click()`)
+                  await wait('document.querySelector("dialog").innerText.includes("PNG copied")','Temporary clipboard receipt')
+                  assert.ok(Buffer.from(copied.dataUrl.split(',')[1],'base64').equals(styles.orbit),'Temporary copy matches selected template')
+                  subject = 'temporary-orbit'
+                  await click('dialog [aria-label="Save PNG"]')
+                  await wait('document.querySelector("dialog").innerText.includes("PNG saved")','Temporary save receipt')
+                  assert.ok(styles.orbit.equals(await readFile(join(out,subject+'.png'))),'Temporary file matches selected template')
+                  await key('Escape',27)
+                  await wait('!document.querySelector("dialog")','Dismiss temporary preview')
+                  await run('pngScene.updateThemeSelection({appAppearance:"light"})')
+                  win.setContentSize(1080,760)
+                  await openActions()
+                  await click('[role=menuitem]',3)
+                  await wait(ready, 'Reopen after temporary selection')
+                  assert.ok(await run('document.querySelector("dialog input:checked").value==="blueprint"'),'Reopen starts with saved preference')
+                  await capture('preview-blueprint')
+                }
+                await click('dialog [aria-label="Close preview"]')
                 await wait('!document.querySelector("dialog")','Template preview dismissed')
               }
             }
