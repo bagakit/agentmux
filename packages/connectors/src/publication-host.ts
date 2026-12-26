@@ -81,14 +81,14 @@ export type PublicationHostOptions = { connections: ConnectionHost; bindings: Pu
 
 // Reading retained receipts never creates a worker, resumes sharing or schedules delivery.
 export function inspectDelivery(store: PublicationStore, value: ConnectionDeliveryOperationInput) {
-  const input = parseConnectionDeliveryParams('connection.delivery.inspect', value), original = store.inspect(input.operationId)
-  return { delivery: original ? store.delivery(original, input.includePresentation === true) : null }
+  const input = parseConnectionDeliveryParams('connection.delivery.inspect', value)
+  return { delivery: store.inspectDelivery(input.operationId, input.includePresentation === true) }
 }
 export function deliveryPage(store: PublicationStore, bindings: PublicationBindingsPort, value: ConnectionDeliveryListInput) {
   const input = parseConnectionDeliveryParams('connection.delivery.ls', value), binding = bindings.readExact(input.bindingId, input.bindingRevision)
   if (!binding || binding.connectionId !== input.connectionId) throw new AgentMuxError('The delivery audience does not match this exact Binding.', 'PUBLICATION_SOURCE_CONFLICT')
   const limit = input.limit ?? 30
-  const deliveries = store.list(binding, limit, input.after, input.order).map(operation => store.delivery(operation))
+  const deliveries = store.deliveries(binding, limit, input.after, input.order)
   return { binding, input, page: { deliveries, next: deliveries.length === limit ? deliveries.at(-1)!.operationId : null,
     coverage: store.coverage(binding, limit, input.afterContent) } }
 }

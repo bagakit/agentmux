@@ -1,4 +1,4 @@
-import { readPublication, rewriteCancelledImage } from './publication-cancelled-image.js'
+import { readPublication, rewriteCancelledImage, storeCancellation } from './publication-cancelled-image.js'
 import { connectionApplicationScope } from '@agentmux/core/connections'
 import { sourceReviewItems, recoveryRecordClosed } from './publication-source-review.js'
 import type { ConnectionSourceReview, ConnectionSourceReviewAction } from '@agentmux/core/connections'
@@ -197,6 +197,7 @@ function sameMediaSource(original: PublicationOperation, current: MediaSource): 
     same(original.event, current.event) && same(original.reference, current.reference) &&
     same(original.sourceRecords, current.sourceRecords) && same(original.sourceProofs, current.sourceProofs)
 }
+type EventMapping = { projectionId: string; records: ConversationItemRef[]; sourceProofs?: PublicationOperation['sourceProofs'] }
 type RepresentationIntent = { kind: 'representation'; projectionId: string } & PublicationContentPlan['pieces'][number]
 type LegacyRepresentationIntent = { kind: 'legacy-representation'; projectionId: string; record: ConversationItemRef; operations: string[]; text: string }
 type RepresentationRow = { ordinal: number; id: string; value: RepresentationIntent | LegacyRepresentationIntent }
@@ -464,8 +465,8 @@ export class PublicationStore {
   rewriteCancelledImage(operationId: string, format: 'shared-v1' | 'inline'): boolean {
     return this.transaction(() => rewriteCancelledImage(this.database, operationId, format))
   }
-  private read(row: Record<string, unknown> | undefined): PublicationOperation | null {
-    return row ? readPublication(this.database, row.operation_json as string, row.state as PublicationState) : null
+  private read(row: Record<string, unknown> | undefined, view: 'original' | 'projection' = 'original'): PublicationOperation | null {
+    return row ? readPublication(this.database, row.operation_json as string, row.state as PublicationState, view) : null
   }
   inspect(operationId: string): PublicationOperation | null {
     return this.read(this.database.prepare('SELECT operation_json, state FROM connector_publication_operation WHERE operation_id=?').get(operationId))
@@ -722,13 +723,23 @@ export class PublicationStore {
     return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} AND ordinal IN (SELECT MIN(ordinal) FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} GROUP BY projection_id) ORDER BY ordinal`).all().map(row => this.read(row)!)
   }
   list(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, limit = 30, after?: string, order: 'oldest' | 'newest' = 'oldest'): PublicationOperation[] {
+    return this.operationRows(boundary, limit, after, order).map(row => this.read(row)!)
+  }
+  deliveries(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, limit = 30, after?: string, order: 'oldest' | 'newest' = 'oldest'): ConnectionDelivery[] {
+    return this.operationRows(boundary, limit, after, order).map(row => this.delivery(this.read(row, 'projection')!))
+  }
+  inspectDelivery(operationId: string, includePresentation = false): ConnectionDelivery | null {
+    const row = this.database.prepare('SELECT operation_json, state FROM connector_publication_operation WHERE operation_id=?').get(operationId)
+    return row ? this.delivery(this.read(row, 'projection')!, includePresentation) : null
+  }
+  private operationRows(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, limit = 30, after?: string, order: 'oldest' | 'newest' = 'oldest') {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new AgentMuxError('Publication pages require a limit from 1 to 100.', 'INVALID_PUBLICATION_REQUEST')
     const cursor = after === undefined ? undefined : this.database.prepare('SELECT ordinal FROM connector_publication_operation WHERE binding_id=? AND binding_revision=? AND operation_id=?')
       .get(boundary.bindingId, boundary.revision, after)
     if (after !== undefined && !cursor) throw new AgentMuxError('The publication cursor belongs to another audience or operation.', 'INVALID_PUBLICATION_REQUEST')
     const direction = order === 'newest' ? 'DESC' : 'ASC', comparison = order === 'newest' ? '<' : '>'
     return this.database.prepare(`SELECT operation_json, state FROM connector_publication_operation WHERE binding_id=? AND binding_revision=?${cursor ? ` AND ordinal${comparison}?` : ''} ORDER BY ordinal ${direction} LIMIT ?`)
-      .all(boundary.bindingId, boundary.revision, ...(cursor ? [cursor.ordinal!] : []), limit).map(row => this.read(row)!)
+      .all(boundary.bindingId, boundary.revision, ...(cursor ? [cursor.ordinal!] : []), limit)
   }
   retainedCheckpoint(boundary: PublicationBoundary): ConversationCheckpoint | null {
     const saved = this.database.prepare('SELECT checkpoint_json FROM connector_publication_frontier WHERE binding_id=? AND binding_revision=? AND source_key=?').get(...scopeKey(boundary), 'unified')
@@ -1031,7 +1042,7 @@ export class PublicationStore {
   private retainLegacyRepresentation(boundary: PublicationBoundary, projectionId: string): void {
     if (this.representationRows(boundary, projectionId).length) return
     const operations = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal')
-      .all(projectionId).map(row => this.read(row)!).filter(operation => operation.effect === 'upsert' && operation.state !== 'cancelled' && operation.payload.kind === 'speech')
+      .all(projectionId).map(row => this.read(row, 'projection')!).filter(operation => operation.effect === 'upsert' && operation.state !== 'cancelled' && operation.payload.kind === 'speech')
     if (!operations.length) return
     const reference = operations[0]!.reference
     if (reference.source.kind !== 'native' && reference.source.kind !== 'captured') return
@@ -1238,14 +1249,13 @@ export class PublicationStore {
         const references = [unit.event.reference!, ...unit.records.map(r => r.reference!)]
         const keys = references.map(reference => 'projection-' + digest([...scopeKey(boundary), ...(reference.source.kind === 'native' ? [reference.source.providerId, reference.source.nativeSessionId, reference.source.recordId, 'speech'] : ['captured', reference.source.recordId, 'conversation'])]))
         const eventIds = [unit.event.id, ...(unit.event.coalesces ?? []).flatMap(edge => edge.fromEventIds)]
-        const represented = eventIds.flatMap(id => {
-          const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.kind')='event-representation' ORDER BY rowid DESC LIMIT 1").get(...scopeKey(boundary), 'event-' + digest(id))
-          return row ? [JSON.parse(String(row.decision_json)).projectionId as string] : []
-        })
+        const mappings = eventIds.map(id => this.eventMapping(boundary, id))
+        const previousEvent = mappings[0]
+        const represented = mappings.flatMap(mapping => mapping ? [mapping.projectionId] : [])
         const allowedEvents = new Set(eventIds), qualification = new Map<string, boolean>()
         const qualified = (projectionId: string) => {
           if (qualification.has(projectionId)) return qualification.get(projectionId)!
-          const original = this.latestProjection(projectionId) ?? this.latestProjection(projectionId + '-failure')
+          const original = this.projectionHead(projectionId) ?? this.projectionHead(projectionId + '-failure')
           const accepted = !original || (original.event ? allowedEvents.has(original.event.id) : (original.reference.source.kind === 'native' || original.reference.source.kind === 'captured') && references.some(reference => conversationRecordId(reference) === conversationRecordId(original.reference as ConversationItemRef)))
           qualification.set(projectionId, accepted); return accepted
         }
@@ -1267,13 +1277,21 @@ export class PublicationStore {
           plan = { ...acceptedPlan, pieces: plan.pieces.filter(piece => !ambiguous.has(conversationRecordId(piece.part.record))),
             origins: plan.origins.filter(origin => !ambiguous.has(conversationRecordId(origin.part.record))), gaps: [...plan.gaps, ...gaps], complete: false }
         }
-        const existing = [...new Set([...keys.filter(key => this.latestProjection(key) || this.latestProjection(key + '-failure')), ...represented])].filter(qualified)
+        const existing = [...new Set([...keys.filter(key => this.projectionHead(key) || this.projectionHead(key + '-failure')), ...represented])].filter(qualified)
         const projectionId = existing[0] ?? keys[0]!, coalesced = existing.filter(id => id !== projectionId)
         const mappingConflict = !qualified(projectionId)
-        // A later Core coalescence can be a payload no-op. Retain its exact
-        // representation link in the original decision owner without rewriting
-        // historical operations, prepared bytes or platform receipts.
-        if (!mappingConflict) this.saveDecision(boundary, 'event-' + digest(unit.event.id), unit.event.revision, { kind: 'event-representation', event: { id: unit.event.id, revision: unit.event.revision }, records: references, ...(plan.gaps.some(gap => gap.part) ? { sourceProofs: admissionProofs(unit) } : {}), projectionId })
+        // An unchanged payload can still acquire a new Core coalescence. A missing
+        // part also needs its original projection even before the first effect.
+        const event = { id: unit.event.id, revision: unit.event.revision }
+        const partGap = plan.gaps.some(gap => gap.part)
+        if (!mappingConflict && (existing.length || plan.pieces.length || plan.failure || partGap)) {
+          // The event revision identifies the witness that established the link.
+          // Parts, gaps and effects keep their own exact versions independently.
+          const sourceProofs = partGap ? admissionProofs(unit) : undefined
+          if (previousEvent?.projectionId !== projectionId || !same(previousEvent.records, references) ||
+              sourceProofs && !same(previousEvent.sourceProofs, sourceProofs))
+            this.saveEventMapping(boundary, event.id, encode({ kind: 'event-representation', event, records: references, sourceProofs, projectionId }))
+        }
         // A pending-content gap is superseded only when its replacement can actually queue.
         const pendingResolutions: number[] = []
         const coveredResources = new Set<ConnectionDeliveryGap>()
@@ -1299,7 +1317,7 @@ export class PublicationStore {
             else this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...d, state: 'resolved' }), Number(row.rowid))
           }
         }
-        this.saveDecision(boundary, 'scope-' + digest(unit.event.id), unit.event.revision, { kind: 'scope', event: { id: unit.event.id, revision: unit.event.revision }, excluded: plan.excluded })
+        if (plan.excluded.length) this.saveExclusions(boundary, event, plan.excluded)
         for (const gap of plan.gaps) {
           // Replay must also tag an existing resource row from an older writer.
           const covered = coveredResources.has(gap)
@@ -1328,7 +1346,7 @@ export class PublicationStore {
         if (admitted) for (const ordinal of pendingResolutions) this.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.state','resolved') WHERE rowid=?").run(ordinal)
         // A turn result supplements ordinary content. Its own fragment cannot replace
         // or withdraw a public answer that shares the accepted original event.
-        if (plan.failure || this.latestProjection(projectionId + '-failure')) this.queueRepresentation(boundary, projectionId + '-failure', unit,
+        if (plan.failure || this.projectionHead(projectionId + '-failure')) this.queueRepresentation(boundary, projectionId + '-failure', unit,
           { ...plan, text: '', pieces: [] }, options.fragmentBytes ?? 4096)
         this.projectOriginalMessages(boundary, unit, options.originals?.get(unit.event.id) ?? [], page.checkpoint, options.fragmentBytes ?? 4096, options.fragmentText)
         // Explicit Core coalescence moves only representation intent. Original
@@ -1344,6 +1362,33 @@ export class PublicationStore {
       this.database.prepare('UPDATE connector_publication_frontier SET checkpoint_json=? WHERE binding_id=? AND binding_revision=? AND source_key=?').run(encode(page.checkpoint), ...scopeKey(boundary), 'unified')
       if (recovering && recovery.phase === 'replaying' && page.coverage.some(coverage => coverage.source.kind === 'native' && coverage.current === 'complete-through-cut' && !coverage.gaps.length)) this.saveNativeRecovery(boundary, { ...recovery, phase: 'complete' })
     })
+  }
+  // Both page admission and later recovery follow the latest mapping for the same event.
+  private eventRead?: StatementSync
+  private eventMapping(boundary: PublicationBoundary, id: string): EventMapping | undefined {
+    this.eventRead ??= this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.kind')='event-representation' ORDER BY rowid DESC LIMIT 1")
+    const row = this.eventRead.get(...scopeKey(boundary), 'event-' + digest(id))
+    return row ? JSON.parse(String(row.decision_json)) : undefined
+  }
+  // Older writers can append a versioned row between two changes to our single
+  // mapping. Replacing just this slot gives both readers the newest rowid.
+  private eventWrite?: StatementSync
+  private saveEventMapping(boundary: PublicationBoundary, id: string, value: string): void {
+    this.eventWrite ??= this.database.prepare(`INSERT OR REPLACE INTO connector_publication_decision
+      (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+      VALUES (?,?,'unified',?,'current','content-accounted',?)`)
+    this.eventWrite.run(...scopeKey(boundary), 'event-' + digest(id), value)
+  }
+  private legacyExclusion?: StatementSync
+  private saveExclusions(boundary: PublicationBoundary, event: { id: string; revision: string }, excluded: ConversationContentRef[]): void {
+    const id = 'scope-' + digest(event.id)
+    // Reuse an exact pre-upgrade decision. Otherwise keep the first witness
+    // of each excluded set, independent of changes to other contributors.
+    this.legacyExclusion ??= this.database.prepare(`SELECT decision_json FROM connector_publication_decision
+      WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision=?`)
+    const legacy = this.legacyExclusion.get(...scopeKey(boundary), id, event.revision)
+    if (legacy && same(JSON.parse(String(legacy.decision_json))?.excluded, excluded)) return
+    this.saveDecision(boundary, id, digest(excluded), { kind: 'scope', event, excluded }, 'preserve')
   }
   /** A public captured span represents only its exact accepted native text wrapper. */
   private accountInputAliases(boundary: PublicationBoundary, units: readonly ConversationUnit[]): void {
@@ -1437,7 +1482,7 @@ export class PublicationStore {
     const prior = this.replyProjection(boundary, projectionId)
     if (recovering && exists) {
       const original = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal DESC')
-        .all(projectionId).map(row => this.read(row)!).find(operation => operation.effect === 'upsert' && operation.payload.kind === 'speech')
+        .all(projectionId).map(row => this.read(row, 'projection')!).find(operation => operation.effect === 'upsert' && operation.payload.kind === 'speech')
       return original?.payload.kind === 'speech' ? original.payload.replyMetadata : undefined
     }
     // Upgrades cannot enroll a previously frozen request, even when its source reappears.
@@ -1536,7 +1581,7 @@ export class PublicationStore {
   }
   /** False keeps the original qualification gap open. Existing valid coverage includes unchanged fragments. */
   private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs'], replyAddress?: true): boolean {
-    const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal').all(projectionId).map(row => this.read(row)!)
+    const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal').all(projectionId).map(row => this.read(row, 'projection')!)
     // An unresolved part never withdraws a prior complete platform representation.
     if (!plan.failure && !plan.text && !plan.resourceParts?.some(part => part.image || part.file) && !plan.complete) return false
     const payload = plan.failure ?? representation(plan.resourceParts ?? [{ text: plan.text }], plan.phase, plan.relay, '\n\n', plan.inputSubmission)
@@ -1593,10 +1638,28 @@ export class PublicationStore {
       const prior = previous.get(ordinal), body = parts[ordinal]
       if (prior?.state === 'pending' && prior.fragment.count < parts.length && ordinal < unchangedMedia && prior.fragment.count <= unchangedMedia) continue
       let retainedUploads: PublicationOperation['uploads']
-      if (body && prior?.effect === 'upsert' && (same(prior.payload, body) || sameMediaEffect(prior.payload, body))) {
+      // The same cancelled resource can be identified by its verified descriptor.
+      // Do not read, reconstruct or dispatch the cancelled payload to compare it.
+      const comparison = prior?.state === 'cancelled' && prior.payload.kind === 'image' &&
+        prior.payload.image.dataBase64 === '' && body?.kind === 'image'
+        ? { ...body, image: { ...body.image, dataBase64: '' } } : body
+      if (body && comparison && prior?.effect === 'upsert' && (same(prior.payload, comparison) || sameMediaEffect(prior.payload, comparison))) {
         const retired = prior.state === 'cancelled' || prior.state === 'superseded'
         const last = prior.uploads?.at(-1)
         if (prior.attempt !== undefined || last?.state === 'dispatching' || last?.state === 'unknown') continue
+        // A new reply snapshot can change the whole digest while the original part and its
+        // unresolved qualification are unchanged. A legacy contributor cannot qualify at
+        // dispatch. Keep the same recovery anchor until its original evidence is available.
+        if (prior.state === 'cancelled' && prior.reason === 'version-unavailable' && !last && !prior.prepared &&
+          prior.sourceRevision !== revision && (body.kind === 'image' || body.kind === 'file') &&
+          same(prior.event, event) && same(prior.target, target) && plan.rows?.some(row => row.value.kind === 'legacy-representation')) {
+          const retainedGap = this.database.prepare(`SELECT 1 FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified'
+            AND ${recoverableGapPredicate} AND json_extract(decision_json,'$.gap.reason')='version-unavailable'
+            AND json_extract(decision_json,'$.gap.part')=? AND json_extract(decision_json,'$.gap.event')=?
+            AND json_extract(decision_json,'$.gap.anchor.record')=? AND json_extract(decision_json,'$.gap.anchor.revision')=? LIMIT 1`)
+            .get(...scopeKey(boundary), encode(body.part), encode(event), encode(body.part.record), body.part.recordRevision)
+          if (retainedGap) return false
+        }
         if (!retired && (prior.state === 'pending' && prior.sourceRevision === revision ||
           ['confirmed', 'unknown', 'dispatching'].includes(prior.state) || last?.state === 'confirmed')) continue
         if (retired && last?.state === 'confirmed' && prior.bindingId === boundary.bindingId && prior.bindingRevision === boundary.revision &&
@@ -1688,7 +1751,7 @@ export class PublicationStore {
       }
       for (const message of value.messages) {
         const projectionId = 'a2a-original-' + digest([...scopeKey(boundary), boundary.executionHostId, boundary.agentSessionId, message.messageId])
-        if (this.latestProjection(projectionId)) continue
+        if (this.projectionHead(projectionId)) continue
         const plan: MaterializedPlan = { text: message.body, pieces: [], gaps: [], origins: [], excluded: [], complete: true }
         this.queueRepresentation(boundary, projectionId, unit, plan, fragmentBytes, undefined, [value.record], undefined, fragmentText, message.speaker, message)
       }
@@ -1721,13 +1784,13 @@ export class PublicationStore {
       if (!authorized()) throw new AgentMuxError('Original audience no longer authorizes this content.', 'PUBLICATION_NOT_AUTHORIZED')
       const row = this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.state')='unresolved'").get(...scopeKey(boundary), gap.gapId)
       if (!row || !same(JSON.parse(String(row.decision_json)).gap, gap)) return false
-      const represented = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.kind')='event-representation' ORDER BY rowid DESC LIMIT 1").get(...scopeKey(boundary), 'event-' + digest(event.id))
+      const represented = this.eventMapping(boundary, event.id)
       // The original event already has a retained projection even when all its
       // parts were gaps. Recovery updates that intent, never creates a second
       // event/message or substitutes a newer original record.
       if (!represented) return false
-      const { projectionId, records, sourceProofs } = JSON.parse(String(represented.decision_json)) as { projectionId: string; records: ConversationItemRef[]; sourceProofs?: PublicationOperation['sourceProofs'] }
-      const before = this.latestProjection(projectionId)?.operationId
+      const { projectionId, records, sourceProofs } = represented
+      const before = this.projectionHead(projectionId)?.operationId
       const question = plan.pieces.map(piece => questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined)
       if (!this.queueRepresentation(boundary, projectionId, unit, this.materialize(boundary, projectionId, unit, plan, [], undefined, records), fragmentBytes, event, records, question, fragmentText, speaker, undefined, metadataEnabled, typeof JSON.parse(String(row.decision_json)).nativeRecoveryId === 'string', sourceProofs)) return false
       this.saveOrigins(boundary, plan.origins)
@@ -1750,7 +1813,7 @@ export class PublicationStore {
         const closed = this.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.state','resolved') WHERE rowid=? AND json_extract(decision_json,'$.state')='unresolved'").run(Number(row.rowid))
         recovered ||= closed.changes > 0
       }
-      return recovered || before !== this.latestProjection(projectionId)?.operationId
+      return recovered || before !== this.projectionHead(projectionId)?.operationId
     })
   }
   versionUnavailable(boundary: PublicationBoundary, gap: ConnectionDeliveryGap, code: string): void {
@@ -1788,8 +1851,14 @@ export class PublicationStore {
         .run(operationId, next.projectionId, revision, next.fragment.ordinal, next.bindingId, next.bindingRevision, encode(next), next.state)
     })
   }
+  private projectionHead(projectionId: string): Pick<PublicationOperation, 'operationId' | 'event' | 'reference'> | null {
+    return this.read(this.latestRow(projectionId), 'projection')
+  }
   latestProjection(projectionId: string): PublicationOperation | null {
-    return this.read(this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? ORDER BY ordinal DESC LIMIT 1').get(projectionId))
+    return this.read(this.latestRow(projectionId))
+  }
+  private latestRow(projectionId: string) {
+    return this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? ORDER BY ordinal DESC LIMIT 1').get(projectionId)
   }
   confirmedMapping(projectionId: string): PublicationMapping | undefined {
     return this.read(this.database.prepare("SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? AND state='confirmed' ORDER BY ordinal DESC LIMIT 1").get(projectionId))?.mapping
@@ -1971,7 +2040,7 @@ export class PublicationStore {
       const reason = failures.some(f => f.reason === 'outside-conversation-scope') ? 'outside-conversation-scope' : failures.some(f => f.reason === 'private-content') ? 'private-content' : failures[0]!.reason
       for (const row of this.database.prepare("SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? AND source_revision=? AND state='pending'").all(operation.projectionId, operation.sourceRevision)) {
         const pending = this.read(row)!
-        if (pending.attempt === undefined) this.write({ ...pending, state: 'cancelled', reason })
+        if (pending.attempt === undefined) this.write(storeCancellation(this.database, { ...pending, state: 'cancelled', reason }))
       }
       // One frozen fragment may mix allowed and denied parts. Remove only the denied intent;
       // represented public parts get exact recoverable gaps, never silent completion.
