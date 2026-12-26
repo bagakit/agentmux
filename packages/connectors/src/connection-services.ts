@@ -9,6 +9,7 @@ import { ConnectionApiHost } from './connection-api.js'
 import { RoomBindingHost, type RoomBindingHostOptions } from './room-binding.js'
 import { RoomProvisioningHost } from './room-provisioning.js'
 import { deliveryPage, inspectDelivery, PublicationHost, type PublicationBindingsPort, type PublicationConversationPort } from './publication-host.js'
+import { prepareNewConnectionStorage, publicationMaintenance } from './publication-maintenance.js'
 import { PublicationStore } from './publication-store.js'
 import { sharedReplyPort } from './shared-reply.js'
 import { DurableIngressHost, type DurableIngressOptions } from './durable-ingress.js'
@@ -46,6 +47,7 @@ export async function createConnectionServices(options: { directory: string | un
   const adapters = options.adapters ?? createBuiltinConnectionAdapters(options.connectionProxy)
   let live: LiveServices | undefined, opening: Promise<LiveServices> | undefined, closed = false
   let directoryOwner: ConnectionDirectory | undefined, openingDirectory: Promise<ConnectionDirectory> | undefined
+  let maintenance: ReturnType<typeof publicationMaintenance> | undefined
   let backingUp: Promise<ConnectionBackupReceipt> | undefined, closing: Promise<void> | undefined
   const metadataListeners = new Set<(change: ChannelMetadataChange) => void>()
   const relayMetadata = (change: ChannelMetadataChange) => { for (const listener of metadataListeners) try { listener(change) } catch { /* Display notification does not own native intake. */ } }
@@ -69,6 +71,7 @@ export async function createConnectionServices(options: { directory: string | un
         }
         const path = join(directory, 'connections.sqlite')
         database = new DatabaseSync(path); await chmod(path, 0o600)
+        prepareNewConnectionStorage(database)
         const secrets = new ConnectionSecrets(database)
         const connections = new ConnectionHost({ database, secrets, adapters })
         connections.onChannelMetadataChanged(relayMetadata)
@@ -146,7 +149,8 @@ export async function createConnectionServices(options: { directory: string | un
       return receipts ??= new PublicationStore(directory.database,
         { readExact: (id, revision) => policyFor(directory).routing?.readExact(id, revision) ?? null },
         (bindingId, text) => policyFor(directory).moteChat?.quietGroupResponse(bindingId, text),
-        connectionId => directory.connections.readConfiguration(connectionId)?.config.queryReactions)
+        connectionId => directory.connections.readConfiguration(connectionId)?.config.queryReactions,
+        () => maintenance?.wake())
     } catch { throw new AgentMuxError('The original delivery records are unavailable.', 'CONNECTION_STORAGE_UNAVAILABLE') }
   }
   function ingressFor(directory: ConnectionDirectory) {
@@ -216,6 +220,10 @@ export async function createConnectionServices(options: { directory: string | un
         if (ingress) connections.ingress = ingress
         if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
         receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
+        if (publication && directory.lease !== undefined) {
+          maintenance = publicationMaintenance(directory.database, () => closed || !!backingUp)
+          maintenance.wake()
+        }
         return live = { ...directory, ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
       } catch (error) {
         receivers?.close(); publication?.close()
@@ -393,6 +401,7 @@ export async function createConnectionServices(options: { directory: string | un
     },
     secrets: { store: async (input, assertCurrent) => (await directoryServices()).secrets.store(input, assertCurrent), inspect: async operationId => (await directoryServices()).secrets.inspect(operationId) },
     close: () => closing ??= (async () => {
+      maintenance?.close(); maintenance = undefined
       closed = true; if (recovery) clearInterval(recovery); metadataListeners.clear()
       const failures: unknown[] = []
       for (const cancel of [() => live?.receivers?.close(), () => ingressOwner?.close(), () => live?.publication?.close()]) {

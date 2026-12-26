@@ -3,6 +3,7 @@ import { cancelledImageReplacement, readPublication } from './publication-cancel
 
 type Format = 'shared-v1' | 'inline'
 const operations = 'connector_publication_operation'
+const imageProgress = 'connector_publication_image_progress'
 const identifier = (name: string) => '"' + name.replaceAll('"', '""') + '"'
 
 function requireMatch(ok: unknown): asserts ok {
@@ -87,9 +88,12 @@ export function copyPublicationStorage(source: DatabaseSync, db: DatabaseSync, f
     if (table === 'sqlite_sequence') continue
     changed += copyTable(source, db, table, format, checkSpace)
   }
+  // A downgrade expands old rows behind this cursor. Only reset the derived
+  // maintenance position in the candidate, never the delivery frontier.
+  if (format === 'inline' && tables.includes(imageProgress))
+    db.exec(`UPDATE main.${imageProgress} SET ordinal=0 WHERE id=1`)
   if (tables.includes('sqlite_sequence')) db.exec(`DELETE FROM main.sqlite_sequence;
     INSERT INTO main.sqlite_sequence(rowid,name,seq) SELECT rowid,name,seq FROM original.sqlite_sequence`)
-  if (!changed) throw new Error('No eligible cancelled image changes.')
   return changed
 }
 
@@ -137,6 +141,8 @@ export function verifyPublicationStorage(source: DatabaseSync, db: DatabaseSync,
     requireMatch(count === source.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n)
     records += Number(count)
     const equal = tableColumns(source, name).map(c => {
+      if (name === imageProgress && format === 'inline' && c === '"ordinal"')
+        return `b.ordinal IS (CASE WHEN a.id=1 THEN 0 ELSE a.ordinal END)`
       if (name === operations && c === '"operation_json"') return `typeof(a.${c})='text' AND typeof(b.${c})='text'`
       return `typeof(a.${c})=typeof(b.${c}) AND a.${c} COLLATE BINARY IS b.${c}`
     })

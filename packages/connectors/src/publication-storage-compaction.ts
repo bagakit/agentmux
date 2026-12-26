@@ -68,9 +68,14 @@ export function preparePublicationCompaction(root: string, format: 'shared-v1' |
   let temporary: { path: string; ino: bigint; dev: bigint } | undefined
   try {
     source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA cache_size=-4096; PRAGMA mmap_size=0')
-    const settings = ['page_size', 'auto_vacuum', 'user_version', 'application_id']
+    const settings = ['page_size', 'user_version', 'application_id']
     const read = (db: DatabaseSync, key: string) => db.prepare('PRAGMA main.' + key).get()![key]
     check(read(source, 'encoding') === 'UTF-8')
+    // Only a new candidate can acquire SQLite's pointer map. Never try to
+    // retrofit the active file, or change the policy of an inline rollback.
+    const oldMode = read(source, 'auto_vacuum')
+    const upgrade = format === 'shared-v1' && oldMode === 0
+    const vacuum = upgrade ? 2 : oldMode
     const limit = Math.floor(budget / Number(read(source, 'page_size')))
     check(limit > 0)
     const stage = mkdtempSync(join(root, 'build-'))
@@ -87,9 +92,14 @@ export function preparePublicationCompaction(root: string, format: 'shared-v1' |
       // compared, synced and linked. Never turn off journalling on the source.
       db.exec('PRAGMA main.journal_mode=OFF; PRAGMA foreign_keys=OFF')
       db.exec(`PRAGMA main.page_size=${read(source, 'page_size')}; PRAGMA main.max_page_count=${limit}`)
+      db.exec(`PRAGMA main.auto_vacuum=${vacuum}`)
       for (const k of settings.slice(1)) db.exec(`PRAGMA main.${k}=${read(source, k)}`)
       db.exec('BEGIN')
       changed = copyPublicationStorage(source, db, format, () => allowance(root))
+      // The live owner may have already converted the last duplicate. In a
+      // legacy file those pages are reusable but cannot be returned in place.
+      if (!changed && !(upgrade && Number(read(source, 'freelist_count')) > 0))
+        throw new Error('No eligible cancelled image changes.')
       db.exec('COMMIT')
       db.exec('PRAGMA main.journal_mode=' + mode)
     } finally { db.close() }
@@ -99,8 +109,9 @@ export function preparePublicationCompaction(root: string, format: 'shared-v1' |
     let result
     try {
       checkDB.exec('PRAGMA query_only=ON')
-      check(settings.every(k => read(source, k) === read(checkDB, k)))
+      check(read(checkDB, 'auto_vacuum') === vacuum && settings.every(k => read(source, k) === read(checkDB, k)))
       result = verifyPublicationStorage(source, checkDB, format, changed)
+      check(changed || result.shared > 0)
     } finally { checkDB.close() }
     check(journal(candidate) === mode && isDeepStrictEqual(readdirSync(stage), ['copy.sqlite']))
     const built = stamp(candidate)

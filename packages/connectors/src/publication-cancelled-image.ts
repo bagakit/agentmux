@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from '@agentmux/core'
-import { sameConnectionApplication } from '@agentmux/core/connections'
+import { parseConnectionApplication, sameConnectionApplication } from '@agentmux/core/connections'
 import type { PublicationOperation } from './publication-store.js'
 
 // The first operation in a projection slot can never itself reference another
@@ -41,8 +41,16 @@ function first(db: DatabaseSync, op: Stored) {
 
 function sharedImage(db: DatabaseSync, op: Stored): Stored | undefined {
   if (op.cancelledImageV1 !== undefined || op.payload.kind !== 'image') return
+  // Missing identities can compare equal in legacy rows. Only create a new
+  // reference with a known audience. Existing references must remain readable.
+  try { parseConnectionApplication(op.target?.application) } catch { return }
+  const ids = [op.operationId, op.bindingId, op.projectionId, op.target.connectionId, op.target.externalConversationId]
+  if (ids.some(value => typeof value !== 'string' || !value.trim())
+    || !Number.isSafeInteger(op.bindingRevision) || op.bindingRevision < 1
+    || !Number.isSafeInteger(op.fragment?.ordinal) || op.fragment.ordinal < 0
+    || (op.publicationScope !== 'future-native-user-facing' && op.publicationScope !== 'future-shared-conversation')) return
   const original = first(db, op)
-  if (!original || original.data !== op.payload.image.dataBase64) return
+  if (!original || typeof original.id !== 'string' || !original.id.trim() || original.data !== op.payload.image.dataBase64) return
   const link = { cancelledImageV1: original.id }
   // The link adds one property and a comma. Only the ASCII base64 disappears.
   if (Buffer.byteLength(JSON.stringify(link)) - 1 >= original.data.length) return

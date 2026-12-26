@@ -294,7 +294,8 @@ export class PublicationStore {
 
   constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>,
     private readonly quietGroupResponse?: (bindingId: string, text: string) => string | undefined,
-    readonly queryReactionPolicy?: (connectionId: string) => import('@agentmux/core/connections').ConnectionQueryReactions | undefined) {
+    readonly queryReactionPolicy?: (connectionId: string) => import('@agentmux/core/connections').ConnectionQueryReactions | undefined,
+    private readonly onSharedImage?: () => void) {
     database.exec(`
       CREATE TABLE IF NOT EXISTS connector_publication_native_version_gap (
         binding_id TEXT NOT NULL, binding_revision INTEGER NOT NULL, record_key TEXT NOT NULL, revision TEXT NOT NULL,
@@ -1990,7 +1991,8 @@ export class PublicationStore {
   }
   qualifyPending(boundary: PublicationBoundary, operation: PublicationOperation,
     originals: ReadonlyMap<string, { unit: ConversationUnit; frontier: ConversationCheckpoint; resolved: ReadonlyMap<string, ResolvedPublicationPart> }>, frontier: ConversationCheckpoint): 'qualified' | 'cancelled' | 'unavailable' {
-    return this.transaction(() => {
+    let shared = false
+    const result = this.transaction(() => {
       const current = this.inspect(operation.operationId)
       if (!current || current.state !== 'pending' || !same(current, operation)) return 'unavailable'
       if (operation.payload.kind === 'failure') {
@@ -2040,7 +2042,11 @@ export class PublicationStore {
       const reason = failures.some(f => f.reason === 'outside-conversation-scope') ? 'outside-conversation-scope' : failures.some(f => f.reason === 'private-content') ? 'private-content' : failures[0]!.reason
       for (const row of this.database.prepare("SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? AND source_revision=? AND state='pending'").all(operation.projectionId, operation.sourceRevision)) {
         const pending = this.read(row)!
-        if (pending.attempt === undefined) this.write(storeCancellation(this.database, { ...pending, state: 'cancelled', reason }))
+        if (pending.attempt === undefined) {
+          const stored = storeCancellation(this.database, { ...pending, state: 'cancelled', reason })
+          this.write(stored)
+          if (stored.cancelledImageV1) shared = true
+        }
       }
       // One frozen fragment may mix allowed and denied parts. Remove only the denied intent;
       // represented public parts get exact recoverable gaps, never silent completion.
@@ -2060,6 +2066,8 @@ export class PublicationStore {
       }
       return 'cancelled'
     })
+    if (shared) try { this.onSharedImage?.() } catch { /* The cancellation is already durable. */ }
+    return result
   }
   claimResourceUpload(operationId: string, authorized: () => boolean, purpose: 'content' | 'avatar' = 'content', inFlight?: (operationId: string, attempt: number) => boolean): PublicationOperation | null {
     return this.transaction(() => {
