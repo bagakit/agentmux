@@ -4,6 +4,7 @@ import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied, type ContextPageRunner, type HookSubscription } from './context/store.js'
 import { AgentMuxError, sameAutomationHookContext, type UserContextCaller, type UserContextResultMap } from '@agentmux/core'
+import { canTriage } from './automation-triage.js'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookRule, AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
@@ -84,6 +85,10 @@ export class AutomationJournal {
     if (agent && !sub.receiving) denied()
     this.position(input.target,mote,row.subscription)
     return readMatches(this.db,input,sub)
+  }
+
+  installRules() {
+    this.db.exec(schema + (this.installed() ? '' : subscriptionWindow + ';') + ruleSchema)
   }
 
   private installed() {
@@ -187,12 +192,17 @@ export class AutomationJournal {
       if (params.expectedContext && !sameAutomationHookContext(params.expectedContext, context))
         throw new AgentMuxError('Review the subscription. Its receiving or access settings changed.', 'INVALID_CONTROL_REQUEST')
       const executable = canExecute(subscription)
-      if (params.rule || params.delegated !== undefined) {
-        db.exec(schema + (this.installed() ? '' : subscriptionWindow + ';') + ruleSchema)
+      if (params.followUp) {
+        const rules = this.rules
+        if (!rules || !subscription.receiving || params.followUp.action==='renew' && !executable) denied()
+        rules.followUp(subscription,params.followUp,agent)
+        cancelled = true
+      } else if (params.rule || params.delegated !== undefined) {
+        if (params.rule?.triage && (agent || !context || enabled && !canTriage(subscription,context.retention,params.rule.event))) denied()
+        this.installRules()
         cancelled = this.rules!.configure(params,executable,agent,subscription.receiving)
         changed = true
-      }
-      if (!params.rule && params.delegated === undefined) {
+      } else {
         if (enabled) {
           if (!this.installed()) db.exec(schema + subscriptionWindow)
           changed = !!db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through).changes
@@ -200,7 +210,7 @@ export class AutomationJournal {
       }
       const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
       return { subscriptionId, source: subscription.source, enabled: recording, ...(context && {context}),
-        ...this.rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {}) }
+        ...this.rules?.describe(subscriptionId,executable,agent) ?? (!agent && executable ? {executable,delegated:false,rules:[]} : {}) }
     })
     const grant = { target, subscriptionId, source: saved.source }
     if (changed) this.changes.grant('hook', grant)

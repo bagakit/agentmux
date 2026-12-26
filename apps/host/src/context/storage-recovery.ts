@@ -39,6 +39,8 @@ function disableRecoveredContextAuthority(db: DatabaseSync) {
     if (tables.has('personal_search_epoch')) db.exec('DROP TABLE personal_search_epoch')
     if (tables.has('subscriptions')) db.exec('UPDATE subscriptions SET active=0')
     if (tables.has('context_delivery')) db.exec('UPDATE context_delivery SET receiving=0')
+    if (tables.has('hook_intakes')) db.exec("UPDATE hook_intakes SET due=NULL,body=json_set(body,'$.policy.enabled',json('false'))")
+    if (tables.has('hook_intake_sources')) db.exec("UPDATE hook_intake_sources SET expires=NULL,backfill=NULL")
     if (tables.has('context_hooks')) db.exec('DELETE FROM context_hooks')
     if (tables.has('hook_watches')) db.exec('DELETE FROM hook_watches')
     if (tables.has('hook_delegates')) db.exec('DELETE FROM hook_delegates')
@@ -58,7 +60,8 @@ function disableRecoveredContextAuthority(db: DatabaseSync) {
         let body: Record<string, unknown>
         try { body = JSON.parse(row.body) as Record<string, unknown> }
         catch { body = {} }
-        if (Object.hasOwn(body, 'conversationEnabled')) body.conversationEnabled = false
+        if (Object.hasOwn(body, 'triageEnabled')) body.triageEnabled = false
+        else if (Object.hasOwn(body, 'conversationEnabled')) body.conversationEnabled = false
         else body.enabled = false
         update.run(JSON.stringify(body), row.id)
       }

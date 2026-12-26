@@ -10,7 +10,7 @@ import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { sourceKey } from '../human/sources.js'
 import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
-import { humanChannels, supportsDiscovery, supportsSend } from '../connectors/human.js'
+import { documentAutomationEvents, humanChannels, supportsDiscovery, supportsSend } from '../connectors/human.js'
 import type { createMoteContext } from '../mote/index.js'
 import { moteTargetKey } from '../../mote-main-observation.js'
 import { denied, ContextStore } from '../store.js'
@@ -42,10 +42,19 @@ export class ContextMux implements UserContextPort {
     this.checks.wake()
   }
 
-  automationChannel(adapterId:string) {
+  automationChannel(adapterId:string):UserContextChannel {
     const channel = this.adapters.channel(adapterId, true)
     if (!this.supportsAutomation(adapterId)) denied()
-    return channel
+    if (!isDocumentOnlyChannel(channel.capabilities)) return channel
+    // A document observer may expose a live cursor. Neither a conflicting
+    // declaration nor extra methods authorize chat discovery or reactions.
+    return {
+      adapterId, capabilities: channel.capabilities!, automationEvents: documentAutomationEvents(channel),
+      account: channel.account.bind(channel), collect: channel.collect.bind(channel),
+      ...(channel.selfSenderId && { selfSenderId: channel.selfSenderId.bind(channel) }),
+      ...(channel.openWindow && { openWindow: channel.openWindow.bind(channel) }),
+      ...(channel.openLiveWindow && { openLiveWindow: channel.openLiveWindow.bind(channel) })
+    }
   }
   supportsAutomation(adapterId:string) {
     return this.adapters.supportsAutomation(adapterId)
@@ -56,6 +65,7 @@ export class ContextMux implements UserContextPort {
   }
   close() { this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
+  isTemporary(id:string) { return this.store.intake.isTemporary(id) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
   private readonly project = (adapterId: string, event: ContextSignal) => this.adapters.messageParts(adapterId,event,'structured')
 
@@ -66,6 +76,14 @@ export class ContextMux implements UserContextPort {
       ...(rich && { canReadRichHistory: rich }),
       ...(rich && this.adapters.canPreviewImages(saved.source.adapterId) && { canPreviewImages: true as const }),
       ...(this.adapters.canCollectTopic(saved.source.adapterId) && {canCollectTopic:true as const}), ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
+  }
+
+  addDiscoveredSource(source:UserContextParamsMap['context.source']['source'], continuous:boolean) {
+    return this.saveSource({source,enabled:true,createOnly:true,retention:'full',continuous,initialHistory:'all'})
+  }
+
+  collectDiscoveredPage(source:UserContextParamsMap['context.source']['source'],expectedRevision:string,caller:UserContextCaller) {
+    return this.human.personal({source,expectedRevision},caller,'manual')
   }
 
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {

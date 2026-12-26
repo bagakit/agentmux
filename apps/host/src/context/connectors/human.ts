@@ -44,9 +44,13 @@ export function supportsReactions(channel: UserContextChannel) {
     (channel.inlineReactions === true || typeof channel.messageReactions === 'function')
 }
 
+export function documentAutomationEvents(channel: UserContextChannel) {
+  return channel.automationEvents?.filter(event => event === 'document' || event === 'document-mention') ?? []
+}
+
 function supportsAutomation(channel: UserContextChannel) {
   return !!channel.capabilities?.includes('automation') && !channel.capabilities.includes('on-demand') &&
-    (!isDocumentOnlyChannel(channel.capabilities) || !!channel.automationEvents?.includes('document'))
+    (!isDocumentOnlyChannel(channel.capabilities) || documentAutomationEvents(channel).length > 0)
 }
 
 function capabilities(channel: UserContextChannel): ContextCapability[] {

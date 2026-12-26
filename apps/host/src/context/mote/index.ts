@@ -11,6 +11,7 @@ export type MoteContextOptions = {
 }
 
 type Subscriptions = UserContextPort & {
+  isTemporary?(subscriptionId:string): boolean
   hasSubscriptions(target: MotePreferencesTarget): boolean
   receiving(subscriptionId: string, revision?: number): boolean
 }
@@ -162,7 +163,7 @@ export function createMoteContext(options: MoteContextOptions) {
       do {
         const page: UserContextResultMap['context.ls'] = await owner.call('context.ls', { target, ...(after ? { after } : {}) }, caller)
         for (const { subscriptionId, receiving, deliveryRevision } of page.subscriptions) {
-          if (receiving === false) continue
+          if (receiving === false || owner.isTemporary?.(subscriptionId)) continue
           if (inFlight < parallelSources) inFlight++
           else await new Promise<void>(resolve => waiting.push(resolve))
           signal.throwIfAborted()

@@ -1,4 +1,4 @@
-import { AgentMuxError, type ContextSubscription, type AutomationHookReceipt, type UserContextCaller, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, isDocumentOnlyChannel, type ContextSubscription, type AutomationHookReceipt, type UserContextCaller, type UserContextChannel } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { AutomationHookRule } from '@agentmux/core'
@@ -8,7 +8,9 @@ import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatch
 import { supportsRange } from './context/connectors/human.js'
 import { verifiedPage } from './context/human/index.js'
 import { sourceKey } from './context/human/sources.js'
+import { IntakeRunner } from './automation-intake.js'
 import { scopeKey } from './automation-hook-journal.js'
+import { collectReactions, recheckReactions } from './automation-reactions.js'
 import { liveIntervalMs, type AutomationRules } from './automation-rules.js'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import type { ContextMux } from './context/amux/index.js'
@@ -77,7 +79,11 @@ export class HookRunner {
   constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
     private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
     private readonly privateAgent:MoteContextOptions['assertPrivateAgent'],
-    private readonly automation = new AutomationRuntime()) {}
+    private readonly automation = new AutomationRuntime()) {
+    this.intake = new IntakeRunner(store,owner,authorize,this.stop.signal)
+  }
+
+  readonly intake: IntakeRunner
 
   async validateDestination(target:MotePreferencesTarget,rule:AutomationHookRule,caller:UserContextCaller) {
     if (!this.destination?.threads.validateDestination)
@@ -145,11 +151,13 @@ export class HookRunner {
 
   async poll() {
     if (!this.destination || this.stop.signal.aborted || !this.store.exists) return
+    const intake = this.intake.tick(async()=>this.destination?.threads.readInputEpoch?.())
+    if (intake) this.wake()
     const rules = this.store.hooks.rules
-    if (!rules) return
+    if (!rules) { await intake; return }
     const now = Date.now()
     const batches = rules.preparing(now)
-    if (!rules.active() && !batches.length) return
+    if (!rules.active() && !batches.length) { await intake; return }
     this.wake()
     const tasks:Promise<void>[] = []
     const {threads} = this.destination
@@ -192,7 +200,7 @@ export class HookRunner {
       }
       tasks.push(this.deliver(rules,batch,this.destination))
     }
-    await Promise.all(tasks)
+    await Promise.all([...tasks,intake])
   }
 
   private async inspectSubmission(rules:AutomationRules,batch:ReturnType<AutomationRules['submitted']>[number],threads:HookDestination['threads']) {
@@ -237,6 +245,9 @@ export class HookRunner {
       const {subscription:sub,mote} = await this.grant(id)
       const adapter = this.owner.automationChannel(sub.source.adapterId)
       await check()
+      const documents = isDocumentOnlyChannel(adapter.capabilities)
+      const automationEvents = rules.enabledEvents(id).filter(event => !documents || adapter.automationEvents?.includes(event))
+      if (!automationEvents.length) return versionUnavailable()
       if (cursor === null && adapter.openWindow) {
         const first = adapter.openLiveWindow?.(sub.source,since) ?? adapter.openWindow(sub.source,null)
         rules.freeze(id,null,first)
@@ -245,16 +256,18 @@ export class HookRunner {
       const start = cursor
       // A fetch is shareable only for the same verified account, conversation and frozen cut.
       // Each consumer retains its own watch, authorization recheck and commit transaction.
-      const pageKey=JSON.stringify([sourceKey(sub.source),start,start===null ? since : null])
+      const pageKey=JSON.stringify([sourceKey(sub.source),start,start===null ? since : null,automationEvents])
       let fetch=this.pages.get(pageKey)
       if (!fetch) {
-        fetch=adapter.collect({...sub.source},start,check,signal,{automation:true})
+        fetch=adapter.collect({...sub.source},start,check,signal,{automation:true,automationEvents})
           .finally(()=>this.pages.delete(pageKey))
         this.pages.set(pageKey,fetch)
       }
       const page = await fetch
       await check()
       const {events}=verifiedPage(page, start, null, adapter.capabilities)
+      if (documents && events.some(event => event.automationEvent && !adapter.automationEvents?.includes(event.automationEvent)))
+        return versionUnavailable()
       if (page.automationIssue) {
         rules.changes(sub,events)
         rules.postpone(id,cursor,'Native event classification unavailable. Verify conversation type and account permissions.',Date.now()+60000)
@@ -266,7 +279,15 @@ export class HookRunner {
         inputEpoch = await this.destination!.threads.readInputEpoch?.()
         await check()
       }
-      rules.page(sub,scopeKey(sub.target,mote),cursor,page.cursor,page.more,events,inputEpoch)
+      const scope=scopeKey(sub.target,mote)
+      const admission=rules.page(sub,scope,cursor,page.cursor,page.more,events,inputEpoch,
+        adapter.selfSenderId?.(sub.source.accountId) ?? sub.source.accountId,
+        page.automationWarning ? 'Some native events could not be checked. Review access for this source.' : undefined)
+      if (!page.more && admission.advance && automationEvents.includes('reaction'))
+        await collectReactions(adapter,rules,sub,scope,async()=>{
+          await this.grant(id)
+          if(!this.store.receiving(id,revision)) denied()
+        },this.stop.signal,async()=>this.destination!.threads.readInputEpoch?.())
     } catch (error) {
       if (this.stop.signal.aborted || !this.store.receiving(id,revision)) return
       if (cursor && more && error instanceof AgentMuxError && error.code==='CONTEXT_CONTINUATION_INVALID') {
@@ -286,9 +307,14 @@ export class HookRunner {
    * Reuse the channel's range reader without touching any collection cursor. */
   private async recheck(rules:AutomationRules,batch:Batch,sub:ContextSubscription,check:()=>Promise<void>) {
     const adapter = this.owner.automationChannel(sub.source.adapterId)
+    if (isDocumentOnlyChannel(adapter.capabilities) && !adapter.automationEvents?.includes(batch.event))
+      return versionUnavailable()
+    const commentId = batch.event==='document-mention' ? rules.commentId(batch) : undefined
+    if (batch.event==='reaction' && rules.triage(batch,rules.rule(batch))?.triggered)
+      await recheckReactions(adapter,rules,sub,batch.id,check,this.stop.signal)
     const capabilities = adapter.capabilities
-    if (!capabilities?.some(c=>c==='edits' || c==='deletions')) return true
-    if (!supportsRange(adapter)) return versionUnavailable()
+    if (!commentId && !capabilities?.some(c=>c==='edits' || c==='deletions')) return true
+    if (!commentId && !supportsRange(adapter)) return versionUnavailable()
     // A frozen batch owns these cursors. Never keep response bodies, promises
     // or credentials. A failure, eviction or restart simply rechecks from zero.
     const state: VersionCheck = this.versions.get(batch.id) ?? { after:0, groups:[], turns:1, protectedTurns:2 }
@@ -332,19 +358,25 @@ export class HookRunner {
       const group = state.groups[0]!
       const range = {from:group[0]!.at,to:group.at(-1)!.at+1}
       if (!state.window) {
-        const cursor = adapter.openWindow(sub.source,null,range)
+        const cursor = commentId ? '' : adapter.openWindow!(sub.source,null,range)
         const expected = new Map(group.map(item=>[item.id,item]))
         state.window = {cursor, checkpoint:cursor, pages:0, expected, missing:new Set(expected.keys())}
       }
       const window = state.window
       await current()
-      const result = await adapter.collect({...sub.source},window.cursor,current,signal)
+      const result = commentId
+        ? await adapter.collect({...sub.source},window.cursor || null,current,signal,
+          {automation:true,automationEvents:['document-mention'],commentId})
+        : await adapter.collect({...sub.source},window.cursor,current,signal)
       await current()
-      const page = verifiedPage(result, window.cursor, range, adapter.capabilities)
+      if (commentId && result.automationIssue) return versionUnavailable()
+      const page = verifiedPage(result, window.cursor, commentId ? null : range, adapter.capabilities)
       // Apply confirmed edits and tombstones even if the continuation loops.
       const issue = rules.changes(sub,page.events.filter(event=>{
         const hit = window.expected.get(event.id)
         if (!hit || event.at!==hit.at || event.senderId!==hit.sender) return false
+        if (commentId && !event.deleted && !event.edited &&
+          (event.automationEvent!=='document-mention' || event.threadId!==commentId)) return false
         window.missing.delete(event.id)
         return true
       }))
@@ -410,7 +442,12 @@ export class HookRunner {
                 action:sequence===undefined?'hits':'hit',request:JSON.stringify({...receipt,sequence})})
             : rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
                 request:JSON.stringify(receipt),access:rule.access}) : ''
-          const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId,
+          const triage = rules.triage(batch,rule)
+          const request = {target:sub.target,subscriptionId:sub.subscriptionId,enabled:true,followUp:{receiptId:id,action:'stop'}}
+          const instructions = triage ? '\n'+renderAmuxProtocol('schedule-input','mote-event-triage',{
+            following:String(triage.following || 'none'),observingUntil:String(triage.observingUntil || 'none'),request:JSON.stringify(request)}) : ''
+          const prompt = [rule.prompt,triage?.prompt,note+guide+instructions].filter(Boolean).join('\n\n')
+          const result = await dispatch(work,prompt,{scheduleId,occurrenceAt,operationId,
             ...(batch.inputEpoch != null && { inputEpoch:batch.inputEpoch }),
             ...(batch.status === 'unknown' && { recheck:'pending' })},check,false,path,
             undefined,undefined,undefined,async agentSessionId => {

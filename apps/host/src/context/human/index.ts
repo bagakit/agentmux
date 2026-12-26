@@ -258,7 +258,7 @@ export function verifiedPage(result:Awaited<ReturnType<UserContextChannel['colle
   // Classification is all-or-nothing. Established edits and tombstones still
   // carry a usable native version when that optional observation failed.
   const events = result.automationIssue
-    ? result.events.map(({automationEvent:_, ...event})=>parseContextSignal(event))
+    ? result.events.map(({automationEvent:_, automationKey:_key, ...event})=>parseContextSignal(event))
     : result.events.map(parseContextSignal)
   if (isDocumentOnlyChannel(capabilities) && events.some(event => event.kind !== 'document'))
     throw new AgentMuxError('Expected document metadata. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')

@@ -8,17 +8,22 @@ import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import type { ContextPageRunner, ContextQuotaAdmission } from './context/store.js'
 
+import { canTriage, changeObservation, installTriage, selectMatter, textRequired, type Matter } from './automation-triage.js'
+import { ReactionWatch, reactionSchema } from './automation-reactions.js'
+
 export const liveIntervalMs = 15000
 type Settings = AutomationHookParamsMap['automation.hook']
 type Rule = AutomationHookRule & { enabled:boolean }
 // A Host predating conversation destinations reads only enabled. It must never
 // interpret a missing thread policy as permission to start a new Thread.
 function encodeRule({ enabled, ...fields }: Rule) {
+  if (fields.triage) return JSON.stringify({...fields,triageEnabled:enabled})
   return JSON.stringify(fields.destination || fields.thread === 'per-occurrence'
     ? { ...fields, conversationEnabled:enabled } : { ...fields, enabled })
 }
 export function decodeRule(body: string): Rule {
-  const { conversationEnabled, ...rule } = JSON.parse(body)
+  const { conversationEnabled, triageEnabled, ...rule } = JSON.parse(body)
+  if (triageEnabled !== undefined) return { ...rule, enabled:triageEnabled }
   return conversationEnabled === undefined ? rule : { ...rule, enabled:conversationEnabled }
 }
 type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number; managed:number }
@@ -30,6 +35,7 @@ const conflict = (): never => { throw new AgentMuxError('Read the current event 
 // Every delegation permits count-only Threads. Sending to the private Main and
 // reading matches in a dedicated Thread are separate choices, never additive.
 function permits(rule:AutomationHookRule, scope:DelegatedHookObservation | null | undefined) {
+  if (rule.triage) return false
   if (rule.destination) return rule.destination.kind === 'mote' && scope === 'main'
   if (!rule.access) return true
   return rule.thread === 'reuse' && (scope === 'around' || scope === 'hits' && rule.access === 'hits')
@@ -40,7 +46,10 @@ function permits(rule:AutomationHookRule, scope:DelegatedHookObservation | null 
 export const hookFactSchema = `
   CREATE INDEX IF NOT EXISTS hook_versions ON hook_hits(seq,batch);
   CREATE TABLE IF NOT EXISTS hook_inputs (
-    id INTEGER PRIMARY KEY REFERENCES hook_batches(id), inputEpoch TEXT, inputKey TEXT);`
+    id INTEGER PRIMARY KEY REFERENCES hook_batches(id), inputEpoch TEXT, inputKey TEXT);
+  CREATE TABLE IF NOT EXISTS hook_reply_hits (
+    batch INTEGER NOT NULL REFERENCES hook_batches(id), seq INTEGER NOT NULL, PRIMARY KEY(batch,seq)) WITHOUT ROWID;
+  ${reactionSchema}`
 
 /** Older recipient checks could leave a positive deadline on a frozen batch.
  * Only repair preparations with an active watch and no submission evidence.
@@ -74,7 +83,7 @@ export const ruleSchema = `
   CREATE INDEX IF NOT EXISTS hook_preparing ON hook_batches(rule) WHERE status='unknown' AND due<0;
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
   CREATE TABLE IF NOT EXISTS hook_hits (subscription TEXT NOT NULL, seq INTEGER NOT NULL, batch INTEGER NOT NULL,
-    PRIMARY KEY(subscription,seq));
+    PRIMARY KEY(subscription,seq,batch));
   CREATE INDEX IF NOT EXISTS hook_members ON hook_hits(batch,seq);
   ${hookFactSchema}`
 
@@ -84,7 +93,7 @@ const pendingBatches = `SELECT r.id,r.at,r.schedule,r.submission,r.subscription,
 
 export class AutomationRules {
   constructor(private readonly db: DatabaseSync,
-    private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
+    readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly notifications: ContextChanges,
     private readonly quotaAdmission?: ContextPageRunner) {}
 
@@ -105,14 +114,31 @@ export class AutomationRules {
     return this.db.prepare('SELECT * FROM hook_rules WHERE subscription=?').all(subscription) as Row[]
   }
 
+  get reactions() { return new ReactionWatch(this.db) }
+
+  enabledEvents(subscription:string) {
+    return this.rows(subscription).filter(row=>decodeRule(row.body).enabled).map(row=>row.event)
+  }
+
+  private retention(sub:ContextSubscription) {
+    return this.db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(sourceKey(sub.source))?.retention === 'metadata'
+      ? 'metadata' : 'full'
+  }
+
+  followUp(sub:ContextSubscription, request:NonNullable<Settings['followUp']>, agent:boolean) {
+    changeObservation(this.db,sub,request.receiptId,request.action,agent,this.retention(sub),
+      (schedule,revision) => this.rule({schedule,revision,subscription:sub.subscriptionId}))
+  }
+
   describe(subscription:string, executable:boolean, agent=false): Partial<AutomationHook> {
     const grant = this.grant(subscription)
     if (agent && !grant) return {}
     const issue = this.db.prepare('SELECT issue FROM hook_watches WHERE subscription=?').get(subscription)?.issue
     const rules = this.rows(subscription).map(row => {
       const rule = decodeRule(row.body)
+      const problem = rule.event==='reaction' ? this.reactions.issue(subscription) ?? issue : issue
       return { ...rule, ...(row.managed && (rule.access || rule.destination) && { managedByMain:true as const }),
-        ...(rule.enabled && issue && { issue:String(issue) }) }
+        ...(rule.enabled && problem && { issue:String(problem) }) }
     })
     return executable || grant || rules.length ? { executable, delegated:!!grant, rules,
       ...(grant?.scope && {delegatedObservation:grant.scope}) } : {}
@@ -219,6 +245,21 @@ export class AutomationRules {
     }
     if (rule) {
       if (enabled && !executable) denied()
+      if (rule.triage) {
+        installTriage(db)
+        if (enabled && rule.event==='reaction') this.reactions.begin(sub)
+        if (rule.event === 'reaction' && !db.prepare("SELECT 1 FROM pragma_table_info('hook_hits') WHERE name='batch' AND pk=3").get()) {
+          // A reaction and a normal arrival may point to the same original.
+          // Copy only the three indexed identifiers inside this settings transaction.
+          db.exec(`CREATE TABLE hook_hit_migration (subscription TEXT NOT NULL, seq INTEGER NOT NULL, batch INTEGER NOT NULL,
+            PRIMARY KEY(subscription,seq,batch));
+            INSERT INTO hook_hit_migration SELECT subscription,seq,batch FROM hook_hits;
+            DROP TABLE hook_hits;
+            ALTER TABLE hook_hit_migration RENAME TO hook_hits;
+            CREATE INDEX hook_members ON hook_hits(batch,seq);
+            CREATE INDEX hook_versions ON hook_hits(seq,batch);`)
+        }
+      }
       const previous = this.rows(sub).find(r => r.event === rule.event)
       const saved = previous && decodeRule(previous.body)
       const revision = saved?.revision ?? 0
@@ -322,7 +363,7 @@ export class AutomationRules {
     else this.db.prepare('UPDATE hook_watches SET due=? WHERE subscription=? AND cursor IS ?').run(due,sub,cursor)
   }
 
-  page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[], inputEpoch?:string) {
+  page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[], inputEpoch?:string, selfSenderId=sub.source.accountId, warning?:string) {
     let written = 0, withdrawn = 0, matched = false, issueChanged = false
     const saved = this.transaction(db => {
       const key = sourceKey(sub.source), id = sub.subscriptionId
@@ -330,34 +371,70 @@ export class AutomationRules {
       const now = Date.now()
       const writePage = (pageEvents: ContextSignal[]) => {
         written = appendSignals(db,key,sub,pageEvents)
-        const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
+        const rules = this.rows(id).map(row=>({...row,rule:decodeRule(row.body)})).filter(row=>row.rule.enabled)
+        const triageEnabled = rules.some(row=>row.rule.triage)
+        const retention = triageEnabled ? this.retention(sub) : 'full'
+        // Live polling may win the race with account discovery. Remember the
+        // same native hit across temporary grants in this page transaction.
+        const remember = triageEnabled && pageEvents.length ? db.prepare(`INSERT OR IGNORE INTO hook_intake_seen(owner,source,native,at)
+          SELECT owner,source,?,? FROM hook_intake_sources WHERE subscription=? AND expires IS NOT NULL`) : undefined
         this.ensurePeriods()
         const past = db.prepare(`SELECT end FROM hook_mention_periods
           WHERE subscription=? AND start<=? ORDER BY start DESC LIMIT 1`)
         const read = db.prepare('SELECT seq,data FROM signals WHERE source=? AND native=?')
-        const seen = db.prepare(`SELECT 1 FROM hook_hits WHERE subscription=? AND seq=?
-          UNION ALL SELECT 1 FROM past_signals CROSS JOIN hook_hits USING(seq)
+        const seen = db.prepare(`SELECT 1 FROM hook_hits h JOIN hook_batches b ON b.id=h.batch
+          WHERE h.subscription=? AND h.seq=? AND (b.event!='reaction' OR NOT EXISTS (SELECT 1 FROM hook_reaction_actions WHERE batch=b.id AND seq=h.seq))
+          UNION ALL SELECT 1 FROM past_signals CROSS JOIN hook_hits h USING(seq) JOIN hook_batches b ON b.id=h.batch
           WHERE source=? AND json_extract(data,'$.id')=? AND json_extract(data,'$.retained')='metadata'
-            AND subscription=? LIMIT 1`)
-        for (const event of pageEvents) {
-          if (!event.automationEvent || event.edited || event.deleted || event.senderId === sub.source.accountId ||
+            AND h.subscription=? AND (b.event!='reaction' OR NOT EXISTS (SELECT 1 FROM hook_reaction_actions WHERE batch=b.id AND seq=h.seq)) LIMIT 1`)
+        // Newest-first pages can include both a trigger and its later reply.
+        // Keep the shared storage sequence unchanged while classifying them.
+        for (const event of triageEnabled ? [...pageEvents].sort((a,b)=>a.at-b.at) : pageEvents) {
+          const kind = event.automationEvent
+          if (!kind || kind==='reaction' || event.edited || event.deleted || (kind==='command') !== (event.senderId===selfSenderId) ||
               event.at > now || (event.updatedAt ?? event.at) > event.at) continue
-          let row = rules.find(r => event.at >= r.start && r.event === event.automationEvent)
-          if (!row && event.automationEvent==='mention') {
+          let row = rules.find(r => event.at >= r.start && r.event === kind)
+          if (!row && kind==='mention') {
             if (Number(past.get(id,event.at)?.end ?? 0)>event.at) continue
             row = rules.find(r => r.event==='group' && event.at >= r.start)
           }
+          if (!row && kind==='broadcast')
+            row = rules.find(r => r.event==='group' && !r.rule.triage && event.at >= r.start)
+          let matter: Matter|undefined
+          // A reply in an already watched native topic may lack another mention.
+          // Look only at enabled rules on this exact grant, never all prior hits.
+          if (kind==='group' && (event.threadId || event.parentId)) {
+            for (const candidate of rules) {
+              const {triage,revision} = candidate.rule
+              if (!triage?.followUpMs || candidate.start > event.at || !canTriage(sub,retention,candidate.event)) continue
+              const continuation = selectMatter(db,candidate.id,revision,triage,event,now,true)
+              if (continuation && (!matter || continuation.following! > matter.following!)) {
+                row=candidate
+                matter=continuation
+              }
+            }
+          }
           if (!row) continue
+          if (row.rule.triage) {
+            if (!canTriage(sub,retention,row.event)) continue
+            matter ??= selectMatter(db,row.id,row.rule.revision,row.rule.triage,event,now,false)
+            if (!matter) continue
+          }
           const signal = read.get(key,event.id)
           if (!signal || seen.get(id,signal.seq!,key,event.id,id)) continue
           const saved:ContextSignal = JSON.parse(String(signal.data))
           if (saved.deleted || saved.edited || saved.at !== event.at || saved.senderId !== event.senderId ||
               saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
-          this.match(row,scope,Number(signal.seq),now,inputEpoch)
+          const batch = this.match(row,scope,Number(signal.seq),now,inputEpoch,matter)
+          // An ordinary reply may share a batch with its trigger. Its presence
+          // cannot stand in for that trigger if the original is later retired.
+          if (kind==='group' && row.event!=='group')
+            db.prepare('INSERT INTO hook_reply_hits(batch,seq) VALUES(?,?)').run(batch,signal.seq!)
+          remember?.run(event.id,event.at,id)
           matched = true
         }
-        db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?')
-          .run(cursor,Number(more),now+(more?0:liveIntervalMs),id)
+        db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=? WHERE subscription=?')
+          .run(cursor,Number(more),now+(more?0:liveIntervalMs),warning??null,id)
       }
       let admission: ContextQuotaAdmission
       if (this.quotaAdmission) {
@@ -367,9 +444,9 @@ export class AutomationRules {
         writePage(events)
         admission = { events, advance:true }
       }
-      const issue = admission.advance ? null : admission.issue ?? 'Context page was not admitted. Retain the original cursor and retry.'
+      const issue = admission.advance ? warning??null : admission.issue ?? 'Context page was not admitted. Retain the original cursor and retry.'
       issueChanged = oldIssue !== issue
-      if (issue) db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?')
+      if (issue && !admission.advance) db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?')
         .run(issue,now+liveIntervalMs,id,prior)
       return admission
     })
@@ -380,13 +457,31 @@ export class AutomationRules {
     return saved
   }
 
-  private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string) {
+  applyReaction(sub:ContextSubscription,scope:string,ruleId:string,event:ContextSignal,seq:number,
+    inputEpoch?:string,selfSenderId=sub.source.accountId) {
+    const watch=this.reactions
+    const row=this.rows(sub.subscriptionId).find(item=>item.id===ruleId && item.event==='reaction')
+    if (!row || event.automationEvent!=='reaction' || event.senderId!==selfSenderId || event.edited || event.deleted ||
+        !event.parentId || event.at < row.start || event.at > Date.now()) return
+    const rule=decodeRule(row.body)
+    if (!rule.enabled || !rule.triage || !canTriage(sub,this.retention(sub),row.event) || !watch.eligible(sub,ruleId,event,seq)) return
+    const matter=selectMatter(this.db,ruleId,rule.revision,rule.triage,event,Date.now(),false)
+    if (!matter) return
+    const batch=this.match(row,scope,seq,Date.now(),inputEpoch,matter)
+    watch.record(sub,ruleId,event,seq,batch)
+    return batch
+  }
+
+  private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string,matter?:Matter) {
     const db = this.db, rule = decodeRule(row.body)
-    const open = db.prepare(`SELECT b.id,r.at,i.inputEpoch FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)
-      WHERE b.rule=? AND b.status='pending'`).get(row.id)
+    const open = db.prepare(`SELECT b.id,r.at,i.inputEpoch${matter ? ',b.following' : ''} FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)
+      WHERE b.rule=? AND b.status='pending'${matter ? ' AND b.matter=? AND b.shortcut=?' : ''}`)
+      .get(row.id,...(matter ? [matter.key,matter.shortcut] : []))
     let batch:number
-    if (open && (open.inputEpoch ?? undefined) === inputEpoch) {
+    const sameWindow = !matter || !matter.until && (!matter.following || (open?.following ?? open?.id)===matter.following)
+    if (open && sameWindow && (open.inputEpoch ?? undefined) === inputEpoch) {
       batch = Number(open.id)
+      if (row.event==='reaction' && db.prepare('SELECT 1 FROM hook_hits WHERE batch=? AND seq=?').get(batch,seq)) return batch
       db.prepare('UPDATE hook_batches SET size=size+1,due=? WHERE id=?')
         .run(Math.min(Number(open.at)+rule.maxWaitMs,now+rule.debounceMs),batch)
       db.prepare('UPDATE context_ready SET through=max(through,?) WHERE id=?').run(seq,batch)
@@ -397,12 +492,16 @@ export class AutomationRules {
       const at = Math.max(now,Number(last?.at ?? 0)+1)
       batch = Number(db.prepare(`INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
         VALUES (?,?,?,?,?,?)`).run(scope,at,row.subscription,row.id,moteScheduleInputOperationId(row.id,at),seq).lastInsertRowid)
-      db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size) VALUES (?,?,?,?,'pending',?,1)`)
-        .run(batch,row.id,row.event,rule.revision,now+rule.debounceMs)
+      const fields = matter ? ',matter,shortcut,observedAt,observingUntil,following,commentId' : ''
+      db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size${fields})
+        VALUES (?,?,?,?,'pending',?,1${matter ? ',?,?,?,?,?,?' : ''})`)
+        .run(batch,row.id,row.event,rule.revision,now+rule.debounceMs,
+          ...(matter ? [matter.key,matter.shortcut,matter.since,matter.until??null,matter.following??null,matter.commentId??null] : []))
       if (inputEpoch !== undefined) db.prepare('INSERT INTO hook_inputs(id,inputEpoch) VALUES (?,?)').run(batch,inputEpoch)
       if (rule.destination) db.prepare('UPDATE hook_batches SET destination=? WHERE id=?').run(JSON.stringify(rule.destination),batch)
     }
     db.prepare('INSERT INTO hook_hits VALUES (?,?,?)').run(row.subscription,seq,batch)
+    return batch
   }
 
   defer(batch:DueBatch) {
@@ -420,6 +519,13 @@ export class AutomationRules {
 
   // Recheck only the originally admitted versions. Return bounded metadata,
   // never message bodies, and do not scan an unrelated archive.
+  commentId(batch:Batch) {
+    const id = this.db.prepare('SELECT commentId FROM hook_batches WHERE id=? AND rule=? AND revision=?')
+      .get(batch.id,batch.schedule,batch.revision)?.commentId
+    if (typeof id!=='string' || !id) return denied()
+    return id
+  }
+
   originals(batch:Batch,after:number) {
     return this.db.prepare(`SELECT h.seq,s.native AS id,json_extract(s.data,'$.at') AS at,
       json_extract(s.data,'$.senderId') AS sender FROM hook_hits h JOIN signals s ON s.seq=h.seq
@@ -471,7 +577,7 @@ export class AutomationRules {
     }
   }
 
-  rule(batch:Batch) {
+  rule(batch:Pick<Batch,'schedule'|'subscription'|'revision'>) {
     const rule = this.db.prepare('SELECT body FROM hook_rules WHERE id=? AND subscription=?').get(batch.schedule,batch.subscription)
     if (!rule) return denied()
     const saved = decodeRule(String(rule.body))
@@ -479,8 +585,35 @@ export class AutomationRules {
     return saved
   }
 
+  triage(batch:Batch,rule:AutomationHookRule) {
+    if (batch.event!==rule.event) return denied()
+    if (!rule.triage) {
+      if (['command','reaction','broadcast','document-mention'].includes(rule.event)) return denied()
+      return
+    }
+    const row = this.db.prepare(`SELECT b.shortcut,b.following,b.status,root.observingUntil,root.status AS rootStatus,
+      EXISTS(SELECT 1 FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=b.id AND NOT EXISTS (
+        SELECT 1 FROM hook_reply_hits f WHERE f.batch=b.id AND f.seq=h.seq)) AS triggered,
+      COALESCE(p.retention,'full') AS retention FROM hook_batches b
+      JOIN hook_batches root ON root.id=COALESCE(b.following,b.id) AND root.rule=b.rule AND root.revision=b.revision
+      JOIN subscriptions s ON s.id=? LEFT JOIN personal_sources p ON p.source=s.source
+      WHERE b.id=? AND b.rule=? AND b.revision=? AND b.matter!=''`).get(batch.subscription,batch.id,batch.schedule,batch.revision)
+    if (!row || row.status==='cancelled' || row.following && (!row.observingUntil || row.rootStatus==='cancelled' || row.rootStatus==='failed') ||
+        row.retention!=='full' && textRequired(rule.event)) return denied()
+    if (!row.triggered) {
+      if (!row.following) return denied()
+      if (row.rootStatus!=='accepted' && row.rootStatus!=='completed')
+        throw new AgentMuxError('Waiting for confirmation of the original trigger.', 'CONTEXT_VERSION_UNCONFIRMED')
+    }
+    const shortcut = rule.triage.shortcuts?.[Number(row.shortcut)]
+    if ((rule.event==='command' || rule.event==='reaction') && !shortcut) return denied()
+    return {triggered:!!row.triggered,prompt:row.triggered ? shortcut?.prompt : undefined,following:row.following ? Number(row.following) : undefined,
+      observingUntil:Number(row.observingUntil)>Date.now() ? Number(row.observingUntil) : undefined}
+  }
+
   verify(batch:Batch) {
-    this.rule(batch)
+    const triage = this.triage(batch,this.rule(batch))
+    if (batch.event==='reaction' && triage?.triggered) this.reactions.checkEnabled(batch.subscription,batch.id)
     const hits = this.db.prepare('SELECT count(*) AS n,min(h.seq) AS first FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
     if (Number(hits?.n) !== batch.size) denied()
     return batch.size===1 ? Number(hits!.first) : undefined
@@ -539,7 +672,13 @@ export class AutomationRules {
     const row = this.db.prepare('SELECT * FROM hook_batches WHERE id=?').get(id)
     if (!row) return
     const destination = row.destination ? parseAutomationConversationTarget(JSON.parse(String(row.destination)),'CONTROL_PROTOCOL_ERROR') : undefined
+    const observingUntil = row.matter && this.db.prepare(`SELECT b.observingUntil FROM hook_batches b
+      JOIN hook_rules r ON r.id=b.rule WHERE b.id=? AND b.rule=? AND b.revision=?
+        AND json_extract(r.body,'$.revision')=b.revision AND b.status NOT IN ('cancelled','failed')`)
+      .get(row.following ?? id,row.rule!,row.revision!)?.observingUntil
     return { event:row.event as Rule['event'], revision:Number(row.revision), count:Number(row.size),
+      ...(Number(observingUntil)>Date.now() && {observingUntil:Number(observingUntil)}),
+      ...(row.following != null && {following:Number(row.following)}),
       status:row.status as AutomationHookExecution['status'],
       ...(destination ? {destination} : {}),
       ...(row.threadId ? {threadId:String(row.threadId)} : {}),

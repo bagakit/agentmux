@@ -76,7 +76,7 @@ export function revision(event: ContextSignal) {
 
 export function personalSignal(event: ContextSignal) {
   if (!event.automationEvent) return event
-  const { automationEvent:_, ...signal } = event
+  const { automationEvent:_, automationKey:_key, ...signal } = event
   return signal
 }
 
