@@ -17,6 +17,43 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 async function fixture(initialCoreAvailable = true) { const value = await permissionActionsFixture(initialCoreAvailable); cleanup.push(() => value.close()); return value }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
+it('reconciles the original permission receipt after revocation without replaying the Hook', async () => {
+  const f = await fixture(); await f.grant(); const original = await f.open()
+  await vi.waitFor(() => expect(f.buttons().length).toBeGreaterThan(0), { timeout: 8_000 })
+  const ingress = f.services.ingress!, connectionId = 'feishu-connection'
+  const dispatch = vi.spyOn(ingress, 'dispatch'), respond = vi.spyOn(f.hosted, 'respondAgentInteraction')
+  const lost = vi.spyOn(f.hosted, 'inspectAgentInteractionOperation').mockRejectedValue(Error('Original owner offline'))
+  const wire = f.action(f.buttons().find(value => /deny|reject/i.test(value.text.content))!.value.actionRef)
+  await f.sdk.receive(wire)
+  await expect(original.callback).resolves.toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
+  const first = await dispatch.mock.results[0]!.value
+  expect(first).toMatchObject({ observation: 'unavailable', ingress: { state: 'claimed' }, interactionReceipt: null })
+  const { ingressId, input } = first.ingress!
+  const pending = () => ingress.permissions.recoveryCandidates(connectionId, 0, 25).map(row => row.ingressId)
+  expect(pending()).toEqual([ingressId])
+  await f.sdk.receive({ ...wire, header: { ...wire.header, event_id: 'same-action-new-event' } })
+  const alias = (await ingress.list({ connectionId })).ingresses.find(row => row.eventId === 'same-action-new-event')!
+  await vi.waitFor(() => expect(dispatch.mock.calls.some(([id]) => id === alias.ingressId)).toBe(true))
+  const repeated = await dispatch.mock.results[dispatch.mock.calls.findIndex(([id]) => id === alias.ingressId)]!.value
+  expect(repeated.ingress).toMatchObject({ state: 'claimed', input: { operationId: input!.operationId } })
+  expect(ingress.inputRecoveryDue(alias.ingressId)).toBe(true)
+  expect(ingress.received(connectionId).ingressIds).not.toContain(ingressId)
+  await f.grant([], 1)
+  expect((await ingress.authority({ operationId: input!.operationId })).authority).toBe('refused')
+  lost.mockRestore()
+  const index = vi.spyOn(ingress.permissions, 'executionObserved').mockImplementationOnce(() => { throw Error('Work index unavailable') })
+  expect(await ingress.dispatch(ingressId)).toMatchObject({ observation: 'observed', interactionReceipt: {
+    operationId: input!.operationId, delivery: 'hook-written' } })
+  expect(index).toHaveBeenCalledWith(input!.operationId)
+  expect(pending()).toEqual([ingressId])
+  expect(await ingress.dispatch(alias.ingressId)).toMatchObject({ observation: 'observed', interactionReceipt: {
+    operationId: input!.operationId, delivery: 'hook-written' } })
+  expect(pending()).toEqual([])
+  expect(ingress.inputRecoveryDue(ingressId)).toBe(true)
+  expect(respond).toHaveBeenCalledOnce()
+  expect(f.original.inner.kernel.input).not.toHaveBeenCalled()
+}, 25_000)
+
 it('authenticates the SDK callback, commits before ACK, restores real execution-Host authority and writes the original Hook once', async () => {
   const f = await fixture()
   const grant = await f.grant(); expect(grant.state).toBe('applied')

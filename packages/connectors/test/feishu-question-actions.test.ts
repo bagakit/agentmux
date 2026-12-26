@@ -162,6 +162,37 @@ it('permission grants do not authorize answers, and revocation refuses the exact
   expect(f.original.rawInput).toHaveBeenCalledExactlyOnceWith('run-original-agent', 'Local input remains usable')
 }, 25_000)
 
+it('backs off missing original question receipts and reconciles unknown native delivery without another answer', async () => {
+  const f = await fixture('unknown'); await f.grant(['answer']); await f.publish()
+  const ingress = f.services.ingress!, connectionId = 'feishu-connection'
+  const dispatch = vi.spyOn(ingress, 'dispatch'), answer = vi.spyOn(f.hosted, 'replySessionQuestion')
+  const lost = vi.spyOn(f.hosted, 'inspectAgentPromptSubmission').mockRejectedValue(Error('Original owner offline'))
+  await f.sdk.receive(f.answer())
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce(), { timeout: 8_000 })
+  const first = await dispatch.mock.results[0]!.value
+  expect(first).toMatchObject({ observation: 'unavailable', ingress: { state: 'claimed' }, questionReceipt: null })
+  const { ingressId, input } = first.ingress!
+  const candidates = () => ingress.received(connectionId).ingressIds
+  expect(candidates()).not.toContain(ingressId)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+  try { expect(candidates()).toContain(ingressId) } finally { clock.mockRestore() }
+  await f.grant([], 1)
+  const receipt = await f.original.client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: input!.agentSessionId,
+    expectedRun: input!.expectedRun, submissionId: input!.operationId })
+  expect(receipt).toBeTruthy()
+  lost.mockResolvedValue({ ...receipt!, run: { runId: 'another-run' } })
+  expect(await ingress.dispatch(ingressId)).toMatchObject({ observation: 'unavailable', questionReceipt: null })
+  lost.mockResolvedValue(null)
+  expect(await ingress.dispatch(ingressId)).toMatchObject({ observation: 'observed', questionReceipt: null })
+  expect(ingress.permissions.recoveryCandidates(connectionId, 0, 25)).toMatchObject([{ ingressId }])
+  lost.mockRestore()
+  expect(await ingress.dispatch(ingressId)).toMatchObject({ observation: 'observed', questionReceipt: {
+    operationId: input!.operationId, outcome: 'unknown' } })
+  expect(ingress.permissions.recoveryCandidates(connectionId, 0, 25)).toEqual([])
+  expect(answer).toHaveBeenCalledOnce()
+  expect(f.send).toHaveBeenCalledOnce()
+}, 25_000)
+
 it('unknown native answer delivery preserves the original action and refuses a changed repeat without replay', async () => {
   const f = await fixture('unknown'); await f.grant(['answer']); await f.publish()
   const wire = f.answer(); await f.sdk.receive(wire)
