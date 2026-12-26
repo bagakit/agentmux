@@ -24,7 +24,7 @@ function pendingContext<M extends DesktopContextMethod>() {
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
-const listSources = ['context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }] as const
+const listSources = ['context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'] }] as const
 const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')
 const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
 const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
@@ -404,7 +404,7 @@ it('retries the exact page without capability hints when the original Host rejec
   await render()
   await click('Next page')
   expect(client.mock.calls).toEqual([listSources, ['context.sources', { ...listSources[1], after: source }],
-    ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], after: source }], ['context.sources', { after: source }]])
+    ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'], after: source }], ['context.sources', { after: source }]])
   expect(dom.container.textContent).toContain(second.channelId)
 })
 
@@ -808,7 +808,7 @@ it('keeps automatic switches when a Host supports timing but declines check stat
   const item = timingRow('EARLIER', { continuous: true, collectedAt: Date.now() })
   client.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce({ sources: [item], next: null })
   await render()
-  expect(client.mock.calls).toEqual([listSources, ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }]])
+  expect(client.mock.calls).toEqual([listSources, ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'] }]])
   expect(dom.container.querySelector<HTMLInputElement>('.context-source-state [role=switch]')!.checked).toBe(true)
   expect(dom.container.querySelector('.source-checked')!.textContent).toContain('Awaiting status')
   await dom.click('.context-source-state [role=switch]')
@@ -2842,7 +2842,7 @@ it('retries an unsupported off-page projection with only the same source identit
     .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce({ sources: [saved], next: null })
   await click('Save source')
   expect(client.mock.calls.slice(1)).toEqual([listSources, ['context.sources', { ...listSources[1], source }],
-    ['context.sources', { source, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }], ['context.sources', { source }]])
+    ['context.sources', { source, includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'] }], ['context.sources', { source }]])
   expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Automatic checks unconfirmed')
 })
 
@@ -2858,4 +2858,162 @@ it('skips an off-page fallback if the receipt was dismissed before the rejection
   client.mockClear()
   await act(async () => pending.reject(Object.assign(new Error('Unsupported projection'), { code: 'INVALID_CONTROL_REQUEST' })))
   expect(client).not.toHaveBeenCalled()
+})
+
+const MiB = 1024 * 1024
+type ArchiveStatus = UserContextResultMap['context.media-archive']
+const archiveOff: ArchiveStatus = {
+  source, enabled: false, state: 'off', usedBytes: 0, quotaBytes: 512 * MiB, count: 0, revision: 0
+}
+const archiveRunning: ArchiveStatus = {
+  ...archiveOff, enabled: true, revision: 1, quotaBytes: 24 * MiB, count: 2, usedBytes: 6 * MiB, state: 'running'
+}
+const archivePanel = () => dom.container.querySelector<HTMLElement>('[data-media-archive]')!
+const archiveInput = () => archivePanel().querySelector<HTMLInputElement>('[aria-label="Space limit (MiB)"]')!
+const archiveSwitch = () => archivePanel().querySelector<HTMLInputElement>('[role=switch]')!
+const archiveButton = (text: string) => [...archivePanel().querySelectorAll('button')].find(button => button.textContent === text)
+async function openArchive(status: ArchiveStatus, patch: Partial<ListedSource> = {}) {
+  const item: ListedSource = { ...row({ retention: 'full' }), capabilities: ['history', 'media-archive'], ...patch }
+  items = [item]
+  await render()
+  const client = vi.mocked(api.userContext.call)
+  expect(client.mock.calls).toEqual([listSources])
+  client.mockClear().mockResolvedValueOnce(status)
+  await click('Media archive')
+  expect(client.mock.calls).toEqual([['context.media-archive', { source }]])
+  return client
+}
+
+it('opts into original image and video archiving for an on-demand source, rescans, and stops without deleting files', async () => {
+  const client = await openArchive(archiveOff, { continuous: false, savedSpan: null })
+  expect(archiveSwitch().checked).toBe(false)
+  expect(archiveInput().value).toBe('512')
+  expect(archiveButton('Rescan history')).toBeUndefined()
+  expect(archiveButton('Save archive settings')?.disabled).toBe(true)
+  await act(async () => archiveSwitch().click())
+  for (const value of ['', '0.5', '999999999999999']) {
+    await change(archiveInput(), value)
+    expect(archiveButton('Save archive settings')?.disabled).toBe(true)
+    expect(archiveInput().getAttribute('aria-invalid')).toBe('true')
+  }
+  await change(archiveInput(), '24')
+  expect(client).toHaveBeenCalledOnce()
+  client.mockResolvedValueOnce(archiveRunning)
+  await click('Save archive settings')
+  expect(client).toHaveBeenLastCalledWith('context.media-archive', { source,
+    update: { enabled: true, expectedRevision: 0, quotaBytes: 24 * MiB } })
+  expect(archivePanel().textContent).toContain('Archiving…')
+  expect(archivePanel().textContent).toContain('2 files · 6 MiB of 24 MiB used')
+  expect(archiveButton('Rescan history')?.disabled).toBe(true)
+  client.mockResolvedValueOnce({ ...archiveRunning, state: 'error', issue: 'Unreadable image' })
+  await click('Refresh status')
+  expect(archivePanel().querySelector('[role=alert]')?.textContent).toBe('Unreadable image')
+  client.mockResolvedValueOnce({ ...archiveRunning, state: 'full' })
+  await click('Rescan history')
+  expect(client).toHaveBeenLastCalledWith('context.media-archive', { source, rescan: true })
+  expect(archivePanel().textContent).toContain('Space limit reached')
+  expect(archivePanel().textContent).not.toContain('Unreadable image')
+  await change(archiveInput(), '1')
+  expect(archivePanel().textContent).toContain('Existing files stay')
+  await act(async () => archiveSwitch().click())
+  client.mockResolvedValueOnce({ ...archiveRunning, revision: 2, quotaBytes: MiB, enabled: false, state: 'off' })
+  await click('Save archive settings')
+  expect(client).toHaveBeenLastCalledWith('context.media-archive', { source,
+    update: { enabled: false, expectedRevision: 1, quotaBytes: MiB } })
+  expect(archiveSwitch().checked).toBe(false)
+  expect(archivePanel().textContent).toContain('2 files · 6 MiB')
+  expect(client.mock.calls.map(([method]) => method)).toEqual(Array(5).fill('context.media-archive'))
+})
+
+it('refreshes visible archive usage without overwriting quota drafts or racing an accepted update', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const client = await openArchive(archiveRunning)
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    await change(archiveInput(), '32')
+    client.mockResolvedValueOnce({ ...archiveRunning, count: 5, usedBytes: 23 * MiB })
+    await tick()
+    expect(archiveInput().value).toBe('32')
+    expect(archivePanel().textContent).toContain('5 files · 23 MiB')
+    const pending = pendingContext<'context.media-archive'>()
+    client.mockReturnValueOnce(pending.promise)
+    await tick()
+    await tick()
+    expect(client).toHaveBeenCalledTimes(3)
+    const current = { ...archiveRunning, revision: 2, quotaBytes: 32 * MiB, state: 'idle' as const }
+    client.mockResolvedValueOnce(current)
+    await click('Save archive settings')
+    await act(async () => pending.resolve(archiveRunning))
+    expect(archiveInput().value).toBe('32')
+    expect(archivePanel().textContent).toContain('Idle')
+    await change(archiveInput(), '64')
+    client.mockResolvedValueOnce({ ...current, revision: 3, quotaBytes: 128 * MiB })
+    await tick()
+    expect(archiveInput().value).toBe('64')
+    expect(archiveButton('Save archive settings')?.disabled).toBe(true)
+    await click('Use saved settings')
+    expect(archiveInput().value).toBe('128')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    await tick()
+    expect(client).toHaveBeenCalledTimes(5)
+    client.mockResolvedValueOnce({ ...current, revision: 4, quotaBytes: 256 * MiB })
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(archiveInput().value).toBe('256')
+    await click('Close')
+    await tick()
+    expect(client).toHaveBeenCalledTimes(6)
+  } finally { vi.useRealTimers() }
+})
+
+it.each([{ enabled: false }, { retention: 'metadata' as const }])('allows reading archived usage without enabling a restricted source %o', async patch => {
+  const client = await openArchive(archiveOff, patch)
+  expect(archiveSwitch().disabled).toBe(true)
+  expect(archiveInput().disabled).toBe(true)
+  expect(archiveButton('Save archive settings')).toBeUndefined()
+  expect(archivePanel().textContent).toContain('keep full messages')
+  expect(client).toHaveBeenCalledOnce()
+})
+
+it('withholds the archive editor and its reads until the Host confirms support', async () => {
+  items = [timingRow('UNAVAILABLE', { retention: 'full', capabilities: ['history'] })]
+  await render()
+  await click('More')
+  expect(dom.container.textContent).not.toContain('Media archive')
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([listSources])
+})
+
+it('warns before a source policy change affects archived originals and leaves the decision to Save', async () => {
+  const item: ListedSource = { ...row({ retention: 'full' }), capabilities: ['history', 'media-archive'] }
+  items = [item]
+  await render()
+  await click('Edit source')
+  await change(dom.container.querySelector<HTMLSelectElement>('.context-policy select')!, 'off')
+  expect(dom.container.textContent).toContain('Pausing also turns off media archiving')
+  await dom.click('[data-option=metadata]')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('removes archived images and videos')
+  await click('Cancel')
+  expect(calls.map(([method]) => method)).toEqual(['context.sources', 'context.connectors'])
+})
+
+it('keeps the last confirmed usage on read failure and restores the status without mutating the archive', async () => {
+  const client = await openArchive(archiveRunning)
+  client.mockRejectedValueOnce(Error('Offline'))
+  await click('Refresh status')
+  expect(archivePanel().querySelector('[role=alert]')?.textContent).toContain('Offline')
+  expect(archivePanel().textContent).toContain('Last known usage · 2 files')
+  expect(archivePanel().textContent).not.toContain('Archiving…')
+  client.mockResolvedValueOnce({ ...archiveRunning, state: 'idle' })
+  await click('Refresh status')
+  expect(archivePanel().textContent).toContain('Idle')
+  expect(archivePanel().querySelector('[role=alert]')).toBeNull()
+  expect(client.mock.calls).toEqual(Array(3).fill(['context.media-archive', { source }]))
+})
+
+it('uses the Host’s precise full-archive remedy without repeating the generic limit message', async () => {
+  const issue = 'Not enough remaining space to archive the next video.'
+  await openArchive({ ...archiveRunning, state: 'full', issue })
+  expect(archivePanel().querySelector('[role=alert]')?.textContent).toBe(issue)
+  expect(archivePanel().textContent).not.toContain('Raise the limit')
 })

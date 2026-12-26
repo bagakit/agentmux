@@ -521,3 +521,91 @@ it('resumes intersecting but CSS-hidden stream cards after leaving a narrow thre
   await act(async () => vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2)))
   expect(dom.container.querySelector('.hi-stream img')).not.toBeNull()
 })
+
+it('sends explicit saves through the native stream with byte counts, cancellation and a fresh retry', async () => {
+  const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const saver = vi.fn<NonNullable<typeof api.userContext.saveResource>>()
+    .mockImplementationOnce(async (_target, _name, progress, signal) => {
+      progress(2 * 1024 * 1024)
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      return { status: 'cancelled' }
+    }).mockResolvedValueOnce({ status: 'saved', bytes: 12 * 1024 * 1024 })
+  api.userContext.saveResource = saver
+  try {
+    await render([{ ...photo(1), kind: 'video', parts: [{ kind: 'video', name: 'recording.mov', resourceId: 'recording' }] }])
+    const save = '[aria-label="Save recording.mov"]'
+    const status = () => dom.container.querySelector('.hi-resource [role=status]')?.textContent
+    await dom.click(save)
+    expect(saver.mock.calls[0]?.slice(0, 2)).toEqual([{ ...input(1), resourceId: 'recording' }, 'recording.mov'])
+    expect(status()).toContain('2.0 MiB')
+    await dom.click('[aria-label="Cancel saving recording.mov"]')
+    expect(status()).toBeUndefined()
+    expect(dom.container.querySelector('[role=alert]')).toBeNull()
+    await dom.click(save)
+    expect(status()).toContain('Saved · 12.0 MiB')
+    expect(read).not.toHaveBeenCalled()
+    expect(anchor).not.toHaveBeenCalled()
+  } finally { delete api.userContext.saveResource }
+})
+
+it('keeps thumbnails through a failed native write and retires them on the Host’s explicit denial', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:visible')
+  const saver = vi.fn<NonNullable<typeof api.userContext.saveResource>>()
+    .mockRejectedValueOnce(Error('Not enough space'))
+    .mockRejectedValueOnce(Object.assign(Error('Access revoked'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  api.userContext.saveResource = saver
+  try {
+    read.mockResolvedValueOnce({ ...data(1), purpose: 'preview' })
+    await previewRows([photo(1), photo(1)])
+    await observer.enter()
+    await dom.click('[aria-label="Save photo.png"]')
+    expect(dom.container.querySelectorAll('img')).toHaveLength(2)
+    expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Not enough space')
+    await dom.click('[aria-label="Save photo.png"]')
+    expect(dom.container.querySelectorAll('img')).toHaveLength(0)
+    expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Access revoked')
+    expect(read).toHaveBeenCalledOnce()
+  } finally { delete api.userContext.saveResource }
+})
+
+it('retires a failed preview prompt when native Save succeeds and preserves retry after a failed Save', async () => {
+  const message = 'Use Save to download the full attachment.'
+  read.mockRejectedValue(Error(message))
+  const transfer = deferred<{ status: 'saved'; bytes: number }>()
+  const saver = vi.fn<NonNullable<typeof api.userContext.saveResource>>()
+    .mockRejectedValueOnce(Error(message))
+    .mockReturnValueOnce(transfer.promise)
+  api.userContext.saveResource = saver
+  try {
+    await render([{ ...photo(1), kind: 'video', parts: [{ kind: 'video', name: 'clip.mov', resourceId: 'recording' }] }])
+    const alerts = () => [...dom.container.querySelectorAll('[role=alert]')].map(row => row.textContent)
+    await dom.click('.hi-resource [aria-expanded]')
+    expect(alerts()).toEqual([expect.stringContaining(message)])
+    await dom.click('[aria-label="Save clip.mov"]')
+    expect(alerts()).toEqual(['Could not preview or save. ' + message])
+    await dom.click('[aria-label="Save clip.mov"]')
+    expect(dom.container.querySelector('[aria-label="Cancel saving clip.mov"]')).not.toBeNull()
+    expect(alerts()).toEqual([])
+    await act(async () => transfer.resolve({ status: 'saved', bytes: 12 * 1024 * 1024 }))
+    expect(alerts()).toEqual([])
+    await dom.click('.hi-resource [aria-expanded]')
+    expect(alerts()).toEqual([expect.stringContaining(message)])
+  } finally { delete api.userContext.saveResource }
+})
+
+it('suggests the verified original format for an unnamed attachment without fetching it again', async () => {
+  const saver = vi.fn<NonNullable<typeof api.userContext.saveResource>>().mockResolvedValue({status:'cancelled'})
+  api.userContext.saveResource = saver
+  try {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+    read.mockResolvedValueOnce(data(1))
+    await render([{...photo(1),parts:[{kind:'image',resourceId:'photo'}]}])
+    await dom.click('[aria-label="Save image"]')
+    expect(saver.mock.calls[0]?.[1]).toBe('image')
+    await dom.click('.hi-resource [aria-expanded]')
+    await dom.click('[aria-label="Save image"]')
+    expect(saver.mock.calls[1]?.[1]).toBe('image.png')
+    expect(read).toHaveBeenCalledOnce()
+  } finally { delete api.userContext.saveResource }
+})

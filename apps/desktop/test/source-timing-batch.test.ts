@@ -15,7 +15,7 @@ const initial: ListedSource = {
   more: true, issue: null, collectedAt: null, coverage: 'partial', range: { from: 1, to: 2 },
   capabilities: ['history', 'on-demand', 'scheduled-history']
 }
-const lookup = { source, includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }
+const lookup = { source, includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history', 'media-archive'] }
 const enable = { source, enabled: true, retention: 'full', continuous: true, expectedRevision: 'seen' }
 const saved = { ...initial, revision: 'saved', continuous: true }
 
