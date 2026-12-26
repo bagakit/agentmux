@@ -1,5 +1,6 @@
 import { canWakeOwnedInput, originalInputAcceptance, originalInputCanRejoin, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { connectionApplicationScope } from '@agentmux/core/connections'
+import { ensureSenderIndex } from './ingress-senders.js'
 import { grantAuthorReference, inheritanceId } from './effective-grant.js'
 import { parseExternalConversationReference, type AgentExternalAuthoritySource, type AgentExternalConversationAuthority, type AgentExternalConversationReference } from '@agentmux/core'
 import { isDeepStrictEqual } from 'node:util'
@@ -175,6 +176,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       CREATE INDEX IF NOT EXISTS connection_ingress_unrouted_group ON connection_ingress_message(connection_id,domain,app_id) WHERE ${unroutedGroup};
       CREATE UNIQUE INDEX IF NOT EXISTS connection_ingress_input_operation ON connection_ingress_message(json_extract(record_json,'$.input.operationId')) WHERE json_extract(record_json,'$.input.operationId') IS NOT NULL;
     `))
+    ensureSenderIndex(this.database)
     // Action receipts belong to the original authenticated event, not a fabricated platform message.
     this.transaction(() => {
       // A derived work index on the original intake, never an input receipt or another queue.

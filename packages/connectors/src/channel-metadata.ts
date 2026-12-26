@@ -1,11 +1,32 @@
 import { readProfileSource } from './channel-profile-cache.js'
-import { deferAutomaticProfileLookup, sameConnectionApplication } from '@agentmux/core/connections'
+import { senderLookup } from './ingress-senders.js'
+import { deferAutomaticProfileLookup, sameConnectionApplication, type ChannelMetadataEntry, type ChannelMemberActivity } from '@agentmux/core/connections'
 import { AgentMuxError } from '@agentmux/core'
 import { parseChannelMetadataParams, parseChannelMetadataResult, type ChannelMetadataPort, type ChannelMetadataGetInput, type ChannelMetadataListInput, type ChannelMetadataSubject, type ChannelMetadataChange } from '@agentmux/core/connections'
+import type { ChannelStoragePort } from './channel-storage.js'
 import type { ConnectionHost, SecretPort } from './connection-host.js'
 
+// Only the operator's current page needs sender evidence. A lookup miss without a
+// confirmed source cannot establish why a legacy row was created.
+function withActivity(database: ConnectionHost['database'], connectionId: string, storage: ChannelStoragePort, entries: ChannelMetadataEntry[]) {
+  const hasMessage = senderLookup(database, connectionId)
+  function activity(entry: ChannelMetadataEntry): ChannelMemberActivity {
+    if (entry.subject.kind !== 'actor') return 'unknown'
+    const sent = hasMessage(entry.subject.actor)
+    if (sent === null) return 'unknown'
+    if (sent) return 'message'
+    const trace = readProfileSource(storage, entry)
+    if (!trace?.first) return 'unknown'
+    const origins = [trace.first, trace.latest, trace.name, trace.avatar]
+    if (origins.some(origin => origin?.kind === 'incoming-message')) return 'unknown'
+    if (origins.some(origin => origin?.kind === 'incoming-action')) return 'action'
+    return 'lookup'
+  }
+  return entries.map(entry => ({ ...entry, activity: activity(entry) }))
+}
+
 /** Typed metadata management over adapter-owned keys. It cannot enumerate or clear retained effect resources. */
-export function createChannelMetadata(connections: Pick<ConnectionHost, 'readConfiguration' | 'registeredAdapter' | 'channelStorage' | 'onChannelMetadataChanged' | 'refreshChannelActor'>, secrets: SecretPort, signal: AbortSignal, changed: (change: ChannelMetadataChange) => void): ChannelMetadataPort {
+export function createChannelMetadata(connections: Pick<ConnectionHost, 'database' | 'readConfiguration' | 'registeredAdapter' | 'channelStorage' | 'onChannelMetadataChanged' | 'refreshChannelActor'>, secrets: SecretPort, signal: AbortSignal, changed: (change: ChannelMetadataChange) => void): ChannelMetadataPort {
   function target(input: { connectionId: string; expectedConnectionRevision?: number; subject?: ChannelMetadataSubject }) {
     const current = connections.readConfiguration(input.connectionId)
     if (!current || signal.aborted) throw new AgentMuxError('The original Channel metadata owner is unavailable. Existing input remains available.', 'CHANNEL_METADATA_UNAVAILABLE')
@@ -54,7 +75,8 @@ export function createChannelMetadata(connections: Pick<ConnectionHost, 'readCon
       const { current, adapter, storage } = target(input)
       if (!adapter.listMetadata) throw new AgentMuxError('The exact Channel cannot list metadata.', 'CHANNEL_METADATA_UNAVAILABLE')
       const result = adapter.listMetadata({ config: current.config, kind: input.kind, limit: input.limit ?? 30, ...(input.cursor ? { cursor: input.cursor } : {}), storage })
-      return parseChannelMetadataResult('connection.metadata.ls', { connectionId: input.connectionId, connectionRevision: current.revision, application: current.config.application, ...result }, input)
+      return parseChannelMetadataResult('connection.metadata.ls', { connectionId: input.connectionId, connectionRevision: current.revision, application: current.config.application, ...result,
+        ...(input.includeActivity && { entries: withActivity(connections.database, input.connectionId, storage, result.entries) }) }, input)
     },
     refresh: async (value, context) => {
       const input = parseChannelMetadataParams('connection.metadata.refresh', value)

@@ -101,6 +101,8 @@ export async function assertAgentConnectionAccess(owner: ConnectionPort, method:
     if (original.operation) await connection(original.operation.connection.config.connectionId)
     return
   }
+  // An enrolled bot does not grant its Agent a cross-session sender history.
+  if (method === 'connection.metadata.ls' && p.includeActivity) denied()
   if (['connection.setup.begin', 'connection.setup.ls', 'connection.test', 'connection.profile.get', 'connection.profile.ls',
     'connection.metadata.get', 'connection.metadata.ls', 'connection.metadata.refresh', 'connection.metadata.clear',
     'connection.room.ls', 'connection.room.search', 'connection.room.get', 'connection.room.members', 'connection.room.link.create'].includes(method)) {

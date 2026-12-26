@@ -21,11 +21,13 @@ type ChannelMetadataTarget = { connectionId: string; subject: ChannelMetadataSub
 export type ChannelMetadataGetInput = ChannelMetadataTarget & { includeSource?: true }
 export type ChannelMetadataInput = ChannelMetadataTarget & { expectedConnectionRevision: number }
 export type ChannelMetadataRefreshInput = ChannelMetadataInput & { mode?: 'on-demand' }
-export type ChannelMetadataListInput = { connectionId: string } & { kind: ChannelMetadataSubject['kind']; limit?: number; cursor?: string }
+// Retained evidence on this connection, independent of grants and the success of a profile read.
+export type ChannelMemberActivity = 'message' | 'action' | 'lookup' | 'unknown'
+export type ChannelMetadataListInput = { connectionId: string; includeActivity?: true } & { kind: ChannelMetadataSubject['kind']; limit?: number; cursor?: string }
 export type ChannelMetadataClearInput = ChannelMetadataInput & { expectedCacheRevision: string | null }
 export type ChannelMetadataResult = { connectionId: string; connectionRevision: number; application: ConnectionApplication; entry: ChannelMetadataEntry }
 export type ChannelMetadataGetResult = ChannelMetadataResult & { source?: ChannelProfileTrace | null }
-export type ChannelMetadataListResult = Omit<ChannelMetadataResult, 'entry'> & { entries: ChannelMetadataEntry[]; next: string | null }
+export type ChannelMetadataListResult = Omit<ChannelMetadataResult, 'entry'> & { entries: (ChannelMetadataEntry & { activity?: ChannelMemberActivity })[]; next: string | null }
 export type ChannelMetadataChange = { connectionId: string; application: ConnectionApplication; subject: ChannelMetadataSubject }
 export interface ChannelMetadataPort {
   /** Host-local change hints for its authenticated person/device; snapshots remain the exact get/list owner. */

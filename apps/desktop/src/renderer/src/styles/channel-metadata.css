@@ -26,6 +26,9 @@
 .channel-metadata .connector-entity__body { gap: 0; }
 .channel-metadata .connector-entity__name { flex: 0 1 auto; }
 .channel-metadata .connector-entity__name--unavailable { color: var(--text-2); font-weight: 500; }
+.channel-metadata__activity { font-weight: 550; color: var(--text-2); }
+.channel-metadata__activity[data-activity=message] { color: var(--green-text); }
+.channel-metadata__activity[data-activity=unknown] { color: var(--text-3); font-weight: 400; }
 .channel-metadata .connector-entity__status { font-size: var(--fs-meta); color: var(--text-3); }
 .channel-metadata .connector-identity-field { display: flex; align-items: center; gap: var(--sp-2); }
 .channel-metadata .connector-identity-field__value { color: var(--text-3); font-family: var(--font-mono); }

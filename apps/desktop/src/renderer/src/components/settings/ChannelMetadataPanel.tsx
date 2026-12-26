@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelProfileOrigin, type ChannelProfileTrace, type ChannelMetadataEntry, type ChannelMetadataResult, type ConnectionRecord } from '@agentmux/core/connections'
+import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelProfileOrigin, type ChannelProfileTrace, type ChannelMemberActivity, type ChannelMetadataListResult, type ChannelMetadataEntry, type ChannelMetadataResult, type ConnectionRecord } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ConnectorEntityIdentity, ConnectorIdentityField } from '../ConnectorEntityIdentity'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -8,6 +8,12 @@ import { refreshConnectorProfile } from '../../lib/use-connector-room-name'
 import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 
 const LoadingIcon = semanticIconComponent('status.loading'), RefreshIcon = semanticIconComponent('action.refresh')
+const activityLabels = {
+  message: 'Sent a message',
+  action: 'Interaction recorded',
+  lookup: 'Profile lookup only',
+  unknown: 'Activity unknown'
+} satisfies Record<ChannelMemberActivity, string>
 const reasons = {
   'source-unconfirmed': 'Platform lookup unconfirmed',
   'access-denied': 'Outside this bot’s directory access',
@@ -64,7 +70,7 @@ function ProfileSource({ read, entry }: { read: () => Promise<ChannelProfileTrac
 /** The Channel owns the cache. Only an expanded page may request missing platform details. */
 export function ChannelMetadataPanel({ connection, active, connections = api.connections }: { connection: ConnectionRecord; active: boolean; connections?: ConnectionSettingsPort }) {
   const [open, setOpen] = useState(false), [kind, setKind] = useState<'actor' | 'conversation'>('actor')
-  const [entries, setEntries] = useState<ChannelMetadataEntry[]>([]), [next, setNext] = useState<string | null>(null)
+  const [entries, setEntries] = useState<ChannelMetadataListResult['entries']>([]), [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(''), [issue, setIssue] = useState('')
   const { connectionId, application, enabled } = connection.config
   const scope = JSON.stringify([connectionId, connection.revision, application.domain, application.appId, application.issuer])
@@ -93,7 +99,7 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
           if (request !== generation.current) return
           checkOwner(result)
           if (keyOf(result.entry) !== key) throw new Error('The returned profile belongs to another ID.')
-          setEntries(previous => previous.map(value => keyOf(value) === key ? result.entry : value))
+          setEntries(previous => previous.map(value => keyOf(value) === key ? { ...result.entry, ...(value.activity && { activity: value.activity }) } : value))
         } catch (error) { if (request === generation.current) setIssue(presentError(error)) }
       }
     }
@@ -105,7 +111,15 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
     const request = ++generation.current
     setBusy('Reading saved profiles…'); setIssue('')
     try {
-      const result = await connections.call('connection.metadata.ls', { connectionId, kind, limit: 10, ...(cursor ? { cursor } : {}) })
+      const input = { connectionId, kind, limit: 10, ...(cursor ? { cursor } : {}) }
+      // Older Hosts can still list profiles without the optional sender evidence.
+      let result: ChannelMetadataListResult
+      try {
+        result = await connections.call('connection.metadata.ls', { ...input, ...(kind === 'actor' && { includeActivity: true }) })
+      } catch (error) {
+        if (request !== generation.current || kind !== 'actor' || (error as { code?: string } | null)?.code !== 'INVALID_CHANNEL_METADATA') throw error
+        result = await connections.call('connection.metadata.ls', input)
+      }
       if (request !== generation.current) return
       checkOwner(result)
       setEntries(previous => cursor ? [...previous, ...result.entries] : result.entries)
@@ -137,7 +151,7 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
         </div>
         <button className="small-button" disabled={!!busy} onClick={() => void read()}><RefreshIcon size={13} />Reload saved</button>
       </div>
-      {entries.length && kind === 'actor' ? <p>These are profile lookups for this bot. Viewing group members can add people here even if they’ve never sent a message.</p> : null}
+      {entries.length && kind === 'actor' ? <p>Viewing group members can add people here. Message activity is based on records saved for this bot.</p> : null}
       {entries.length ? <ul aria-busy={!!busy}>{entries.map(entry => {
         const { profile, reason, freshness } = entry.observation
         const subject = entry.subject, person = subject.kind === 'actor'
@@ -149,7 +163,10 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
           <div className="channel-metadata__identity">
             <ConnectorEntityIdentity identityKey={identity} kind={person ? 'person' : 'group'}
               name={profile?.name} missingName={fallback} avatarUrl={profile?.avatarUrl}
-              status={status && <span title={reason}>{profile && reason ? 'Earlier profile · ' : ''}{status}</span>}
+              status={person || status ? <>
+                {person && <span className="channel-metadata__activity" data-activity={entry.activity ?? 'unknown'}>{activityLabels[entry.activity ?? 'unknown']}</span>}
+                {status && <span title={reason}>{person && ' · '}{profile && reason ? 'Earlier profile · ' : ''}{status}</span>}
+              </> : null}
               secondary={<ConnectorIdentityField identityKey={identity} label={person ? subject.actor.idType : 'Group ID'} value={id} compact />} />
           </div>
           <div className="channel-metadata__actions" role="group" aria-label={profile?.name ?? id}>

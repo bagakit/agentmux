@@ -57,11 +57,12 @@ export function parseChannelMetadataParams<M extends ChannelMetadataMethod>(meth
   if (method === 'connection.metadata.watch') { object(value, []); return {} as ChannelMetadataParamsMap[M] }
   const list = method === 'connection.metadata.ls', clear = method === 'connection.metadata.clear', write = clear || method === 'connection.metadata.refresh'
   const p = object(value, ['connectionId', ...(method === 'connection.metadata.get' ? ['includeSource'] : []),
-    ...(method === 'connection.metadata.refresh' ? ['mode'] : []), ...(write ? ['expectedConnectionRevision'] : []), ...(list ? ['kind', 'limit', 'cursor'] : ['subject']), ...(clear ? ['expectedCacheRevision'] : [])])
+    ...(method === 'connection.metadata.refresh' ? ['mode'] : []), ...(write ? ['expectedConnectionRevision'] : []), ...(list ? ['kind', 'limit', 'cursor', 'includeActivity'] : ['subject']), ...(clear ? ['expectedCacheRevision'] : [])])
   const scope = { connectionId: text(p.connectionId), ...(write ? { expectedConnectionRevision: integer(p.expectedConnectionRevision) } : {}) }
   if (list) {
-    if (!['actor', 'conversation'].includes(String(p.kind))) return fail()
-    return { ...scope, kind: p.kind, ...(p.limit === undefined ? {} : { limit: integer(p.limit, 100) }), ...(p.cursor === undefined ? {} : { cursor: text(p.cursor) }) } as ChannelMetadataParamsMap[M]
+    if (p.kind !== 'actor' && p.kind !== 'conversation') return fail()
+    if (p.includeActivity !== undefined && (p.kind !== 'actor' || p.includeActivity !== true)) return fail()
+    return { ...scope, kind: p.kind, ...(p.includeActivity ? { includeActivity: true } : {}), ...(p.limit === undefined ? {} : { limit: integer(p.limit, 100) }), ...(p.cursor === undefined ? {} : { cursor: text(p.cursor) }) } as ChannelMetadataParamsMap[M]
   }
   const subject = parseChannelMetadataSubject(p.subject)
   if (p.includeSource !== undefined && (subject.kind !== 'actor' || p.includeSource !== true)) return fail()
@@ -78,7 +79,12 @@ export function parseChannelMetadataResult<M extends ChannelMetadataMethod>(meth
   if (list) {
     const original = input as ChannelMetadataParamsMap['connection.metadata.ls']
     if (!Array.isArray(p.entries) || p.entries.length > (original.limit ?? 30)) return fail()
-    const entries = (p.entries as unknown[]).map(entry => parseChannelMetadataEntry(entry, app))
+    const entries = (p.entries as unknown[]).map(value => {
+      if (!original.includeActivity) return parseChannelMetadataEntry(value, app)
+      const { activity, ...entry } = object(value, ['subject', 'observation', 'cacheRevision', 'activity'])
+      if (original.kind !== 'actor' || (activity !== 'message' && activity !== 'action' && activity !== 'lookup' && activity !== 'unknown')) return fail()
+      return { ...parseChannelMetadataEntry(entry, app), activity }
+    })
     if (entries.some(entry => entry.subject.kind !== original.kind) || new Set(entries.map(entry => channelMetadataSubjectKey(entry.subject))).size !== entries.length) return fail()
     return { ...scope, entries, next: p.next === null ? null : text(p.next) } as ChannelMetadataResultMap[M]
   }
