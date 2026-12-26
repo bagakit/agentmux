@@ -584,6 +584,11 @@ Both are local reads, including when the original Connection is disabled. Actor 
 {kind:conversation,externalConversationId}. They are display observations, never author or grant
 proof. Read state, freshness and latest reason independently; unavailable may retain a confirmed
 stale name/avatar. No cache result authorizes input, answers, permissions or sharing.
+For an actor page, an authenticated operator can add --include-activity (RPC includeActivity:true).
+Rows report message for a retained inbound message on this connection, action for an observed
+interaction, lookup for a recorded profile check with no retained message, or unknown when
+evidence is missing. This local snapshot exposes no message bodies or chat IDs. It neither
+grants access nor proves that an Agent received anything. Managed Agents cannot request it.
 For actor get only, add `"includeSource":true` to read the first and latest checks and the
 confirmations for each saved field. A null source or an absent field origin means unknown.
 Only an observed event or member list can supply a conversation ID. No message content is returned.
