@@ -183,3 +183,65 @@ it('round-trips user-owned shortcuts, refuses implicit or ambiguous routes and v
   expect(()=>request('automation.intake',{target,...account,policy:{...policy,triage:{...triage,followUpMs:0}}})).toThrow()
   expect(agentMuxCommandHelp('automation.intake','full')).toContain('temporary')
 })
+
+const suggestion = {
+  title: 'Confirm timing', state:'waiting' as const, nextStep:'Check test results',
+  commitments:[{id:'answer',owner:'me' as const,text:'Confirm timing',state:'open' as const,dueAt:60000}]
+}
+const original = { receiptId:5, latestReceiptId:12, event:'mention', subscriptionId:'chat', at:101, latestAt:310,
+  revision:2, updatedAt:311,status:'accepted',source:applied.source }
+const current = { target, receiptId:5 }
+it('binds a follow-up request to its root or exact reply and the committed revision',()=>{
+  const input=request('automation.matter',{...current,change:{revision:1,action:'save',plan:suggestion}})
+  const row={...original,plan:suggestion}
+  expect(receipt('automation.matter',row,input)).toEqual(row)
+  for (const bad of [{revision:3},{proposal:suggestion},{receiptId:4},{requestedReceiptId:8},
+    {latestReceiptId:4},{plan:{...suggestion,title:'Different'}},{status:'done'}, {plan:{...suggestion,commitments:[]}}])
+    expect(()=>receipt('automation.matter',{...row,...bad},input)).toThrow()
+  const reply=request('automation.matter',{...current,receiptId:7})
+  expect(receipt('automation.matter',{...original,requestedReceiptId:7},reply).receiptId).toBe(5)
+  expect(()=>receipt('automation.matter',{...original,requestedReceiptId:8},reply)).toThrow()
+  const propose=request('automation.matter',{...current,change:{revision:1,action:'propose',plan:suggestion}})
+  expect(receipt('automation.matter',{...original,proposal:suggestion},propose)).toMatchObject({revision:2})
+  expect(()=>receipt('automation.matter',{...row,proposal:suggestion},propose)).toThrow()
+  for (const action of ['accept','dismiss']) {
+    const change={action,revision:1}
+    const write=request('automation.matter',{...current,change})
+    expect(receipt('automation.matter',row,write)).toEqual(row)
+    expect(()=>request('automation.matter',{...current,change:{...change,plan:suggestion}})).toThrow()
+    expect(()=>receipt('automation.matter',{...row,proposal:suggestion},write)).toThrow()
+  }
+})
+
+it('rejects ambiguous promise IDs, invalid owners, impossible dates, hidden fields and false completion',()=>{
+  const [item]=suggestion.commitments
+  const save=(plan:unknown)=>request('automation.matter',{...current,change:{revision:0,action:'save',plan}})
+  for (const extra of [{title:' '},{title:'x'.repeat(161)},{nextStep:'y'.repeat(1001)},{state:'closed'},
+    {state:'silent'},{privateText:'secret'},{commitments:[item,item]},
+    {commitments:Array.from({length:21},(_,i)=>({...item,id:String(i)}))}])
+    expect(()=>save({...suggestion,...extra})).toThrow()
+  for (const bad of [{id:'a b'},{id:'a'.repeat(65)},{state:'done'},{owner:'user'},{text:'x'.repeat(501)},
+    {dueAt:'tomorrow'},{dueAt:0},{dueAt:1.5},{dueAt:Number.MAX_SAFE_INTEGER},{send:true}])
+    expect(()=>save({...suggestion,commitments:[{...item,...bad}]})).toThrow()
+  expect(save({...suggestion,state:'closed',commitments:[{...item,state:'kept'}]})).toBeTruthy()
+  for (const change of [{action:'send',revision:1},{action:'save',revision:1},{action:'accept'},{action:'dismiss',revision:-1}])
+    expect(()=>request('automation.matter',{...current,change})).toThrow()
+})
+
+it('keeps follow-up pagination on distinct root receipts and documents both CLI entry points',()=>{
+  const query=request('automation.matters',{target,filter:'promises',before:6,limit:1})
+  const page={items:[{...original,plan:suggestion}],next:5}
+  expect(receipt('automation.matters',page,query)).toEqual(page)
+  const future={items:[],next:null,nextDueAt:60000}
+  expect(receipt('automation.matters',future,{target,filter:'overdue'})).toEqual(future)
+  expect(()=>receipt('automation.matters',future,query)).toThrow()
+  expect(()=>receipt('automation.matters',{...future,nextDueAt:-1},{target,filter:'overdue'})).toThrow()
+  for(const patch of [{before:0},{limit:51},{filter:'done'},{after:2},{receiptId:2}])
+    expect(()=>request('automation.matters',{...query,...patch})).toThrow()
+  for(const patch of [{items:[]},{next:3},{items:[{...original,requestedReceiptId:7}]},{items:[{...original,receiptId:6}]}])
+    expect(()=>receipt('automation.matters',{...page,...patch},query)).toThrow()
+  expect(()=>receipt('automation.matters',{items:[original,original],next:null},{target})).toThrow()
+  expect(agentMuxCommandHelp('automation.matters','full')).toContain('overdue')
+  expect(agentMuxCommandHelp('automation.matter','full')).toContain('propose')
+  expect(agentMuxModuleSkill('automation')).toContain('Private follow-ups and commitments')
+})
