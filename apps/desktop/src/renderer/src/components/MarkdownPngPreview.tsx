@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom'
 import type { MarkdownPngRequest } from '@agentmux/client-ui/platform'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useClientUiOverlayHost } from '@agentmux/client-ui/overlay-host'
@@ -155,7 +156,16 @@ export function MarkdownPngPreview({ request, onClose }: { request: MarkdownPngR
   return createPortal(<dialog ref={dialog} className="markdown-png-preview" aria-label="PNG preview"
     onCancel={event => { event.preventDefault(); close() }}
     onKeyDown={event => {
-      if (Editor || discard || event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (Editor || event.defaultPrevented || isImeOwnedKeyboardEvent(event)) return
+      // A repeated native dialog cancel can be non-cancelable. Keep the modal
+      // open until close() resolves any unsaved template annotations.
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) close()
+        return
+      }
+      if (discard) return
       const key = event.key.toLowerCase()
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && (key === 'c' || key === 's')) {
         event.preventDefault()
