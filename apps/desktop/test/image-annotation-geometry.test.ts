@@ -43,6 +43,15 @@ describe('Image annotation selection geometry', () => {
   it('preserves numbered-note text, template, anchor role and style while changing a selected corner', () => {
     const note: ScreenshotShape = { id: 'original-note', kind: 'note', color: '#3b82f6', width: 2, radius: 12, number: 3,
       note: 'Keep the user text', template: 'expected', from: { x: 20, y: 30 }, to: { x: 90, y: 80 } }
+    for (const selected of [note, { ...note, from: note.to, to: note.from }, { ...note, to: note.from }]) {
+      expect(hitSelectionHandle(selected, selected.from, 9), 'the number itself is available to move the note').toBeNull()
+      for (const { point, id } of selectionHandles(selected)) {
+        expect(hitSelectionHandle(selected, point, 9)).toBe(id)
+        expect(resizeShapeFromHandle(selected, id, point), 'starting a drag does not move the note').toEqual(selected)
+      }
+    }
+    expect(hitSelectionHandle(note, { x: 8, y: 18 }, 9)).toBe('nw')
+    expect(resizeShapeFromHandle(note, 'nw', { x: 15, y: 21 })).toEqual({ ...note, from: { x: 27, y: 33 } })
     const next = resizeShapeFromHandle(note, 'se', { x: 120, y: 110 })
     expect(next).toEqual({ ...note, to: { x: 120, y: 110 } })
     const point = { id: 'original-text', kind: 'text', color: '#000', at: { x: 30, y: 20 }, text: 'Existing text', fontSize: 18 } as const

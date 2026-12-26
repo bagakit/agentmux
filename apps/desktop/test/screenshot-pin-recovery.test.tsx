@@ -219,7 +219,7 @@ it('an earlier Copy settles the original attachment without overwriting a newly 
   await act(async () => node.querySelector('img')!.dispatchEvent(new Event('load')))
   const status = node.querySelector('.image-annotation-editor__status')!
   expect(status.textContent).toBe('Opened original · different-original.json')
-  expect(node.textContent).toContain('1 annotations')
+  expect(node.textContent).toContain('1 annotation')
   await act(async () => copying.resolve({ status: 'completed' }))
   expect(status.textContent, 'an earlier output receipt must not claim that the newly opened document was copied').toBe('Opened original · different-original.json')
   expect(button('Copy').disabled, 'the original attachment was delivered, leaving independent future copies available').toBe(false)

@@ -13,7 +13,9 @@ const original = await readFile(source, 'utf8'), from = '@container screenshot-e
 assert.equal(original.split(from).length, 2, 'the medium-width production breakpoint must be unique')
 const menuFrom = 'max-height: min(70vh, 480px, var(--radix-dropdown-menu-content-available-height, 70vh)); overflow-y: auto;'
 assert.equal(original.split(menuFrom).length, 2, 'the tool menu viewport limit must be unique')
-const variants = [null, { id: 'narrow-breakpoint', from, to }, { id: 'unbounded-menu', from: menuFrom, to: 'max-height: none; overflow-y: visible;' }]
+const toolsRule = '.image-annotation-toolbar__tools { display: flex; flex: 1; gap: 3px; }'
+const variants = [null, { id: 'opaque-tools', from: toolsRule,
+  to: toolsRule + '\n.image-annotation-editor .image-annotation-toolbar__tools button[aria-pressed] { background: var(--surface-2); }' }, { id: 'narrow-breakpoint', from, to }, { id: 'unbounded-menu', from: menuFrom, to: 'max-height: none; overflow-y: visible;' }]
 const hash = value => createHash('sha256').update(value).digest('hex')
 await mkdir(resolve('.local/screenshot-toolbar'), { recursive: true })
 const out = await mkdtemp(resolve('.local/screenshot-toolbar/run-')), work = await mkdtemp(join(tmpdir(), 'agentmux-screenshot-toolbar-'))
@@ -59,9 +61,10 @@ try {
       assert.equal(resultProcess.code, 0, JSON.stringify(native.failure)); assert.equal(native.passed, true)
       assert.equal(native.cases.length, 8); assert.equal(native.screenshots.length, 4)
     } else {
-      assert.notEqual(resultProcess.code, 0, 'the old breakpoint must fail actual toolbar geometry')
+      assert.notEqual(resultProcess.code, 0, 'the mutated toolbar must fail its rendering check')
       assert.equal(native.failure?.name, 'AssertionError'); assert.ok(native.cases.some(row => row.width === 640))
-      assert.match(native.failure.message, mutation.id === 'unbounded-menu' ? /the last tool remains within the viewport and hittable after scrolling/ : /toolbar controls remain independently hittable|toolbar controls never overlap|compact tool menu remains available/)
+      assert.match(native.failure.message, mutation.id === 'opaque-tools' ? /current tool stands out from a transparent toolbar/ :
+        mutation.id === 'unbounded-menu' ? /the last tool remains within the viewport and hittable after scrolling/ : /toolbar controls remain independently hittable|toolbar controls never overlap|compact tool menu remains available/)
     }
     process.stdout.write(label + ': ' + (label === 'baseline' ? 'GREEN' : 'AssertionRED') + '\n')
   }

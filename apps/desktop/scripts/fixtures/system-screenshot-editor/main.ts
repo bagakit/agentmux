@@ -151,6 +151,9 @@ async function run() {
   await waitFor('original save finished', async () => await evaluate('document.body.innerText.includes("Original saved")'))
   await click('Clear all')
   await click('Original file actions'); await click('Open original…')
+  await waitFor('clearing the annotations asks before replacing the current image', async () =>
+    await evaluate('document.querySelector("[aria-label=\\"Unsaved screenshot edits\\"]")?.textContent.includes("original.json")'))
+  await click('Discard & open')
   await waitFor('actual original reopened', async () => await evaluate('document.body.innerText.includes("Opened original")&&document.querySelector("canvas")?.width>0'))
   await shot('reopened-original-dark')
   await click('Pin image')

@@ -79,7 +79,7 @@ async function click(name: string, insideEditor: boolean | 'file' = false) {
   }
   if (insideEditor === true && await evaluate(`(()=>{const tool=[...document.querySelectorAll('.image-annotation-toolbar__tools button')].find(node=>node.getAttribute('aria-label')===${JSON.stringify(name)}),menu=document.querySelector('button[aria-label="Markup tool"]');return !!tool&&tool.getBoundingClientRect().width===0&&!!menu&&menu.getBoundingClientRect().width>0})()`)) {
     await click('Markup tool', true)
-    const point = await until('actual compact markup menu item ' + name, async () => await evaluate(`(()=>{const item=[...document.querySelectorAll('[role="menuitemradio"]')].find(node=>node.querySelector('span')?.textContent.trim()===${JSON.stringify(name)});if(!item||item.getAttribute('aria-disabled')==='true')return null;const r=item.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width>0?{x,y,hit:item.contains(document.elementFromPoint(x,y))}:null})()`))
+    const point = await until('actual compact markup menu item ' + name, async () => await evaluate(`(()=>{const item=[...document.querySelectorAll('[role="menuitemradio"]')].find(node=>node.querySelector('span')?.textContent.trim()===${JSON.stringify(name)});if(!item||item.getAttribute('aria-disabled')==='true')return null;item.scrollIntoView({block:'nearest',behavior:'instant'});const r=item.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width>0?{x,y,hit:item.contains(document.elementFromPoint(x,y))}:null})()`))
     assert.equal(point.hit, true, 'The actual compact tool owns its pointer hit: ' + name)
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, point.x, point.y, type === 'mouseMoved' ? undefined : 'left')
     await settle()
@@ -633,13 +633,28 @@ async function visualScene(kind: string, width: number, height: number, appearan
   await click('Numbered note', true)
   const noteView = await facts()
   await drag(imagePointOnScreen(noteView, source.width * .55, source.height * .4), imagePointOnScreen(noteView, source.width * .82, source.height * .65))
+  // Mounting the first note also opens its inspector. Wait for the resized
+  // canvas and anchored field to agree before dispatching a pointer to it.
+  let lastLayout = ''
+  await until('note input settled after opening the inspector', async () => {
+    await settle()
+    const layout = await evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Marker note"]'), canvas = document.querySelector('.image-annotation-editor canvas')
+      if (!input || !canvas || !document.querySelector('.image-annotation-editor__notes')) return ''
+      return JSON.stringify([input.getBoundingClientRect(), canvas.getBoundingClientRect(), canvas.getContext('2d').getTransform()])
+    })()`)
+    const ready = layout && layout === lastLayout
+    lastLayout = layout
+    return ready
+  })
   await fillField('Marker note', 'Review this captured control')
+  assert.equal(await evaluate('document.querySelectorAll(".image-annotation-editor__note-list button").length'), 1, 'typing in the marker leaves exactly the original note')
   const noteLayout = await visualLayout(kind, true)
   await shot(kind + '-notes')
   await click('Pixelate', true)
   const property = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify('select[aria-label="Pixel size"]')}),r=e?.getBoundingClientRect();return r?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
   assert.ok(property, 'Actual Pixelate parameter is visible in ' + kind)
-  // One trusted Tab enters the real parameter after its tool. Pointer hover keeps the
+  // Trusted Tab passes through the mode buttons to the real parameter. Pointer hover keeps the
   // actual hover treatment visible; no style class or synthetic focus is inserted.
   for (let i = 0; i < 6 && (await facts()).activeElement !== 'Pixel size'; i++) {
     for (const type of ['keyDown', 'keyUp']) await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
@@ -664,7 +679,10 @@ async function visualScene(kind: string, width: number, height: number, appearan
     busyPan = { before: before.imageView, after: after.imageView }
   }
   receipt.cases.push({ label: 'visual-' + kind, appearance, width, height, facts: final, layout, noteLayout, minimumCanvasHeight: layout.minimumCanvasHeight, focus, busyPan })
-  await click('Cancel', true); await closed('visual-' + kind + '-cancel'); await stage('visual-' + kind + '-complete')
+  await click('Cancel', true)
+  await until('unsaved note requires confirmation', async () => await evaluate('!!document.querySelector(".image-annotation-editor__discard")'))
+  await click('Discard & close', true)
+  await closed('visual-' + kind + '-cancel'); await stage('visual-' + kind + '-complete')
   if (busyPan) {
     await evaluate('window.screenshotProbe.releaseEncoding()'); await settle()
     assert.equal(receipt.exports.length, exportsBefore, 'A cancelled narrow output never reaches the file owner after late encoding')
@@ -999,11 +1017,13 @@ async function run() {
   window.focus(); window.webContents.focus()
   receipt.rendererDocument = { url: window.webContents.getURL(), webContentsId: window.webContents.id, windowId: window.id }
   window.webContents.debugger.attach('1.3')
-  const originalHandoffProof = process.env.AGENTMUX_SCREENSHOT_ORIGINAL_HANDOFF === '1'
-  if (originalHandoffProof) await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  // Visual collection can run alongside other private windows. Keep native focus
+  // mandatory for acceptance and report the actual OS focus separately below.
+  const emulateFocus = process.env.AGENTMUX_SCREENSHOT_ORIGINAL_HANDOFF === '1' || process.env.AGENTMUX_SCREENSHOT_VISUAL_PILOT === '1'
+  if (emulateFocus) await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   await until('the exact private editor workface is ready to receive input', async () => window.isVisible() &&
-    (originalHandoffProof || window.isFocused()) && await evaluate('document.visibilityState === "visible" && document.hasFocus()'))
-  receipt.windowPresentation = { visible: window.isVisible(), focused: window.isFocused(), focusedWindowId: BrowserWindow.getFocusedWindow()?.id,
+    (emulateFocus || window.isFocused()) && await evaluate('document.visibilityState === "visible" && document.hasFocus()'))
+  receipt.windowPresentation = { emulateFocus, visible: window.isVisible(), focused: window.isFocused(), focusedWindowId: BrowserWindow.getFocusedWindow()?.id,
     visibility: await evaluate('document.visibilityState'), documentFocused: await evaluate('document.hasFocus()') }
   await until('mounted production Pane and native frame', async () => await evaluate('!!document.querySelector("button[aria-label=Screenshot]")') && manager.nativeOwner(originalId))
   await settle(); await keepOwners('initial-original-and-sibling'); await stage('original-renderer-mounted')

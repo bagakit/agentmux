@@ -88,6 +88,15 @@ describe('modeless image annotation', () => {
     expect(editor.querySelector('.image-annotation-editor__footer')?.textContent, 'actual stray click keeps the original frame').toContain('Original image')
   })
 
+  it('keeps the inline note clear of a region near the right edge, including its number', async () => {
+    const { editor, gesture } = await mount({ initialTool: 'note' })
+    await gesture([220, 120], [328, 195])
+    const field = editor.querySelector<HTMLTextAreaElement>('[aria-label="Marker note"]')!
+    expect(parseFloat(field.style.top)).toBeGreaterThan(195)
+    expect(parseFloat(field.style.top) + parseFloat(field.style.height)).toBeLessThanOrEqual(300)
+    expect(parseFloat(field.style.left) + parseFloat(field.style.width)).toBeLessThanOrEqual(400)
+  })
+
   it('a note click opens its inline input and the typed note reaches the output', async () => {
     const { editor, gesture, copy } = await mount({ initialTool: 'note' })
     await gesture([100, 80])

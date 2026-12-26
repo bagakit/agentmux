@@ -32,6 +32,17 @@ async function run() {
       const state = await window.webContents.executeJavaScript(`(()=>{const toolbar=document.querySelector('.image-annotation-toolbar');const buttons=[...toolbar.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect(),s=getComputedStyle(b);const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {name:b.getAttribute('aria-label')||b.textContent.trim(),left:r.left,right:r.right,top:r.top,bottom:r.bottom,visible:r.width>0&&r.height>0&&s.visibility!=='hidden',hit:hit?.closest('button')===b}}).filter(b=>b.visible);return {width:innerWidth,buttons,canvasHeight:document.querySelector('canvas').getBoundingClientRect().height}})()`)
       receipt.cases.push({ theme, width, state })
       assert.ok(state.canvasHeight > 0, 'the image canvas remains visible')
+      if (width === 741) {
+        const appearance = await window.webContents.executeJavaScript(`(() => {
+          const buttons = [...document.querySelectorAll('.image-annotation-toolbar__tools button[aria-pressed]')]
+          const selected = buttons.find(b => b.getAttribute('aria-pressed') === 'true')
+          const neutral = buttons.filter(b => b !== selected && !b.matches(':hover'))
+          const background = b => getComputedStyle(b).backgroundColor
+          return { selected: selected && background(selected), neutral: neutral.map(background) }
+        })()`)
+        assert.ok(appearance.selected && appearance.neutral.length && appearance.neutral.every((color: string) =>
+          color === 'rgba(0, 0, 0, 0)' && color !== appearance.selected), 'the current tool stands out from a transparent toolbar')
+      }
       for (const [index, a] of state.buttons.entries()) {
         assert.ok(a.left >= 0 && a.right <= state.width, 'toolbar controls remain inside the window')
         assert.ok(a.hit, 'toolbar controls remain independently hittable')

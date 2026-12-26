@@ -46,6 +46,7 @@ const sourceInputs = [
   'apps/desktop/src/renderer/screenshot-pin/entry.tsx', 'apps/desktop/src/renderer/screenshot-pin/pin.css', 'apps/desktop/src/renderer/screenshot-pin/index.html',
   'apps/desktop/src/renderer/src/lib/use-screenshot-pin.ts', 'apps/desktop/src/renderer/src/styles/context-menu.css',
   'apps/desktop/src/main/browser-external-owner.ts', 'apps/desktop/src/renderer/src/styles/base.css',
+  'apps/desktop/src/renderer/src/styles/agent.css', 'apps/desktop/src/renderer/src/styles/window-overlay-host.css',
   'apps/desktop/src/renderer/src/styles/chrome.css', 'apps/desktop/src/renderer/src/styles/overlays.css',
   'packages/client-ui/src/theme/icon-catalog.ts', 'packages/client-ui/src/theme/icon-glyphs.ts',
   'packages/client-ui/src/theme/icon-sprite.ts',

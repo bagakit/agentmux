@@ -84,3 +84,5 @@ export function checkpointSpatialWorkbench() { throw new Error('Workbench checkp
 export function currentDisplayNameRevision() { throw new Error('Display-name revisions are outside this private screenshot fixture') }
 export function agentInputIntakeWait() { throw new Error('Agent input waiting is outside this private screenshot fixture') }
 export function originalMoteRecoveryNotSent() { throw new Error('Mote recovery is outside this private screenshot fixture') }
+export function applyNoteResourceChanges() { throw new Error('Note resource changes are outside this private screenshot fixture') }
+export function watchFileNavigation() { throw new Error('File navigation is outside this private screenshot fixture') }
