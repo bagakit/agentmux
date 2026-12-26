@@ -5,7 +5,7 @@ import { watch } from 'node:fs'
 import { lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
 import { inlineSnapshotRevision } from './session-tier-recovery.js'
-import { canonicalSessionFile, readCurrentSessionDatabase, sessionDatabaseFile } from './agent-session-database.js'
+import { canonicalSessionFile, readCurrentSessionDatabase, sessionDatabaseFile, sessionRuntimeAddress } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-snapshot.js'
@@ -148,7 +148,7 @@ async function sessionRecoveryRevision(store: AgentMuxFileAgentSessionStore, sid
 }
 
 /** Explicitly selected original Session owner; SQLite capture is implemented under its stable lock. */
-export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): RecoverySource {
+export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore, offlineRuntimeId?: string): RecoverySource {
   const targets = [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original']
   const sidecars = sessionSidecars(store.path)
   const members = [
@@ -214,7 +214,15 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
       let prepared: Awaited<ReturnType<typeof store.prepareRecoveryRestore>> | undefined
       if (database) {
         const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(database.file, { readOnly: true })
-        let incarnation: string; try { incarnation = String(db.prepare('SELECT incarnation FROM identity').get()?.incarnation ?? '') } finally { db.close() }
+        let incarnation: string
+        try {
+          incarnation = String(db.prepare('SELECT incarnation FROM identity').get()?.incarnation ?? '')
+          // An offline import inherits the manifest namespace. Check the
+          // database itself even when no live marker or witness survived.
+          const origin = offlineRuntimeId && sessionRuntimeAddress(db)
+          if (origin && origin.runtimeId !== offlineRuntimeId)
+            throw new AgentMuxError('The selected Session backup belongs to a different Runtime.', 'STORAGE_RECOVERY_INVALID')
+        } finally { db.close() }
         try {
           prepared = await store.prepareRecoveryRestore({ sourcePath: database.file, stagingPath: join(directory, 'session'), operationId: database.operationId, expectedIncarnation: incarnation })
         } catch (error) {

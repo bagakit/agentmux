@@ -12,6 +12,7 @@ import { AgentMuxControlServer } from './public-rpc-server.js'
 import { STORAGE_RECOVERY_METHODS } from './storage-recovery-rpc.js'
 import { inspectSessionRuntimeAddress } from './agent-session-database.js'
 import { retainedRuntimeAddress } from './runtime-address-initialization.js'
+import { readSessionWitness } from './session-continuity.js'
 
 export type AgentMuxStorageMaintenanceOptions = {
   stateDirectory: string; storePath: string; recoverySources?: readonly RecoverySource[]
@@ -75,6 +76,16 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
         }
       }
     }
+    // A missing or displaced profile can lose every manifest or bring a
+    // different namespace with it. A readable original witness must agree.
+    // Its own I/O failure does not revoke independent manifest inspection.
+    if (!address) {
+      const prior = await readSessionWitness(options.storePath).catch(error => {
+        if (!identities.size) throw error
+        return null
+      })
+      if (prior?.runtimeId) identities.add(prior.runtimeId)
+    }
     if (identities.size === 0 && !names.length) {
       const roots = [options.storePath, options.storePath + '.sqlite-identity', options.storePath + '.sqlite-identity.original', join(options.stateDirectory, 'agent-creation-identity.json'), join(options.stateDirectory, 'agent-creation-identity.json.original'), ...(options.recoverySources ?? []).flatMap(source => source.ownedPaths ?? [])]
       let used = false
@@ -87,7 +98,7 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
     const store = new AgentMuxFileAgentSessionStore(options.storePath)
     const semanticPaths = ['agent-creation-identity.json', 'agent-creation-identity.json.original', 'agent-creation-trusted-sources', 'agent-message-trusted-sources', 'host-executors.json'].map(name => join(options.stateDirectory, name))
     const external = options.recoverySources ?? []
-    const sources = [sessionRecoverySource(store), legacySessionRecoverySource(store.path),
+    const sources = [sessionRecoverySource(store, namespace), legacySessionRecoverySource(store.path),
       semanticRecoverySource(options.stateDirectory, directory, semanticPaths, namespace, address?.signerPublicKey ?? undefined),
       ...[...enrolled.values()].filter(source => !external.some(owner => owner.id === source.id)), ...external]
     for (const source of sources) observedSources.delete(source.id)

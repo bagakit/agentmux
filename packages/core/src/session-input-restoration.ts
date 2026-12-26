@@ -8,6 +8,8 @@ import { normalizeStoredAgentSession } from './agent-session-store.js'
 import { initializeLegacyClosedCreationSchema, readCurrentSessionDatabase, syncSessionDatabase } from './agent-session-database.js'
 import { hashRecoveryFile, requireRecoverySpace } from './storage-snapshot.js'
 import { inlineRecoverySegments } from './session-tier-recovery.js'
+import { managedSessionPath, readSessionWitness } from './session-continuity.js'
+import { prepareSessionHandoff } from './session-continuity-restore.js'
 
 import type { SessionInputRestorePreparation, SessionInputRestorePrepared, RestoredInputSelector } from './input-restoration-contract.js'
 
@@ -19,6 +21,7 @@ export async function prepareSessionInputRestore(livePath: string, input: Sessio
   if (!isAbsolute(input.sourcePath) || !isAbsolute(input.stagingPath) || !identity(input.operationId) || !identity(input.expectedIncarnation) ||
       resolve(input.sourcePath) === resolve(livePath) || resolve(input.stagingPath) === resolve(livePath) ||
       resolve(input.stagingPath) === resolve(input.sourcePath)) invalid('Recovery preparation requires the exact qualified source and a fresh isolated staging directory.')
+  const baseline = await readSessionWitness(livePath)
   const attributes = await lstat(input.sourcePath)
   if (!attributes.isFile() || attributes.isSymbolicLink()) invalid('The original recovery SQLite source must be a regular file.')
   const before = await hashRecoveryFile(input.sourcePath)
@@ -49,6 +52,7 @@ export async function prepareSessionInputRestore(livePath: string, input: Sessio
     try {
       candidate.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE')
       ;({heldInitialInputs,heldFutureIntents}=holdSessionInputRestore(candidate,namespace))
+      if (managedSessionPath(livePath)) prepareSessionHandoff(candidate, baseline)
       candidate.exec('COMMIT')
       if (candidate.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' || candidate.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation) invalid('The held candidate failed its original identity check.')
     } finally { candidate.close() }
