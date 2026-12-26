@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { sameConnectionApplication, type ConnectionProfileObservation, ConnectionProfileOperation, ConnectionRecord } from '@agentmux/core/connections'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
-import { connectionSettingsPort } from '../../lib/connection-settings-port'
+import { useConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { ConnectionProfileObservationView, ConnectionProfileResult, ProfileManagementLink } from '../ConnectionProfileResult'
 
 /** Reads one selected application's original profile operations, without another identity registry. */
 export function ConnectionProfilePanel({ record, hostingTarget }: { record: ConnectionRecord; hostingTarget: ConnectionHostingTarget | null }) {
-  const ownerKey = JSON.stringify(hostingTarget), connections = useMemo(() => connectionSettingsPort(hostingTarget), [JSON.stringify(hostingTarget)])
+  const ownerKey = JSON.stringify(hostingTarget), connections = useConnectionSettingsPort(hostingTarget)
   const [expanded, setExpanded] = useState(false), [operations, setOperations] = useState<ConnectionProfileOperation[]>([])
   const [observation, setObservation] = useState<ConnectionProfileObservation | null>(null), [selected, setSelected] = useState<string | null>(null)
   const [issue, setIssue] = useState(''), [next, setNext] = useState<string | null>(null)
@@ -29,7 +29,7 @@ export function ConnectionProfilePanel({ record, hostingTarget }: { record: Conn
       setNext(result.next)
     } catch (error) { if (token === lifetime.current && message === feedback.current) setIssue(presentError(error)) }
   }
-  useEffect(() => { lifetime.current++; setOperations([]); setObservation(null); setSelected(null); selection.current = null; setIssue(''); setNext(null); if (expanded) void list(); return () => { lifetime.current++ } }, [key, expanded])
+  useEffect(() => { lifetime.current++; setOperations([]); setObservation(null); setSelected(null); selection.current = null; setIssue(''); setNext(null); if (expanded) void list(); return () => { lifetime.current++ } }, [key, expanded, connections])
   async function get() {
     const token = lifetime.current, sequence = generation('get'), message = ++feedback.current; setIssue('Reading the current online profile…')
     try {

@@ -6,7 +6,7 @@ import { ConnectorProfileUpdates } from '../ConnectorEntityIdentity'
 import { useConnectorEntityProfiles } from '../../lib/use-connector-room-name'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
-import { connectionSettingsPort } from '../../lib/connection-settings-port'
+import { useConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { applicationMemberDirty, applicationMemberKey, editApplicationMemberDraft, emptyApplicationAccess, type ApplicationAccessContinuation, type ApplicationMemberRequest } from '../../lib/application-member-intent'
 import { manualConnectionScope, type ManualConnectionIntent } from '../../lib/manual-connection-intent'
 import { connectorMemberBaselineCurrent, memberLabels, memberRequestsByKey, memberStatus, sameMemberCapabilities, savedMemberCapabilities } from '../../lib/connector-member-draft'
@@ -28,14 +28,17 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
   const scope = JSON.stringify([hostingTarget, record.config.connectionId, record.revision, record.config.adapterId, record.config.application])
   const manualKey = manualConnectionScope(intent.channel, hostingTarget), empty = useMemo(emptyApplicationAccess, [])
   const retained = useAppStore(state => state.manualConnectionIntents[manualKey]?.applicationAccess) ?? empty
-  const source = useMemo(() => connectionSettingsPort(hostingTarget), [JSON.stringify(hostingTarget)])
+  const source = useConnectionSettingsPort(hostingTarget)
   const [reading, setReading] = useState<{ scope: string; value: ConnectionApplicationAccess | null; issue: string }>({ scope: '', value: null, issue: '' })
   const [profiles, setProfiles] = useState<ChannelMetadataEntry[]>([]), [next, setNext] = useState<string | null>(null), [profileIssue, setProfileIssue] = useState('')
   const [results, setResults] = useState<Record<string, ConnectionApplicationAccessOperation | null>>({})
-  const [flights, setFlights] = useState(new Map<string, 'checking' | 'saving'>()), inFlight = useRef(new Map<string, 'checking' | 'saving'>())
+  // Only coalesce work in this reading window. An old write must not block a new inspection.
+  const inFlight = useMemo(() => new Map<string, 'checking' | 'saving'>(), [scope, active, source])
+  const [flights, setFlights] = useState(inFlight)
   const [account, setAccount] = useState({ idType: '', userId: '' }), [issue, setIssue] = useState('')
-  const context = useRef({ scope, active }), order = useRef(0); context.current = { scope, active }
-  const current = () => context.current.scope === scope && context.current.active
+  const context = useRef<typeof inFlight | null>(null), order = useRef(0)
+  context.current = active ? inFlight : null
+  const current = () => context.current === inFlight
   const creatorReading = useConnectorCreatorInvitation(record, active, hostingTarget)
   const application = record.config.application, adapterId = record.config.adapterId
   const sameApplication = (actor: ConnectionActor) => sameConnectionApplication(actor.application, application)
@@ -94,8 +97,8 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
   }
   async function work(original: ApplicationMemberRequest, dispatch = false) {
     const key = applicationMemberKey(original.adapterId, original.input.actor)
-    if (inFlight.current.has(key)) return
-    inFlight.current.set(key, dispatch ? 'saving' : 'checking'); setFlights(new Map(inFlight.current)); setIssue('')
+    if (inFlight.has(key)) return
+    inFlight.set(key, dispatch ? 'saving' : 'checking'); setFlights(new Map(inFlight)); setIssue('')
     try {
       const request = { ...original, input: parseConnectionParams('connection.application.access.configure', original.input) }
       if (dispatch && request.phase === 'not-dispatched') {
@@ -113,14 +116,16 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
         await accept(frozen, await source.call('connection.application.access.configure', frozen.input))
       } else await accept(request, (await source.call('connection.application.access.inspect', { operationId: request.input.operationId })).operation)
     } catch (error) { if (current()) setIssue(presentError(error)) }
-    finally { inFlight.current.delete(key); if (current()) setFlights(new Map(inFlight.current)) }
+    finally { inFlight.delete(key); if (current()) setFlights(new Map(inFlight)) }
   }
   useEffect(() => {
-    context.current = { scope, active }
-    setReading({ scope, value: null, issue: '' }); setProfiles([]); setNext(null); setResults({}); setAccount({ idType: '', userId: '' }); setIssue('')
+    context.current = active ? inFlight : null
+    setFlights(new Map(inFlight))
+    setReading({ scope, value: null, issue: '' }); setProfiles([]); setNext(null); setResults({}); setIssue('')
     if (active && hostingTarget) { void read(); void people(); for (const request of requests) void work(request) }
-    return () => { order.current++; context.current = { scope, active: false } }
-  }, [scope, active])
+    return () => { order.current++; context.current = null }
+  }, [scope, active, source])
+  useEffect(() => { setAccount({ idType: '', userId: '' }) }, [scope, active])
   useEffect(() => {
     const creator = creatorReading.creator
     if (!active || !creator || !value || readIssue) return

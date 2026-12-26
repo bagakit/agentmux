@@ -11,7 +11,7 @@ import { SettingsNavigation, type SettingsNavigationRequest, type MoteConnection
 import { retainManualConnectionIntent, setBotTaskSelection, useAppStore } from '../../store'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
 import { manualConnectionScope } from '../../lib/manual-connection-intent'
-import { connectionSettingsPort, type ConnectionSettingsPort } from '../../lib/connection-settings-port'
+import { useConnectionSettingsPort, type ConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { isSessionSurface } from '../../lib/workbench-surface-kinds'
 import { sessionPresentationById } from '../../lib/session-presentation'
 import { api } from '../../lib/api'
@@ -46,14 +46,13 @@ const platform = (domain: string) => domain === 'open.feishu.cn' ? 'Feishu' : do
 export function ExternalConnectionsSettings({ active, onClose, navigationRequest, platformIcon: PlatformIcon = GroupIcon, channel = 'lark', connections: suppliedConnections, hostingTarget, onOpenOriginalHost }: { active: boolean; onClose?: (() => void) | undefined; navigationRequest?: SettingsNavigationRequest | undefined; platformIcon?: SettingsModule['icon']; channel?: string; connections?: ConnectionSettingsPort; hostingTarget: ConnectionHostingTarget | null; onOpenOriginalHost?: ((target: ConnectionHostingTarget) => void) | undefined }) {
   const manual = manualConnectionPlatform(channel), ownerKey = JSON.stringify(hostingTarget)
   const pair = manual && 'tokenPair' in manual ? manual.tokenPair : undefined
-  const connections = useMemo(() => suppliedConnections ?? connectionSettingsPort(hostingTarget), [suppliedConnections, ownerKey])
+  const connections = useConnectionSettingsPort(hostingTarget, suppliedConnections)
   const manualOnly = !!manual, localMoteCatalog = hostingTarget?.hostId === 'local', intentKey = manualConnectionScope(channel, hostingTarget)
   const state = useAppStore.getState(), savedManagement = restoredManagementTask(state.botTaskSelections)
   const ownManagement = savedManagement && JSON.stringify(savedManagement.hostingTarget) === ownerKey ? savedManagement : null
   const savedEnrollment = readBotTaskLocator(state.botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
   const ownEnrollment = savedEnrollment && JSON.stringify(savedEnrollment.hostingTarget) === ownerKey ? savedEnrollment : null
-  const remembered = state.manualConnectionIntents[intentKey]?.draft
-  const initial = useRef(remembered?.view !== 'library' ? remembered : !manualOnly && (ownManagement || ownEnrollment) ? undefined : remembered)
+  const intent = state.manualConnectionIntents[intentKey], remembered = intent?.draft
   const pending = useAppStore(state => state.manualConnectionIntents[intentKey]?.pending)
   const navigation = useContext(SettingsNavigation), origin = navigationRequest?.channelOrigin
   const moteOrigin = navigationRequest?.moteConnectionOrigin
@@ -63,6 +62,14 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const sameTarget = direct?.hostingTarget && hostingTarget && direct.hostingTarget.hostId === hostingTarget.hostId &&
     direct.hostingTarget.runtimeId === hostingTarget.runtimeId
   const applicationOrigin = sameTarget ? direct : moteOrigin?.connection ? moteOrigin : undefined
+  // A passive saved-bot page can coexist with its setup. Never displace an edit or a pending save.
+  const setup = ownManagement?.scope
+  const sameSavedBot = setup && remembered?.view === 'saved' &&
+    remembered.selectedConnectionId === setup.connectionId && remembered.selectedAdapterId === setup.adapterId &&
+    sameConnectionApplication(remembered, setup)
+  const resume = !manualOnly && !moteOrigin && !applicationOrigin && !intent?.pending &&
+    (!remembered || remembered.view === 'library' || sameSavedBot)
+  const initial = useRef(resume && (ownManagement || ownEnrollment) ? undefined : remembered)
   const [routeIssue, setRouteIssue] = useState('')
   const originalAgent = useAppStore(state => {
     if (!active || !origin) return undefined
@@ -88,10 +95,10 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const platformRecords = useMemo(() => records.filter(acceptsRecord), [records, adapterId, channel])
   const [listIssue, setListIssue] = useState('')
   const [listSource, setListSource] = useState<ConnectionSettingsPort>()
-  const [restoration, setRestoration] = useState(() => !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin ? ownManagement : null)
+  const [restoration, setRestoration] = useState(() => resume ? ownManagement : null)
   const [restoreReading, setRestoreReading] = useState({ pending: !!restoration, issue: '' }), [restoreAttempt, setRestoreAttempt] = useState(0)
   const [view, setView] = useState<'loading' | 'library' | 'enrollment' | 'new' | 'saved' | 'edit' | 'management' | 'mote' | 'motes'>(() =>
-    initial.current?.view ?? (restoration ? 'management' : !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin && ownEnrollment ? 'enrollment' : 'loading'))
+    initial.current?.view ?? (restoration ? 'management' : resume && ownEnrollment ? 'enrollment' : 'loading'))
   const [moteSelection, setMoteSelection] = useState<{ origin: MoteConnectionSettingsOrigin; create: boolean; suggestedConnection?: ConnectionRecord } | null>(null)
   // The pane stays mounted while another section is shown, so drafts survive; a typed secret is private
   // material and never outlives leaving, it is asked for again on return.

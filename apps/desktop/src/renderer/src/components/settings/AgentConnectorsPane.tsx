@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
@@ -7,7 +7,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import type { ConnectionHostingTarget, HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
-import { connectionSettingsPort } from '../../lib/connection-settings-port'
+import { connectionSettingsPort, useConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { isLegacyLarkConnection } from './legacy-lark-connection'
 import { connectionSummary } from './ConnectionSetupResult'
 import { ConnectorInstanceList, ConnectorTypeGrid } from './ConnectorDirectory'
@@ -18,7 +18,7 @@ import type { SettingsPaneProps } from './settings-catalog'
 const empty: ConnectionRecord[] = []
 const Bot = semanticIconComponent('object.agent')
 const Refresh = semanticIconComponent('action.refresh')
-type Library = { owner: HostConfig; target: ConnectionHostingTarget; records: ConnectionRecord[] }
+type Library = { reader: typeof api.connections.call; owner: HostConfig; target: ConnectionHostingTarget; records: ConnectionRecord[] }
 
 /** One list per selected Host. Platform discovery never starts a bot or reads credentials. */
 export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPaneProps) {
@@ -31,6 +31,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (!active || !owner) { setReading(true); return }
+    const reader = api.connections.call
     let current = true
     setReading(true)
     setIssue('')
@@ -38,16 +39,16 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
       if (!current) return
       if (target.hostId !== host) throw new Error('The requested hosting Host could not be confirmed.')
       const { connections } = await connectionSettingsPort(target).call('connection.ls', {})
-      if (current) setLibrary({ owner, target, records: connections })
+      if (current) setLibrary({ reader, owner, target, records: connections })
     }).catch(error => { if (current) setIssue(presentError(error)) })
       .finally(() => { if (current) setReading(false) })
     return () => { current = false }
-  }, [active, host, owner, revision])
+  }, [active, host, owner, revision, api.connections.call])
 
   const localHostLabel = 'Background Host on this device'
   const target = library?.target
-  const source = useMemo(() => target && connectionSettingsPort(target).call, [target?.hostId, target?.runtimeId])
-  const bots = useSavedBots(library?.records ?? empty, source, active && !reading && !issue)
+  const source = useConnectionSettingsPort(target ?? null).call
+  const bots = useSavedBots(library?.records ?? empty, source, active && library?.reader === api.connections.call && !reading && !issue)
   const instances = bots.map(({ record, title, detail, avatar }) => {
     const { application, adapterId, connectionId } = record.config
     const platform = settingsCatalog.channelPresentation(application, adapterId)

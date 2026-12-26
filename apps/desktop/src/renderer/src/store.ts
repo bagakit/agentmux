@@ -7276,6 +7276,11 @@ export async function retireMoteBotRequest(request: MoteBotRequest, operation: i
   })
   return await saveWorkbenchSelection(false)
 }
+// Enrollment and setup locators live in the user document. Await that writer, even on
+// retry, without making acceptance depend on a separate spatial checkpoint or flush ACK.
+function saveBotTaskLocator(scope: BotTaskScope) {
+  return saveWorkbenchSelection(false, scope.kind !== 'enrollment' && scope.kind !== 'management')
+}
 /** Remember only which original task to read; selection never dispatches its input. */
 export function setBotTaskSelection(scope: BotTaskScope, selection: string | BotTaskLocator | null): Promise<AgentMuxSpatialSave> | undefined {
   const key = botTaskSelectionKey(scope), current = useAppStore.getState().botTaskSelections
@@ -7289,11 +7294,11 @@ export function setBotTaskSelection(scope: BotTaskScope, selection: string | Bot
   else selections[key] = structuredClone(selection)
   if (scope.kind === 'management' && selection !== null) selections.management = key
   useAppStore.setState({ botTaskSelections: selections })
-  return saveWorkbenchSelection(false)
+  return saveBotTaskLocator(scope)
 }
 /** An explicit effect intent awaits this original writer, including a retry of an unchanged locator. */
 export async function retainBotTaskSelection(scope: BotTaskScope, selection: string | BotTaskLocator): Promise<AgentMuxSpatialSave> {
-  return await (setBotTaskSelection(scope, selection) ?? saveWorkbenchSelection(false))
+  return await (setBotTaskSelection(scope, selection) ?? saveBotTaskLocator(scope))
 }
 /** UI owner selection only; each pending request keeps its own independent frozen target. */
 export function selectManualConnectionOwner(channel: ManualConnectionIntent['channel'], target: ManualConnectionIntent['target']): void {

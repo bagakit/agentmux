@@ -1,5 +1,5 @@
 import { NativeSelect } from '@agentmux/client-ui/input'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -8,7 +8,7 @@ import type { SettingsNavigationRequest } from '../SettingsNavigation'
 import { selectManualConnectionOwner, useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { selectConnectorServiceObservation } from '../../lib/connector-service-observation'
-import { connectionSettingsPort } from '../../lib/connection-settings-port'
+import { useConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { botTaskSelectionKey, readBotTaskLocator, restoredManagementTask } from '../../lib/bot-task-selection'
 import { ChannelHeaderControl } from './ChannelHeaderControl'
 import { ConnectorServiceControl } from './ConnectorServiceControl'
@@ -53,7 +53,7 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
     return () => abort.abort()
   }, [request, props.active, channel])
   const unresolved = request ?? (failedHost || requestedHost || 'local')
-  const key = JSON.stringify([channel, target]), connections = useMemo(() => connectionSettingsPort(target ?? null), [key])
+  const key = JSON.stringify([channel, target]), connections = useConnectionSettingsPort(target ?? null)
   return <div className="settings-pane-stack channel-settings">
     <div className="channel-environment">
     <section className="channel-hosting" data-connection-hosting>
