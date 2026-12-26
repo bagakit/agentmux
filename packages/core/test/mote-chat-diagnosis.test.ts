@@ -62,9 +62,9 @@ it('keeps readiness, original preparation and Core receipt observations separate
 it('validates recovery separately and refuses identifiers or a backlog verdict on a failed scan', () => {
   const value = diagnosis()
   const read = (recovery: unknown) => parseMoteChatResult(method, { ...value, connection: { ...value.connection, recovery } }, input)
-  const gap = { scan: 'unavailable', dispatchFailed: true }
+  const gap = { scan: 'unavailable', dispatchFailed: true, authorizationBlocked: 2 }
   expect(read(gap).connection).toMatchObject({ intake: stage, recovery: gap })
-  for (const invalid of [{ ...gap, ingressId: 'private' }, { ...gap, pending: false }, { ...gap, dispatchFailed: 1 }, { scan: 'ready' }])
+  for (const invalid of [{ ...gap, authorizationBlocked: 0 }, { ...gap, authorizationBlocked: 1.5 }, { ...gap, authorizationBlocked: true }, { ...gap, ingressId: 'private' }, { ...gap, pending: false }, { ...gap, dispatchFailed: 1 }, { scan: 'ready' }])
     expect(() => read(invalid)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
 })
 

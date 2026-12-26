@@ -229,3 +229,45 @@ it('keeps the durable ACK and original failure visible across an unavailable rec
   expect(f.sdk.ack()).toEqual([{ code: 200 }])
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
 })
+
+it('reports authorization blocks separately by original and clears only the rechecked outcomes', async () => {
+  const f = await fixture()
+  // Inject the worker outcomes only. Use the real SDK, retained intake,
+  // recovery cursor and compiled CLI to observe mixed failures and rechecks.
+  const blocked = new core.AgentMuxError('Original authority refused', 'INGRESS_BINDING_UNAVAILABLE')
+  f.dispatch.mockRejectedValue(blocked)
+  const first = await f.receive('blocked-one')
+  await f.receive('blocked-two')
+  const read = async () => (await f.current()).observation.recovery
+  await vi.waitFor(async () => expect(await read()).toMatchObject({ authorizationBlocked: 2, dispatchFailed: false }))
+  await f.receive('blocked-one')
+  await vi.waitFor(() => expect(f.dispatch).toHaveBeenCalledTimes(3))
+  expect((await f.cli(['inspect', '--connection', feishuConfig.connectionId])).connection.observation.recovery)
+    .toMatchObject({ authorizationBlocked: 2, dispatchFailed: false })
+  // A transport gap observes neither another authorization nor a new wait.
+  f.dispatch.mockResolvedValue({ ingress: first, observation: 'unavailable', inputReceipt: null })
+  f.receivers.refresh()
+  await vi.waitFor(() => expect(f.dispatch).toHaveBeenCalledTimes(5))
+  expect(await read()).toMatchObject({ authorizationBlocked: 2, dispatchFailed: false })
+  f.dispatch.mockResolvedValue({ ingress: { ...first, state: 'claimed' }, observation: 'observed', inputReceipt: null })
+  f.receivers.refresh()
+  await vi.waitFor(() => expect(f.dispatch).toHaveBeenCalledTimes(7))
+  expect(await read()).toMatchObject({ authorizationBlocked: 2, dispatchFailed: false })
+  f.dispatch.mockImplementation(async id => {
+    if (id === first.ingressId) throw new core.AgentMuxError('Original owner unavailable', 'INGRESS_CORE_UNAVAILABLE')
+    throw blocked
+  })
+  f.receivers.refresh()
+  await vi.waitFor(async () => expect(await read()).toMatchObject({ authorizationBlocked: 1, dispatchFailed: true }))
+  f.dispatch.mockRejectedValue(blocked)
+  f.receivers.refresh()
+  await vi.waitFor(async () => expect(await read()).toMatchObject({ authorizationBlocked: 2, dispatchFailed: false }))
+  f.available()
+  f.dispatch.mockReset()
+  f.receivers.refresh()
+  await vi.waitFor(async () => {
+    expect(await read()).not.toHaveProperty('authorizationBlocked')
+    expect((await read())?.dispatchFailed).toBe(false)
+    expect((await f.list()).map(item => item.state)).toEqual(['claimed', 'claimed'])
+  })
+}, 20_000)
