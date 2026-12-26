@@ -2,13 +2,15 @@ import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feis
 import { fetchMessageResource, resourceReaders } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
-import { feishuReactions } from './feishu-reactions.js'
+import { discoverFeishuInbox } from './feishu-inbox.js'
+import { classifyFeishuPage, feishuEvents, openIdPattern } from './feishu-automation.js'
+import { feishuReactionEvents, feishuReactions, type ReactionQuery } from './feishu-reactions.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messageContent, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
-import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { issue } from './collection-issue.js'
@@ -16,7 +18,7 @@ import { issue } from './collection-issue.js'
 const { id: adapterId, capabilities } = humanChannelDefinitions.larkApi
 export const feishuAccount = {
   id: adapterId,
-  accountPattern: /^ou_[\w-]+$/u,
+  accountPattern: openIdPattern,
   // The native token is opaque. Do not send recognizable credentials for another service.
   acceptsToken: token => !/^(?:xox[a-z]|xapp|xwfp)[.-]/iu.test(token),
   createVerifier: () => verifyFeishuToken
@@ -79,24 +81,6 @@ async function authenticate(source: ContextSource, directory?: string, signal?: 
   return (await userIdentity(directory, signal, source.accountId)).token
 }
 
-// A history sender can also be an app or a system actor. Keep their messages in
-// history but never infer a human or an @ reference from the rendered body.
-function inbound(row: Record<string, unknown>, event: ContextSignal, self: string) {
-  if (row.msg_type === 'system' || row.update_time === '0') return false
-  const sender = record(row.sender)
-  return sender.sender_type === 'user' && sender.id_type === 'open_id' && !sender.open_bot_id &&
-    isOpenId(event.senderId) && event.senderId !== self && !event.deleted &&
-    (row.updated === undefined || row.updated === false) && (event.updatedAt === undefined || event.updatedAt === event.at) &&
-    (event.kind !== 'other' || ['sticker','share_chat','share_user','folder','merge_forward','location'].includes(String(row.msg_type)))
-}
-
-function mentionsSelf(row: Record<string, unknown>, self: string) {
-  return Array.isArray(row.mentions) && row.mentions.some(item => {
-    const mention = record(item)
-    return mention.id_type === 'open_id' && mention.id === self
-  })
-}
-
 function matchesText(body: unknown, expected: string) {
   try {
     const { content } = record(body)
@@ -106,6 +90,15 @@ function matchesText(body: unknown, expected: string) {
 
 /** Host-only user channel. Never consult a Bot binding, application token or the CLI's active profile. */
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
+  async function reactionReader(source: ContextSource, current: () => Promise<void>, signal?: AbortSignal) {
+    const token = await authenticate(source, directory, signal)
+    return async (query: ReactionQuery) => {
+      await current()
+      signal?.throwIfAborted()
+      return request(messages + '/reactions/batch_query?user_id_type=open_id', token, signal,
+        { kind: 'metadata', body: JSON.stringify(query) })
+    }
+  }
   return {
     adapterId,
     messageParts: feishuMessageParts,
@@ -118,7 +111,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       await current()
       yield* fetchMessageResource(origin + messages + '/' + event.id + '/resources/' + key + '?type=' + type, token, signal, inline)
     }),
-    capabilities,
+    capabilities, automationEvents: feishuEvents,
     selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
@@ -142,15 +135,12 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     },
     async messageReactions(input, messageIds, current, signal, authors) {
       const source = { ...input }
-      return feishuReactions(messageIds, source.accountId, async () => {
-        const token = await authenticate(source, directory, signal)
-        return async query => {
-          await current()
-          signal.throwIfAborted()
-          return request(messages + '/reactions/batch_query?user_id_type=open_id', token, signal,
-            { kind: 'metadata', body: JSON.stringify(query) })
-        }
-      }, current, signal, authors)
+      return feishuReactions(messageIds, source.accountId, () => reactionReader(source, current, signal), current, signal, authors)
+    },
+    async reactionEvents(input, messageIds, cursor, current, signal) {
+      const source = { ...input }
+      return feishuReactionEvents(source, source.accountId, messageIds, cursor,
+        () => reactionReader(source, current, signal), current, signal)
     },
     async senderProfiles(source, senderIds, current, signal, options) {
       return feishuProfiles(senderIds, async ids => {
@@ -166,6 +156,21 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       await assertCurrent()
       const chat = await request(chats + '/' + encodeURIComponent(source.channelId), token, signal)
       return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
+    },
+    async discoverAutomation(accountId, events, since, cursor, current, signal) {
+      const { token } = await userIdentity(directory, signal, accountId)
+      return discoverFeishuInbox({ adapterId, accountId }, accountId, events, since, cursor, async (params, filter) => {
+        await current()
+        signal?.throwIfAborted()
+        return request(messages + '/search?' + new URLSearchParams(params), token, signal,
+          { kind: 'search', body: JSON.stringify({ query: '', filter }) })
+      }, async ids => {
+        const params = new URLSearchParams({ user_id_type: 'open_id', ...messageContent })
+        for (const id of ids) params.append('message_ids', id)
+        await current()
+        signal?.throwIfAborted()
+        return request(messages + '/mget?' + params, token, signal)
+      })
     },
     async discover(accountId, after, assertCurrent, signal) {
       if (!isOpenId(accountId)) throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
@@ -214,24 +219,11 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       await assertCurrent()
       signal?.throwIfAborted()
       const data = await request(messages + '?' + new URLSearchParams(page.params), token, signal)
-      const { window } = page
-      const { rows, events, result } = page.decode(data)
-      if (!automation || window.range) return result
-      const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, events[i]!, source.accountId))
-      if (!candidates.some(Boolean)) return result
-      await assertCurrent()
-      signal?.throwIfAborted()
-      const chat = await request('/im/v1/chats/' + source.channelId, token, signal).catch(() => undefined)
-      signal?.throwIfAborted()
-      if (!chat || chat.chat_id !== undefined && chat.chat_id !== source.channelId ||
-          chat.chat_status !== undefined && chat.chat_status !== 'normal' ||
-          chat.chat_mode !== 'p2p' && chat.chat_mode !== 'group' && chat.chat_mode !== 'topic')
-        return { ...result, automationIssue: 'Feishu chat mode unconfirmed. Check chat access and retry the original page.' }
-      events.forEach((event, i) => {
-        if (candidates[i]) event.automationEvent = chat.chat_mode === 'p2p' ? 'direct' :
-          mentionsSelf(rows[i]!, source.accountId) ? 'mention' : 'group'
-      })
-      return result
+      return classifyFeishuPage(page, data, source.accountId, automation, async () => {
+        await assertCurrent()
+        signal?.throwIfAborted()
+        return request(chats + '/' + source.channelId, token, signal)
+      }, signal)
     },
     async send(input, { operationId, text }, assertCurrent, signal) {
       const source = { ...input }

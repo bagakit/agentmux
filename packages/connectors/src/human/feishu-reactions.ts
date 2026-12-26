@@ -1,4 +1,4 @@
-import { AgentMuxError, parseContextMessageReactions, type ContextMessageReactions } from '@agentmux/core'
+import { AgentMuxError, parseContextMessageReactions, parseContextSignal, type ContextMessageReactions, type ContextSignal, type ContextSource } from '@agentmux/core'
 
 // Preserve the exact native key even when two expressions have the same glyph.
 const glyphs = new Map(Object.entries({
@@ -32,7 +32,7 @@ const glyphs = new Map(Object.entries({
 
 type Authors = ReadonlyMap<string, string>
 type Row = Record<string, unknown>
-export type ReactionQuery = { queries: { message_id: string }[]; page_size_per_message: 10 }
+export type ReactionQuery = { queries: { message_id: string; page_token?: string }[]; page_size_per_message: number }
 const isRow = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value)
 
 function observation(messageId: string, self: string, summary?: Row, detail?: Row, authors?: Authors): ContextMessageReactions | undefined {
@@ -147,4 +147,81 @@ export async function feishuReactions(messageIds: readonly string[], self: strin
   }
   if (unavailable && !result.length) throw unavailable
   return result
+}
+
+function unconfirmed(): never {
+  throw new AgentMuxError('The original reaction page was not confirmed. Retry the same source and message IDs.',
+    'FEISHU_REACTION_PAGE_UNCONFIRMED')
+}
+const pageToken = (value: unknown): value is string =>
+  typeof value === 'string' && !!value.trim() && value.length <= 4096 && !/[\p{Cc}]/u.test(value)
+
+// Only native actions with an operator, action time and stable ID can become
+// events. The personal display summary is intentionally never consulted.
+export async function feishuReactionEvents(source: ContextSource, self: string, messageIds: readonly string[],
+  cursor: string | null, open: () => Promise<ReadBatch>, current: () => Promise<void>, signal?: AbortSignal) {
+  const ids = [...messageIds]
+  if (!ids.length || ids.length > batchSize || new Set(ids).size !== ids.length ||
+      !ids.every(id => /^om_[\w-]+$/u.test(id))) unconfirmed()
+  const scope = [source.adapterId, source.accountId, source.channelId, ids]
+  const encode = (pages: (string | null)[]) => JSON.stringify([...scope, pages])
+  let pages: (string | null)[] | undefined
+  if (cursor !== null) {
+    let parsed: unknown
+    try { parsed = JSON.parse(cursor) } catch { unconfirmed() }
+    if (!Array.isArray(parsed)) unconfirmed()
+    const tokens = parsed[4]
+    if (!Array.isArray(tokens) || tokens.length !== ids.length || !tokens.some(pageToken) ||
+        !tokens.every(token => token === null || pageToken(token)) || encode(tokens) !== cursor) unconfirmed()
+    pages = tokens
+  }
+  const queries = ids.flatMap((message_id, i) => {
+    const token = pages?.[i]
+    return token === null ? [] : [{ message_id, ...(token && { page_token: token }) }]
+  })
+  signal?.throwIfAborted()
+  await current()
+  const read = await open()
+  // One native batch and no more than 40 facts per Host page.
+  const perMessage = Math.min(10, Math.floor(40 / queries.length))
+  const response = await read({ queries, page_size_per_message: perMessage })
+  await current()
+  signal?.throwIfAborted()
+  const details = response.success_msg_reaction_details ?? []
+  const failures = response.fail_msg_reaction_details ?? []
+  if (!Array.isArray(details) || !Array.isArray(failures) || details.length + failures.length !== queries.length) unconfirmed()
+  const pending = new Set(queries.map(query => query.message_id))
+  // A failure for one exact target cannot erase other native actions. Flag
+  // incomplete observations so absence cannot be used as proof of removal.
+  for (const row of failures) {
+    if (!isRow(row) || typeof row.message_id !== 'string' || !pending.delete(row.message_id)) unconfirmed()
+  }
+  const next: (string | null)[] = ids.map(() => null)
+  const events: ContextSignal[] = []
+  const seen = new Set<string>()
+  for (const row of details) {
+    if (!isRow(row) || typeof row.message_id !== 'string' || !pending.delete(row.message_id) ||
+        typeof row.has_more !== 'boolean' || !Array.isArray(row.message_reaction_items) ||
+        row.message_reaction_items.length > perMessage) unconfirmed()
+    const i = ids.indexOf(row.message_id)
+    if (row.has_more) {
+      if (!pageToken(row.page_token) || row.page_token === pages?.[i]) unconfirmed()
+      next[i] = row.page_token
+    }
+    for (const item of row.message_reaction_items) {
+      if (!isRow(item) || !isRow(item.operator) ||
+          item.operator.operator_type !== 'user' && item.operator.operator_type !== 'app' ||
+          typeof item.operator.operator_id !== 'string' || !item.operator.operator_id) unconfirmed()
+      if (item.operator.operator_type !== 'user' || item.operator.operator_id !== self) continue
+      const { reaction_id, action_time, emoji_type } = item
+      if (typeof reaction_id !== 'string' || seen.has(reaction_id) ||
+          typeof action_time !== 'string' || !/^[1-9]\d{12}$/u.test(action_time) || Number(action_time) > Date.now()) unconfirmed()
+      seen.add(reaction_id)
+      events.push(parseContextSignal({ id: reaction_id, parentId: row.message_id, senderId: self,
+        at: Number(action_time), kind: 'other', text: '', automationEvent: 'reaction', automationKey: emoji_type }))
+    }
+  }
+  const more = next.some(Boolean)
+  return { events, cursor: more ? encode(next) : null, more,
+    ...(failures.length && { automationWarning: 'Some original reactions could not be checked. Review message access.' }) }
 }

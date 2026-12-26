@@ -8,6 +8,7 @@ import { fetchMessageResource, resourceReaders, resourceUnavailable } from './me
 import { checkSlackResource, slackFileUrl, slackFileLabel, slackMessageParts } from './slack-content.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
+import { chatEvents, commandKey } from './automation.js'
 import { slackReactions } from './slack-reactions.js'
 import { issue } from './collection-issue.js'
 
@@ -100,8 +101,8 @@ function project(row: Record<string, unknown>, channel: string, authored: Readon
   return parseContextSignal(event)
 }
 
-function inbound(row: Record<string, unknown>, self: string) {
-  return typeof row.user === 'string' && row.user !== self && row.user !== 'USLACKBOT' &&
+function authoredMessage(row: Record<string, unknown>) {
+  return typeof row.user === 'string' && row.user !== 'USLACKBOT' &&
     !('bot_id' in row || 'bot_profile' in row || 'app_id' in row || 'edited' in row) &&
     (row.subtype === undefined || row.subtype === 'file_share' || row.subtype === 'thread_broadcast')
 }
@@ -111,17 +112,20 @@ function inbound(row: Record<string, unknown>, self: string) {
 function authoredMentions(blocks: unknown) {
   // An empty set marks a real mention with no confirmed personal recipient.
   let users: Set<string> | undefined
+  let broadcast = false
   const section = (part: unknown) => {
     const item = part as { type?: unknown; elements?: unknown } | null
     if (item?.type !== 'rich_text_section' || !Array.isArray(item.elements)) return
     for (const element of item.elements) {
+      if (element?.style?.code) continue
+      if (element?.type === 'broadcast' && (element.range === 'channel' || element.range === 'everyone')) broadcast = true
       if (element?.type === 'user') {
         users ??= new Set()
         if (mentionId(element.user_id)) users.add(element.user_id)
       } else if (element?.type === 'broadcast' || element?.type === 'usergroup') users ??= new Set()
     }
   }
-  if (!Array.isArray(blocks)) return users
+  if (!Array.isArray(blocks)) return { users, broadcast }
   for (const block of blocks) {
     if (block?.type !== 'rich_text' || !Array.isArray(block.elements)) continue
     for (const part of block.elements) {
@@ -129,7 +133,18 @@ function authoredMentions(blocks: unknown) {
       else section(part)
     }
   }
-  return users
+  return { users, broadcast }
+}
+
+function command(blocks: unknown, self: string) {
+  if (!Array.isArray(blocks) || blocks[0]?.type !== 'rich_text') return
+  const first = blocks[0].elements?.[0]
+  if (first?.type !== 'rich_text_section' || !Array.isArray(first.elements)) return
+  const [at, next] = first.elements
+  if (at?.type !== 'user' || at.user_id !== self || at.style?.code ||
+      next?.type !== 'text' || typeof next.text !== 'string' || next.style?.code) return
+  if (first.elements.length > 2 && !/\s/u.test(next.text.trimStart())) return
+  return commandKey(next.text)
 }
 
 function conversationMode(channel: Record<string, unknown>, id: string) {
@@ -245,7 +260,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     }),
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
     selfSenderId(accountId) { return accountIdFor(slackAccount, accountId) ? accountId.split(':')[1] : undefined },
-    capabilities,
+    capabilities, automationEvents: chatEvents,
     inlineReactions: true,
     accounts() { return listAccounts(directory, slackAccount) },
     async account(signal, expected?: string) { return (await authenticate(expected, signal)).accountId },
@@ -286,7 +301,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       if (next !== undefined && typeof next !== 'string' || data.has_more && !next) return invalid()
       const rows = data.messages.map(object).reverse()
       const authored = rows.map(item => authoredMentions(item.blocks))
-      const events = rows.map((item, i) => project(item, source.channelId, authored[i]))
+      const events = rows.map((item, i) => project(item, source.channelId, authored[i]!.users))
       const result = window.result(events, next || undefined)
       if (!automation && options?.reactions) {
         const returned = new Set(result.events.map(event => event.id))
@@ -297,7 +312,11 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
         return reactions.length ? { ...result, reactions } : result
       }
       if (!automation || window.range) return result
-      const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, self))
+      const candidates = rows.map((row, i) => {
+        if (events[i]!.at < (window.liveFrom ?? 0) || !authoredMessage(row)) return
+        if (row.user === self) return command(row.blocks, self)
+        return true
+      })
       if (!candidates.some(Boolean)) return result
       await assertCurrent()
       signal?.throwIfAborted()
@@ -307,11 +326,15 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       signal?.throwIfAborted()
       if (channel instanceof SlackRateLimit) return { ...result, automationIssue: channel.message }
       const mode = channel && conversationMode(channel, source.channelId)
-      if (!mode || mode === 'direct' && rows.some((row, i) => candidates[i] && row.user !== channel?.user))
+      if (!mode || mode === 'direct' && rows.some((row, i) => candidates[i] === true && row.user !== channel?.user))
         return { ...result, automationIssue: 'Slack conversation type or peer unconfirmed. Check conversation read access and retry the original page.' }
       events.forEach((event, i) => {
-        if (candidates[i]) event.automationEvent = mode === 'direct' ? 'direct' :
-          authored[i]?.has(self) ? 'mention' : 'group'
+        const candidate = candidates[i]
+        if (typeof candidate === 'string') {
+          event.automationEvent = 'command'
+          event.automationKey = candidate
+        } else if (candidate) event.automationEvent = mode === 'direct' ? 'direct' :
+          authored[i]!.users?.has(self) ? 'mention' : authored[i]!.broadcast ? 'broadcast' : 'group'
       })
       return result
     }

@@ -7,7 +7,9 @@ import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feis
 import { previewTooLarge, resourceReaders, resourceUnavailable } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
-import { feishuReactions, type ReactionQuery } from './feishu-reactions.js'
+import { discoverFeishuInbox } from './feishu-inbox.js'
+import { classifyFeishuPage, feishuEvents } from './feishu-automation.js'
+import { feishuReactionEvents, feishuReactions, type ReactionQuery } from './feishu-reactions.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
@@ -158,7 +160,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   const identity = await read(get(identityPath), {})
   if (identity.open_id !== self.openId) throw accountChanged()
   return {
-    accountId: self.accountId,
+    accountId: self.accountId, openId: self.openId,
     async *resource(event: ContextSignal, key: string, current: () => Promise<void>, inline: boolean, staging?: { maxBytes: number }) {
       const type = feishuResourceType(event, key)
       const folder = await mkdtemp(join(tmpdir(), 'amux-message-')).catch(resourceUnavailable)
@@ -184,6 +186,14 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     },
     read(path: typeof chats | MessagePath, params: Record<string, string>, assertCurrent: () => Promise<void>) {
       return read(get(path), params, assertCurrent, path === chats ? undefined : messagePageBytes)
+    },
+    searchMessages(params: Record<string, string>, filter: Record<string, unknown>, current: () => Promise<void>) {
+      return read(['api', 'POST', '/open-apis/im/v1/messages/search', ...asUser, '--params', '-', '--data',
+        JSON.stringify({ query: '', filter })], params, current)
+    },
+    originals(ids: string[], current: () => Promise<void>) {
+      return read(get('/im/v1/messages/mget'), { user_id_type: 'open_id', ...messageContent, message_ids: ids },
+        current, messagePageBytes)
     },
     profiles(ids: string[], assertCurrent: () => Promise<void>) {
       return read(get(contactsPath), { user_id_type:'open_id', user_ids:ids }, assertCurrent)
@@ -219,7 +229,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(source.accountId), signal)
       yield* user.resource(event, key, current, inline, staging)
     }),
-    capabilities,
+    capabilities, automationEvents: feishuEvents,
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
@@ -265,6 +275,15 @@ export function createFeishuCliContextChannel(): UserContextChannel {
         return input => user.reactions(input, current)
       }, current, signal, authors)
     },
+    async reactionEvents(input, messageIds, cursor, current, signal) {
+      const source = { ...input }
+      const account = parseAccount(source.accountId)
+      if (!account || source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
+      return feishuReactionEvents(source, account.openId, messageIds, cursor, async () => {
+        const user = await verify(selection(source.accountId), signal)
+        return query => user.reactions(query, current)
+      }, current, signal)
+    },
     async senderProfiles(source, senderIds, current, signal, options) {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
       return feishuProfiles(senderIds, async ids => {
@@ -277,6 +296,11 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(source.accountId), signal)
       const chat = await user.chat(source.channelId, assertCurrent)
       return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
+    },
+    async discoverAutomation(accountId, events, since, cursor, current, signal) {
+      const user = await verify(selection(accountId), signal)
+      return discoverFeishuInbox({ adapterId, accountId }, user.openId, events, since, cursor,
+        (params, filter) => user.searchMessages(params, filter, current), ids => user.originals(ids, current))
     },
     async discover(accountId, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)
@@ -294,10 +318,12 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     },
     async collect(input, cursor, assertCurrent, signal, options) {
       const source = { ...input }
-      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId) || options?.automation) throw sourceInvalid()
+      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
       const page = messagePage(source, cursor)
       const user = await verify(selection(source.accountId), signal)
-      return page.decode(await user.read(messages, page.params, assertCurrent)).result
+      const data = await user.read(messages, page.params, assertCurrent)
+      return classifyFeishuPage(page, data, user.openId, options?.automation === true,
+        () => user.chat(source.channelId, assertCurrent), signal)
     }
   }
 }
