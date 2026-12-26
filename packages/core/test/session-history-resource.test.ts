@@ -12,7 +12,7 @@ import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../src/agent-s
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
 import { readAppServerSessionHistoryRecord } from '../src/providers/app-server.js'
 import { parseSessionHistoryResourceParams, parseSessionHistoryResourceResult, parseSessionHistoryResourceReadResult, SESSION_HISTORY_IMAGE_MAX_BYTES } from '../src/session-history-resource.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
@@ -256,11 +256,16 @@ describe('exact native recorded image through the original public Core owner',()
 })
 
 
+function requireRecordReader(provider: AgentProvider): asserts provider is AgentProvider & Required<Pick<AgentProvider, 'readSessionHistoryRecord'>> {
+  if (!provider.readSessionHistoryRecord) throw new Error('This fixture requires a native history record reader.')
+}
+
 describe('original Markdown image nodes through the resource boundary', () => {
   it('requires the exact original assistant public purpose while retaining text and typed resources', async () => {
     const h = await fixture(), text = `![Private local image](${h.image})`
     h.entries.push({ turnId: 'markdown-turn', item: { type: 'agentMessage', id: 'markdown-record', text } }); await h.save()
-    const read = h.provider.readSessionHistoryRecord!.bind(h.provider)
+    requireRecordReader(h.provider)
+    const read = h.provider.readSessionHistoryRecord.bind(h.provider)
     const request = { ...h.request, recordId: 'markdown-record', turnId: 'markdown-turn', representation: 'image' as const,
       markdownImage: { index: 0, textSha256: createHash('sha256').update(text).digest('hex') } }
     const changes: Array<{ kind?: AgentSessionHistoryItem['kind']; contentEligibility?: 'unconfirmed'; contentRole?: 'tool' | 'reasoning' }> = [
@@ -293,7 +298,9 @@ describe('original Markdown image nodes through the resource boundary', () => {
     const request = { source: page.source, recordId: 'signed-markdown', partIndex: 0, expectedReference: part.reference,
       representation: 'image' as const, markdownImage: { index: 0, textSha256: createHash('sha256').update(text).digest('hex') } }
     expect((await h.client.sessionHistoryResource('private-agent', request)).result.status).toBe('read')
-    const provider = h.client.providers.get('claude'), read = provider.readSessionHistoryRecord!.bind(provider)
+    const provider = h.client.providers.get('claude')
+    requireRecordReader(provider)
+    const read = provider.readSessionHistoryRecord.bind(provider)
     const lookup = vi.spyOn(provider, 'readSessionHistoryRecord').mockImplementationOnce(async context => ({ ...await read(context), kind: 'user-message' }))
     await expect(h.client.sessionHistoryResource('private-agent', request)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_RESOURCE_MISMATCH' })
     expect(lookup).toHaveBeenCalledOnce(); lookup.mockRestore()
