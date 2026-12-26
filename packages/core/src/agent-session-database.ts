@@ -1,3 +1,4 @@
+import { managedSessionPath, sessionFrontierAcknowledged, readSessionWitness, readSessionWitnessNow, verifySessionDatabase, type SessionFrontier } from './session-continuity.js'
 import { verifySessionImportBindings, type AgentSessionStoreDocument } from './session-import-bindings.js'
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
@@ -252,12 +253,14 @@ export function observeSessionDatabaseNow<T>(path: string, sqlite: typeof import
     try { return action() }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
   }
+  const witness = readSessionWitnessNow(path)
   const current = optional(() => readFileSync(path + '.sqlite-identity', 'utf8'))
   let original: string | null = null, recoveryError: unknown
   try { original = optional(() => readFileSync(path + '.sqlite-identity.original', 'utf8')) }
   catch (error) { recoveryError = error }
   const acknowledged = resolveMarker(current, original, recoveryError)
   if (acknowledged === null && !optional(() => lstatSync(path))) {
+    verifySessionDatabase(path, witness, null)
     checkUnusedNamespace(path, optional(() => readdirSync(dirname(path))) ?? [], false)
     return pristine()
   }
@@ -265,6 +268,7 @@ export function observeSessionDatabaseNow<T>(path: string, sqlite: typeof import
   try {
     db.exec('PRAGMA busy_timeout = 0')
     validate(db, acknowledged)
+    verifySessionDatabase(path, witness, db)
     return read(db)
   } finally { db.close() }
 }
@@ -283,7 +287,8 @@ async function missingDatabase(path: string): Promise<boolean> {
 }
 
 /** Current reads never take the old writer lock or read retained future bodies. */
-export async function readCurrentSessionDatabase(path: string, options?: { readOnly?: boolean }): Promise<DatabaseSync | null> {
+export async function readCurrentSessionDatabase(path: string, options?: { readOnly?: boolean; witness?: SessionFrontier | null }): Promise<DatabaseSync | null> {
+  const witness = options?.witness === undefined ? await readSessionWitness(path) : options.witness
   const acknowledged = await marker(path)
   // Only an unacknowledged original needs the legacy JSON/SQLite distinction.
   // Closing a separate raw FD for an active database drops this process's
@@ -291,6 +296,7 @@ export async function readCurrentSessionDatabase(path: string, options?: { readO
   if (acknowledged === null) {
     const header = await prefix(path)
     if (!header?.equals(sqliteHeader)) {
+      verifySessionDatabase(path, witness, null)
       if (header === null) await assertNewDatabaseNamespace(path)
       return null
     }
@@ -307,6 +313,7 @@ export async function readCurrentSessionDatabase(path: string, options?: { readO
     db = new DatabaseSync(readOnly ? path : pathToFileURL(path).href + '?mode=rw', { readOnly })
     db.exec('PRAGMA busy_timeout = 0')
     validate(db, acknowledged)
+    verifySessionDatabase(path, witness, db)
     return db
   } catch (error) {
     const sqlite = error as { code?: string; errcode?: number }
@@ -330,16 +337,23 @@ export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress |
 }
 
 /** Read only the published address, without constructing a Runtime or opening a writer. */
-export async function inspectSessionRuntimeBinding(path: string) {
-  const db = await readCurrentSessionDatabase(path, { readOnly: true })
+export async function inspectSessionRuntimeCut(path: string) {
+  const witness = await readSessionWitness(path)
+  const db = await readCurrentSessionDatabase(path, { readOnly: true, witness })
   if (!db) return null
   let binding
   try {
-    binding = { incarnation: String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation), address: sessionRuntimeAddress(db) }
+    binding = { incarnation: String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation), address: sessionRuntimeAddress(db),
+      acknowledged: !managedSessionPath(path) || sessionFrontierAcknowledged(witness, db) }
   } catch (error) { return closeAfterFailure(db, error) }
   // Failure to release a reader is not a reason to open another one.
   try { db.close() } catch (cause) { throw new Error('Session database reader close failed.', { cause }) }
   return binding
+}
+
+export async function inspectSessionRuntimeBinding(path: string) {
+  const cut = await inspectSessionRuntimeCut(path)
+  return cut && { incarnation: cut.incarnation, address: cut.address }
 }
 
 export async function inspectSessionRuntimeAddress(path: string): Promise<SessionRuntimeAddress | null> {
@@ -348,14 +362,17 @@ export async function inspectSessionRuntimeAddress(path: string): Promise<Sessio
 
 /** One-time lossless physical cutover, exclusively under the original stable-inode flock. */
 export async function openSessionDatabase(
-  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => AgentSessionStoreDocument
+  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => AgentSessionStoreDocument,
+  observed?: SessionFrontier | null
 ): Promise<DatabaseSync> {
+  const witness = observed === undefined ? await readSessionWitness(path) : observed
   const { DatabaseSync } = await import('node:sqlite')
   const acknowledged = await marker(path)
   const header = await prefix(path)
   if (header?.equals(sqliteHeader)) {
     const db = new DatabaseSync(path)
     try {
+      verifySessionDatabase(path, witness, db)
       // stat and chmod both follow the managed alias to the physical database.
       // Reapplying the same permissions would still advance its file version.
       if (((await stat(path)).mode & 0o7777) !== 0o600) await chmod(path, 0o600)
@@ -369,6 +386,7 @@ export async function openSessionDatabase(
       return db
     } catch (error) { return closeAfterFailure(db, error) }
   }
+  verifySessionDatabase(path, witness, null)
   if (acknowledged !== null) throw new Error('The acknowledged Session database was removed or replaced; re-import would lose original facts.')
   if (header === null) await assertNewDatabaseNamespace(path)
   let raw: Buffer | undefined

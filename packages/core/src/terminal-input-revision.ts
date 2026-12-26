@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { basename, dirname } from 'node:path'
 import { readlinkSync } from 'node:fs'
+import { sessionWitnessPath } from './session-continuity.js'
 import { canonicalSessionFile } from './agent-session-database.js'
 
 export const currentRunBinding = Symbol('currentRunBinding')
@@ -66,6 +67,9 @@ export function terminalStoreRevision(path: string, previous?: string): string |
   if (process.platform !== 'darwin') return
   try {
     const canonical = canonicalSessionFile(path)
+    const witness = sessionWitnessPath(path)
+    const lifecycle = witness ? revision(witness) : ''
+    if (lifecycle === undefined) return
     let database = revision(path)
     let alias = ''
     if (database === undefined && canonical) {
@@ -80,7 +84,7 @@ export function terminalStoreRevision(path: string, previous?: string): string |
     }
     if (database === undefined) return
     if (!database) {
-      if (revision(path + '.sqlite-identity') !== '' || revision(path + '.sqlite-identity.original') !== '' ||
+      if (lifecycle || revision(path + '.sqlite-identity') !== '' || revision(path + '.sqlite-identity.original') !== '' ||
           (canonical && revision(canonical) !== '')) return
       const directory = revision(dirname(path), 2)
       return directory ? 'empty:' + directory : undefined
@@ -93,6 +97,6 @@ export function terminalStoreRevision(path: string, previous?: string): string |
     for (const name of canonical ? [path, canonical] : [path]) {
       if (revision(name + '-journal') !== '' || revision(name + '-wal') !== '') return
     }
-    return alias + database + current + original
+    return alias + database + current + original + lifecycle
   } catch { return undefined }
 }

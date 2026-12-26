@@ -1,3 +1,4 @@
+import { readSessionWitness, verifySessionDatabase } from './session-continuity.js'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
@@ -54,6 +55,7 @@ export async function prepareRuntimeAddress(location: SemanticRuntimeLocation, e
   // An alias may survive database loss, or an interrupted very first publication.
   try { await stat(storePath); return }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  verifySessionDatabase(storePath, await readSessionWitness(storePath), null)
   if (await retainedSessionRecovery(stateDirectory, storePath)) throw new AgentMuxError('The original Session database is missing and its retained recovery source is available. Use the original storage recovery owner; no empty database was initialized.', 'AGENT_SESSION_STORE_UNAVAILABLE')
   if (storePath !== join(stateDirectory, 'agent-sessions.json')) return
   // The default profile's signer can rule out first use. Only a matching legacy

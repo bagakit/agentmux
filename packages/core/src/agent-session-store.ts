@@ -1,6 +1,8 @@
 import { admitOrderProjection, assertPortableOrder, reconcileOrderFormat, type OrderWriter } from './captured-order-format.js'
 import { compatibleOrderMode, type AgentMuxCapturedOrderCompatibility } from './captured-order-readers.js'
 export type { AgentMuxCapturedOrderCompatibility } from './captured-order-readers.js'
+import { acknowledgeSessionDatabase, enrollSessionDatabase, readSessionWitness, prepareSessionFrontier, advanceSessionFrontier } from './session-continuity.js'
+import { restoreSessionDatabaseMember } from './session-continuity-restore.js'
 import { currentRunBinding, terminalInputRevision, terminalStoreRevision } from './terminal-input-revision.js'
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
@@ -68,7 +70,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { observeSessionDatabaseNow, openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
-  canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
+  canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeCut, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
 } from './agent-session-database.js'
 import { nativeBindingKey, type AgentSessionStoreDocument } from './session-import-bindings.js'
 import { LOCK_ATTEMPTS, sqliteBusy, waitForSessionLock, whileBusy } from './session-lock.js'
@@ -3541,6 +3543,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         CREATE UNIQUE INDEX IF NOT EXISTS agent_identity_current ON agent_identity_sessions (agent_id) WHERE is_current=1`)
       binding = { agentId: mintObjectId(), currentSessionId: agentSessionId }
       db.prepare('INSERT INTO agent_identity_sessions (session_id,agent_id,is_current) VALUES (?,?,1)').run(agentSessionId, binding.agentId)
+      advanceSessionFrontier(db)
       this.dirty = true
     }, undefined, CROSS_SESSION_WRITE)
     return binding
@@ -3573,14 +3576,15 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       signal?.throwIfAborted()
       db.prepare('UPDATE agent_identity_sessions SET is_current=0 WHERE session_id=?').run(previousSessionId)
       db.prepare('INSERT INTO agent_identity_sessions VALUES (?,?,1,?,?)').run(successorSessionId, agentId, previousSessionId, creationOperationId)
+      advanceSessionFrontier(db)
       this.dirty = true
       binding = { agentId, currentSessionId: successorSessionId }
     }, signal, CROSS_SESSION_WRITE)
     return binding
   }
   async initializeRuntimeAddress(original: (freshId: string, originalIncarnation: string | null) => Promise<SessionRuntimeAddress>): Promise<SessionRuntimeAddress> {
-    const saved = await inspectSessionRuntimeBinding(this.path)
-    if (saved?.address) return saved.address
+    const saved = await inspectSessionRuntimeCut(this.path)
+    if (saved?.address && saved.acknowledged) return saved.address
     let address: SessionRuntimeAddress | undefined
     await this.enqueue(async () => {
       const current = sessionRuntimeAddress(this.db)
@@ -3617,6 +3621,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       if (!saved) {
         this.db.prepare('UPDATE runtime_address SET signer_public_key=? WHERE singleton=1').run(publicKey)
         this.db.prepare('INSERT INTO runtime_signing_replacements VALUES (?,?,?,?)').run(operationId, runtimeId, previousKey, publicKey)
+        advanceSessionFrontier(this.db)
       }
       // A retry must confirm the same SQLite and directory durability, including after an unknown commit.
       this.dirty = true
@@ -3641,6 +3646,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const row = this.db.prepare('SELECT json FROM creation_cancellations WHERE creation_operation=?').get(input.createOperationId)
       if (row && !isDeepStrictEqual(JSON.parse(String(row.json)), input)) throw new AgentMuxError('The original creation has another cancellation. Keep its original control.', 'AGENT_CREATION_CANCELLATION_CONFLICT')
       if (!row) this.db.prepare('INSERT INTO creation_cancellations(creation_operation,control_operation,json) VALUES(?,?,?)').run(input.createOperationId, input.operationId, JSON.stringify(input))
+      if (!row) advanceSessionFrontier(this.db)
       this.dirty = true
     }, undefined, input.agentSessionId)
     return 'confirmed' as const
@@ -3665,6 +3671,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const selectors=helpers.sessionInputRestoreSelectors(this.db)
       if(selectors.length){result={state:'unavailable',selectors};return}
       const held=helpers.holdSessionInputRestore(this.db,namespace);this.dirty=true
+      advanceSessionFrontier(this.db)
       result={state:'admitted',inputEpoch:namespace.inputEpoch,...held}
     },undefined,CROSS_SESSION_WRITE)}
     // The same original prompt locks fence in-flight Native admissions; never hold the Store writer while waiting for them.
@@ -4017,7 +4024,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       }
       const target = member.kind === 'session-database' ? await sessionDatabaseRestoreFile(this.path) : member.target
-      return target === null ? 'conflict' : await restoreMissingRecoveryFile(member.file, target, member.sha256)
+      if (target === null) return 'conflict'
+      return member.kind === 'session-database' ? await restoreSessionDatabaseMember(this.path, target, member)
+        : await restoreMissingRecoveryFile(member.file, target, member.sha256)
     } finally { await release() }
   }
 
@@ -6227,9 +6236,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       let failure: unknown
       let stage = 'open'
       try {
-        this.database = await openSessionDatabase(this.path, (db, raw) => this.writeDocument(db, this.strictOriginalDocument(raw)))
-        this.dirty = false
+        const witness = await readSessionWitness(this.path)
+        this.database = await openSessionDatabase(this.path, (db, raw) => this.writeDocument(db, this.strictOriginalDocument(raw)), witness)
+        const frontier = await prepareSessionFrontier(this.path, this.db, witness)
         stage = 'begin'; this.db.exec('BEGIN IMMEDIATE'); began = true
+        this.dirty = enrollSessionDatabase(this.db, frontier)
         if (capturedTimelineWrite && typeof sessionId === 'string') this.activeCapturedWrite = {
           agentSessionId: sessionId, database: this.db, session: settled, timeline: capturedTimelineWrite, precedingCrossSession
         }
@@ -6253,8 +6264,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         signal?.throwIfAborted()
         stage = 'commit'; await this.commit(signal, () => { commitAttempted = true }); committed = true
         this.activeCapturedWrite = undefined
+        try {
+          if (this.dirty) await syncSessionDatabase(this.path, 'in-place')
+          await acknowledgeSessionDatabase(this.path, this.db, frontier)
+        } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
         if (this.dirty) {
-          try { await syncSessionDatabase(this.path, 'in-place') } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
           this.startupHistory.afterCommit(this.db)
           if (maintenance) {
             const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)
