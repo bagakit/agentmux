@@ -74,6 +74,12 @@ pnpm --filter @agentmux/mobile verify:standalone
 
 仅发布 `apps/mobile/dist-web/` 的静态产物。保留服务端原有的 WebSocket 升级路由，给带哈希的 assets 使用长期不可变缓存，入口与清单重新校验，更新时保留旧页面仍可能加载的资源。独立网页由站点更新，不参加 Mac 托管页的版本切换。验证脚本在仓库外临时目录执行类型检查和构建，使用已安装的第三方依赖与第一方包声明的产物。
 
+### 独立网关的离线入口
+
+在专用 HTTPS 域名的根路径部署。仅给该版本的 `/assets/agentmux-offline-<hash>.js` 响应增加 `Service-Worker-Allowed: /`，保留 JavaScript 类型、压缩协商和既有响应头。不要向用户上传的文件、普通脚本或共享站点开放根作用域。页面在设备确认并联网后注册，不影响首次配对。未配置时仍可在线打开和在原标签中重连。
+
+浏览器按同一份发布清单校验入口和脚本样式。安装完成前保留旧版本，旧窗口退出后再激活新版。网关撤回时给入口返回明确的 HTTP 状态，例如 410。单纯停机不能撤销已经下载的只读副本。设备实时访问权仍由原 Mac 校验。可用 `node apps/mobile/scripts/fixtures/mobile-gateway/offline-shell.mjs apps/mobile/dist-web` 在隔离浏览器核对静态资源、断网打开与恢复后的服务端撤回。另在实际域名核验注册成功和断网重开。
+
 静态站支持预压缩时，可改用 `pnpm --filter @agentmux/mobile build:static`。同一份 `dist-web/` 在带哈希的 JS、CSS 旁生成已回读校验的 `.br` 和 `.gz`。站点按 `Accept-Encoding` 协商，保留原 URL、类型和原文件，设置对应的 `Content-Encoding` 与 `Vary: Accept-Encoding`。入口和清单仍每次重新校验。没有启用协商的站点继续用普通构建。
 
 原生 iOS 与 Android 包装需要先同步网页产物。
