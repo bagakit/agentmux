@@ -227,3 +227,29 @@ it('keeps adjacent aligned captions distinct and consumes just one leading discl
     expect(reading.text).toContain('联络\n联系前台')
   } finally { view.close() }
 })
+
+it('leaves structural gaps around adjacent sections in search and copy only, including rich summaries', () => {
+  const title = {role:'title'} as const
+  const br = {kind:'text',text:'\n'} as const
+  const parts: ContextMessagePart[] = [
+    {kind:'text',text:'Brief',style:title}, br,
+    {kind:'text',text:'**Batch A**',format:'markdown',style:title,disclosure:{size:1,expanded:false}},
+    {kind:'text',text:'\nOne'}, br,
+    {kind:'text',text:'Batch B',style:title,disclosure:{size:1,expanded:false}},
+    {kind:'text',text:'\nTwo'}, {kind:'text',text:'\nFooter\n\nKeep this gap'}
+  ]
+  const reading = reader(parts, {kind:'card',headerSize:1})
+  expect(reading.text).toBe('Brief\nBatch A\nOne\nBatch B\nTwo\nFooter\n\nKeep this gap')
+  const html = renderToStaticMarkup(<ConversationParts reading={reading} term="Two" openLink={async () => {}} renderResource={() => null} />)
+  const view = new Window()
+  try {
+    const root = view.document.createElement('div')
+    root.innerHTML = html
+    const [first, second] = root.querySelectorAll('details')
+    expect(first!.querySelector('summary strong')?.textContent).toBe('Batch A')
+    expect(first!.textContent).not.toContain('One')
+    expect(first!.nextSibling).toBe(second)
+    expect(second!.querySelector('mark')?.textContent).toBe('Two')
+    expect(second!.nextSibling?.textContent).toBe('Footer\n\nKeep this gap')
+  } finally { view.close() }
+})

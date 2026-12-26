@@ -1,4 +1,6 @@
+import { fixtureEpoch, fixtureDay, fixtureDayLabel, fixtureClock } from '../../../test/fixture-values.mjs'
 import { expect, it } from 'vitest'
+import { parseContextMessagePresentation, parseContextSignal } from '@agentmux/core'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
 import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
 import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
@@ -324,5 +326,66 @@ it('shares the visible title and description across structured views and searcha
     expect(channel.messagePresentation!(event,parts)).toEqual(views[index])
     expect(visible(event)).toContain(views[index]!.title)
     expect(JSON.stringify([parts,channel.messageParts!(event,false)])).not.toContain('secret')
+  }
+})
+
+it('reprojects archived event times, places and head counts across both transports without leaking identifiers', () => {
+  const event = capture({ summary:'Design review', start_time:String(fixtureEpoch(20817, 36000)), end_time:String(fixtureEpoch(20817, 39600)),
+    start_timezone:'Asia/Shanghai', location:'Studio 3', attendees:[{id:'private-a'},{id:'private-b'}],
+    description:'Bring sketches', event_id:'private-id' },'share_calendar_event')
+  const saved = JSON.stringify(event)
+  for (const channel of [api, cli]) {
+    const archived = parseContextSignal(JSON.parse(saved))
+    const parts = channel.messageParts!(archived,'structured')!
+    const presentation = channel.messagePresentation!(archived,parts)
+    expect(parseContextMessagePresentation(presentation,parts)).toEqual({kind:'card',headerSize:3,tone:'info'})
+    expect(parts[2]).toEqual({...text('Design review'),style:{role:'title'}})
+    const words = parts.map(part => 'text' in part && part.text).join('')
+    expect(words).toBe(`Calendar event\nDesign review\nTime  ${fixtureDayLabel(20817)} · ${fixtureClock(18, 0)}–${fixtureClock(19, 0)} (GMT+8)\nLocation  Studio 3\nAttendees  2\nBring sketches`)
+    expect(channel.messagePresentation!(archived,parts.slice(1))).toBeUndefined()
+    for (const mode of [false,true,'styled'] as const)
+      expect(channel.messageParts!(archived,mode)?.map(part => 'text' in part && part.text).join('')).toBe(words)
+    expect(JSON.stringify(archived)).toBe(saved)
+  }
+})
+
+it('keeps exclusive all-day dates, timed zone changes and opaque fields distinct', () => {
+  const seconds = (instant:string) => Date.parse(instant)/1000
+  const dates = {start:seconds(`${fixtureDay(20848)}T${fixtureClock(0, 0)}Z`),end:seconds(`${fixtureDay(20851)}T${fixtureClock(0, 0)}Z`),is_all_day:true, start_timezone:'America/Los_Angeles'}
+  const event = {summary:'Retreat',locations:[{name:'Hilltop'}],...dates}
+  for (const body of [{event_card:event},{rsvp_card_info:{basic_event_info:event}}]) {
+    expect(visible(capture(body,'general_calendar')))
+      .toBe(`Calendar\nRetreat\nTime  All day · ${fixtureDayLabel(20848)} – ${fixtureDayLabel(20850)}\nLocation  Hilltop`)
+  }
+  const shared = capture({calendar_event:{...event,status:3,calendar_id:'private-id'},attendees_count:3},'share_calendar_event')
+  expect(visible(shared)).toBe(`Calendar event\nRetreat\nCancelled\nTime  All day · ${fixtureDayLabel(20848)} – ${fixtureDayLabel(20850)}\nLocation  Hilltop\nAttendees  3`)
+  const late = {start_time:seconds(`${fixtureDay(20818)}T${fixtureClock(23, 30)}Z`),end_time:seconds(`${fixtureDay(20819)}T${fixtureClock(0, 30)}Z`),start_timezone:'UTC'}
+  expect(visible(capture(late,'share_calendar_event'))).toContain(`${fixtureDayLabel(20818)} · ${fixtureClock(23, 30)} – ${fixtureDayLabel(20819)} · ${fixtureClock(0, 30)} (GMT)`)
+  const change = {start_time:seconds(`${fixtureDay(20758)}T${fixtureClock(5, 30)}Z`),end_time:seconds(`${fixtureDay(20758)}T${fixtureClock(6, 30)}Z`),start_timezone:'America/New_York'}
+  expect(visible(capture(change,'share_calendar_event'))).toContain(`${fixtureClock(1, 30)} (GMT-4) – ${fixtureClock(1, 30)} (GMT-5)`)
+  expect(visible(capture({topic:'Standup',...late},'video_chat'))).toContain(fixtureClock(23, 30))
+  expect(visible(capture({summary:'Submit',due_time:late.start_time,start_timezone:'UTC'},'todo'))).toContain(`Due  ${fixtureDayLabel(20818)} · ${fixtureClock(23, 30)}`)
+  expect(visible(capture({summary:String(fixtureEpoch(20817, 36000)),start_time:'not scheduled'},'share_calendar_event')))
+    .toBe(`Calendar event\n${String(fixtureEpoch(20817, 36000))}\nnot scheduled`)
+  const partial = capture({start_time:String(fixtureEpoch(20817, 36000)),end_time:'TBC',start_timezone:'Unknown/Zone'},'share_calendar_event')
+  expect(visible(partial)).toContain('TBC')
+  expect(visible(partial)).toContain('GMT')
+  expect(visible(partial)).not.toContain(String(fixtureEpoch(20817, 36000)))
+})
+
+it('preserves untimed original details without inventing a range, action or empty event card', () => {
+  const named = capture({summary:'Open planning',location:'Room D',description:'Details soon',
+    callback:{time:'private'},event_id:'private'},'share_calendar_event')
+  const empty = capture({calendar_id:'private'},'share_calendar_event')
+  expect(visible(named)).toBe('Calendar event\nOpen planning\nLocation  Room D\nDetails soon')
+  expect(visible(empty)).toBe('Calendar event')
+  for (const channel of [api,cli]) {
+    const parts = channel.messageParts!(named,'structured')!
+    expect(channel.messagePresentation!(named,parts)).toEqual({kind:'card',headerSize:3,tone:'info'})
+    expect(channel.messagePresentation!(empty,channel.messageParts!(empty,'structured')!)).toBeUndefined()
+    for (const withheld of [{...named,retained:'metadata' as const},{...named,deleted:true as const}]) {
+      expect(channel.messageParts!(withheld,'structured')).toBeUndefined()
+      expect(channel.messagePresentation!(withheld,parts)).toBeUndefined()
+    }
   }
 })

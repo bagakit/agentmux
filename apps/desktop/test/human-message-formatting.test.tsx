@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import { fixtureEpoch, fixtureDayLabel, fixtureClock } from '../../../test/fixture-values.mjs'
 import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
 import { expect, it, vi } from 'vitest'
 import { createConversationReader } from '@agentmux/client-ui/components/ConversationParts'
 import * as terminalLinks from '@agentmux/client-ui/terminal-path-link'
-import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
+import { feishuMessageParts, feishuMessagePresentation } from '../../../packages/connectors/src/human/feishu-content'
 import { feishuReplyCard } from '../../../packages/connectors/src/adapters/feishu/reply-card'
 import { api } from '../src/renderer/src/lib/api'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
@@ -463,4 +464,20 @@ it('never mounts navigation, images or active embeds from captured markup, inclu
   expect(get).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
   expect(read).not.toHaveBeenCalled()
+})
+
+it('renders a shared event through the same card reader, keeps copy searchable and exposes the untouched original', async () => {
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const text = JSON.stringify({summary:'Team hour',start_time:String(fixtureEpoch(20817, 36000)),end_time:String(fixtureEpoch(20817, 39600)),start_timezone:'Asia/Shanghai'})
+  const saved = {...row,kind:'other' as const,nativeType:'share_calendar_event',text}
+  const parts = feishuMessageParts(saved,'structured')!
+  const event = {...saved,parts,presentation:feishuMessagePresentation(saved,parts)!}
+  await view(event,fixtureClock(18, 0))
+  expect(matchesMessage(event,fixtureClock(18, 0),false)).toBe(true)
+  expect(highlighted('.conversation-card-body')).toBe(fixtureClock(18, 0))
+  expect(dom.container.querySelector('.conversation-card-header [role=heading]')?.textContent).toBe('Team hour')
+  expect(dom.container.querySelector('.log-turn__text')?.textContent).not.toContain(String(fixtureEpoch(20817, 36000)))
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledExactlyOnceWith(`Calendar event\nTeam hour\nTime  ${fixtureDayLabel(20817)} · ${fixtureClock(18, 0)}–${fixtureClock(19, 0)} (GMT+8)`)
+  expect(dom.container.querySelector('.hi-original pre')?.textContent).toBe(text)
 })
