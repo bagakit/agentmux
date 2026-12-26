@@ -4,6 +4,9 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync, spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
+import { profilePairedRoutes } from '@agentmux/host/native-paired-routes'
+import { connectionOfferUrl } from '@agentmux/relay/offer'
+import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import { durableWriteFile } from '@agentmux/core/durable-write'
 import { recoveryDigest } from '@agentmux/core/storage-recovery'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
@@ -44,6 +47,39 @@ async function fixture() {
 }
 
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }))) })
+
+it('uses only the original saved binding in both processes without loading drafts or creating a profile', async () => {
+  const { root, path } = await fixture()
+  const routes = profilePairedRoutes(join(root, 'agentmux.config.json'))!
+  expect(profilePairedRoutes(join(root, 'other.json'))).toBeUndefined()
+  expect(await routes('first')).toEqual([])
+  const owner = new WorkbenchUserStateStore(path)
+  await expect(stat(owner.databasePath)).rejects.toMatchObject({ code: 'ENOENT' })
+  const offer = { v: 2 as const, serverId: 'original-device', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    relay: { endpoint: 'gateway.invalid', useTls: true } }
+  const link = connectionOfferUrl('https://gateway.invalid/', offer)
+  const document = JSON.parse(value('private draft'))
+  document.state.meshDeviceLinks = { saved: ['invalid', link, link], bindings: { [meshDeviceMapId(offer)]: { runtimeId: 'first' } } }
+  await owner.write(JSON.stringify(document))
+  expect(await owner.savedDeviceRoutes('first')).toHaveLength(1)
+  expect(await routes('first')).toHaveLength(1)
+  expect(await routes('other')).toEqual([])
+  document.state.meshDeviceLinks.bindings = {}
+  await owner.write(JSON.stringify(document))
+  expect(await routes('first')).toEqual([])
+  expect(await owner.savedDeviceRoutes('first')).toEqual([])
+  document.state.meshDeviceLinks.bindings = { [meshDeviceMapId(offer)]: { runtimeId: 'second' } }
+  await owner.write(JSON.stringify(document))
+  const db = new DatabaseSync(owner.databasePath)
+  try {
+    const result = db.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'original-region'").run('unreadable')
+    expect(result.changes).toBe(1)
+  } finally { db.close() }
+  expect(await routes('second')).toHaveLength(1)
+  expect(await routes('first')).toEqual([])
+  await writeFile(owner.databasePath + '.identity', '00000000-0000-0000-0000-000000000000')
+  await expect(routes('first')).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_UNAVAILABLE' })
+})
 
 // SQLite's in-process connection bookkeeping can mask a lost OS lock.
 function competingDraft(path: string) {

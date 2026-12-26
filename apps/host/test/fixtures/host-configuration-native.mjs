@@ -38,6 +38,7 @@ if (process.env.HOST_CONFIG_NATIVE_STATE) {
     await connect.call(this)
     const available = () => !existsSync(process.env.HOST_CONFIG_NATIVE_STATE) || readFileSync(process.env.HOST_CONFIG_NATIVE_STATE, 'utf8') === 'ready'
     const update = () => { this.connected = available() }
+    this.kernel.list = async () => [await this.kernel.status('original-run')]
     this.kernel.isConnected = available; update()
     watch(process.env.HOST_CONFIG_NATIVE_STATE, { persistent: false }, update)
   }

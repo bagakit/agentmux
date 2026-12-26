@@ -1,3 +1,4 @@
+import { parseConnectionLinkUrl } from '@agentmux/relay/offer'
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -14,14 +15,15 @@ vi.mock('@agentmux/core', async original => {
   return { ...actual, connectSshAgentMux: (...args: Parameters<typeof actual.connectSshAgentMux>) => ports.ssh ? Promise.resolve(ports.ssh) : actual.connectSshAgentMux(...args), startHeadlessAgentMux: async (options: Parameters<typeof actual.startHeadlessAgentMux>[0]) => {
     // Only Native I/O is controlled by rpcOwnerFixture. The source Host, device
     // file, public dispatcher/parser/Unix transport and Core input journal are real.
-    const server = new actual.AgentMuxControlServer({ ...options?.service, socketPath: options?.socketPath,
+    if (!options?.socketPath) throw Error('The test Host requires its isolated socket')
+    const server = new actual.AgentMuxControlServer({ ...options.service, socketPath: options.socketPath,
       coreClients: () => [{ hostId: 'local', client: ports.client }] })
     await server.start()
     return ports.runtime = { client: ports.client, hosted: {}, server, stop: vi.fn(() => server.stop()) }
   } }
 })
 import * as core from '@agentmux/core'
-import { DeviceAuthority } from '@agentmux/core/device-access'
+import { createAgentMuxDeviceAccess, DeviceAuthority } from '@agentmux/core/device-access'
 import { startAgentMuxHost } from '../src/host.js'
 import { configuredHostClients } from '../src/configured-host-clients.js'
 const cleanups: Array<() => void | Promise<void>> = []
@@ -39,12 +41,16 @@ const loader = join(import.meta.dirname, 'host-lifecycle-recovery-node-loader.mj
 function sourceChildren() {
   vi.stubEnv('NODE_OPTIONS', ['--import', JSON.stringify(loader)].join(' '))
 }
-async function hostFixture() {
+async function hostFixture(setup: 'paired' | 'registry-only' = 'paired') {
   sourceChildren()
   const h = await rpcOwnerFixture(['caller'], { AgentMuxClient: core.AgentMuxClient, AgentMuxFileAgentSessionStore: core.AgentMuxFileAgentSessionStore })
   cleanups.push(h.close); ports.client = h.client
-  const path = join(h.root, 'agentmux-devices.json'), original = await DeviceAuthority.open(path)
-  const device = await original.authorizeKey('A'.repeat(43) + '='); await original.flush()
+  const path = join(h.root, 'agentmux-devices.json'), source = createAgentMuxDeviceAccess(h.store)
+  const original = await source.authority()
+  // A paired endpoint owns its original daemon key before admitting any client.
+  if (setup === 'paired') await source.keyPair()
+  const device = await original.authorizeKey('A'.repeat(43) + '=')
+  source.close(); await source.flush()
   const bytes = await readFile(path, 'utf8'), assets = join(h.root, 'mobile'); await mkdir(assets)
   const html = '<!doctype html><title>Original private mobile</title>', hash = (value: string) => 'sha256:' + createHash('sha256').update(value).digest('hex')
   await writeFile(join(assets, 'index.html'), html)
@@ -77,18 +83,23 @@ it('Host lifecycle restores the original device authority and public link withou
   const [first, second] = await listed
   expect(first.hostId).toBe(f.original.hostId); expect(second).toEqual(first)
   expect(first.devices).toMatchObject([{ deviceId: f.device.deviceId }]); expect(f.open).toHaveBeenCalledTimes(2)
-  expect(f.open.mock.calls[1]?.[2]).toEqual({ createIfMissing: false })
+  expect(f.open.mock.calls[1]?.[2]).toEqual({
+    createIfMissing: false, signal: expect.any(AbortSignal), observeMutation: expect.any(Function)
+  })
   expect(await readFile(f.path, 'utf8')).toBe(f.bytes)
   let link: core.AgentMuxRpcResult<'device.link'> | undefined
   await vi.waitFor(async () => { link = await f.rpc.call('device.link', {}); expect(link.hostId).toBe(f.original.hostId) }, { timeout: 10_000, interval: 100 })
   expect(link!.relay.useTls).toBe(false)
+  const endpoint = parseConnectionLinkUrl(link!.url)
+  expect(f.original.daemonPublicKeyB64).toBeDefined()
+  expect(endpoint?.kind === 'pin' ? endpoint.pin.daemonPublicKeyB64 : endpoint?.offer.daemonPublicKeyB64).toBe(f.original.daemonPublicKeyB64)
   expect((await f.host.deviceAuthority()).hostId).toBe(f.original.hostId)
   const after = await f.input('after-authority-recovery')
   fact({ phase: 'authority-recovered', hostId: first.hostId, deviceId: f.device.deviceId, originalBytesRetained: true, before, after, openAttempts: f.open.mock.calls.length, stopCalls: 0 })
 })
 
 it('Host lifecycle never mints an identity when the failed original file is absent', async () => {
-  const f = await hostFixture(); await rm(f.path)
+  const f = await hostFixture('registry-only'); await rm(f.path)
   const originalFailure = await settle(f.host.deviceAuthority())
   expect(originalFailure).toMatchObject({ error: { code: 'ENOENT' } })
   await expect(readFile(f.path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
