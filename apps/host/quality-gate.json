@@ -31,6 +31,8 @@
     "user-context-cli": "apps/host/test/user-context-rpc.test.ts",
     "automation-hook-window": "apps/host/test/automation-hooks.test.ts",
     "human-sources": "apps/host/test/human-sources.test.ts",
+    "context-links": "apps/host/test/context-links.test.ts",
+    "context-topic-sweep": "apps/host/test/context-topic-sweep.test.ts",
     "context-topic": "apps/host/test/context-topic.test.ts",
     "context-people": "apps/host/test/context-people.test.ts",
     "human-archive": "apps/host/test/human-archive.test.ts",
@@ -125,6 +127,8 @@
       "user-context-cli",
       "automation-hook-window",
       "human-sources",
+      "context-links",
+      "context-topic-sweep",
       "context-topic",
       "context-people",
       "human-archive",
@@ -189,5 +193,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "da6b8578fc096a8562204752a5cf64c695d0ec730c8f89975be586f9bd059fa2"
+  "revision": "4775e98f916e94ac1d73898c267223171c692a79fb0861ef8799aa81e60d0fba"
 }

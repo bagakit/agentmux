@@ -667,6 +667,8 @@
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
     "personal-surface-authority": "packages/core/test/control-desktop-focus.test.ts",
+    "context-link-stdio": "packages/core/test/context-link-stdio.test.ts",
+    "context-links": "packages/core/test/context-links.test.ts",
     "context-reactions": "packages/core/test/context-reactions.test.ts",
     "context-message-presentation": "packages/core/test/context-message-presentation.test.ts",
     "app-page-permission": "packages/core/test/app-permission-contract.test.ts",
@@ -1042,9 +1044,11 @@
       "nested-prompts",
       "usage-lookback",
       "executor-rotation",
+      "context-link-stdio",
+      "context-links",
       "context-reactions",
       "context-message-presentation"
     ]
   },
-  "revision": "2c3c55de0a563e2e3acb0da22112bdfe08e03dc2a40bf6e363c77d14b91bc097"
+  "revision": "8bc638ff54b5764af4a893377611981a24596b7a3bfba22f94a8b92a3839067c"
 }
