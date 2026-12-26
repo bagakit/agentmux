@@ -1045,3 +1045,292 @@ it('rechecks a source changed in flight on the next hooks page and skips unrelat
     expect(call).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
 })
+
+const privateSource: AutomationHook = {
+  ...source, context: { ...live, read: 'full' }, triageSupported: true,
+  eventTypes: ['group', 'mention', 'direct', 'command', 'broadcast', 'reaction'], rules: []
+}
+
+it('saves independent command templates for the signed-in person and preserves them on pause', async () => {
+  const shortcuts = [{ key: '!', prompt: 'Review privately' }, { key: '!swarm', prompt: 'Compare reviews' }]
+  const input = { event: 'command' as const, prompt: 'Check the release', destination: { kind: 'mote' as const },
+    triage: { shortcuts, followUpMs: 1800000 }, debounceMs: 1000, maxWaitMs: 10000, revision: 0 }
+  const enabled = { ...privateSource, rules: [{ ...input, enabled: true, revision: 1 }] }
+  const paused = { ...enabled, rules: [{ ...input, enabled: false, revision: 2 }] }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [privateSource], next: null })
+    .mockResolvedValueOnce(enabled).mockResolvedValueOnce({ hooks: [enabled], next: null })
+    .mockResolvedValueOnce(paused).mockResolvedValueOnce({ hooks: [paused], next: null })
+  const grants = vi.spyOn(api.userContext, 'call')
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  await action('Set up My commands')
+  expect(pane().querySelector<HTMLInputElement>('[aria-label="Command 1"]')!.value).toBe('!')
+  expect(pane().querySelector('[aria-label="Hook Thread"]')).toBeNull()
+  await field('Hook prompt', input.prompt)
+  await field('Template 1', shortcuts[0]!.prompt)
+  await click('Add command')
+  await field('Template 2', shortcuts[1]!.prompt)
+  for (const key of ['!', 'swarm', '!bad key', '!9']) {
+    await field('Command 2', key)
+    await click('Enable hook')
+    expect(call).toHaveBeenCalledOnce()
+  }
+  await field('Command 2', '!swarm')
+  await click('Enable hook')
+  const base = { target, subscriptionId: source.subscriptionId }
+  expect(call.mock.calls[1]).toEqual(['automation.hook', { ...base, enabled: true, rule: input }])
+  await field('Example event', 'command')
+  expect(preview()).toContain('!swarm')
+  expect(preview()).toContain('Compare reviews')
+  expect(preview()).toContain('Private Main triage')
+  await action('Pause My commands')
+  expect(call.mock.calls[3]).toEqual(['automation.hook', { ...base, enabled: false, rule: { ...input, revision: 1 } }])
+  expect(preview()).toContain('paused')
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('keeps old and limited subscriptions usable without offering unauthorized private triage', async () => {
+  const old = { ...configured, subscriptionId: 'legacy' }
+  const low = { ...privateSource, context: live }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [old, low], next: null })
+  await open()
+  const [legacy, limited] = pane().querySelectorAll('.hook-source')
+  expect(legacy?.querySelector('[aria-label="Set up My commands"]')).toBeNull()
+  expect(legacy?.textContent).toContain('Not supported by this source')
+  expect(limited?.querySelector<HTMLButtonElement>('[aria-label="Set up My commands"]')!.disabled).toBe(true)
+  expect(limited?.textContent).toContain('requires full message access')
+  await action('Edit Group messages')
+  expect(legacy?.querySelector('option[value="triage"]')).toBeNull()
+  expect(call).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['reaction', 'My reactions', { shortcuts: [{ key: 'review', prompt: 'Investigate' }] }],
+  ['broadcast', 'Group @all', {}],
+  ['direct', 'Direct messages', { excludedSenderIds: ['peer-1', 'peer-2'] }],
+  ['document-mention', 'Document @mentions of me', {}]
+] as const)('edits %s triage only on the original subscription and validates the follow-up window', async (event, label, options) => {
+  const hook: AutomationHook = event === 'document-mention' ? { ...privateSource, eventTypes: ['document', 'document-mention'],
+    context: { ...live, read: 'metadata', retention: 'metadata' } } : privateSource
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [hook], next: null })
+    .mockRejectedValueOnce(new Error('Write unconfirmed'))
+  await open()
+  await action('Set up ' + label)
+  if (event === 'direct') {
+    await field('Hook Thread', 'triage')
+    await field('Excluded sender IDs', 'peer-1\npeer-2')
+  }
+  await field('Hook prompt', 'Check privately')
+  if (event === 'reaction') {
+    await field('Reaction key 1', 'two keys')
+    await field('Template 1', 'Investigate')
+    await click('Enable hook')
+    expect(call).toHaveBeenCalledOnce()
+    await field('Reaction key 1', 'review')
+  }
+  if (event === 'document-mention') expect(pane().textContent).toContain('Document activity details only')
+  for (const value of ['0.5', '1441', '']) {
+    await field('Follow-up window (minutes)', value)
+    await click('Enable hook')
+    expect(call).toHaveBeenCalledOnce()
+  }
+  await field('Follow-up window (minutes)', '0')
+  await click('Enable hook')
+  expect(call.mock.calls[1]).toEqual(['automation.hook', {
+    target: call.mock.calls[0]![1].target, subscriptionId: source.subscriptionId, enabled: true,
+    rule: { event, prompt: 'Check privately', revision: 0, destination: { kind: 'mote' },
+      triage: { ...options, followUpMs: 0 }, debounceMs: 1000, maxWaitMs: 10000 }
+  }])
+  expect(pane().textContent).toContain('Write unconfirmed')
+  expect(pane().querySelector<HTMLInputElement>('[aria-label="Follow-up window (minutes)"]')?.value).toBe('0')
+})
+
+it('uses the original receipt to renew or stop a follow-up and rechecks activity after the write', async () => {
+  let until = Date.now() + 60_000
+  const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
+    if (method === 'automation.hooks') return { hooks: [privateSource], next: null }
+    if (method === 'automation.history') return {
+      events: [hookRun(25, { event: 'command', following: 19, ...(until && { observingUntil: until }) })],
+      next: null, buckets: []
+    }
+    if (method === 'automation.hook' && 'followUp' in input && input.followUp) {
+      until = input.followUp.action === 'renew' ? until + 60_000 : 0
+      return privateSource
+    }
+    throw new Error('Unexpected call')
+  })
+  await open()
+  await click('View activity')
+  expect(pane().textContent).toContain('Following receipt #19')
+  await action('Renew follow-up for receipt 25')
+  expect(pane().textContent).toContain(new Date(until).toLocaleString())
+  await action('Stop follow-up for receipt 25')
+  expect(pane().querySelector('[aria-label="Stop follow-up for receipt 25"]')).toBeNull()
+  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toEqual(['renew','stop'].map(action =>
+    ['automation.hook', { target: call.mock.calls[0]![1].target, subscriptionId: source.subscriptionId,
+      enabled: true, followUp: { receiptId: 25, action } }]))
+})
+
+const discovery = { adapterId: 'private', accountId: 'me', event: 'command' as const }
+const intake = { ...discovery, supported: true, active: 0 }
+const commandPolicy = {
+  enabled: true, revision: 0, mode: 'continuous' as const, prompt: 'Find new assignments',
+  triage: { followUpMs: 1800000, shortcuts: [{ key: '!', prompt: 'List decisions' }] }
+}
+
+function discoveryDirectory(accountIds = ['me'], allHistory = true) {
+  return vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ connectors: [
+    { adapterId: 'bot', identity: 'agent', capabilities: ['automation'] },
+    { adapterId: 'manual', identity: 'human', capabilities: ['account', 'discover'] },
+    { adapterId: 'documents', identity: 'human', capabilities: ['document', 'automation'] },
+    { adapterId: discovery.adapterId, identity: 'human', capabilities: allHistory ? ['automation', 'all-history'] : ['automation'] }
+  ] }).mockResolvedValueOnce({
+    adapterId: discovery.adapterId, custom: false, hasDefault: !accountIds.length, accountIds
+  })
+}
+
+const discoveryField = (name: string) => pane().querySelector<HTMLInputElement>(`[aria-label="Discovery ${name}"]`)?.value
+
+it('enables separate account search only after explicit consent and pauses the saved policy without applying edits', async () => {
+  const directory = discoveryDirectory()
+  const policy = { ...commandPolicy, revision: 1 }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [], next: null }).mockResolvedValueOnce(intake)
+    .mockResolvedValueOnce({ ...intake, policy, active: 2, checkedAt: 123 })
+    .mockResolvedValueOnce({ ...intake, policy: { ...policy, revision: 2, enabled: false } })
+  await open()
+  expect(directory).not.toHaveBeenCalled()
+  const target = call.mock.calls[0]![1].target
+  await click('Set up discovery')
+  expect(directory.mock.calls).toEqual([
+    ['context.connectors', { acceptCapabilities: ['all-history', 'scheduled-history'] }], ['context.accounts', { adapterId: 'private' }]
+  ])
+  expect(call.mock.calls[1]).toEqual(['automation.intake', { target, ...discovery }])
+  expect(discoveryField('collection')).toBe('continuous')
+  expect(pane().textContent).toContain('My commands · Off')
+  const consent = () => pane().querySelector('[aria-label="Account discovery"] .hook-edit-context')!.textContent
+  expect(consent()).toContain('Keep collecting')
+  expect(consent()).toContain('Private Main · 30 min')
+  expect(pane().textContent).toContain('account-wide search')
+  expect(pane().textContent).toContain('full message access')
+  await field('Discovery prompt', commandPolicy.prompt)
+  await click('Enable account discovery')
+  expect(call).toHaveBeenCalledTimes(2)
+  await field('Template 1', commandPolicy.triage.shortcuts[0]!.prompt)
+  await click('Enable account discovery')
+  expect(call.mock.calls[2]).toEqual(['automation.intake', { target, ...discovery, policy: commandPolicy }])
+  expect(pane().textContent).toContain('2 active chats')
+  await field('Discovery collection', 'snapshot')
+  expect(consent()).toContain('Import once')
+  await field('Discovery prompt', 'Pending')
+  await click('Pause discovery')
+  expect(call.mock.calls[3]).toEqual(['automation.intake', { target, ...discovery, policy: { ...policy, enabled: false } }])
+  expect(discoveryField('prompt')).toBe('Pending')
+  expect(pane().textContent).toContain('My commands · Off')
+  expect(directory).toHaveBeenCalledTimes(2)
+})
+
+it('separates direct message discovery, enforces a positive window and requires review after a conflicting save', async () => {
+  discoveryDirectory()
+  const direct = { ...intake, event: 'direct' as const }
+  const policy = { enabled: true, revision: 0, mode: 'temporary' as const, prompt: 'Flag questions',
+    triage: { followUpMs: 60000, excludedSenderIds: ['sender-2'] } }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(intake)
+    .mockResolvedValueOnce(direct).mockRejectedValueOnce(new Error('Status unknown'))
+    .mockResolvedValueOnce({ ...direct, policy: { ...policy, revision: 1, prompt: 'Changed elsewhere' } })
+    .mockResolvedValueOnce(intake)
+  await open()
+  const target = call.mock.calls[0]![1].target
+  await click('Set up discovery')
+  await field('Discovery prompt', 'Only commands')
+  await field('Discovery event', 'direct')
+  expect(discoveryField('prompt')).toBe('')
+  expect(discoveryField('collection')).toBe('temporary')
+  expect(pane().querySelector('[aria-label="Command 1"]')).toBeNull()
+  await field('Discovery prompt', policy.prompt)
+  await field('Excluded sender IDs', 'sender-2')
+  await field('Follow-up window (minutes)', '0')
+  await click('Enable account discovery')
+  expect(call).toHaveBeenCalledTimes(3)
+  await field('Follow-up window (minutes)', '1')
+  const consent = pane().querySelector('[aria-label="Account discovery"] .hook-edit-context')!.textContent
+  expect(consent).toContain('Temporary only')
+  expect(consent).toContain('Private Main · 1 min')
+  await click('Enable account discovery')
+  expect(call.mock.calls[3]).toEqual(['automation.intake', { target, ...discovery, event: 'direct', policy }])
+  expect(pane().textContent).toContain('Status unknown')
+  await click('Refresh discovery')
+  expect(discoveryField('prompt')).toBe(policy.prompt)
+  await click('Save discovery changes')
+  expect(call).toHaveBeenCalledTimes(5)
+  await click('Reset draft')
+  expect(discoveryField('prompt')).toBe('Changed elsewhere')
+  await field('Discovery event', 'command')
+  expect(discoveryField('prompt')).toBe('Only commands')
+})
+
+it('never transfers discovery support or a draft to a different account when a read returns late', async () => {
+  discoveryDirectory(['me', 'other'])
+  let finish!: (value: typeof intake) => void
+  const response = new Promise<typeof intake>(resolve => { finish = resolve })
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(intake)
+    .mockReturnValueOnce(response).mockResolvedValueOnce({ ...intake, accountId: 'other', supported: false, issue: 'Scope unavailable' })
+    .mockRejectedValueOnce(new Error('Method unavailable'))
+  await open()
+  await click('Set up discovery')
+  expect(call).toHaveBeenCalledOnce()
+  await field('Discovery account', 'me')
+  await field('Discovery prompt', 'Personal prompt')
+  await click('Refresh discovery')
+  await field('Discovery account', 'other')
+  await act(async () => finish(intake))
+  expect(call.mock.calls[3]).toEqual(['automation.intake', { target: call.mock.calls[0]![1].target, ...discovery, accountId: 'other' }])
+  expect(discoveryField('prompt')).toBeUndefined()
+  expect(pane().textContent).toContain('Scope unavailable')
+  expect(pane().textContent).not.toContain('Enable account discovery')
+  await click('Refresh discovery')
+  expect(pane().textContent).toContain('Method unavailable')
+  expect(pane().textContent).not.toContain('Enable account discovery')
+  expect(toggle().disabled).toBe(false)
+})
+
+it('checks a file account only on request and uses the exact verified identity for one-time history', async () => {
+  const directory = discoveryDirectory([]).mockResolvedValueOnce({ adapterId: 'private', accountId: 'file-account' })
+  const address = { ...discovery, accountId: 'file-account' }
+  const policy = { ...commandPolicy, mode: 'snapshot' as const }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce({ ...intake, ...address })
+    .mockResolvedValueOnce({ ...intake, ...address, policy: { ...policy, revision: 1 } })
+  await open()
+  await click('Set up discovery')
+  expect(directory).toHaveBeenCalledTimes(2)
+  expect(call).toHaveBeenCalledOnce()
+  await click('Check token file account')
+  expect(directory).toHaveBeenLastCalledWith('context.account', { adapterId: 'private' })
+  await field('Discovery collection', 'snapshot')
+  await field('Discovery prompt', commandPolicy.prompt)
+  await field('Template 1', commandPolicy.triage.shortcuts[0]!.prompt)
+  await click('Enable account discovery')
+  expect(call.mock.calls[2]).toEqual(['automation.intake', { target: call.mock.calls[0]![1].target, ...address, policy }])
+})
+
+it('limits a search-only connection to temporary discovery and preserves a pause route after support is lost', async () => {
+  discoveryDirectory(['me'], false)
+  const policy = { ...commandPolicy, mode: 'temporary' as const, revision: 3 }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(intake)
+    .mockResolvedValueOnce({ ...intake, policy, supported: false })
+    .mockResolvedValueOnce({ ...intake, supported: false, policy: { ...policy, enabled: false, revision: 4 } })
+  await open()
+  await click('Set up discovery')
+  expect(discoveryField('collection')).toBe('temporary')
+  expect(pane().querySelector<HTMLOptionElement>('[aria-label="Discovery collection"] option[value="continuous"]')!.disabled).toBe(true)
+  await field('Discovery prompt', commandPolicy.prompt)
+  await field('Template 1', commandPolicy.triage.shortcuts[0]!.prompt)
+  await field('Discovery collection', 'snapshot')
+  await click('Enable account discovery')
+  expect(call).toHaveBeenCalledTimes(2)
+  await click('Refresh discovery')
+  expect(discoveryField('prompt')).toBeUndefined()
+  await click('Pause discovery')
+  expect(call.mock.calls[3]).toEqual(['automation.intake', {
+    target: call.mock.calls[0]![1].target, ...discovery, policy: { ...policy, enabled: false }
+  }])
+})
