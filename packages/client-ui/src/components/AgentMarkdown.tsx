@@ -16,7 +16,7 @@ import { MarkdownReadingLayoutControl, type MarkdownReadingLayout } from './Mark
 import { objectLinkReference, splitObjectLinkReferences } from '../lib/object-link-reference.js'
 import { useObjectLinkRenderer, useMarkdownDiagramRenderer, useMarkdownPngPreview, useCapsuleEmbedRenderer, type ClientUiPlatform } from '../platform.js'
 import { MarkdownCodeBlock, markdownDiagramLanguage } from './MarkdownCodeBlock.js'
-import { MarkdownTableActions, type MarkdownTableNode } from './MarkdownTableActions.js'
+import { MarkdownBlockActions, type MarkdownTableNode } from './MarkdownBlockActions.js'
 import { MarkdownMath } from './MarkdownMath.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
 import { markdownImageReferences, pastedMarkdownImageReference } from '../lib/conversation-image-references.js'
@@ -277,7 +277,7 @@ function MarkdownTable({ node, context }: { node: MarkdownTableNode | MessageTab
   </div>
   if (!context.previewPng || node.kind === 'message-table') return table
   return <div className="md-export-block">{table}
-    <MarkdownTableActions node={node} visible={context.visible} onExport={context.previewPng} />
+    <MarkdownBlockActions node={node} visible={context.visible} onExport={context.previewPng} />
   </div>
 }
 
