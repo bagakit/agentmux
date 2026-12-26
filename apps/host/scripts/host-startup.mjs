@@ -45,7 +45,8 @@ export async function hostStartupFiles({ entry, target, coreDist, coreTarget, co
   const root = relative(directory, base).split(sep).join('/') + '/'
   const loader = await readFile(new URL('./host-startup-loader.mjs', import.meta.url), 'utf8')
   return [
-    { target: join(directory, 'host-program.mjs'), contents: await readFile(entry) },
+    // Only the single-file portable build needs a copy of its original entry.
+    ...(entry ? [{ target: join(directory, 'host-program.mjs'), contents: await readFile(entry) }] : []),
     { target: join(directory, 'host-modules.deflate'), contents },
     { target, contents: 'const startup = ' + JSON.stringify({ root, digest }) + '\n' + loader }
   ]

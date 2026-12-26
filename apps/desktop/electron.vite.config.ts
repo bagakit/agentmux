@@ -12,7 +12,16 @@ export default defineConfig({
   main: {
     // The shared Note schema runs in Main too. Keep its existing dependencies
     // and required peers in the bundle rather than relying on workspace modules.
-    plugins: [externalizeDepsPlugin({ exclude: [
+    plugins: [{
+      // Lazy chunks can import live bindings from the Host. Keep that entry at
+      // its Rollup URL. Only the separate process launcher changes at packaging.
+      name: 'host-process-launcher',
+      generateBundle(_, bundle) {
+        if (bundle['host-program.mjs']) this.emitFile({
+          type: 'asset', fileName: 'agentmux-host.js', source: "import './host-program.mjs'\n"
+        })
+      }
+    }, externalizeDepsPlugin({ exclude: [
       '@agentmux/browser', '@agentmux/editor-extensions', 'tar-stream', '@agentmux/host', '@agentmux/connectors', '@agentmux/client-ui', '@agentmux/native-desktop', '@tiptap/core', '@tiptap/extension-unique-id', '@tiptap/starter-kit',
       'unified', 'remark-parse', 'remark-gfm', 'remark-directive', 'remark-stringify'
     ], include: ['@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types', 'https-proxy-agent', 'undici', 'acorn', '@resvg/resvg-js'] })],
@@ -22,7 +31,10 @@ export default defineConfig({
         '@agentmux/client-ui/pasted-images': resolve(import.meta.dirname, '../../packages/client-ui/src/lib/pasted-images.ts')
       }
     },
-    build: { rollupOptions: { input: { index: resolve(import.meta.dirname, 'src/main/index.ts'), 'agentmux-host': resolve(import.meta.dirname, '../host/src/index.ts') } } }
+    build: { rollupOptions: {
+      input: { index: resolve(import.meta.dirname, 'src/main/index.ts'), 'host-program': resolve(import.meta.dirname, '../host/src/index.ts') },
+      output: { entryFileNames: chunk => chunk.name === 'host-program' ? 'host-program.mjs' : '[name].js' }
+    } }
   },
   preload: {
     build: {

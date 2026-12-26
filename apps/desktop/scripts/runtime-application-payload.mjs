@@ -93,11 +93,13 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
   await copyDependencies(roots)
   // Dependency-only consumers also inspect this plan before Main is built.
   // Never manufacture an entry in an incomplete build.
-  const entry = join(desktop, 'out/main/agentmux-host.js')
-  const built = await lstat(entry).catch(error => { if (error.code !== 'ENOENT') throw error })
-  if (built?.isFile()) generated.push(...await hostStartupFiles({
-    entry, target: 'out/main/agentmux-host.js', copies, coreDist: join(core, 'dist'), coreTarget: join(coreTarget, 'dist')
-  }))
+  const target = 'out/main/agentmux-host.js'
+  const built = await lstat(join(desktop, target)).catch(error => { if (error.code !== 'ENOENT') throw error })
+  if (built?.isFile()) {
+    // The program and all of its importers travel together in the original out/ tree.
+    if (!(await lstat(join(desktop, 'out/main/host-program.mjs'))).isFile()) throw new Error('Expected a compiled Host program')
+    generated.push(...await hostStartupFiles({ target, copies, coreDist: join(core, 'dist'), coreTarget: join(coreTarget, 'dist') }))
+  }
   const avatar = await inspectStaticAvatarRuntime(repositoryRoot)
   copy(avatar.manifest.source, avatar.manifest.target); copy(avatar.icons.source, avatar.icons.target, true)
   links.push({ target: avatar.entry, link: avatar.link })
