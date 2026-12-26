@@ -15,7 +15,7 @@ const changes: Record<string, { path: string; before: string; after: string }> =
   'omit-shared-row-avatar': { path: 'packages/client-ui/src/components/InputMailboxRecords.tsx', before: 'url={described?.channelProfile?.profile?.avatarUrl} size={18}', after: 'size={18}' },
   'trust-foreign-route': { path: 'apps/desktop/src/renderer/src/lib/use-channel-actor-profiles.ts', before: 'owner?.hostId === localHostId && owner.sourceHostId === localHostId', after: 'owner?.sourceHostId === localHostId' },
   'trust-foreign-source': { path: 'apps/desktop/src/renderer/src/lib/use-channel-actor-profiles.ts', before: 'owner?.hostId === localHostId && owner.sourceHostId === localHostId', after: 'owner?.hostId === localHostId' },
-  'reset-represented-profiles': { path: 'apps/desktop/src/renderer/src/lib/use-connector-room-name.ts', before: 'setRead(retain)', after: 'setRead(new Map())' },
+  'reset-represented-profiles': { path: 'apps/desktop/src/renderer/src/lib/use-connector-room-name.ts', before: 'setRead(previous => previous.size ? retain(previous) : previous)', after: 'setRead(new Map())' },
   'released-watch-state': { path: 'apps/desktop/src/renderer/src/lib/use-connector-room-name.ts', before: '}, state => {\n          if (!live) return', after: '}, state => {' },
   'disconnect-notification': { path: 'apps/desktop/src/main/connector-ipc.ts', before: 'options.metadata.publish(watchId, event.data)', after: 'void event.data' },
   'omit-exact-clear': { path: 'apps/desktop/src/renderer/src/components/settings/ChannelMetadataPanel.tsx', before: "await connections.call('connection.metadata.clear', { ...input, expectedCacheRevision: entry.cacheRevision })", after: '{ entry }' }

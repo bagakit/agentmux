@@ -56,7 +56,10 @@ beforeEach(()=>{
   vi.stubGlobal('__agentmuxFocusTimelineCostRender',(name:string,props:{track?:FocusTimelineTrack}={})=>{
     renders[name]=(renders[name]??0)+1
     if(name === 'focusTimelineOrderCandidates' && Array.isArray(props)) orderSubjects = props
-    if(props.track) {tracks.set(props.track.key,props.track);renderedTracks.push(props.track.sessionId)}
+    if (name === 'FocusTimeTrack' && props.track) {
+      tracks.set(props.track.key, props.track)
+      renderedTracks.push(props.track.sessionId)
+    }
   })
   host=document.createElement('div');document.body.append(host);root=createClientUiRoot(host)
   vi.spyOn(api.workspaces,'appearance').mockResolvedValue({kind:'repository',icon:null})
@@ -418,7 +421,7 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
 })
 
 
-it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
+async function zoomScene() {
   const measure = observeRulerWidth()
   const roots: Array<Element | Document | null> = []
   const nodes = new Set<Element>()
@@ -443,7 +446,7 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
     }
     const reply = (key: string, minutes: number) => ({
       id: key, agentSessionId: id, kind: 'assistant_message' as const, source: 'native-hook' as const,
-      authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation',
+      authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation ' + key,
       createdAt: now - minutes * 60_000, updatedAt: now - minutes * 60_000, publicContent: 'confirmed' as const
     })
     // Mix indexed and short histories. The extra intervals enter only in the 8h window.
@@ -469,6 +472,72 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
   await act(async () => measure(1650))
   await mark(3)
   const clips = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__working--history')]
+  const move = (minutes: number) => act(async () => {
+    useAppStore.setState({ focusTimelineWindow: { hours: 0.5, anchor: now - minutes * 60_000 } })
+  })
+  return { now, port, roots, measure, mark, clips, move }
+}
+
+it('keeps offscreen rows deferred when the time window returns before intersection delivery', async () => {
+  const { move, mark } = await zoomScene()
+  await mark(0)
+  const markers = () => host.querySelectorAll('.recent-focus__message')
+  await move(135)
+  expect(markers()).toHaveLength(0)
+  expect(host.querySelector('[data-focus-timeline-id="zoom-1"]')).toBeNull()
+  reset()
+  await move(36)
+  expect(markers()).toHaveLength(36)
+  expect(host.querySelectorAll('[data-band="messages"]')).toHaveLength(24)
+  expect(renders.prepareMarker ?? 0).toBe(0)
+  await mark(3)
+  const visible = host.querySelectorAll('.recent-focus__message[data-record-count]')
+  expect(visible.length).toBeGreaterThanOrEqual(3)
+  expect(visible.length).toBeLessThanOrEqual(6)
+  expect(renders.prepareMarker).toBe(visible.length)
+})
+
+it('inspects a parked message group on the first keyboard focus without moving the target', async () => {
+  const { measure } = await zoomScene()
+  await act(async () => measure(34))
+  const group = host.querySelector<HTMLButtonElement>('[data-focus-timeline-id="zoom-23"] .recent-focus__message')!
+  expect(group.hasAttribute('data-record-count')).toBe(false)
+  await act(async () => group.focus())
+  expect(document.activeElement).toBe(group)
+  expect(group.dataset.recordCount).toBe('2')
+  const list = () => document.getElementById(group.getAttribute('aria-controls')!)
+  expect(list()?.getAttribute('role')).toBe('listbox')
+  const press = (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  await press('ArrowDown')
+  expect(document.activeElement).toBe(list())
+  await press('Escape')
+  expect(document.activeElement).toBe(group)
+  expect(list()).toBeNull()
+  await press('ArrowUp')
+  const active = document.getElementById(list()!.getAttribute('aria-activedescendant')!)
+  expect(active?.textContent).toContain('Update the documentation first')
+  expect(selected).not.toHaveBeenCalled()
+  await press('Enter')
+  // This scene supplies local excerpts only. Opening one must first
+  // select its actual recipient, never invent an original from the excerpt.
+  expect(selected.mock.calls).toEqual([['zoom-23']])
+})
+
+it('updates the visible record total without rebuilding the track identity', async () => {
+  const { move } = await zoomScene()
+  const totals = () => [...host.querySelectorAll('.recent-focus__record-total')].map(node => node.getAttribute('aria-label'))
+  await move(42)
+  expect(totals().filter(label => label === '2 loaded records')).toHaveLength(12)
+  reset()
+  await move(53)
+  expect(totals()).toEqual(Array(24).fill('1 loaded record'))
+  expect(renders.FocusTrackIdentity ?? 0).toBe(0)
+})
+
+it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
+  const { now, port, roots, measure, mark, clips } = await zoomScene()
   const before = clips()
   expect(before).toHaveLength(24)
   const parked = before.at(-1)!

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 const observed = new Map([
   ['FocusTrackMessages.tsx', ['prepareMarker']],
   ['GlobalFocusSurface.tsx', ['GlobalFocusSurface']],
-  ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack', 'TrackSurface']],
+  ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack', 'TrackSurface', 'FocusTrackIdentity']],
   ['FocusContextCardBody.tsx', ['FocusContextCardBody']],
   ['focus-context.ts', ['FocusProjectionSubject']],
   ['use-focus-card-order.ts', ['FocusCardRankAssignment']],
