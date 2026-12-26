@@ -13,6 +13,7 @@ const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HA
 const cleanup: (()=>void)[] = []
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   for (const close of cleanup.splice(0).reverse()) close()
 })
@@ -46,6 +47,121 @@ function setup(observe: NonNullable<UserContextChannel['conversationAvatar']> = 
   fixture.store.sources.configure({source,enabled:true,retention:'full'})
   return { ...fixture, conversationAvatar, channel, open, path }
 }
+
+it('fills an unnamed duplicate without rewriting its policy, cursor or revision, even when collection is off', async () => {
+  const { store,owner,open,close,channel,conversationAvatar } = setup()
+  const prior = store.sources.configure({source,enabled:false,retention:'metadata'})
+  const input = {source,enabled:true,retention:'full',continuous:true,createOnly:true,displayName:'Weekly review'} as const
+  const saved = await owner.call('context.source',input,caller)
+  expect(parseUserContextResult('context.source',saved,input)).toEqual({...prior,existing:true,displayName:'Weekly review'})
+  expect(await owner.call('context.source',{...input,displayName:'Another label'},caller)).toEqual(saved)
+  close()
+  const reopened = open()
+  expect((await reopened.previews()).sources).toEqual([{...prior,displayName:'Weekly review'}])
+  expect(channel.conversationProfile).toBeUndefined()
+  expect(conversationAvatar).not.toHaveBeenCalled()
+})
+
+it('keeps the last good fields separately, including across restart, image TTL and failed partial replies', async () => {
+  vi.useFakeTimers()
+  const {channel,conversationAvatar,collect,previews,close,open} = setup()
+  const profile = channel.conversationProfile = vi.fn<NonNullable<UserContextChannel['conversationProfile']>>()
+    .mockResolvedValueOnce({avatarDataUrl:avatar})
+    .mockResolvedValueOnce({displayName:'Design'})
+    .mockResolvedValueOnce({displayName:'  ',avatarDataUrl:'https://invalid/'})
+  const saved = await collect()
+  const expected = { displayName:'Design',avatarDataUrl:avatar }
+  expect((await previews()).sources[0]).toMatchObject({avatarDataUrl:avatar,revision:saved.revision})
+  expect((await previews()).sources[0]).not.toHaveProperty('displayName')
+  await collect()
+  expect(profile).toHaveBeenCalledOnce()
+  close()
+  const next = open()
+  await next.collect()
+  expect(profile).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(60_000)
+  const filled = await next.collect()
+  expect(filled.displayName).toBe('Design')
+  expect(profile.mock.calls[1]?.[3]).toEqual({skipAvatar:true})
+  expect((await next.previews()).sources[0]).toMatchObject({...expected,revision:filled.revision})
+  await next.collect()
+  expect(profile).toHaveBeenCalledTimes(2)
+  vi.advanceTimersByTime(86_400_000)
+  await next.collect()
+  expect(profile).toHaveBeenCalledTimes(3)
+  expect((await next.previews()).sources[0]).toMatchObject(expected)
+  vi.advanceTimersByTime(60_000)
+  profile.mockResolvedValueOnce({displayName:'Design team',avatarDataUrl:avatar})
+  expect((await next.collect()).displayName).toBe('Design team')
+  expect((await next.previews()).sources[0]).toMatchObject({...expected,displayName:'Design team'})
+  const other = {...source,accountId:'other'}
+  const otherRow = next.store.sources.configure({source:other,enabled:true,retention:'full',displayName:'Pinned'})
+  profile.mockResolvedValueOnce({displayName:'Platform'})
+  expect((await next.owner.call('context.collect',{source:other},caller)).displayName).toBe('Pinned')
+  expect((await next.previews()).sources.find(row=>row.source.accountId==='other')?.displayName).toBe(otherRow.displayName)
+  expect(conversationAvatar).not.toHaveBeenCalled()
+})
+
+it('allows one background profile read after a confirmed automatic page and rejects a late response after revocation', async () => {
+  vi.useFakeTimers()
+  const {channel,owner,previews,conversationAvatar} = setup()
+  const pending = Promise.withResolvers<{displayName:string,avatarDataUrl:string}>()
+  const profile = channel.conversationProfile = vi.fn(async () => pending.promise)
+  const input = {source,enabled:true,retention:'full',continuous:true} as const
+  await owner.call('context.source',input,caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(profile).toHaveBeenCalledOnce()
+  expect((await previews()).sources[0]?.latest?.text).toBe('body')
+  await owner.call('context.source',{...input,continuous:false},caller)
+  pending.resolve({displayName:'Late',avatarDataUrl:avatar})
+  await vi.advanceTimersByTimeAsync(50)
+  expect((await previews()).sources[0]).not.toHaveProperty('displayName')
+  expect((await previews()).sources[0]).not.toHaveProperty('avatarDataUrl')
+  expect(conversationAvatar).not.toHaveBeenCalled()
+})
+
+it('paces sibling automatic conversations, survives a limited first chat and retries the missing fields', async () => {
+  vi.useFakeTimers()
+  const {channel,owner,previews} = setup()
+  const checks: { id:string; at:number }[] = []
+  channel.conversationProfile = async (item, current) => {
+    await current()
+    checks.push({id:item.channelId,at:Date.now()})
+    if (checks.length===1) throw Object.assign(Error('busy'),{retryAt:Date.now()+5_000})
+    return {displayName:'Group '+item.channelId,avatarDataUrl:avatar}
+  }
+  const ids = [source.channelId,'sibling','third']
+  for (const channelId of ids)
+    await owner.call('context.source',{source:{...source,channelId},enabled:true,retention:'full',continuous:true},caller)
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(checks.map(row=>row.id).sort()).toEqual([...ids].sort())
+  expect(checks[1]!.at-checks[0]!.at).toBeGreaterThanOrEqual(5_000)
+  expect(checks[2]!.at-checks[1]!.at).toBeGreaterThanOrEqual(3_000)
+  expect((await previews()).sources.filter(row=>row.avatarDataUrl)).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(61_000)
+  expect(checks).toHaveLength(4)
+  expect(checks[3]!.id).toBe(checks[0]!.id)
+  for (const row of (await previews()).sources)
+    expect(row).toMatchObject({displayName:'Group '+row.source.channelId,avatarDataUrl:avatar})
+})
+
+it('honors a user rename and rejects the stale profile response attached to the previous revision', async () => {
+  const {channel,owner,collect,previews,open,close} = setup()
+  const input = {source,enabled:true,retention:'full'} as const
+  await owner.call('context.source',{...input,createOnly:true,displayName:'Before'},caller)
+  channel.conversationProfile = async () => {
+    await owner.call('context.source',{...input,displayName:'After'},caller)
+    return {displayName:'Obsolete',avatarDataUrl:avatar}
+  }
+  const page = await collect()
+  expect(page.page?.written).toBe(1)
+  const renamed = (await previews()).sources[0]!
+  expect(renamed.revision).not.toEqual(page.revision)
+  expect(renamed.displayName).toEqual('After')
+  expect(renamed).not.toHaveProperty('avatarDataUrl')
+  close()
+  expect((await open().previews()).sources[0]).toEqual(renamed)
+})
 
 it('only requests conversation artwork after a confirmed page, without throttling the retry', async () => {
   const { channel, collect, conversationAvatar, previews } = setup()

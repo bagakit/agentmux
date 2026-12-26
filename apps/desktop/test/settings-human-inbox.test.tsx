@@ -339,6 +339,25 @@ it('labels a unique chat and its return target, restores focus and falls back to
   expect(document.activeElement).toBe(rail()[0])
 })
 
+it('keeps a known name and photo on both surfaces through partial receipts without lending them to a namesake account', async () => {
+  const avatarDataUrl = 'data:image/png;base64,YQ=='
+  const { displayName, ...policy } = base
+  const saved = { ...policy, source:first, revision:'new' }
+  sources = [{ ...base, source:first, latest, avatarDataUrl }, { ...policy, source:second }]
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  collect.mockResolvedValueOnce({ ...saved, page:{received:1,written:1} })
+  directory.mockResolvedValueOnce({sources:[saved],next:null})
+  await click('Collect now')
+  expect(rail()[0]?.textContent).toContain(displayName)
+  expect(log()).toContain(displayName)
+  expect(dom.container.querySelectorAll('img.hi-avatar')).toHaveLength(2)
+  await act(async () => rail()[1]!.click())
+  expect(log()).not.toContain(displayName)
+  expect(dom.container.querySelector('.hi-room img.hi-avatar')).toBeNull()
+  expect(log()).toContain(second.channelId)
+})
+
 it('keeps long conversation and sender names available without reading beyond the selected source', async () => {
   const displayName = '设计共创 · Product and engineering weekly planning · East'
   const senderName = 'Chen Jiayi · Product and engineering · Shanghai'

@@ -43,6 +43,30 @@ it('authenticates the selected user and fetches only a bounded anonymous thumbna
   expect(requests.mock.calls[2]![1]).toEqual({ redirect:'error', credentials:'omit', signal })
 })
 
+it('reads both chat fields once, independently of CDN failure, without lending one chat another identity', async () => {
+  const channel = createFeishuContextChannel(dir)
+  const profile = channel.conversationProfile!
+  const chat = { chat_id: source.channelId, name: 'Planning', avatar }
+  function next(data: object) {
+    requests.mockResolvedValueOnce(reply({open_id:source.accountId})).mockResolvedValueOnce(reply(data))
+  }
+  next(chat)
+  requests.mockResolvedValueOnce(art())
+  expect(await profile(source,current,signal)).toEqual({displayName:chat.name,avatarDataUrl:'data:image/png;base64,' + png})
+  next(chat)
+  requests.mockRejectedValueOnce(Error('CDN unavailable'))
+  expect(await profile(source,current,signal)).toEqual({displayName:chat.name})
+  next(chat)
+  expect(await profile(source,current,signal,{ skipAvatar:true })).toEqual({displayName:chat.name})
+  next({...chat,chat_id:'oc_other'})
+  expect(await profile(source,current,signal)).toBeUndefined()
+  next({...chat,name:source.channelId})
+  requests.mockResolvedValueOnce(art())
+  expect(await profile(source,current,signal)).toEqual({avatarDataUrl:'data:image/png;base64,' + png})
+  expect(requests.mock.calls.filter(([url]) => String(url).includes('/chats/'))).toHaveLength(5)
+  expect(requests.mock.calls.filter(([url]) => String(url).startsWith(cdn))).toHaveLength(3)
+})
+
 it('keeps only verified sender fields from the existing batch when a thumbnail fails', async () => {
   const limit = '名'.repeat(256)
   requests.mockResolvedValueOnce(reply({ open_id: source.accountId }))
@@ -124,7 +148,7 @@ if (args[0] === 'whoami') console.log(JSON.stringify({
 else {
   require('node:fs').readFileSync(0)
   const data = args[2] === '/open-apis/authen/v1/user_info' ? {open_id:'ou_user'} :
-    args[2] === '/open-apis/im/v1/chats/oc_room' ? {avatar:'${avatar}'} :
+    args[2] === '/open-apis/im/v1/chats/oc_room' ? {avatar:'${avatar}',name:'Design'} :
     args[2] === '/open-apis/contact/v3/users/batch' ? {items:[
       {open_id:'ou_writer', en_name:'Ada', job_title:'Writer', mobile:'private', email:'private'}
     ]} : null
@@ -135,6 +159,7 @@ else {
   const channel = createFeishuCliContextChannel()
   const cli = { ...source, adapterId:'feishu-cli',accountId:'feishu:work:cli_work:ou_user' }
   expect(await channel.conversationAvatar!(cli,current,signal)).toBe('data:image/png;base64,' + png)
+  expect(await channel.conversationProfile!(cli,current,signal,{skipAvatar:true})).toEqual({displayName:'Design'})
   expect(await channel.senderProfiles!(cli, ['ou_writer'], current, signal))
     .toEqual([{ senderId: 'ou_writer', alternateName: 'Ada', jobTitle: 'Writer' }])
   expect(requests).toHaveBeenCalledOnce()

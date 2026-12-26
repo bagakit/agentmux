@@ -216,7 +216,7 @@ it('does not race the Host after losing the receipt for an automatic creation', 
   expect(open.mock.calls.at(-1)).toEqual([original, 'collect'])
 })
 
-it('opens a previously paused source without changing its stored policy or scheduling a collection', async () => {
+it('fills the selected name for a paused source without changing its stored policy or scheduling a collection', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'human-inbox-'))
   const host = createHostContext({
     path: join(dir, 'context.sqlite'), configurationPath: join(dir, 'config.json'),
@@ -231,8 +231,10 @@ it('opens a previously paused source without changing its stored policy or sched
     submit.mockImplementation(request => host.owner.call('context.source', request, person))
     await select()
     await click('Save and collect')
-    expect(open.mock.calls).toEqual([[existing, 'read']])
-    expect((await host.owner.call('context.sources', { source }, person)).sources).toEqual([existing])
+    const named = { ...existing, displayName: 'Design review' }
+    expect(open.mock.calls).toEqual([[named, 'read']])
+    expect((await host.owner.call('context.sources', { source }, person)).sources).toEqual([named])
+    expect(calls.some(([method]) => method === 'context.collect')).toBe(false)
   } finally {
     host.close()
     rmSync(dir, { recursive: true })

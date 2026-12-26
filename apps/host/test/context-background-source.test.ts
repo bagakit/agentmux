@@ -163,6 +163,9 @@ if (args[0] === 'whoami') {
     identitySource:'flag',available:true,onBehalfOf:{openId:id}}))
 } else if (args[2] === '/open-apis/authen/v1/user_info') {
   respond({open_id:id})
+} else if (args[2] === '/open-apis/im/v1/chats/oc_room') {
+  fs.readFileSync(0)
+  respond({chat_id:'oc_room',name:'Platform label'})
 } else if (args[2] === '/open-apis/contact/v3/users/batch') {
   const query = JSON.parse(fs.readFileSync(0, 'utf8'))
   if (query.user_id_type !== 'open_id' || JSON.stringify(query.user_ids) !== '["ou_author"]')
@@ -211,6 +214,7 @@ if (args[0] === 'whoami') {
   await vi.waitFor(async () => expect((await saved()).collectedAt).not.toBe(through), { timeout: 8000 })
   expect(reads()[3]).toMatchObject({ container_id: origin.channelId, start_time: String(Number(first.end_time) - 1) })
   expect(reads()[3]).not.toHaveProperty('page_token')
+  expect((await saved()).displayName).toBe(settings.displayName)
   const history = await f.host.owner.call('context.history', { source: origin }, person)
   expect(history.events.map(row => row.text)).toEqual(['first', 'recent', 'next', 'update'])
   expect((await f.host.owner.call('context.sources', {}, person)).sources.map(row => row.source)).toEqual([origin])

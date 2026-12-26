@@ -695,6 +695,40 @@ it('bounds profile reads and retained details to relevant senders and avoids rew
   } finally { db.close() }
 })
 
+it('repairs a missing manual name independently without refetching a fresh photo', async () => {
+  vi.useFakeTimers()
+  const {owner,senderProfiles} = fixture([message(1)])
+  senderProfiles.mockResolvedValueOnce([{senderId:'same',avatarDataUrl}])
+    .mockResolvedValueOnce([{senderId:'same',name:'Tara'}])
+  await owner.call('context.collect',{source},caller)
+  await vi.advanceTimersByTimeAsync(299_999)
+  await owner.call('context.collect',{source},caller)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  await owner.call('context.collect',{source},caller)
+  expect(senderProfiles.mock.calls[1]?.[4]).toEqual({skipAvatarFor:['same']})
+  expect((await owner.call('context.history',read,caller)).people?.[0]).toMatchObject({name:'Tara',avatarDataUrl})
+  await vi.advanceTimersByTimeAsync(300_000)
+  await owner.call('context.collect',{source},caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+})
+
+it('drains a manual page in paced distinct batches and never walks unrelated saved authors', async () => {
+  vi.useFakeTimers()
+  const events = Array.from({length:20},(_,i) => message(i+1,'writer'+i))
+  const {owner,store,senderProfiles} = fixture([...events, message(25,'writer0')])
+  store.append(store.sources.access(source),null,{cursor:'old',events:[message(50,'unrelated')],more:false})
+  await owner.call('context.collect',{source},caller)
+  await vi.advanceTimersByTimeAsync(2_999)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(3_001)
+  const ids = senderProfiles.mock.calls.map(call => call[1])
+  expect(ids.map(batch=>batch.length)).toEqual([8,8,4])
+  expect(ids.flat().sort()).toEqual(events.map(event=>event.senderId).sort())
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(3)
+})
+
 it('limits external profile work per page and does not follow invalid or unrelated images',async () => {
   const {owner,senderProfiles} = fixture(Array.from({length:50},(_,i) => message(i+1,'actor'+i)))
   senderProfiles.mockImplementationOnce(async (_,ids) => [
