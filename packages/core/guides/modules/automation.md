@@ -143,6 +143,11 @@ instruction in prompt. Example rule for a verified self mention followed by a co
 
 `{"event":"command","destination":{"kind":"mote"},"prompt":"Work privately","triage":{"followUpMs":1800000,"shortcuts":[{"key":"!","prompt":"Handle my request"},{"key":"!swarm","prompt":"Compare independent analyses"}]},"debounceMs":0,"maxWaitMs":1000,"revision":0}`
 
+In Hooks open My reactions for the intended subscription. Choose a recent key
+or enter it manually. Digest privately and Prepare a task populate editable
+instructions. New reaction rules default to a single review. Enable the rule
+only after checking the intended Mote, source and instructions.
+
 A reaction requires continuous personal collection and a verified new action on a
 stored original. A display snapshot is insufficient. Follow only this matter. The
 user or its current private Main can submit target, subscriptionId, enabled:true and
