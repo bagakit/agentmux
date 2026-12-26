@@ -355,6 +355,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     setSheet('groups')
   }, [setSheet])
   const openGroupDirectory = useCallback((trigger: HTMLButtonElement) => openGroups(null, trigger), [openGroups])
+  const openConnectionDetails = useCallback((trigger: HTMLButtonElement) => {
+    sheetFocus.current = trigger
+    setSheet('connection')
+  }, [setSheet])
   const menuSource = () => {
     const runtime = client?.runtimeOwnerIdentity?.(), { recordId, host } = getDeviceWorkface().snapshotIdentity()
     return JSON.stringify([runtime?.runtimeId, runtime?.ownerInstanceId, recordId, host?.hostId, host?.origin])
@@ -896,7 +900,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       {!workspaceVisible && <MobileConnectPage {...(gatewayEndpoint ? { gatewayEndpoint } : {})} connection={connection} appIcon={hostAppearance.appIcon} panel={connectionPanel} onDetails={() => setSheet('connection')} />}
       {workspaceVisible && <>
         <div className="mobile-spatial-host" hidden={!spatialPresented}><MobileSpatialNavigation wide={wideShell} loadingLabel={focusShown ? 'Focus' : home === 'mote' ? 'Mote' : 'Space'} loadWhen={spatialPresented || moteDirectoryShown || focusVisible} focusTarget={focusTarget} moteDirectoryTarget={moteDirectoryTarget} fallbackTarget={focusShown ? focusTarget : moteDirectoryShown ? moteDirectoryTarget : null} focusVisible={focusVisible} focusPreview={focusVisible ? attention.focusPreview : null} onFocusPreview={attention.publishStatus} focusStatusPending={attention.statusPending} focusSelected={focusSelected} openFocusSession={openFocusSession} onLoadReturn={returnToConversation} onCreateAgent={createAgent} visible={directoryVisible} home={home} client={client} connected={connected} openSession={openSession} onPresentation={attention.publish} onAttentionRefresh={attention.refresh} needsYou={needsYou} openMainAgent={openMainAgent} openProfile={openProfile} onBackChange={registerSpatialBack}
-          recentMoteSpaceId={recentMoteSpaceId} onSelectMote={selectMote} onOpenGroups={openGroupDirectory}
+          recentMoteSpaceId={recentMoteSpaceId} onSelectMote={selectMote} onOpenGroups={openGroupDirectory} onOpenConnection={openConnectionDetails}
           initialContext={spatialContext} onContextChange={updateSpatialContext} openHttpLink={openBrowserHttpLink} /></div>
         <MobileWorkfaceFrame className="mobile-topics-host" presentation={sourcePanes} data-source-active={topicSourceActive || undefined} hidden={!topicsPresented}><MobileWorkfacePane className="mobile-topics-directory-host" pane="navigation" presentation={sourcePanes.navigation}>
           <MobileTopicsSurface wide={wideShell} navigation={topicsNavigation} loadWhen={topicsPresented && sourcePanes.navigation.presented} onLoadReturn={returnToConversation} rpc={rpc} visible={sourcePanes.navigation.observed}

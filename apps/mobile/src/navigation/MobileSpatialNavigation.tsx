@@ -47,6 +47,7 @@ export type MobileSpatialNavigationProps = { home: MobileHome; client: AgentMuxH
   focusSelected?: { hostId: string; agentSessionId: string } | null;
   focusPreview?: Catalog | null; focusStatusPending?(): boolean; onFocusPreview?(client: AgentMuxHostedClient, catalog: Catalog): void;
   openFocusSession?(id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest, keyboardTrigger?: HTMLButtonElement): void;
+  onOpenConnection?(trigger: HTMLButtonElement): void;
   recentMoteSpaceId?: string | null; onSelectMote?(spaceId: string): void; onOpenGroups?(trigger: HTMLButtonElement): void;
   openMainAgent?(id: string, identity: MobileObjectIdentity, hostId: string): void;
   visible?: boolean; sessions?: AgentMuxAgentSession[]; openSession(id: string, identity: MobileObjectIdentity): void; openProfile?(identity: MobileObjectIdentity): void;
@@ -75,7 +76,7 @@ function FocusProjectIdentity(props: ComponentProps<typeof MobileIdentity>) {
   return <MobileIdentity {...props} visible={useContext(FocusVisibility)} />
 }
 
-export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ home, wide = false, client, connected, sessions, openSession, openMainAgent, openProfile, openHttpLink, initialContext, onContextChange, onBackChange, onCreateAgent, recentMoteSpaceId, onSelectMote, onOpenGroups, needsYou = [], onAttentionRefresh, onPresentation, visible = true, focusTarget, moteDirectoryTarget, focusVisible, focusPreview, focusStatusPending, onFocusPreview, focusSelected, openFocusSession }: MobileSpatialNavigationProps) {
+export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ home, wide = false, client, connected, sessions, openSession, openMainAgent, openProfile, openHttpLink, initialContext, onContextChange, onBackChange, onCreateAgent, recentMoteSpaceId, onSelectMote, onOpenGroups, needsYou = [], onAttentionRefresh, onPresentation, visible = true, focusTarget, moteDirectoryTarget, focusVisible, focusPreview, focusStatusPending, onFocusPreview, focusSelected, openFocusSession, onOpenConnection }: MobileSpatialNavigationProps) {
   const observeCatalog = useMobileWebCatalogObservation()
   const [catalogObservation, setCatalogObservation] = useState<CatalogObservation | null>(null)
   const directoryRuntime = useMobileDirectoryRuntime(client)
@@ -230,8 +231,9 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     refresh(value => value + 1)
   }, [onAttentionRefresh])
   const retryDirectory = useCallback(() => {
+    if (!client || !connected) return
     refresh(value => value + 1)
-    if (client && connected && client.sessionObservation().state !== 'ready') {
+    if (client.sessionObservation().state !== 'ready') {
       // The same SDK owns directory retry and its visible diagnostic. Accurate
       // conversation reads keep their original control connection throughout.
       void client.connect().catch(() => {})
@@ -574,17 +576,26 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   const updateLabel = previewPending ? '更新中' : !connected && rows.length ? '未连接' : null
   const retainedRows = !focusConfirmed && !previewPending && rows.length > 0
   const showReadStatus = !rows.length && !focusConfirmed && !previewPending
+  const openConnection = !connected || !client ? onOpenConnection : undefined
   const readStatus = showReadStatus && <div className="mobile-focus-read-status" role="status">
       {availableOnly && <h2>已有会话</h2>}
-      <p>{!connected ? '连接暂不可用，目录待确认' : firstRead ? '正在核对名称、项目与排序' : '名称、项目与排序待确认'}</p>
-      <button type="button" className="mobile-text-button" aria-label="重新读取 Focus" onClick={retryDirectory}>
+      <p>{!connected ? '连接暂不可用，恢复后自动更新目录' : firstRead ? '正在核对名称、项目与排序' : '名称、项目与排序待确认'}</p>
+      {openConnection ? <button type="button" className="mobile-text-button" onClick={event => openConnection(event.currentTarget)}>
+        <SemanticIcon name="object.connection" size={16} />连接详情
+      </button> : <button type="button" className="mobile-text-button" aria-label="重新读取 Focus" onClick={retryDirectory}>
         <SemanticIcon name="action.refresh" size={16} animation={firstRead ? 'spin' : 'none'} />{availableOnly ? '重读' : '重新读取 Focus'}
-      </button>
+      </button>}
     </div>
   const focusView = focusVisited.current ? <MobileNoticeScope owner={client} identity={['focus']}><section className="mobile-spatial-panel mobile-focus-facet">
     <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus{updateLabel && <span className="mobile-focus-updating" role="status">{updateLabel}</span>}</h1>
       <p>需要你处理的事项与最近执行</p></div>
-      <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}<MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} focus={retainedRows ? 'retained' : 'partial'} />{onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}{!showReadStatus && (!wide || !focusIssues.length) && <IconButton className="mobile-icon-button" aria-label={retainedRows ? '重新读取 Focus' : '刷新空间目录'} onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>}</div></div>
+      <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}
+        <MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} focus={retainedRows ? 'retained' : 'partial'} openConnection={openConnection} />
+        {onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}
+        {!showReadStatus && (!wide || !focusIssues.length) && (openConnection
+          ? <IconButton className="mobile-icon-button" aria-label="连接详情" onClick={event => openConnection(event.currentTarget)}><SemanticIcon name="object.connection" size={18} /></IconButton>
+          : <IconButton className="mobile-icon-button" aria-label={retainedRows ? '重新读取 Focus' : '刷新空间目录'} onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>)}
+      </div></div>
     <MobileFocusSearch query={focusQuery} onChange={setFocusQuery} visible={focusActive} connected={connected}
       client={client} runtimeId={runtimeId} target={({ hostId, sourceHostId, agentSessionId: id }) => {
         // Search Host is an endpoint route. Never substitute a same-SID local conversation for a remote hit.
