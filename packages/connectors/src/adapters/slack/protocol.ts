@@ -3,6 +3,8 @@ import { retryAfter } from '../../retry-after.js'
 
 type Fields = Record<string, unknown>
 
+export const slackActivityScope = (team: string) => 'slack:' + team
+
 export class SlackRateLimit extends AgentMuxError {
   readonly retrySeconds: number | undefined
   readonly retryAt: number | undefined

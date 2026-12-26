@@ -16,6 +16,7 @@ import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, stagingQuota, unconfirmed } from './lark-cli.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
+import { feishuActivityScope } from '../adapters/feishu/protocol.js'
 import { issue } from './collection-issue.js'
 
 const { id: adapterId, capabilities } = humanChannelDefinitions.larkCli
@@ -231,6 +232,10 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     }),
     capabilities, automationEvents: feishuEvents,
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
+    activityScope(accountId) {
+      const account = parseAccount(accountId)
+      return account && feishuActivityScope(account.brand, account.appId)
+    },
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
       return account && { namespace: account.brand, accountId: account.openId }

@@ -34,10 +34,10 @@ export async function request(path: string, token: string, signal?: AbortSignal,
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       ...(post ? { method: 'POST', body: post.body } : { method: 'GET' })
     })
-    if (!post && path.startsWith(messages + '/mget?') && response.status === 429) {
+    if (!post && response.status === 429) {
       const { retryAt } = retryAfter(response.headers.get('retry-after'))
       try { await response.body?.cancel() } catch { /* The HTTP status already confirmed the limit. */ }
-      throw Object.assign(new ContextAccessError('Feishu original read delayed. Retry the original messages later.',
+      throw Object.assign(new ContextAccessError('Feishu original read delayed. Retry the original request later.',
         'FEISHU_CONTEXT_READ_UNCONFIRMED'), {retryAt})
     }
     // Bound a single decoded page before buffering it. Allow for escaped bodies plus native metadata.

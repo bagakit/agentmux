@@ -66,6 +66,9 @@ export type UserContextChannel = {
   /** Pure identity for local archive comparison and matching a proposed, independently verified background source.
    * Never maps grants, cursors, credentials or actions between connectors. */
   nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined
+  /** Pure native scope for an existing conversation's wake-up hint. No data or credentials
+   * are transferred. A match can only advance an already authorized personal check. */
+  activityScope?(accountId: string): string | undefined
   /** Pure suggestion for a separately verified background source on the same native account and conversation.
    * A suggestion never grants access or transfers data. */
   backgroundSource?(source: ContextSource): ContextSource | undefined

@@ -11,6 +11,8 @@ import type { ConnectionIngressTransport, ConnectionIngressReceiver, ConnectionR
 import type { IngressAuthenticator, VerifiedIngressEvent } from '../../durable-ingress.js'
 import { FEISHU_MESSAGE_EVENT, feishuFailure, feishuIdentity, readFeishuMessage, projectFeishuMessage } from './message.js'
 import { feishuParentAddressing } from './reply.js'
+import { feishuActivityScope } from './protocol.js'
+import { activityReporter } from '../conversation-activity.js'
 import { isFeishuQuestionSubmit, readFeishuAction } from './action.js'
 import { FeishuPublicationAdapter } from './publication.js'
 import { createFeishuProfile } from './profile.js'
@@ -303,6 +305,8 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       // The SDK keeps one consumer across sockets. Late receipts belong to the
       // connection that presented the event, even after a new socket is ready.
       let intake = newIntake()
+      const brand = config.application.domain === 'open.feishu.cn' ? 'feishu' : 'lark'
+      const activity = activityReporter(feishuActivityScope(brand, config.application.appId), input.activity, () => this.current(receiver))
       const accept = async (witness: Witness) => {
         try {
           const result = await receive({ raw: witness.raw, transportProof: witness }, () => undefined)
@@ -320,7 +324,10 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
         const payload = readFeishuMessage(witness.raw, config.application)
         // Sender and chat scope are original platform protocol facts, never inferred from message text.
         if (payload.event.sender.sender_type !== 'user' || !['group', 'p2p'].includes(payload.event.message.chat_type)) return
-        await accept(witness)
+        const accepted = await accept(witness)
+        const { chat_type, chat_id } = payload.event.message
+        if (activity && witness.intake === intake && accepted.duplicate === null && chat_type === 'group' && /^oc_[\w-]+$/u.test(chat_id))
+          this.callback.exit(() => activity(chat_id))
       }, 'vc.bot.meeting_invited_v1': async () => {
         const witness = this.callback.getStore()
         if (!witness || !this.witnesses.has(witness) || witness.receiver !== receiver) feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')

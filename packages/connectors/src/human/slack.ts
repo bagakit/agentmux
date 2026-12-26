@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
-import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
+import { messageTs, object, slackActivityScope, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
@@ -260,6 +260,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     }),
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
     selfSenderId(accountId) { return accountIdFor(slackAccount, accountId) ? accountId.split(':')[1] : undefined },
+    activityScope(accountId) { return accountIdFor(slackAccount, accountId) ? slackActivityScope(accountId.split(':')[0]!) : undefined },
     capabilities, automationEvents: chatEvents,
     inlineReactions: true,
     accounts() { return listAccounts(directory, slackAccount) },

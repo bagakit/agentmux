@@ -8,6 +8,8 @@ import type { ChannelMetadataSubject } from '@agentmux/core/connections'
 
 /** Private transport proof is owned by the registered adapter, never accepted through public RPC. */
 export type ConnectionTransportEvent = { raw: string; transportProof?: unknown }
+/** A native wake-up hint only. Content and access stay with the original reader. */
+export type ConversationActivity = { scope: string; channelId: string }
 export type ConnectionReceiverEnd = { automatic: boolean; reason: NonNullable<ConnectionReceiverObservation['reason']>; retryAt?: number }
 export type ConnectionReceiverStages = Pick<ConnectionObservation, 'authentication' | 'transport'>
 export type ConnectionIngressReceiver = {
@@ -25,6 +27,7 @@ export interface ConnectionIngressTransport {
     observeStages?(stages: ConnectionReceiverStages): void
     storage(): ChannelStoragePort
     metadataChanged?(subject: ChannelMetadataSubject): void
+    activity?(value: ConversationActivity): void
     invited?(invitation: import('./meeting.js').MeetingInvitation): void
     questionForm?(input: import('./durable-ingress.js').ConnectionQuestionFormInput): import('./durable-ingress.js').ConnectionQuestionForm | null
     receive(input: ConnectionTransportEvent, acknowledge: () => void | Promise<void>): ReturnType<DurableIngressHost['receive']>
@@ -56,7 +59,8 @@ export class ConnectionReceivers {
   private reading = false
   private dirty = false
   private readonly timer: ReturnType<typeof setInterval>
-  constructor(private readonly connections: ConnectionHost, private readonly ingress: DurableIngressHost) {
+  constructor(private readonly connections: ConnectionHost, private readonly ingress: DurableIngressHost,
+    private readonly activity?: (value: ConversationActivity) => void) {
     connections.receiverObservation = (id, revision) => this.observation(id, revision)
     connections.receiverControl = { prepare: input => this.prepare(input), continue: operation => this.continue(operation) }
     this.timer = setInterval(() => this.refresh(), 5_000); this.timer.unref()
@@ -184,6 +188,7 @@ export class ConnectionReceivers {
       catch (error) { lane.startup = failedStartup(credentialLookupFailure(error) ?? 'check-failed'); return }
       if (!credential) { lane.startup = failedStartup('credential-missing'); return }
       if (!this.current(lane)) return
+      const activity = this.activity
       const receiver = await transport.start({ config: structuredClone(lane.record.config), credential,
         signal: lane.abort.signal,
         observeStages: stages => {
@@ -191,6 +196,12 @@ export class ConnectionReceivers {
           observed = true; lane.startup = stages
         },
         storage: () => this.connections.channelStorage(lane.record.config),
+        ...(activity && { activity: async ({ scope, channelId }: ConversationActivity) => {
+          try {
+            if (ref === lane.ref && lane.receiver && !lane.receiver.closed.aborted && this.current(lane))
+              await activity({ scope, channelId })
+          } catch { /* A missing policy observation or unavailable reader drops only this hint. */ }
+        } }),
         invited: invitation => {
           if (this.current(lane) && ref === lane.ref) this.connections.meetingInvitations.receive(lane.record.config.connectionId, invitation)
         },

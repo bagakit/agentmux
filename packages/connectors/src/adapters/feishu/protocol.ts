@@ -1,5 +1,7 @@
 import { AgentMuxError } from '@agentmux/core'
 
+export const feishuActivityScope = (brand: string, appId: string) => brand + ':' + appId
+
 /** Native message request body limit, measured after JSON encoding. */
 export const FEISHU_MESSAGE_BODY_BYTES = 30 * 1024
 

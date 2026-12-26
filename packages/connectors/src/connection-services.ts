@@ -13,7 +13,7 @@ import { prepareNewConnectionStorage, publicationMaintenance } from './publicati
 import { PublicationStore } from './publication-store.js'
 import { sharedReplyPort } from './shared-reply.js'
 import { DurableIngressHost, type DurableIngressOptions } from './durable-ingress.js'
-import { ConnectionReceivers } from './connection-receivers.js'
+import { ConnectionReceivers, type ConversationActivity } from './connection-receivers.js'
 import { MoteChatHost, composeMoteChatBindings, type MoteChatHostOptions } from './mote-chat.js'
 import { createBuiltinConnectionAdapters } from './agent/index.js'
 import type { ChannelMetadataChange, ConnectionPort } from '@agentmux/core/connections'
@@ -42,6 +42,7 @@ type ConnectionDirectory = { lease?: number; database: DatabaseSync; connections
 type LiveServices = ConnectionDirectory & { publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
 /** Optional failure stays local. A later exact operation retries storage on the same Host and database. */
 export async function createConnectionServices(options: { directory: string | undefined; adapters?: readonly ConnectionAdapter[];
+  activity?(hint: ConversationActivity): void
   connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy;
   bindings?: Omit<RoomBindingHostOptions, 'connections'>; publication?: PublicationConversationPort; speaker?: PublicationSpeakerReader; ingress?: Pick<DurableIngressOptions, 'core' | 'authoritySource'>; moteChat?: Pick<MoteChatHostOptions, 'main' | 'replyAtOriginalOwner' | 'agents' | 'assertTarget' | 'assertReady' | 'member'> }): Promise<ConnectionServices> {
   const adapters = options.adapters ?? createBuiltinConnectionAdapters(options.connectionProxy)
@@ -219,7 +220,7 @@ export async function createConnectionServices(options: { directory: string | un
         if (publication) connections.delivery = publication
         if (ingress) connections.ingress = ingress
         if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
-        receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
+        receivers = ingress ? new ConnectionReceivers(connections, ingress, options.activity) : undefined
         if (publication && directory.lease !== undefined) {
           maintenance = publicationMaintenance(directory.database, () => closed || !!backingUp)
           maintenance.wake()

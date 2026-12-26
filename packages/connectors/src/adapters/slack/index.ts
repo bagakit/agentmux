@@ -3,7 +3,8 @@ import type { ConnectionAdapter } from '../../connection-host.js'
 import type { ConnectionIngressTransport, ConnectionReceiverEnd } from '../../connection-receivers.js'
 import type { IngressAuthenticator, VerifiedIngressMessage } from '../../durable-ingress.js'
 import { application, credentialRejected, SlackClient, type SlackIdentity } from './client.js'
-import { channelId, messageTs, object, slackFailure, slackId, SlackRateLimit, userId } from './protocol.js'
+import { channelId, messageTs, object, slackActivityScope, slackFailure, slackId, SlackRateLimit, userId } from './protocol.js'
+import { activityReporter } from '../conversation-activity.js'
 import { slackPublication } from './publication.js'
 import { slackRooms } from './rooms.js'
 
@@ -93,6 +94,22 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
       helloDeadline = setTimeout(disconnect, 15_000)
       ws.addEventListener('error', disconnect)
       ws.addEventListener('close', disconnect)
+      const activity = activityReporter(slackActivityScope(identity.team), input.activity, () => !signal.aborted && config.enabled)
+      // The same native message may be delivered as both message and app_mention.
+      // Ordinary events have no durable Agent record. Keep only a bounded ID set.
+      const seen = new Set<string>()
+      const hint = (event: Record<string, unknown>, eventId: unknown) => {
+        if (!activity) return
+        try {
+          slackId(eventId, /^Ev[A-Za-z0-9]+$/u)
+          userId(event.user)
+          const channel = channelId(event.channel), id = channel + ':' + messageTs(event.ts)
+          if (seen.has(id)) return
+          if (seen.size >= 256) seen.delete(seen.values().next().value!)
+          seen.add(id)
+          activity(channel)
+        } catch { /* A malformed observation is not a transport failure. */ }
+      }
       const receive = async (data: unknown) => {
         if (signal.aborted) return
         const frame = object(JSON.parse(String(data)))
@@ -107,21 +124,27 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
         const payload = object(frame.payload)
         if (payload.type !== 'event_callback' || payload.team_id !== identity.team || payload.api_app_id !== identity.app) return
         const event = object(payload.event)
-        if (event.type !== 'app_mention' || payload.is_ext_shared_channel !== false ||
+        if (payload.is_ext_shared_channel !== false ||
           payload.context_team_id && payload.context_team_id !== identity.team || event.bot_id || event.user === identity.user ||
           event.user_team && event.user_team !== identity.team || event.source_team && event.source_team !== identity.team ||
           event.team && event.team !== identity.team) return
+        if (event.type === 'message') {
+          if (event.subtype === undefined && !event.bot_profile && !frame.retry_attempt) hint(event, payload.event_id)
+          return
+        }
+        if (event.type !== 'app_mention') return
         // Slack's deprecated verification token must not enter the durable event.
         delete payload.token
         const raw = JSON.stringify(payload)
         const proof = { raw, config, identity, signal }
         this.proofs.add(proof)
         try {
-          await input.receive({ raw, transportProof: proof }, () => {
+          const accepted = await input.receive({ raw, transportProof: proof }, () => {
             signal.throwIfAborted()
             ws.send(JSON.stringify({ envelope_id: frame.envelope_id }))
           })
           received = true
+          if (activity && accepted.duplicate === null) hint(event, payload.event_id)
         } finally { this.proofs.delete(proof) }
       }
       let work = Promise.resolve()
