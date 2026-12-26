@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { AutomationHook, AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
@@ -80,7 +81,8 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
   function open() {
     requestedFocus.current = true
     setDraft({
-      revision, place: fixed ? 'triage' : place(rule), triage: triageDraft(event, rule?.triage), id: address(rule?.destination), access: rule?.access, prompt: rule?.prompt ?? '',
+      revision, place: fixed ? 'triage' : place(rule), triage: triageDraft(event, rule?.triage), id: address(rule?.destination), access: rule?.access,
+      prompt: rule?.prompt ?? (event === 'reaction' ? renderAmuxProtocol('schedule-input', 'reaction-private') : ''),
       quiet: String((rule ?? hookTiming(event)).debounceMs / 1000),
       limit: String((rule ?? hookTiming(event)).maxWaitMs / 1000)
     })
@@ -150,8 +152,9 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
         {(hook.triageSupported || triaging) && <option value="triage" disabled={!!limit}>{places.triage}</option>}
       </NativeSelect></label>}
       {limit && !blocked && (hook.triageSupported || triaging) && <p>{limit}</p>}
-      {triaging && <HookTriage event={event} draft={draft.triage} update={triage => setDraft({ ...draft, triage })} />}
-      {issue && <p role="alert">{issue}</p>}
+      {triaging && <HookTriage event={event} source={source} draft={draft.triage} update={triage => setDraft({ ...draft, triage })} />}
+      {issue && (event !== 'reaction' || draft.triage.shortcuts.some(item => item.key || item.prompt) || !draft.triage.minutes) &&
+        <p role="alert">{issue}</p>}
       {active && (draft.place === 'thread' || draft.place === 'agent') && <HookDestinationPicker
         key={draftKey + draft.place} kind={draft.place} target={target} hooks={hooks}
         value={draft.id} onChange={id => setDraft({ ...draft, id })} />}

@@ -1,4 +1,8 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
+import type { ContextSource } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { useContextRead } from '../context/useContextRead'
+import { sourceKey } from '../../../lib/context-source'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { Textarea, TextInput } from '@agentmux/client-ui/input'
 import { isDocumentEvent, type HookRule } from '../../../lib/mote-automation'
@@ -12,7 +16,7 @@ export function triageDraft(event: Event, triage?: Triage): TriageDraft {
   const shortcuts = event === 'command' || event === 'reaction'
     ? [{ key: event === 'command' ? '!' : '', prompt: '' }] : []
   return {
-    minutes: String(triage ? triage.followUpMs / 60000 : 30),
+    minutes: String(triage ? triage.followUpMs / 60000 : event === 'reaction' ? 0 : 30),
     shortcuts: triage?.shortcuts ?? shortcuts,
     excluded: triage?.excludedSenderIds?.join('\n') ?? ''
   }
@@ -57,7 +61,26 @@ export function TriageSummary({ triage }: { triage: Triage }) {
   </>
 }
 
-export function HookTriage({ event, draft, update, intake }: { event: Event; intake?: boolean; draft: TriageDraft; update(next: TriageDraft): void }) {
+// A saved group is a spelling aid only. Nothing here supplies an action ID or
+// serves as evidence that the owner added a new reaction.
+function ReactionChoices({ source, choose }: { source: ContextSource; choose(key: string): void }) {
+  const [open, show] = useState(false)
+  const { page, error } = useContextRead(open, 'context.history', open ? {
+    source, recent:true, order:'sent', limit:20, bodies:true, rich:'structured', reactions:true
+  } : undefined)
+  const choices = new Map(page && sourceKey(page.source) === sourceKey(source)
+    ? page.reactions?.flatMap(row => row.reactions.filter(item => !/\s/.test(item.key)).map(item => [item.key, item.emoji] as const)) : [])
+  return <div className="context-actions">
+    <Button onClick={() => show(!open)} aria-expanded={open}>{open ? 'Hide recent reactions' : 'Choose a recent reaction'}</Button>
+    {open && (error ? <span role="status">Recent keys unavailable. Enter the key manually.</span>
+      : !page ? <span role="status">Reading saved reactions…</span>
+      : !choices.size ? <span>No reaction keys on the last 20 saved messages.</span>
+      : [...choices].map(([key, emoji]) => <Button key={key} aria-label={'Choose ' + key}
+          onClick={() => { choose(key); show(false) }}>{emoji && emoji + ' '}<bdi>{key}</bdi></Button>))}
+  </div>
+}
+
+export function HookTriage({ event, draft, update, intake, source }: { event: Event; intake?: boolean; source?: ContextSource; draft: TriageDraft; update(next: TriageDraft): void }) {
   const id = useId()
   const { shortcuts } = draft
   const command = event === 'command'
@@ -65,19 +88,28 @@ export function HookTriage({ event, draft, update, intake }: { event: Event; int
   function replace(index: number, change: Partial<Shortcut>) {
     update({ ...draft, shortcuts: shortcuts.map((item, i) => index === i ? { ...item, ...change } : item) })
   }
+  function fill(index:number, change:Partial<Shortcut>) {
+    replace(index,change)
+    document.getElementById(id+index)?.focus()
+  }
   return <div className="hook-triage">
     {!intake && <p><strong>Private Main triage</strong> · {isDocumentEvent(event) ? 'Document activity details only.' : 'Uses full messages from this subscription.'} This rule does not grant permission to send a reply.</p>}
     {shortcuts.length > 0 && <>
       <p>{command
         ? <>Start your own message with a real mention of yourself. Add a case-sensitive command and a space before the request, such as <code>@me ! review this</code> or <code>@me !swarm compare options</code>. Only commands listed here work.</>
-        : <>Continuous collection must be on. Enter the exact key for a new reaction you add to a saved message.</>} Each template adds instructions to the prompt.</p>
+        : <>Keep continuous collection on. Only a new reaction you add to a saved message can start work. Selecting a key here never reacts or runs a task.</>} Each template adds instructions to the prompt.</p>
       {shortcuts.map(({ key, prompt }, index) => <div className="hook-shortcut" key={index}>
         <label>{name} {index + 1}<TextInput aria-label={name + ' ' + (index + 1)} maxLength={command ? 33 : 64}
           placeholder={command ? '!swarm' : 'Reaction key'} value={key} onChange={e => replace(index, { key: e.target.value })} /></label>
         <div>
           <label htmlFor={id + index}>Template {index + 1}</label>
+          {!command && source && <ReactionChoices source={source} choose={key => fill(index, { key })} />}
+          {!command && !prompt && <div className="context-actions">
+            <Button onClick={() => fill(index, { prompt: renderAmuxProtocol('schedule-input', 'reaction-digest') })}>Digest privately</Button>
+            <Button onClick={() => fill(index, { prompt: renderAmuxProtocol('schedule-input', 'reaction-task') })}>Prepare a task</Button>
+          </div>}
           <div className="context-actions">
-            <Textarea id={id + index} rows={2} aria-label={'Template ' + (index + 1)} maxLength={2000}
+            <Textarea id={id + index} rows={command ? 2 : 6} aria-label={'Template ' + (index + 1)} maxLength={2000}
               value={prompt} onChange={e => replace(index, { prompt: e.target.value })} />
             {shortcuts.length > 1 && <Button aria-label={'Remove template ' + (index + 1)}
               onClick={() => update({ ...draft, shortcuts: shortcuts.filter((_, i) => i !== index) })}>Remove</Button>}
