@@ -47,7 +47,8 @@ P0。macOS arm64 桌面包 `113dbe79e28` 的 Host 启动优化破坏了此前可
 - [更新产物验证](../../apps/desktop/scripts/verify-update-payload-identity.mjs)从 Rollup 输出选择反向引用 Host 的延迟模块。在复制后的 App 内以独立进程逐个加载，四项均通过链接并到达原 Store 检查。这一项只验证模块图。SDK 离线收发仍需独立测试。
 
 - 修复后安装签名包 `694cf521c5a`《feat(desktop): 统一对话表格、代码和 Mermaid 的源码与图片复制》，Desktop 与 Host 均实载该候选。原 Native 实例和活跃 Run 保留，原连接修订不变。随后，同一飞书应用的认证、长连接和接收器都已就绪。在安装原件中再次验证了四种连接器的加载与传输证明检查。
+- 一条新私聊持久入站，原主会话接受，原 Run 连续性已确认。对应回复的唯一分片取得平台确认。入站到回复入队用时约 95 秒，[回复入队](../../packages/connectors/src/publication-store.ts)到确认用时约 0.85 秒。平台确认不能证明收件人已读。
 
 ## 9. 遗留
 
-**PARTIAL**。原收件状态仍为 `unknown/check-failed`。[接收器观察](../../packages/connectors/src/connection-receivers.ts)还会合并旧记录的恢复与派发异常。仅凭这一项无法判断新事件是否进入本机。须按同一条新事件分别核对持久入站、原会话准入与[回复回执](../specs/connection-protocol.md#宿主接入与可用性)。未入库的历史消息能否由平台补投仍未知，禁止按缺失的回执自动重发。
+历史中断期间未入库的消息是否补投仍未知，不能据此自动重发。现场连接有历史恢复异常，收件观察仍显示 `unknown/check-failed`。[接收器观察](../../packages/connectors/src/connection-receivers.ts)将接收、恢复扫描和旧派发异常合并，无法从这一项区分当前收件与历史失败。要验证某次收发，分别核对同一条新事件的持久入站、原会话准入和[回复回执](../specs/connection-protocol.md#宿主接入与可用性)。本次没有证据把入队前的全部时间归因于模型或某个队列。
