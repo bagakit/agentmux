@@ -1003,7 +1003,7 @@ function restartIssue(stage) {
 
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
-  coldRuntime = coldRuntimeRequested, reviewedRuntime, confirmRestart, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
+  coldRuntime = coldRuntimeRequested, reviewedRuntime, confirmRestart, maintainStoppedHost, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
     requestRuntimeRestart, stopAndPrepareRestart, waitForColdListener, notifyRestartIssue,
     prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
@@ -1115,8 +1115,10 @@ export async function installApplication(appPath, { intent = installIntent, home
       }
     }
     await run('codesign', ['--verify', '--deep', '--strict', next], { capture: true })
-    // Directory identities constrain only a possible rollback. Failure to observe one
-    // does not make an otherwise qualified installation depend on cleanup evidence.
+    const sameDirectory = (actual, expected) => actual?.isDirectory() &&
+      actual.dev === expected?.dev && actual.ino === expected.ino
+    // Missing directory identities skip opt-in maintenance and constrain
+    // possible rollback. Ordinary installation does not depend on them.
     const originalDirectory = previouslyInstalled ? await lstat(destination).catch(() => null) : null
     const candidateDirectory = await lstat(next).catch(() => null)
     let readers
@@ -1189,6 +1191,10 @@ export async function installApplication(appPath, { intent = installIntent, home
 
       async function preCutoverFailure(error, stage, restoreDirectory) {
         const ui = { status: 'not-started', error: error.message, failure: { stage, reason: error.message } }
+        if (stage === 'recheck-maintenance-owner') {
+          ui.status = 'unknown'
+          return Object.assign(error, { transaction: { intent, ui, native } })
+        }
         let recoveryStage = 'restore-original-app-directory'
         if (runtimeUpgrade?.shutdownRequested) native = { status: 'unknown', reason: error.message }
         try {
@@ -1227,20 +1233,57 @@ export async function installApplication(appPath, { intent = installIntent, home
           await semantic.confirmDormantAuthority(dormant, semanticHost)
         }
         stage = 'stop-semantic-host'
-        if (!semanticHost?.dormant) {
-          await stopSemanticHostForInstall(semanticHost)
-          if (semanticHost) {
+        if (!semanticHost?.dormant) await stopSemanticHostForInstall(semanticHost)
+        // Only a trusted local caller can opt in. This window excludes
+        // unattended upgrades and Native transitions.
+        if (maintainStoppedHost && intent === 'full' && quitOutcome.wasRunning && !checkFullRuntime &&
+            semanticHost && !semanticHost.dormant && originalDirectory && candidateDirectory && uiRuntime &&
+            native.status === 'unchanged') {
+          const { identity, originalSource, candidateSource } = semanticHost
+          const confirmWindow = async () => {
+            stage = 'recheck-maintenance-owner'
+            if (login) await runtimeOptions()
+            await semantic.confirmStoppedAuthority(semanticHost)
+            await confirmUiRuntime(uiRuntime)
+            assert(sameDirectory(await lstat(currentPath), originalDirectory) &&
+              sameDirectory(await lstat(next), candidateDirectory), 'The application directories changed during maintenance.')
+            await semantic.confirmMaintenanceExit(currentPath)
+          }
+          await confirmWindow()
+          let maintenanceError
+          try {
+            await maintainStoppedHost({
+              hostProcessId: identity.hostProcessId, storePath: identity.storePath,
+              runtimeId: identity.owner.runtimeId, ownerInstanceId: identity.owner.ownerInstanceId,
+              originalSource, candidateSource
+            })
+          } catch (error) {
+            maintenanceError = error instanceof Error ? error : new Error(String(error))
+          }
+          // A rejection may follow an exchange. Recheck even on failure
+          // and keep both causes when original App recovery is unsafe.
+          try { await confirmWindow() } catch (error) {
+            if (!maintenanceError) throw error
+            throw new AggregateError([maintenanceError, error],
+              `${maintenanceError.message} Maintenance owner check failed: ${error.message}`)
+          }
+          if (maintenanceError) {
+            stage = 'maintain-stopped-host'
+            throw maintenanceError
+          }
+        } else {
+          if (semanticHost && !semanticHost.dormant) {
             stage = 'confirm-stopped-host-authority'
             await semantic.confirmStoppedAuthority(semanticHost)
           }
+          if (runtimeUpgrade?.kind === 'pending-restart') {
+            stage = 'stop-and-verify-original-runtime'
+            runtimeUpgrade = await stopAndPrepareRestart(runtimeUpgrade)
+            native = { status: 'stopped', stopped: runtimeUpgrade.stopped, previousStateDirectory: runtimeUpgrade.staged }
+          }
+          stage = 'confirm-ui-runtime'
+          if (uiRuntime) await confirmUiRuntime(uiRuntime)
         }
-        if (runtimeUpgrade?.kind === 'pending-restart') {
-          stage = 'stop-and-verify-original-runtime'
-          runtimeUpgrade = await stopAndPrepareRestart(runtimeUpgrade)
-          native = { status: 'stopped', stopped: runtimeUpgrade.stopped, previousStateDirectory: runtimeUpgrade.staged }
-        }
-        stage = 'confirm-ui-runtime'
-        if (uiRuntime) await confirmUiRuntime(uiRuntime)
       } catch (error) {
         throw await preCutoverFailure(error, stage)
       }
@@ -1321,8 +1364,6 @@ export async function installApplication(appPath, { intent = installIntent, home
           assert((await processIdsForApplication(destination)).length === 0,
             'The candidate GUI appeared during recovery. Both applications were kept.')
           recoveryStage = 'restore-original-app-directory'
-          const sameDirectory = (actual, expected) => actual?.isDirectory() &&
-            actual.dev === expected?.dev && actual.ino === expected.ino
           if (!sameDirectory(await lstat(previousInstall).catch(() => null), originalDirectory)) {
             result.previousLastKnownPath = previousInstall
             result.previous = null

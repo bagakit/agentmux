@@ -149,6 +149,21 @@ export async function inspectDormantAuthority(profile, candidateApp, ops = opera
     candidateSource: await ops.source(candidateApp), candidateImage: await ops.bundleImage(candidateApp) }
 }
 
+async function hasSemanticHost(currentApp, processes, ops) {
+  const entry = join(currentApp, 'Contents/Resources/app/out/main/agentmux-host.js')
+  // No semantic worker from this bundle means ordinary new App startup owns the cold path.
+  const selectedPids = [...new Set([...processes.serving, ...processes.externalNode])]
+  const rows = await Promise.all(selectedPids.map(pid => ops.processRow(pid)))
+  return rows.some(row => row?.command?.startsWith(`${scope(currentApp).executable} ${entry} --store `))
+}
+
+// Never bootstrap or reactivate a service while checking a stopped namespace.
+export async function confirmMaintenanceExit(app, ops = operations) {
+  const processes = await ops.processes(scope(app))
+  fail(!processes.serving.length && !await hasSemanticHost(app, processes, ops),
+    'The application or Host reopened during maintenance. The installation was kept.')
+}
+
 export async function prepareSemanticHostReload(currentApp, candidateApp, ops = operations, profile, runtimeDirectory) {
   const originalSource = await ops.source(currentApp), candidateSource = await ops.source(candidateApp)
   // A registered but stopped service may initialize a profile when activated.
@@ -156,11 +171,7 @@ export async function prepareSemanticHostReload(currentApp, candidateApp, ops = 
   const registered = await ops.activateRegisteredService(currentApp, runtimeDirectory)
   const registeredIdentity = registered ? await ops.bootstrap(currentApp, runtimeDirectory) : null
   const processes = await ops.processes(scope(currentApp))
-  const entry = join(currentApp, 'Contents/Resources/app/out/main/agentmux-host.js')
-  // No semantic worker from this bundle means ordinary new App startup owns the cold path.
-  const selectedPids = [...new Set([...processes.serving, ...processes.externalNode])]
-  const rows = await Promise.all(selectedPids.map(pid => ops.processRow(pid)))
-  if (!rows.some(row => row?.command?.startsWith(`${scope(currentApp).executable} ${entry} --store `))) {
+  if (!await hasSemanticHost(currentApp, processes, ops)) {
     fail(!registered, 'The registered Host is outside this installed bundle. Its original service and Runs were retained.')
     return original
   }
