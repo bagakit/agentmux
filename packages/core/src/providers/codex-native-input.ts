@@ -76,7 +76,9 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
     await assertPresent()
     const plan = { kind: 'native-rpc' as const, protocolId: PROTOCOL_ID, sourceId: nativeInputSourceId(target),
       actorId: nativeActor.actorId, threadId: target.nativeSessionId,
-      ...(target.idleOnly ? { operation: 'queue-idle' as const } : target.expectedTurnId === undefined ? { operation: 'start-or-steer' as const } : { operation: 'steer' as const, expectedTurnId: target.expectedTurnId }) }
+      ...(target.idleOnly ? { operation: 'queue-idle' as const } : target.expectedTurnId === undefined
+        ? { operation: 'start-or-steer' as const, interactionQueue: true as const }
+        : { operation: 'steer' as const, expectedTurnId: target.expectedTurnId }) }
     const assertCurrent = async (): Promise<void> => {
       signal.throwIfAborted()
       // The original authenticated socket stays bound. Read its loaded-thread

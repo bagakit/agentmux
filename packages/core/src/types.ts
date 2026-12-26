@@ -676,8 +676,8 @@ export type AgentCapabilities = {
     managedRuns: true
     /** A qualified original actor can consume verified image bytes with the same input. */
     images?: true
-    /** An explicit ordinary message has a semantic queue independent of the current interaction. */
-    interactionQueue?: true
+    /** Explicit conversation input independent of a pending interaction. A managed queue requires the original backend. */
+    interactionQueue?: true | 'managed'
     /** False narrows the adapter to ordinary messages; its existence does not then offer idle-only automation. */
     idleQueue?: boolean
   }

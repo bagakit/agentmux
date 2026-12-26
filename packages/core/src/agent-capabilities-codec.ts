@@ -37,7 +37,8 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   }
   if (capabilities.nativeConversationInput !== undefined) {
     const { managedRuns, images, interactionQueue, idleQueue } = record(capabilities.nativeConversationInput, ['managedRuns', 'images', 'interactionQueue', 'idleQueue'])
-    if (managedRuns !== true || images !== undefined && images !== true || interactionQueue !== undefined && interactionQueue !== true ||
+    if (managedRuns !== true || images !== undefined && images !== true ||
+      interactionQueue !== undefined && interactionQueue !== true && interactionQueue !== 'managed' ||
       idleQueue !== undefined && typeof idleQueue !== 'boolean') invalid()
   }
   if (capabilities.nativeInterruption !== undefined && capabilities.nativeInterruption !== true ||

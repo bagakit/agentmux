@@ -201,7 +201,7 @@ export function codexProvider({ buildPromptInputPayload, formatHookToolOutput, h
       capabilities: {
         turnOutcomes,
         terminal: true, timeline: 'complete-events', permission: 'respond',
-        providerResume: true, nativeInterruption: true, replyCorrelation: 'none', nativeConversationInput: { managedRuns: true, images: true },
+        providerResume: true, nativeInterruption: true, replyCorrelation: 'none', nativeConversationInput: { managedRuns: true, images: true, interactionQueue: 'managed' },
         asyncQuestionReply: 'native-input',
         providerFork: { current: true },
         promptExecution: { immediate: 'terminal-submit' },
