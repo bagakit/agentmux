@@ -6,6 +6,7 @@ import original from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..'), mutant = process.env.AGENTMUX_CHANNEL_METADATA_MUTANT
 const mutations: Record<string, { path: string; before: string; after: string }> = {
+  'disconnect-actor-source': { path: 'packages/connectors/src/channel-profile-cache.ts', before: 'expectedRevision === null ? latest : previous?.first', after: 'previous?.first' },
   'omit-native-application': { path: 'packages/connectors/src/channel-storage.ts', before: 'key(scope.application.appId)', after: "'shared-native-application'" },
   'disconnect-native-refresh': { path: 'packages/connectors/src/adapters/feishu/channel-profile.ts', before: "input.storage.put({ key, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } })", after: 'void observation' },
   'disconnect-native-rename': { path: 'packages/connectors/src/adapters/feishu/index.ts', before: "input.metadataChanged?.({ kind: 'conversation', externalConversationId: feishuIdentity(payload.event?.chat_id) })", after: 'void payload.event?.chat_id' },

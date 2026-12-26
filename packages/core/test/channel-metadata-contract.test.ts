@@ -60,3 +60,18 @@ it('watch hints accept only the original safe metadata shape and never an arbitr
   expect(() => parseChannelMetadataChange({ ...change, secret: 'private-value' })).toThrow()
   expect(() => parseChannelMetadataChange({ ...change, application: { ...application, appId: 'foreign-app' } })).toThrow()
 })
+
+it('only an explicit actor management read may return bounded source facts for this check', () => {
+  const input = { connectionId: result.connectionId, subject }
+  const request = { ...input, includeSource: true } as const
+  const latest = { kind: 'incoming-message', externalConversationId: 'original-room', at: profile.checkedAt }
+  const traced = { ...result, source: { latest } }
+  expect(parseConnectionParams('connection.metadata.get', request)).toEqual(request)
+  expect(parseConnectionResult('connection.metadata.get', traced, request)).toEqual(traced)
+  expect(() => parseConnectionResult('connection.metadata.get', traced, input)).toThrow()
+  expect(() => parseConnectionParams('connection.metadata.get', { ...request, subject: { kind: 'conversation', externalConversationId: 'room' } })).toThrow()
+  expect(() => parseConnectionParams('connection.metadata.refresh', { ...input, expectedConnectionRevision: 2, mode: 'incoming-message' })).toThrow()
+  for (const invalid of [{ ...latest, at: 2 }, { ...latest, kind: 'refresh' }, { ...latest, body: 'private' }, { ...latest, kind: 'unknown' }]) {
+    expect(() => parseConnectionResult('connection.metadata.get', { ...result, source: { latest: invalid } }, request)).toThrow()
+  }
+})

@@ -90,6 +90,16 @@ app.whenReady().then(async () => {
       assert.match(target.member ?? '', /ou_example_member_8ac541/, 'A second click must not hit another person')
       assert.equal(target.action, 'Refresh', 'A second click must not clear the recovered profile')
       result.recheckTarget = target
+      const source = pane() + ' .channel-metadata__source'
+      await click(source + ' summary')
+      await until('document.querySelector(' + JSON.stringify(source) + ')?.innerText.includes("Incoming message")')
+      await read('document.querySelector(' + JSON.stringify(source) + ').scrollIntoView({block:"center"})')
+      await capture('member-source-narrow')
+      win.setContentSize(1380, 980)
+      await read('window.channelSettingsProof.theme("dark")')
+      await until('innerWidth===1380')
+      await read('document.querySelector(' + JSON.stringify(source) + ').scrollIntoView({block:"center"})')
+      await capture('member-source-wide')
       result.facts = await read('window.channelSettingsProof.facts()')
       assert.equal(result.facts.calls.some(call => call.method === 'forbidden-write'), false)
       result.passed = true

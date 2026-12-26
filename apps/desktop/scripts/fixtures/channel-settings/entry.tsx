@@ -126,7 +126,7 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
       language: null, state: 'observed', profile: { name, avatarUrl }, botId: 'preview-bot', metadata: null, version: null, onlineVersionId: null, reviewingVersionId: null }
   }
   else if (method === 'connection.profile.ls') result = { operations: [], next: null }
-  else if (profiles && record && (method === 'connection.metadata.ls' || method === 'connection.metadata.refresh')) {
+  else if (profiles && record && (method === 'connection.metadata.ls' || method === 'connection.metadata.get' || method === 'connection.metadata.refresh')) {
     const { connectionId, application } = record.config
     const scope = { connectionId, connectionRevision: record.revision, application }
     const person = (id: string, name?: string) => {
@@ -140,7 +140,10 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
     if (method === 'connection.metadata.ls') result = { ...scope, entries: p.kind === 'actor' ? [missing, person('ou_preview_person_5eb731', '林晓')] : [], next: null }
     else {
       if (JSON.stringify(p.subject) !== JSON.stringify(missing.subject)) throw Error('Recheck the original denied member')
-      result = { ...scope, entry: person(missing.subject.actor.userId, '沈安') }
+      const entry = person(missing.subject.actor.userId, '沈安')
+      const latest = { kind: 'refresh', at: entry.observation.checkedAt }
+      const first = { kind: 'incoming-message', at: latest.at - 1000 * 3600, externalConversationId: 'oc_sample_team' }
+      result = { ...scope, entry, ...(method === 'connection.metadata.get' && p.includeSource && { source: { first, latest, name: latest, avatar: latest } }) }
     }
   }
   else if (method === 'connection.metadata.ls' && record) result = { connectionId: record.config.connectionId, connectionRevision: record.revision, application: record.config.application, entries: [], next: null }

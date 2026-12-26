@@ -88,6 +88,9 @@ it('native Discord recipients and group-DM icons reach original public metadata 
   const get = (actor = false) => f.sdk.call('connection.metadata.get', { connectionId: scope.connectionId, subject: actor ? subject : { kind: 'conversation', externalConversationId: '300' } })
   await f.sdk.call('connection.room.get', target); await f.sdk.call('connection.room.members', target)
   const person = await get(true), group = await get()
+  const source = { kind: 'member-list', externalConversationId: '300', at: person.entry.observation.checkedAt }
+  expect((await f.sdk.call('connection.metadata.get', { connectionId: scope.connectionId, subject, includeSource: true })).source)
+    .toEqual({ first: source, latest: source, name: source, avatar: source })
   expect(person.entry.observation.profile).toMatchObject({ name: 'Native person', avatarUrl: 'https://cdn.discordapp.com/avatars/400/person_avatar.png?size=128' })
   expect(group.entry.observation.profile).toMatchObject({ name: 'Direct group', avatarUrl: 'https://cdn.discordapp.com/channel-icons/300/group_icon.png?size=128' })
   expect(wire.calls.filter(path => path.endsWith('/users/400'))).toHaveLength(0)

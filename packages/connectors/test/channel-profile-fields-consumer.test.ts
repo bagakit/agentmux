@@ -61,3 +61,45 @@ it('reading a timestamp-only original cache cannot claim Current or modify its o
   expect(storage.get(stored.key)).toEqual(stored)
   expect(f.requests()).toHaveLength(0)
 }, 20_000)
+
+it('attributes only native fields, preserves their sources across failures and never infers a legacy origin', async () => {
+  const f = await fixture(), storage = new ChannelStorage(f.services.database!).namespace(f.config)
+  const params = request(f), trace = async () => (await f.sdk.call('connection.metadata.get', {
+    connectionId: params.connectionId, subject: actorSubject, includeSource: true
+  })).source
+  const first = await f.sdk.call('connection.metadata.refresh', { ...params, mode: 'on-demand' })
+  const auto = { kind: 'on-demand', at: first.entry.observation.checkedAt }
+  expect(await trace()).toEqual({ first: auto, latest: auto, name: auto, avatar: auto })
+  await f.sdk.call('connection.metadata.refresh', { ...params, mode: 'on-demand' })
+  expect(f.requests()).toHaveLength(1)
+  nativeFields(f, { name: 'Changed name' })
+  const partial = await f.sdk.call('connection.metadata.refresh', params)
+  const name = { kind: 'refresh', at: partial.entry.observation.checkedAt }
+  expect(await trace()).toEqual({ first: auto, latest: name, name, avatar: auto })
+  nativeFields(f, {})
+  const failure = await f.sdk.call('connection.metadata.refresh', params)
+  const latest = { kind: 'refresh', at: failure.entry.observation.checkedAt }
+  expect(await trace()).toEqual({ first: auto, latest, name, avatar: auto })
+  const key = 'actor-profile:' + channelActorKey(actor)
+  storage.put({ key, expectedRevision: failure.entry.cacheRevision, value: { kind: 'json', value: failure.entry.observation } })
+  expect(await trace()).toBeNull()
+  nativeFields(f, { name: 'Verified' })
+  const next = await f.sdk.call('connection.metadata.refresh', params)
+  const verified = { kind: 'refresh', at: next.entry.observation.checkedAt }
+  expect(await trace()).toEqual({ latest: verified, name: verified })
+  await f.sdk.call('connection.metadata.clear', { ...params, expectedCacheRevision: next.entry.cacheRevision })
+  expect(await trace()).toBeNull()
+  expect(storage.list({ prefix: 'actor-source:' }).entries).toHaveLength(0)
+  expect(f.requests()).toHaveLength(4)
+}, 20_000)
+
+it('a failed source write cannot invalidate a confirmed profile or expose an older revision', async () => {
+  const f = await fixture(), params = request(f)
+  await f.sdk.call('connection.metadata.refresh', params)
+  f.services.database!.exec("CREATE TRIGGER reject_source BEFORE UPDATE ON channel_storage WHEN NEW.storage_key LIKE 'actor-source:%' BEGIN SELECT RAISE(ABORT,'failed test write'); END")
+  nativeFields(f, { name: 'Still confirmed' })
+  await f.sdk.call('connection.metadata.refresh', params)
+  const read = await f.sdk.call('connection.metadata.get', { connectionId: params.connectionId, subject: actorSubject, includeSource: true })
+  expect(read.entry.observation.profile?.name).toBe('Still confirmed')
+  expect(read.source).toBeNull()
+})

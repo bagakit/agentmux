@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
-import type { ChannelMetadataEntry, ChannelMetadataInput, ConnectionRecord } from '@agentmux/core/connections'
+import type { ChannelMetadataEntry, ChannelMetadataRefreshInput, ConnectionRecord } from '@agentmux/core/connections'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { ChannelMetadataPanel } from '../src/renderer/src/components/settings/ChannelMetadataPanel'
 import { api } from '../src/renderer/src/lib/api'
@@ -31,7 +31,7 @@ const ids = Array.from({ length: 8 }, (_, i) => 'open-id-' + i)
 it('checks a bounded page once, retries only missing IDs and never offers to clear empty profiles', async () => {
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
-  const requests: ChannelMetadataInput[] = []
+  const requests: ChannelMetadataRefreshInput[] = []
   let retry = false
   const known = person('known', 'Saved name')
   const loaded = [...ids.map(id => person(id)), known]
@@ -41,7 +41,7 @@ it('checks a bounded page once, retries only missing IDs and never offers to cle
       return page(loaded)
     }
     if (method !== 'connection.metadata.refresh') throw Error(method)
-    const params = input as ChannelMetadataInput
+    const params = input as ChannelMetadataRefreshInput
     requests.push(params)
     await gate
     const id = params.subject.kind === 'actor' ? params.subject.actor.userId : ''
@@ -51,14 +51,15 @@ it('checks a bounded page once, retries only missing IDs and never offers to cle
   expect(requests).toHaveLength(3)
   expect(dom.container.textContent).toContain('Saved name')
   await act(async () => release())
-  expect(requests).toEqual(loaded.slice(0, -1).map(({ subject }) => ({ connectionId: owner.connectionId, subject, expectedConnectionRevision: record.revision })))
+  const manual = loaded.slice(0, -1).map(({ subject }) => ({ connectionId: owner.connectionId, subject, expectedConnectionRevision: record.revision }))
+  expect(requests).toEqual(manual.map(input => ({ ...input, mode: 'on-demand' })))
   expect(dom.container.textContent).not.toContain('source-unconfirmed')
   expect(dom.container.querySelectorAll('.channel-metadata__actions button:nth-child(2)')).toHaveLength(1)
   await dom.click('.channel-metadata__toolbar > button')
   expect(requests).toHaveLength(8)
   retry = true
   await dom.click('.channel-metadata__retry button')
-  expect(requests.slice(8)).toEqual(requests.slice(0, 8))
+  expect(requests.slice(8)).toEqual(manual)
   expect(dom.container.textContent).toContain('Found open-id-7')
   expect(dom.container.querySelector('.channel-metadata__retry')).toBeNull()
 })
@@ -94,4 +95,23 @@ it.each(['subject', 'revision', 'connection'])('ignores a refresh that returns t
   expect(dom.container.textContent).toContain('Saved name')
   expect(dom.container.textContent).not.toContain('Foreign')
   expect(dom.container.querySelector('.channel-metadata__issue')).not.toBeNull()
+})
+
+it.each(['unknown', 'changed', 'other person'])('discloses only the original profile source on demand when %s', async state => {
+  const entry = person('known', 'Saved name')
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.metadata.ls') return page([entry])
+    if (method === 'connection.metadata.get') return {
+      ...owner, entry: state === 'changed' ? { ...entry, cacheRevision: 'newer' } : state === 'other person' ? person('other', 'Other') : entry,
+      source: state === 'unknown' ? null : { latest: { kind: 'member-list', at: 1, externalConversationId: 'unrelated-room' } }
+    }
+    throw Error(method)
+  })
+  await open()
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(['connection.metadata.ls'])
+  const source = dom.container.querySelector<HTMLDetailsElement>('.channel-metadata__source')!
+  await act(async () => { source.open = true; source.dispatchEvent(new Event('toggle')) })
+  expect(source.textContent).toContain(state === 'unknown' ? 'No source recorded' : 'Reload saved profiles')
+  expect(source.textContent).not.toContain('unrelated-room')
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(['connection.metadata.ls', 'connection.metadata.get'])
 })

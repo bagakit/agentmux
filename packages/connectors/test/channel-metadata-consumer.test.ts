@@ -17,6 +17,10 @@ it('default Desktop native SDK intake reaches the same typed metadata owner thro
   await vi.waitFor(async () => expect((await f.get(groupSubject)).entry.observation).toMatchObject({ state: 'observed', profile: { name: 'Original native group' } }))
   expect(f.changes).toContainEqual({ connectionId: f.config.connectionId, application: f.config.application, subject: groupSubject })
   const cached = await f.get(), count = f.requests().length
+  const cause = { kind: 'incoming-message', externalConversationId: 'original-room', at: cached.entry.observation.checkedAt }
+  const traceInput = { connectionId: f.config.connectionId, subject: actorSubject, includeSource: true } as const
+  expect(cached).not.toHaveProperty('source')
+  expect(await f.cli(['get', '--input', '-'], traceInput)).toEqual({ ...cached, source: { first: cause, latest: cause, name: cause, avatar: cause } })
   expect(await f.cli(['get', '--input', '-'], { connectionId: f.config.connectionId, subject: actorSubject })).toEqual(cached)
   expect(await f.cli(['ls', '--connection', f.config.connectionId, '--kind', 'actor', '--limit', '1'])).toMatchObject({ entries: [cached.entry], next: null })
   expect(f.requests()).toHaveLength(count)
