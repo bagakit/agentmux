@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { hasContextAuthor, isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { rememberAvatars, reserveProfiles } from './people-sweep.js'
 import { validProfileAvatar } from './profile.js'
 import { historyPage, personalDisplay, visibility } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -8,7 +9,6 @@ type People = NonNullable<UserContextResultMap['context.history']['people']>
 type Evidence = Pick<ContextSignal, 'senderId' | 'senderName' | 'at' | 'kind' | 'deleted' | 'retained'>
 const accountKey = (source: ContextSource) => JSON.stringify([source.adapterId, source.accountId])
 const avatarLimit = 16_384
-const profileBatch = 8
 
 // Only current full messages can identify an author on this personal page.
 // Message labels remain snapshots; a later profile never rewrites an event.
@@ -134,7 +134,7 @@ export class PersonalPeople {
     return [...people.values()]
   }
 
-  private claim(saved: HumanSource, events: ContextSignal[], directory: boolean) {
+  private claim(saved: HumanSource, events: ContextSignal[], directory: boolean, scheduled: boolean) {
     const source = saved.source
     const key = sourceKey(source)
     // An empty manual check can also fill profiles for a pre-directory archive.
@@ -146,86 +146,87 @@ export class PersonalPeople {
       WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
       .map(row => personalDisplay(this.db, Number(row.seq), JSON.parse(String(row.data))))
       .filter(row => observed.get(row.id) === row.senderId)
-      : historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
+      : scheduled ? [] : historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
     const authorsOnPage = authors(directory ? stored : stored.filter(row => row.senderName))
-    if (!authorsOnPage.size) return
+    if (!authorsOnPage.size && !(scheduled && directory)) return
     const account = accountKey(source)
     return this.sources.writeCache(source, saved, (db, generation) => {
       const page = [...authorsOnPage.values()]
       saveSignatures(db, account, page)
-      // No backlog. A saturated Host still keeps local names and may try again
-      // on a later explicit check. Profile requests never own the page receipt.
+      // Never let contact I/O hold up a message receipt. A busy Host leaves the
+      // sweep position intact for the next successful automatic check.
       if (!directory || this.batches >= 2) return
       return optionalWrite(db, () => {
-        db.exec(`CREATE TABLE IF NOT EXISTS personal_people (
-          account TEXT NOT NULL, sender TEXT NOT NULL, name TEXT, observed INTEGER NOT NULL,
-          image TEXT, checked INTEGER, PRIMARY KEY(account,sender)) WITHOUT ROWID;
-          CREATE INDEX IF NOT EXISTS by_personal_image ON personal_people(checked) WHERE image IS NOT NULL`)
-        db.prepare(`INSERT INTO personal_people(account,sender,observed) VALUES ${page.map(() => '(?,?,?)').join(',')}
-          ON CONFLICT(account,sender) DO NOTHING`).run(...page.flatMap(row => [account, row.senderId, row.observedAt]))
-        const now = Date.now()
-        const ids = db.prepare(`SELECT sender FROM personal_people WHERE account=?
-          AND sender IN (${Array(authorsOnPage.size).fill('?').join(',')})
-          AND (checked IS NULL OR checked < ? - CASE WHEN image IS NULL THEN 300000 ELSE 86400000 END)
-          ORDER BY checked LIMIT ?`).all(account,...authorsOnPage.keys(),now,profileBatch).map(row => String(row.sender))
-        if (!ids.length) return
-        db.prepare(`UPDATE personal_people SET checked=? WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`)
-          .run(now,account,...ids)
-        return { account, generation, ids, now }
+        const claim = reserveProfiles(db, account, page, scheduled ? key : undefined)
+        return claim && { ...claim, generation }
       })
     })
   }
 
-  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel | undefined, caller?: AbortSignal) {
+  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel | undefined,
+    caller?: AbortSignal, trigger: 'manual' | 'scheduled' = 'manual') {
+    const scheduled = trigger === 'scheduled'
+    if (scheduled && !saved.continuous) return
     if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || caller?.aborted || this.stopped.aborted) return
     let started = false
     // A bare identifier is already present on the page. Without a directory
     // or a display name there is nothing to persist beyond the message.
     if (!channel?.senderProfiles && !events.some(event => event.senderName)) return
     try {
-      const claim = this.claim(saved, events, !!channel?.senderProfiles)
+      const claim = this.claim(saved, events, !!channel?.senderProfiles, scheduled)
       if (!claim || !channel?.senderProfiles) return
       const { source } = saved
-      const { account, generation, ids, now } = claim
-      // The original caller has just authorized and committed this exact page.
+      const { account, generation, ids, now, skipAvatarFor } = claim
+      // The source has authorized and committed this exact page.
       // A successful one-shot Unix RPC closes its socket. The remaining cache
       // fill belongs to the Host and must still match the saved source policy.
-      const signal = AbortSignal.any([this.stopped, AbortSignal.timeout(4000)])
+      // A batch may have to verify the account, load the directory and
+      // retrieve remote images. Its budget is independent of the chat page.
+      const signal = AbortSignal.any([this.stopped, AbortSignal.timeout(30_000)])
       const check = () => {
         signal.throwIfAborted()
         this.sources.access(source, generation)
       }
       this.batches++
       started = true
-      const records = await observeRead(channel.senderProfiles({ ...source }, [...ids], async () => check(), signal), signal)
+      const records = await observeRead(channel.senderProfiles({ ...source }, [...ids], async () => check(), signal,
+        ...(skipAvatarFor.length ? [{ skipAvatarFor: [...skipAvatarFor] }] : [])), signal)
       if (!records.length || records.length > ids.length) return
       signal.throwIfAborted()
       const changed = this.sources.writeCache(source, claim, db => {
         const write = db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
           WHERE account=? AND sender=? AND checked=?`)
-        const save = detailWriter(db)
+        const save = scheduled ? undefined : detailWriter(db)
+        const thumbnail = db.prepare('UPDATE personal_people SET image=? WHERE account=? AND sender=? AND checked=?')
+        const added: string[] = []
         const allowed = new Set(ids)
-        let addedImage = false, updated = false
+        let updated = false
         for (const record of records) {
           if (!record || !allowed.delete(record.senderId)) continue
           const { senderId, avatarDataUrl } = record
+          const avatar = !skipAvatarFor.includes(senderId) && image(avatarDataUrl) ? avatarDataUrl : null
+          // Automatic checks authorize only the picture. Preserve the exact
+          // timestamp and details of any earlier manual directory observation.
+          if (scheduled) {
+            if (avatar && thumbnail.run(avatar, account, senderId, now).changes) added.push(senderId)
+            continue
+          }
           const label = profileText(record.name)
           const alternateName = profileText(record.alternateName)
           const jobTitle = profileText(record.jobTitle)
-          const avatar = image(avatarDataUrl) ? avatarDataUrl : null
           if (!label && !avatar && !alternateName && !jobTitle) continue
           const savedDetails = save && optionalWrite(db, () => save.run(label ? 1 : null, alternateName, jobTitle,
             account, senderId, now, Number(!!(label || alternateName || jobTitle))).changes)
           if (!label && !avatar && !savedDetails) continue
           if (write.run(label, avatar, now, account, senderId, now).changes) {
             updated = true
-            if (avatar) addedImage = true
+            if (avatar) added.push(senderId)
+            if (skipAvatarFor.includes(senderId)) db.prepare('UPDATE personal_avatar_activity SET manual_after=NULL WHERE account=? AND sender=?')
+              .run(account, senderId)
           }
         }
-        // Cap thumbnail bytes independently of text profiles and source ordering.
-        if (addedImage) db.exec(`UPDATE personal_people SET image=NULL,checked=NULL WHERE (account,sender) IN
-          (SELECT account,sender FROM personal_people WHERE image IS NOT NULL ORDER BY checked DESC LIMIT -1 OFFSET 256)`)
-        return updated
+        rememberAvatars(db, account, added, now, scheduled)
+        return updated || added.length > 0
       })
       if (changed) this.sources.profilesChanged(source)
     } catch { /* Optional enrichment cannot invalidate a committed page. */ }
