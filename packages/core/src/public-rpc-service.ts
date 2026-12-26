@@ -1,3 +1,5 @@
+import { isMountedTerminalMethod, parseMountedTerminalInput } from './mounted-terminal-contract.js'
+import type { MountedTerminalOwner } from './mounted-terminal.js'
 import { mountedSpawnInput } from './mounted-spawn-contract.js'
 import { safeId } from './agent-identifiers.js'
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
@@ -455,6 +457,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   forwardPagePermissions?: true
   /** The local Desktop independently authenticates the original managed caller. */
   forwardSpatialMessages?: true
+  mountedTerminal?: MountedTerminalOwner
   messageProjection?: AgentMessageProjectionPort
   /** Forward canonical GUI work before its original business orchestration begins. */
   forwardControl?<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>,
@@ -676,6 +679,9 @@ const NATIVE_FIELDS = {
   'agent.takeover.deliver.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.takeover.deliver.inspect': ['operationId','source','recipient'],
   'agent.takeover.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
+  'terminal.mounted.request': ['operationId', 'regionId', 'expectedRuntimeId', 'program'],
+  'terminal.mounted.inspect': ['operationId'],
+  'terminal.mounted.review': ['operationId', 'requestDigest', 'decision'],
   'agent.spawn.mounted': ['regionId','expectedRuntimeId','operationId','executorId','prompt'],
   'agent.spawn.mounted.inspect': ['regionId','expectedRuntimeId','operationId'],
   'agent.spawn.ls': ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'cursor', 'limit'],
@@ -2925,6 +2931,42 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('The original Takeover cancellation owner is unavailable.', 'CONTROL_UNAVAILABLE')
       }
       return parseAgentTakeoverCancellationResult(await control.cancelTakeover(input, context, method === 'agent.takeover.cancel.inspect', { kind: actor.kind as 'user'|'device', id: actor.id }), input) as AgentMuxRpcResult<M>
+    }
+    if (isMountedTerminalMethod(method)) {
+      if (!isLocalUnixPrincipal(context) || (context.batchSize ?? 1) !== 1 || context.responseId === null ||
+          method === 'terminal.mounted.request' && !context.caller ||
+          method === 'terminal.mounted.review' && !isOriginalLocalUser(context))
+        throw new AgentMuxError('Request from a managed Session. Review separately as the original local Unix user.', 'CONTROL_PERMISSION_DENIED')
+      await this.assertRuntimeFence(context)
+      const input = parseMountedTerminalInput(method, params)
+      const caller = await this.authenticated(context, 'local')
+      if (!caller && !isOriginalLocalUser(context))
+        throw new AgentMuxError('The local caller is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
+      if (this.ports.forwardSpatialMessages && this.ports.forwardControl)
+        return await this.ports.forwardControl(method, params, await this.inputForwardContext(context))
+      const { mountedTerminal, messageProjection } = this.ports
+      if (!mountedTerminal || !messageProjection) throw new AgentMuxError(
+        'Reconnect the original Desktop to check the mounted Terminal request.', 'CONTROL_UNAVAILABLE')
+      const source = async () => {
+        const scopes = (await this.clients('local')).filter(scope => scope.hostId === 'local')
+        const owner = scopes.length === 1 && scopes[0]!.client.runtimeOwnerIdentity?.()
+        if (!owner || owner.availability !== 'connected' || !owner.runtimeId)
+          throw new AgentMuxError('Reconnect the original local Core.', 'RUNTIME_UNAVAILABLE')
+        return owner
+      }
+      const { runtimeId, ownerInstanceId } = await source()
+      const actor = { runtimeId, ...(caller ? { requester: { runtimeId,
+        agentSessionId: caller.agentSessionId, runId: caller.session.run.runId } } : {}) }
+      const assertCurrent = async () => {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        await this.assertRuntimeFence(context)
+        const current = await source()
+        if (current.runtimeId !== runtimeId || current.ownerInstanceId !== ownerInstanceId ||
+            caller && (await this.authenticated(context, 'local'))?.session.run.runId !== caller.session.run.runId)
+          throw new AgentMuxError('The requesting Core or Agent Run changed.', 'RUNTIME_OWNER_MISMATCH')
+      }
+      return await mountedTerminal.handle(messageProjection, input, actor, assertCurrent, context.signal) as AgentMuxRpcResult<M>
     }
     if (method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
       if (!isLocalUnixPrincipal(context) || !context.caller) throw new AgentMuxError(

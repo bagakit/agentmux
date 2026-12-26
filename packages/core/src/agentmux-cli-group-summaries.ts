@@ -179,6 +179,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'system.metrics.trace': 'Capture a short Renderer timeline or allocator trace.',
   'system.relay': 'Check the Core gateway listener without opening a connection.',
   'terminal.creation': 'Inspect or retire a Terminal creation key while keeping its Run.',
+  'terminal.mounted': 'Request, inspect or review one interactive Terminal in a mounted project.',
   'terminal.operation': 'Check an existing raw Terminal control receipt.',
   'topic.category': 'List, create or rename Topic categories.',
   'topic.knowledge': 'Find, read or edit Topic knowledge and review its history.',

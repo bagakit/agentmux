@@ -428,6 +428,9 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'agent.takeover.deliver': import('./agent-takeover.js').AgentTakeoverDelivery
   'agent.takeover.deliver.ls': import('./agent-takeover.js').AgentTakeoverQuery
   'agent.takeover.deliver.inspect': import('./agent-takeover.js').AgentTakeoverDelivery
+  'terminal.mounted.request': import('./mounted-terminal-contract.js').MountedTerminalRequest
+  'terminal.mounted.inspect': { operationId: string }
+  'terminal.mounted.review': import('./mounted-terminal-contract.js').MountedTerminalReview
   'agent.spawn.mounted': import('./mounted-spawn-contract.js').MountedSpawnInput
   'agent.spawn.mounted.inspect': import('./mounted-spawn-contract.js').MountedSpawnLookup
   'agent.spawn.ls': import('./agent-spawn-query.js').AgentMuxSpawnQuery & { hostId: string }
@@ -598,6 +601,9 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'agent.takeover.deliver': import('./agent-takeover.js').AgentTakeoverDeliveryResult
   'agent.takeover.deliver.ls': import('./agent-takeover-route.js').AgentTakeoverDeliveryPage
   'agent.takeover.deliver.inspect': import('./agent-takeover.js').AgentTakeoverDeliveryResult
+  'terminal.mounted.request': import('./mounted-terminal-contract.js').MountedTerminalRecord
+  'terminal.mounted.inspect': import('./mounted-terminal-contract.js').MountedTerminalRecord
+  'terminal.mounted.review': import('./mounted-terminal-contract.js').MountedTerminalRecord
   'agent.spawn.mounted': import('./mounted-spawn-contract.js').MountedSpawnReceipt
   'agent.spawn.mounted.inspect': import('./mounted-spawn-contract.js').MountedSpawnReceipt
   'agent.spawn.ls': import('./agent-spawn-query.js').AgentMuxSpawnPage & { hostId: string }
@@ -726,6 +732,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'agent.conversation.landmark.ls': 'short', 'agent.conversation.landmark.apply': 'long',
   'agent.conversation.snapshot.ls': 'long', 'agent.conversation.snapshot.release': 'short', whoami: 'short', 'skill.ls': 'long', 'skill.preview': 'long', 'agent.ls': 'short', 'agent.inspect': 'short', 'agent.creation.path': 'short', 'agent.creation.inspect': 'short', 'agent.creation.resolve': 'long', 'agent.takeover.advance': 'long', 'agent.takeover.cancel': 'long', 'agent.takeover.cancel.inspect': 'short', 'agent.creation.continue': 'short', 'agent.execution.inspect': 'short', 'agent.execution.admit': 'long', 'agent.execution.create': 'long', 'agent.execution.continue': 'long', 'agent.execution.binding': 'short', 'agent.execution.watch': 'short', 'agent.execution.rejoin': 'long', 'agent.restart': 'long', 'agent.restart.inspect': 'short', 'agent.stop.inspect': 'short', 'agent.refresh': 'short', 'agent.continuity.control': 'short', 'agent.native.confirm': 'long', 'agent.native.ls': 'long', 'agent.native.history': 'long', 'agent.native.history.resource': 'long', 'agent.context': 'long', 'agent.history': 'long', 'agent.conversation.record': 'long', 'agent.conversation.release': 'short', 'agent.conversation.inspect': 'long', 'agent.conversation.checkpoint': 'long', 'agent.conversation.changes': 'long', 'agent.conversation.watch': 'long', 'agent.history.usage': 'long', 'agent.history.record.inspect': 'long', 'agent.history.record.delete': 'long', 'agent.history.record.tier': 'long', 'agent.history.resource': 'long', 'agent.interaction.respond': 'long', 'agent.interaction.inspect': 'short', 'agent.question.reply': 'long', 'agent.reopen': 'long', 'agent.reopen.check': 'long',
   'agent.role.ls': 'short', 'agent.role.register': 'long', 'agent.role.resolve': 'short', 'agent.spawn.ls': 'short',
+  'terminal.mounted.request': 'long', 'terminal.mounted.inspect': 'short', 'terminal.mounted.review': 'long',
   'agent.spawn.mounted': 'long', 'agent.spawn.mounted.inspect': 'short',
   'agent.automation.pause': 'short', 'agent.automation.inspect': 'short',
   'agent.input.observation': 'short', 'agent.recovery.activity': 'short',

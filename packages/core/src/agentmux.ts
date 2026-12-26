@@ -2,6 +2,7 @@
 import { isKnowledgeCliMethod, runKnowledgeCli } from './agentmux-cli-knowledge.js'
 import { verifyGoalTicketProof } from '@agentmux/demand/goal-ticket-crypto'
 import { meshPeerCode, decodeMeshPeerCode } from './mesh-peer-code.js'
+import { isMountedTerminalMethod } from './mounted-terminal-contract.js'
 import type { MeshNetworkSettings } from './mesh-network.js'
 import { readSpaceSnapshot, observeSpace } from './space-authority-stream.js'
 import { observeSpaceSessionStates } from './space-session-stream.js'
@@ -341,9 +342,11 @@ async function main(): Promise<number> {
   let endpointSelector = invocation.endpoint
   if ((method === 'system.metrics.storage.inspect' || method === 'agent.history.record.tier') && invocation.sourceHost !== undefined) throw new AgentMuxError(
     'Use this storage operation on the original local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
-  if (method === 'mesh.diagnose' || method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
+  const mountedTerminal = isMountedTerminalMethod(method)
+  if (mountedTerminal || method === 'mesh.diagnose' || method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
     const selected = endpointSelector ?? process.env.AGENTMUX_RPC_ENDPOINT
     if (invocation.sourceHost !== undefined || selected && !selected.startsWith('unix:')) {
+      if (mountedTerminal) throw new AgentMuxError('Use the source machine’s local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
       if (method !== 'mesh.diagnose') throw new AgentMuxError('Use the local managed Session and its mounted Region.', 'INVALID_CLI_ARGUMENT')
       throw new AgentMuxError('Mesh diagnostics belong to Desktop on this Mac. Run amux mesh diagnose on the Mac to inspect.', 'INVALID_CLI_ARGUMENT')
     }
@@ -351,7 +354,7 @@ async function main(): Promise<number> {
     // Managed local shells receive the original Core socket in their environment.
     // A named endpoint always stays exact, including an explicit Unix Core socket.
     const implicitLocal = !selected || endpointSelector === undefined && selected === original
-    if (implicitLocal && (method === 'mesh.diagnose' || agentMuxRpcEnvironmentCredentials()))
+    if (implicitLocal && (mountedTerminal || method === 'mesh.diagnose' || agentMuxRpcEnvironmentCredentials()))
       endpointSelector = original + '.desktop'
   }
   const endpoint = await resolveAgentMuxRpcEndpoint(endpointSelector)

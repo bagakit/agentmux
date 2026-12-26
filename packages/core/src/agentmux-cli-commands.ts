@@ -35,6 +35,7 @@ import { parseFileMutationWatchParams } from './public-rpc-file-mutations.js'
 import { parseSettingsPreferenceParams } from './settings-preferences.js'
 import { parseTailcatConfigurationParams } from './public-rpc-tailcat-configuration.js'
 import { parseTerminalControl } from './terminal-control.js'
+import { parseMountedTerminalInput } from './mounted-terminal-contract.js'
 import { parseFileStatParams, parseFileMkdirParams, parseFileMutationInspectParams, parseFileMoveParams, parseFileDeleteParams, parseFileDeleteSnapshotsParams } from './public-rpc-file-path.js'
 import { expandCliOptionAssignments } from './cli-option-assignments.js'
 import { parseNotesStorageParams } from './public-rpc-notes-storage.js'
@@ -1570,6 +1571,25 @@ Keep operationId. After an unknown result use space mote chat inspect --input FI
   ...(['prepare', 'apply'] as const).map(action => command(`space.close.${action}`, '--input FILE|-', `${action === 'prepare' ? 'Freeze' : 'Apply'} one exact original workface close plan.`, { '--input': 'data' }, async f => parseSpaceCloseParams(`space.close.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Original workface close')) as unknown as Record<string, unknown>, 'Prepare example: {"operationId":"original-close","target":{"kind":"tab-occurrence","displayWorkspaceId":"WORKSPACE","groupId":"GROUP","tabId":"TAB"},"keepAgentSessions":false}. For one Region use kind="region" plus regionId; it never expands to the Tab. It records frozen metadata without stopping anything or copying draft bodies. Apply fields: operationId, expectedPlanDigest and decisions. Original decisions are discard(document,expectedDraft), stop(control), close-browser(browserId), or close-view-only(regionId,expectedWitness) for an unconfirmed Agent binding. The SDK spaceCloseDecisions(plan) returns the exact complete set; inspect returns its original source references and witnesses. Copy the exact complete decisions from the original plan; only a transport-approved person/device may apply, without managed Agent caller. After unknown inspect the same operation. No raw graph deletion, implicit Tab expansion or repeated child effect is authorized.')),
   command('space.close.ls', '[--input FILE|-]', 'Discover original prepared or unknown close operations without reading draft bodies or touching resources.', { '--input': 'data' }, async f => parseSpaceCloseParams('space.close.ls', f.values.has('--input') ? await readControlJsonInput(value(f, '--input', true)!, 'Original close operation page') : {}) as Record<string, unknown>, 'Input is {} or {limit:25,cursor:{ownerId,actorScope,afterMember}} copied from the previous page. This explicit cold live-page read has bounded record reads and no index Store; new members behind the cursor require a new scan. An empty page may still have a nextCursor when source members belong to another actor. Missing/corrupt records report partial or unknown, never an empty success. Managed Agents see only their original Host/actor scope. No apply, Native query, Stop, recovery or automatic replay.'),
   command('space.close.inspect', '--operation-id ID', 'Read one original durable workface close plan and known child receipts without applying it.', { '--operation-id': 'data' }, f => ({ operationId: id(f, '--operation-id', true) }), 'Uses the selected original Desktop owner. PreparedBy and approvedBy remain separate; draft bodies never enter the public summary. Unknown effect and disk confirmation remain independent. This read does not prepare a new plan, start/stop resources or retry a Browser close.'),
+  command('terminal.mounted.request', '--region REGION --runtime RUNTIME --program PROGRAM --operation-id OP',
+    'Ask the local user to open a new interactive Terminal in a mounted project. This request starts nothing.',
+    { '--region': 'data', '--runtime': 'data', '--program': 'value', ...OP },
+    f => parseMountedTerminalInput('terminal.mounted.request', {
+      regionId: id(f, '--region', true), expectedRuntimeId: id(f, '--runtime', true),
+      program: value(f, '--program', true), operationId: id(f, '--operation-id', true)
+    }),
+    'Use the managed Session on the source machine and the full projected Region ID and source.runtimeId from app inspect. Supply one program name without a path, arguments or shell syntax. Never select a remote --endpoint or --source-host. Keep OP for terminal mounted inspect.'),
+  command('terminal.mounted.inspect', '--operation-id OP',
+    'Read the original mounted Terminal request as its requesting Agent or the local user on the source machine.',
+    OP, f => parseMountedTerminalInput('terminal.mounted.inspect', { operationId: id(f, '--operation-id', true) }),
+    'This read never starts or replays work. Check state for pending, executing, started, rejected or unconfirmed. started confirms the original Run and Tab only. CLI readiness remains separate. After an uncertain response inspect the same OP.'),
+  command('terminal.mounted.review', '--operation-id OP --request-digest DIGEST --decision approve|reject',
+    'Approve one new interactive project Terminal or reject the original request.',
+    { ...OP, '--request-digest': 'value', '--decision': 'value' },
+    f => parseMountedTerminalInput('terminal.mounted.review', {
+      operationId: id(f, '--operation-id', true), requestDigest: value(f, '--request-digest', true), decision: value(f, '--decision', true)
+    }),
+    'Only the authenticated local Unix user on the source machine can review. Independently run terminal mounted inspect and verify the requester, full target, directory and program. Use its exact requestDigest. Approval uses existing device permissions. If the result is uncertain, only inspect the same OP.'),
   ...(['input', 'interrupt', 'stop'] as const).map(action => command(`terminal.${action}`, '--input FILE|-', `Apply one exact raw Terminal ${action} intent.`, { '--input': 'data' }, async f => {
     const input = await readControlJsonInput(value(f, '--input', true)!, 'Original raw Terminal intent')
     parseTerminalControl(input, `terminal-${action}`)
