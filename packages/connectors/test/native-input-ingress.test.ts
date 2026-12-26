@@ -14,9 +14,10 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 async function fixture() { const f = await ingressFixture(true); cleanup.push(f.close); return f }
 const inputTarget = { kind: 'native-conversation' as const, source: { providerId: 'claude', nativeSessionId: 'ingress-native' } }
 async function selectNative(f: Awaited<ReturnType<typeof fixture>>) {
+  const inputTarget = { kind: 'native-conversation' as const, source: f.input.expectedSource }
   const linked = await f.bindings.relink({ ...f.input, operationId: 'select-native-source', expectedRevision: 1, inputTarget }, context)
   expect(linked).toMatchObject({ state: 'applied', binding: { revision: 2, inputTarget } })
-  await f.bindings.grant({ ...f.grant, operationId: 'grant-native-source', expectedBindingRevision: 2, expectedRevision: 1 }, context)
+  expect(await f.bindings.grant({ ...f.grant, operationId: 'grant-native-source', grantId: 'native-grant', expectedBindingRevision: 2, expectedRevision: null }, context)).toMatchObject({ state: 'applied' })
   return await prepareNativeActor(f)
 }
 async function prepareNativeActor(f: Awaited<ReturnType<typeof fixture>>) {
@@ -25,10 +26,10 @@ async function prepareNativeActor(f: Awaited<ReturnType<typeof fixture>>) {
   await f.inner.registry.load('local')
   f.inner.kernel.status = vi.fn(async (runId: string) => ({ ...f.run(runId), pid: 1234 }))
   const sends = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' }))
-  const provider = (f.client as unknown as { providers: { get(id: string): AgentProvider } }).providers.get('claude')
+  const provider = (f.client as unknown as { providers: { get(id: string): AgentProvider } }).providers.get(f.input.expectedSource.providerId)
   provider.prepareNativeInput = vi.fn<NonNullable<AgentProvider['prepareNativeInput']>>(async (ctx, target) => {
-    expect(target).toEqual(inputTarget.source)
-    return { plan: { kind: 'native-rpc', protocolId: ctx.nativeActor!.protocolId, actorId: ctx.nativeActor!.actorId, sourceId: JSON.stringify(['claude', 'ingress-native']), threadId: target.nativeSessionId, operation: 'start-or-steer' }, assertCurrent: vi.fn(async () => {}), send: sends, dispose: vi.fn() }
+    expect(target).toEqual(f.input.expectedSource)
+    return { plan: { kind: 'native-rpc', protocolId: ctx.nativeActor!.protocolId, actorId: ctx.nativeActor!.actorId, sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), threadId: target.nativeSessionId, operation: 'start-or-steer' }, assertCurrent: vi.fn(async () => {}), send: sends, dispose: vi.fn() }
   })
   return { sends }
 }
@@ -96,7 +97,7 @@ it.runIf(process.env.AGENTMUX_NATIVE_INPUT_COMPILED === '1')('compiled CLI and r
   expect(linked.code, linked.stderr).toBe(0)
   expect(JSON.parse(linked.stdout).result).toMatchObject({ state: 'applied', binding: { revision: 2, inputTarget } })
   expect(await rpc.call('connection.binding.inspect', { bindingId: f.input.bindingId })).toMatchObject({ binding: { revision: 2, inputTarget } })
-  await f.bindings.grant({ ...f.grant, operationId: 'grant-cli-native-source', expectedBindingRevision: 2, expectedRevision: 1 }, context)
+  expect(await f.bindings.grant({ ...f.grant, operationId: 'grant-cli-native-source', grantId: 'native-grant', expectedBindingRevision: 2, expectedRevision: null }, context)).toMatchObject({ state: 'applied' })
   const { sends } = await prepareNativeActor(f)
   const received = await f.receive(), external = await f.ingress.dispatch(received.ingress.ingressId)
   await expect.poll(async () => (await f.ingress.inspect({ ingressId: received.ingress.ingressId })).inputReceipt?.status).toBe('admitted')
@@ -124,4 +125,44 @@ it.runIf(process.env.AGENTMUX_NATIVE_INPUT_COMPILED === '1')('compiled CLI and r
   const bindingHelp = await runCompiledObjectCli(['--help', 'connection', 'binding', 'relink'], env)
   expect(bindingHelp.code, bindingHelp.stderr).toBe(0); expect(bindingHelp.stdout).toContain('inputTarget'); expect(bindingHelp.stdout).toContain('never carries a turn ID')
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('reconciles only the original native consumer after a lost ACK without waking or writing another input', async () => {
+  const f = await ingressFixture(true, undefined, undefined, { history: {
+    providerId: 'codex', firstRecord: cwd => ({ type: 'session_meta', payload: { id: 'ingress-native', cwd, history_mode: 'paginated' } })
+  } })
+  cleanup.push(f.close)
+  const { sends } = await selectNative(f)
+  sends.mockRejectedValueOnce(new Error('lost native reply'))
+  const { ingressId } = (await f.receive({ conversationKind: 'group' })).ingress
+  const initial = await f.ingress.dispatch(ingressId)
+  expect(initial.ingress?.state, initial.ingress?.code).toBe('claimed')
+  await vi.waitFor(() => expect(sends).toHaveBeenCalledOnce(), { timeout: 5000 })
+  const inspect = async () => (await f.ingress.inspect({ ingressId })).inputReceipt!
+  await vi.waitFor(async () => expect((await inspect()).admission?.admission).toMatchObject({ transport: 'native', acknowledged: false, native: { outcome: 'unknown' } }))
+  const receipt = await inspect(), claim = receipt.admission!.admission!
+  if (claim.transport !== 'native') throw Error('missing original native claim')
+  const probe = vi.spyOn(f.client, 'inspectAgentInput'), wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const continuity = vi.spyOn(f.client, 'ensureAgentContinuity'), submit = vi.spyOn(f.client, 'submitAgentMessage')
+  const pending = () => f.connections.database.prepare('SELECT input_settled FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)!.input_settled
+  const recover = () => new DurableIngressHost(f.options).dispatch(ingressId)
+  probe.mockResolvedValueOnce({ ...receipt, originalControlOperationId: 'foreign' })
+  expect((await recover()).observation).toBe('unavailable')
+  expect(probe).toHaveBeenCalledOnce()
+  expect(pending()).toBe(0)
+  expect((await recover()).inputReceipt).toMatchObject({ status: 'unknown', nativeAdoption: { state: 'unconfirmed' } })
+  expect(pending()).toBe(0)
+  const { appendFile } = await import('node:fs/promises')
+  await appendFile(f.transcript, JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed',
+    thread_id: 'ingress-native', turn_id: 'original-turn', item: { type: 'UserMessage', id: 'original-item',
+      client_id: claim.native.plan.clientCorrelation, content: [{ type: 'text', text: claim.intent!.prompt }] } } }) + '\n')
+  const result = await recover()
+  expect(result.inputReceipt).toMatchObject({ status: 'unknown', nativeAdoption: { state: 'observed' }, ref: receipt.ref })
+  expect(pending()).toBe(1)
+  expect((await inspect()).admission?.admission?.acknowledged).toBe(false)
+  expect(new DurableIngressHost(f.options).received(f.input.connectionId).ingressIds).not.toContain(ingressId)
+  expect(wake).not.toHaveBeenCalled()
+  expect(continuity).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(sends).toHaveBeenCalledOnce()
 })

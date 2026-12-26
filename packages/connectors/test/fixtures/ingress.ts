@@ -12,10 +12,11 @@ import type { RoomBindingBindInput } from '@agentmux/core/connections'
 import type { ConnectionAdapter } from '../../src/connection-host.js'
 
 /** One compiled Core/Store/Provider and original binding. Runtime byte I/O uses the existing deterministic port. */
-export async function ingressFixture(running = false, config: ConnectionConfig = defaultConfig, secrets: SecretPort = { resolve: async () => null }, options: { adapters?: readonly ConnectionAdapter[]; publication?: RoomBindingBindInput['scope']['publication'] } = {}) {
-  const h = await rpcOwnerFixture(['original-agent'], core, root => ({ providerId: 'claude', executorId: 'claude', nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'ingress-native', transcriptPath: join(root, 'native.jsonl') } }))
+export async function ingressFixture(running = false, config: ConnectionConfig = defaultConfig, secrets: SecretPort = { resolve: async () => null }, options: { history?: { providerId: string; firstRecord(root: string): object }; adapters?: readonly ConnectionAdapter[]; publication?: RoomBindingBindInput['scope']['publication'] } = {}) {
+  const providerId = options.history?.providerId ?? 'claude'
+  const h = await rpcOwnerFixture(['original-agent'], core, root => ({ providerId, executorId: providerId, nativeHandle: { kind: 'provider', providerId, sessionId: 'ingress-native', transcriptPath: join(root, 'native.jsonl') } }))
   const transcript = join(h.root, 'native.jsonl')
-  await writeFile(transcript, JSON.stringify({ type: 'user', sessionId: 'ingress-native', uuid: 'native-before-binding', message: { role: 'user', content: 'Existing original work' } }) + '\n')
+  await writeFile(transcript, JSON.stringify(options.history?.firstRecord(h.root) ?? { type: 'user', sessionId: 'ingress-native', uuid: 'native-before-binding', message: { role: 'user', content: 'Existing original work' } }) + '\n')
   if (!running) { h.inner.connected = false; h.inner.kernel.isConnected = () => false }
   else await useFixturePtyInput(h)
   const spatial = new core.AgentMuxSpatialStateStore(join(h.root, 'spatial.json'))
@@ -30,7 +31,7 @@ export async function ingressFixture(running = false, config: ConnectionConfig =
   const connections = new ConnectionHost({ databasePath: join(h.root, 'connections.sqlite'), secrets, ...(options.adapters ? { adapters: options.adapters } : {}) })
   await connections.configure({ operationId: 'configure-ingress', expectedRevision: null, connection: config })
   const bindings = new RoomBindingHost({ connections, spatial, checkpoint: async ref => await h.client.conversationCheckpoint(ref) }); connections.bindings = bindings
-  const input = { operationId: 'bind-ingress', bindingId: 'original-binding', connectionId: config.connectionId, expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'original-region' }, externalConversationId: 'original-room', scope: { input: 'mentions-and-replies' as const, publication: options.publication ?? 'future-shared-conversation' }, expectedSource: { providerId: 'claude', nativeSessionId: 'ingress-native' } }
+  const input = { operationId: 'bind-ingress', bindingId: 'original-binding', connectionId: config.connectionId, expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'original-region' }, externalConversationId: 'original-room', scope: { input: 'mentions-and-replies' as const, publication: options.publication ?? 'future-shared-conversation' }, expectedSource: { providerId, nativeSessionId: 'ingress-native' } }
   expect(await bindings.bind(input, context)).toMatchObject({ state: 'applied' })
   const actor = { application: config.application, idType: 'open_id', userId: 'original-external-user' }
   const grant = { operationId: 'grant-ingress', bindingId: input.bindingId, expectedBindingRevision: 1, grantId: 'original-grant', expectedRevision: null, actor, capabilities: ['input' as const], state: 'active' as const }
