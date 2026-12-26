@@ -234,9 +234,12 @@ inventories, never per-Run status or a background global sampler.
 
 settings hosts inspect --host HOST also reports the observing service's original
 Host Runtime RPC carrier, when available. It is not the saved preference or the
-remote listener's state. SSH-first with Tailcat backup can currently use SSH or
-Tailcat; a candidate route is not current until adopted. A closed channel's last
-confirmed transport is retained as history, never relabeled currently connected.
+remote listener's state. Desktop can report `transport: "mesh"` with `fallback: true`
+when a saved device pairing confirms the bound Runtime and workbench access.
+Core checks this alternative if the configured channel fails or its initial
+identity read stalls. Explicit SSH commands and the saved preference stay unchanged.
+Only adopted connections are current. A closed channel's last confirmed transport
+is retained as history, never relabeled currently connected.
 An unopened or unavailable observation remains unknown. The carrier fact does not
 prove Agent health or a measured Tailcat direct/relay path.
 
