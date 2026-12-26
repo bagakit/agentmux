@@ -11,6 +11,7 @@ import { inspectDesktopClient } from '../src/main/client-observation'
 import { parseDesktopClientObservation, parseDesktopClientObservationForInstall } from '../src/shared/client-observation'
 import { useAppStore } from '../src/renderer/src/store'
 import { useSpaceSourceReader } from '../src/renderer/src/components/SpaceSourceReaders'
+import { originalSourceMember } from '../src/renderer/src/lib/original-space-navigation'
 import { observeSourceTabProjections } from '../src/renderer/src/lib/mounted-space-observation'
 import type { MountedSessionFact, MountedSessionObservation } from '../src/renderer/src/lib/space-mount-sessions'
 import { api } from '../src/renderer/src/lib/api'
@@ -23,7 +24,7 @@ import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
 import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
-import { createSourceBindingLifecycle } from '../src/renderer/src/lib/source-binding-lifecycle'
+import { createSourceBindingLifecycle, createSourceReaders } from '../src/renderer/src/lib/source-binding-lifecycle'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -96,6 +97,11 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   expect(projected).toEqual({ regionId: position.regionId, sourceRegionId: admission.address.regionId })
   const observed = parseDesktopClientObservation(payload).workbench
   expect(observed.desktop.mountedRunMatches).toEqual([position])
+  const readStatus = [{ tabId: position.tabId, phase: 'observed', attempts: 1 }]
+  const withReads = { ...payload, workbench: { ...observed, desktop: { ...observed.desktop, mountedReads: readStatus } } }
+  expect(parseDesktopClientObservation(withReads).workbench.desktop.mountedReads).toEqual(readStatus)
+  expect(() => parseDesktopClientObservation({ ...payload, workbench: { ...observed, desktop: { ...observed.desktop,
+    mountedReads: [{ ...readStatus[0], privateContent: 'secret' }] } } })).toThrow()
   expect(() => parseDesktopClientObservation({ ...payload, workbench: { ...observed, desktop: { ...observed.desktop,
     mountedRunMatches: [{ ...position, runId: 'private' }] } } })).toThrow()
   expect(unconfirmedRunRegions(shown)).toEqual([projected.regionId])
@@ -148,6 +154,12 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   expect(released).toHaveProperty('regions.0.sourceReceipt', 'position')
   expect(released).toHaveProperty('regions.0.restoreCheck', 'lastMatched')
   expect(released).toHaveProperty('regions.0.action', 'openOriginalSpaceForLiveCheck')
+  for (const check of ['accessDenied', 'sessionMissing', 'otherRun'] as const) {
+    const original = useAppStore.getState().mountedSpaceObservations[key]!
+    const handoff = { ...original, recovery: new Map([[admission.address.regionId!, check]]) }
+    const after = observeSourceTabProjections({ tabs, mountedSpaceObservations: { [key]: handoff }, mountedSpaceSessions })
+    expect(after.mountedChecks).toEqual([{ ...position, check }])
+  }
   expect(Object.values(useAppStore.getState().mountedSpaceSessions[key]!.lastConfirmed)).toHaveLength(1)
   expect(f.b.inventory).not.toHaveBeenCalled()
 })
@@ -161,7 +173,7 @@ it('checks three saved dormant Mesh agents through one original source and relea
     return entry
   }
   const first = await admit('first', true)
-  await admit('pending', false)
+  const pending = await admit('pending', false)
   await admit('third', true)
   const hostId = meshSpaceSourceId({ runtimeId: f.b.owner.runtimeId, domain: 'mesh-original', peerId: 'a'.repeat(64),
     serverId: 'mesh-endpoint', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' })
@@ -241,4 +253,110 @@ it('checks three saved dormant Mesh agents through one original source and relea
   useAppStore.getState().observeSpaceMount(target, { reading: true })
   await race
   expect(useAppStore.getState().mountedSpaceObservations[key]).toEqual({ reading: true })
+
+  // The pending occurrence settles on the original Core after this workbench
+  // was saved. A verified creation may explain a position, never grant control.
+  useAppStore.setState({ mountedSpaceObservations: {} })
+  const legacy = structuredClone(before.tabs)
+  for (const tab of Object.values(legacy)) for (const surface of Object.values(tab.regions)) {
+    if (surface.kind === 'agent' && surface.source && 'reference' in surface.source) delete surface.source.creationOperationId
+  }
+  useAppStore.setState({ tabs: legacy })
+  calls.mockClear()
+  await start().start()
+  expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot'])
+  expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check)).toContain('creationUnknown')
+  useAppStore.setState({ tabs: before.tabs, mountedSpaceObservations: {} })
+  const waiting = start()
+  await waiting.start()
+  const opened = await f.b.put('pending', 2, 'saved-run-pending')
+  await f.b.spatial.settleAgentOpen(pending.requestId, opened, { workspaceId: 'original-b-project', phase: 'attached' })
+  // A current matching Run alone, another operation and a successor of the
+  // original creation must all remain unconfirmed, even at the same position.
+  const pendingTab = Object.values(before.tabs).find(tab => tab.source?.tabId === pending.address.tabId)!
+  const pendingSurface = Object.values(pendingTab.regions)[0]!
+  if (pendingSurface.kind !== 'agent') throw Error('Expected an Agent projection')
+  const reference = { tabId: pendingTab.id, regionId: pendingSurface.regionId, sessionId: pendingSurface.sessionId }
+  async function unconfirmed() {
+    const previous = useAppStore.getState().mountedSpaceObservations[key]
+    waiting.refresh()
+    await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceObservations[key]).not.toBe(previous))
+    const result = observeSourceTabProjections(useAppStore.getState())
+    expect(result.mountedChecks.map(item => item.check)).toContain('creationUnknown')
+    expect(result.sourceTabProjections).toHaveLength(2)
+    expect(originalSourceMember(useAppStore.getState(), reference)).toMatchObject({ kind: 'unconfirmed', readSource: target })
+    expect(result.mountedRunMatches).toEqual([])
+  }
+  await unconfirmed()
+  await f.b.put('pending', 3, 'saved-run-pending', undefined, {
+    createOperationId: 'other', createdRun: opened.run, initialPrompt: 'not-requested'
+  })
+  await unconfirmed()
+  await f.b.put('pending', 4, 'saved-run-pending', undefined, {
+    createOperationId: pending.requestId, createdRun: { runId: 'initial-run' }, initialPrompt: 'not-requested'
+  })
+  await unconfirmed()
+  await f.b.put('pending', 5, 'saved-run-pending', undefined, {
+    createOperationId: pending.requestId, createdRun: { runId: 'saved-run-pending' }, initialPrompt: 'not-requested'
+  })
+  waiting.refresh()
+  await vi.waitFor(() => expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check))
+    .toContain('creationOpened'))
+  const settled = observeSourceTabProjections(useAppStore.getState())
+  expect(settled.sourceTabProjections).toHaveLength(3)
+  expect(settled.mountedRunMatches).toEqual([])
+  const currentState = useAppStore.getState()
+  // Prime the cache from the foreground version of this very same snapshot.
+  currentState.observeSpaceMount(target, { snapshot: currentState.mountedSpaceObservations[key]!.snapshot!, reading: false })
+  expect(originalSourceMember(useAppStore.getState(), reference)?.kind).toBe('foreign')
+  expect(originalSourceMember(currentState, reference)).toMatchObject({ kind: 'unconfirmed', readSource: target })
+  useAppStore.setState({ tabs: currentState.tabs, layouts: currentState.layouts, mountedSpaceObservations: currentState.mountedSpaceObservations })
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(useAppStore.getState().layouts).toBe(before.layouts)
+  expect(calls.mock.calls.every(([op]) => op === 'snapshot' || op === 'inspect')).toBe(true)
+
+  // Real hook cleanup hands an interrupted foreground read back to the
+  // existing workbench. Its last descriptor cannot keep the source busy.
+  const readers = createSourceReaders(() => handoff)
+  const handoff: ReturnType<typeof createSourceBindingLifecycle> =
+    createSourceBindingLifecycle(useAppStore.getState, useAppStore.setState, readers.active)
+  cleanup.push(() => handoff.dispose())
+  useAppStore.setState({ trackSpaceMountReader: readers.track, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
+  const hold = (signal?: AbortSignal) => new Promise<never>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(Error('released')), { once: true })
+  })
+  vi.spyOn(api.spaceMounts, 'watch').mockImplementationOnce((_source, _publish, signal) => hold(signal))
+  sessions.mockImplementationOnce((_source, _publish, signal) => hold(signal))
+  await dom.render(createElement(Reader, { target }))
+  await handoff.start()
+  expect(handoff.diagnostics()[0]).toMatchObject({ phase: 'foreground', attempts: 0 })
+  await dom.render(null)
+  await vi.waitFor(() => expect(handoff.diagnostics()[0]).toMatchObject({ phase: 'observed', attempts: 1 }), { timeout: 6000 })
+  const resumed = observeSourceTabProjections(useAppStore.getState())
+  expect(resumed.sourceTabProjections).toHaveLength(3)
+  expect(resumed.mountedChecks.map(item => item.check).sort()).toEqual(['creationOpened', 'matchedAtRestore', 'matchedAtRestore'])
+  expect(useAppStore.getState().mountedSpaceSessions[key]?.reading).toBe(false)
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+
+  // An explicit denial must survive handoff even if the sibling never opened.
+  const watch = vi.mocked(api.spaceMounts.watch)
+  watch.mockRejectedValueOnce(denied)
+  sessions.mockImplementationOnce((_source, _publish, signal) => hold(signal))
+  await dom.render(createElement(Reader, { target }))
+  await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceObservations[key]?.accessDenied).toBe(true))
+  calls.mockClear()
+  await dom.render(null)
+  await vi.waitFor(() => expect(handoff.diagnostics()[0]?.phase).toBe('denied'))
+  handoff.connected()
+  expect(calls).not.toHaveBeenCalled()
+
+  watch.mockImplementationOnce((_source, _publish, signal) => hold(signal))
+  sessions.mockRejectedValueOnce(denied)
+  await dom.render(createElement(Reader, { target }))
+  await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceSessions[key]?.accessDenied).toBe(true))
+  sessions.mockClear()
+  await dom.render(null)
+  await vi.waitFor(() => expect(handoff.diagnostics()[0]?.phase).toBe('observed'), { timeout: 6000 })
+  expect(sessions).not.toHaveBeenCalled()
+  expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check)).toEqual(Array(3).fill('accessDenied'))
 })
