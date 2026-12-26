@@ -304,3 +304,47 @@ it('never offers a previous report as current and opens exact evidence for the c
   expect(original.querySelector('.goal-review__disclosure[open]')).toBeTruthy()
   expect(original.querySelector('[data-goal-finish]')).toBeNull()
 })
+
+it('reads the original report and evidence in a Chinese detail without translating supplied content or accepting', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN')
+  const goal: DemandRecord = { ...record(), status: 'in_review', closureBasis: 'reviewed',
+    alignment: { summary: 'Original agreement', criteria: [{ id: 'one', text: 'Review results' }], openQuestions: [], revision: 1, confirmedAt: 1 },
+    grounding: { alignmentRevision: 1, submissionId: 'submitted', acceptedAt: null, summary: 'Leave English evidence unchanged',
+      checks: [{ criterionId: 'one', outcome: 'met', evidence: ['https://example.invalid/Review'], note: 'Original verification notes' }] } }
+  const accept = vi.spyOn(useAppStore.getState(), 'acceptDemandResult')
+  useAppStore.setState({ demands: { [goal.id]: goal }, selectedDemandId: goal.id, mainSurface: 'board', goalReadingEntry: null })
+  await dom.render(<GlobalBoardSurface />)
+  const detail = dom.container.querySelector('.goals-detail')!
+  expect(detail.querySelector('[data-goal-detail-stage]')?.textContent).toBe('需要你审阅成果')
+  expect(goalOutlineTrigger(detail).textContent).toBe('目标成果')
+  expect(detail.querySelector('[data-goal-open-report]')?.textContent).toBe('审阅报告和证据')
+  expect(detail.querySelector('[data-goal-accept]')?.textContent).toBe('验收并保持开放')
+  expect(detail.querySelector('[data-goal-finish]')?.textContent).toBe('验收并结束')
+  expect(detail.querySelector('[data-goal-grounding]')?.textContent).toBe('请求核验')
+  expect(detail.querySelector('.goals-evidence__copy')?.getAttribute('aria-label')).toContain('复制证据位置 https://example.invalid/Review')
+  await dom.click('[data-goal-open-report]')
+  const report = detail.querySelector('.goal-review--report')!
+  expect(report.querySelector('details[open]')).toBeTruthy()
+  expect(report.textContent).toContain(goal.grounding!.summary)
+  expect(report.querySelector('[data-goal-success-criterion]')?.textContent).toBe('Review results')
+  expect(report.querySelector('.goal-review__evidence summary')?.textContent).toBe('1 条证据引用')
+  expect(report.textContent).toContain('Original verification notes')
+  expect(detail.querySelector('.goals-detail__closure summary')?.textContent).toBe('仅关闭目标，保留当前验收状态')
+  expect(accept).not.toHaveBeenCalled()
+})
+
+it('keeps handoff, navigation, history and property actions distinct in Chinese', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-TW')
+  const { request } = await showHandoff(handoffGoal(), { ...composerSession('reviewer'), processState: 'exited' })
+  const detail = dom.container.querySelector('.goals-detail')!
+  expect(detail.querySelector('[data-recipient-state]')?.textContent).toContain('Morgan')
+  expect(detail.querySelector('[data-goal-closeout-handoff] .primary-button')?.textContent).toBe('核对并继续交接')
+  expect(detail.querySelector('.goal-separate-check summary')?.textContent).toContain('单独核验')
+  expect(detail.querySelector('.goal-plan-disclosure summary')?.textContent).toBe('执行计划与时间线')
+  await dom.click('.goals-detail__properties summary')
+  expect(detail.querySelector('[aria-label="目标优先级"]')).toBeTruthy()
+  expect(detail.querySelector('.goals-common-properties')?.textContent).toContain('进行中')
+  await chooseGoalSection(dom.container, 'activity')
+  expect(detail.querySelector('[data-goal-activity-kind="closure"]')?.textContent).toContain('Earlier copy at drafts/guide.md')
+  expect(request).not.toHaveBeenCalled()
+})

@@ -33,10 +33,31 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       } : {}), overflow: detail.scrollWidth - detail.clientWidth, hit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
         state: detail.querySelector('[data-recipient-state]')?.dataset.recipientState, button: button.textContent }
     })
-    result.operations.push({ width, theme, mode, chinese, measurements })
+    const interfaceText = await read(() => {
+      const detail = document.querySelector('.goals-detail')
+      return { visible: detail.innerText, names: [...detail.querySelectorAll('[aria-label], [title]')].map(el => [el.getAttribute('aria-label'), el.getAttribute('title')].filter(Boolean).join(' ')) }
+    })
+    result.operations.push({ width, theme, mode, chinese, measurements, interfaceText })
     await frame(`${mode}-${width}-${theme}.png`)
     assert.equal(measurements.hit, true, JSON.stringify(measurements))
     assert.equal(measurements.overflow, 0)
+    if (chinese) {
+      assert.ok(interfaceText.names.includes('返回目标列表'))
+      assert.ok(interfaceText.names.includes('编辑目标说明'))
+      assert.ok(interfaceText.visible.includes('执行计划与时间线'))
+      assert.ok(interfaceText.visible.includes('历史记录'))
+      if (mode === 'handoff') {
+        for (const label of ['核对并继续交接', '查看完整说明', '发起目标讨论', '持续推进设置', '团队与关系', '属性']) assert.ok(interfaceText.visible.includes(label), label)
+      }
+      if (mode === 'review') {
+        assert.equal(measurements.button, '审阅报告和证据')
+        assert.deepEqual(measurements.actions.map(item => item.label), ['验收并保持开放', '验收并结束'])
+        for (const label of ['需要你审阅成果', '复制', '请求核验', '验收标准与证据']) assert.ok(interfaceText.visible.includes(label), label)
+      }
+    } else if (mode === 'review') {
+      assert.equal(measurements.button, 'Review results')
+      assert.deepEqual(measurements.actions.map(item => item.label), ['Accept and keep open', 'Accept and finish'])
+    }
     if (mode === 'accepted' || mode === 'review') {
       assert.equal(measurements.artVisible, true)
       assert.equal(measurements.reportFirst, true)
@@ -52,6 +73,15 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       await until(() => document.querySelector('.goal-plan-disclosure[open] .goal-plan'))
       await read(() => document.querySelector('.goal-plan-disclosure').scrollIntoView({block: 'center'}))
       await frame(`plan-${width}.png`)
+      if (chinese) {
+        await read(() => document.querySelector('.goals-detail__properties summary').click())
+        await until(() => document.querySelector('.goals-detail__properties[open] .goals-common-properties'))
+        await read(() => document.querySelector('.goals-properties summary').click())
+        await until(() => document.querySelector('.goals-properties[open] [aria-label="目标标签"]'))
+        await read(() => document.querySelector('.goals-detail__properties').scrollIntoView({block: 'center'}))
+        await settle()
+        await frame('properties-1240.png')
+      }
       if (width === 410) {
         await read(() => { const detail = document.querySelector('.goals-detail'); detail.scrollTop = detail.scrollHeight })
         await settle()
@@ -71,6 +101,7 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       await press('Enter')
       await until(() => document.querySelector('[data-goal-result-state="reported"] .goal-review__disclosure[open]'))
       assert.ok(await read(() => !!document.querySelector('[data-goal-result-state="reported"] [data-goal-open-report].primary-button')))
+      if (chinese) assert.equal(await read(() => document.querySelector('.goal-review__evidence summary').textContent), '1 条证据引用')
       await frame(`evidence-${width}-${theme}.png`)
     } else if (mode === 'busy') assert.equal(measurements.state, 'busy')
   }
