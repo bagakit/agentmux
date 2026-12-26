@@ -267,7 +267,9 @@ it('native question answers persist the exact source before dispatch and retry t
 it('permission responses persist the original Card operation and source before dispatch and preserve unknown responses after navigation', async () => {
   const f = fixture(), value = session()
   let durableAtDispatch: unknown
+  const toolInput = JSON.stringify({ command: 'inspect', description: 'Review changes' })
   value.pendingInteraction = { request: { kind: 'permission', agentSessionId: sid, id: 'original-permission', title: 'Original request', evidence,
+    toolName: 'Shell', toolInput, toolDescription: 'Review changes', toolInputShape: 'command-and-description',
     permissionHook: { receiptId: 'original-permission' }, options: [{ id: 'exact-allow', label: 'Original option', kind: 'allow-once' }] } }
   f.sessions.set(sid, value)
   f.respond.mockImplementationOnce(async input => {
@@ -286,6 +288,12 @@ it('permission responses persist the original Card operation and source before d
   expect(view.element.textContent).toContain('还没确认答复是否送达')
   expect(view.element.textContent).not.toContain('可选择同一选项重试')
   expect(view.element.querySelector('.mobile-permission-answer')?.textContent).toContain('Original option 仅本次')
+  const original = view.element.querySelector<HTMLDetailsElement>('.agent-interaction__parameters')!
+  expect(original.open).toBe(false)
+  expect(view.element.querySelectorAll('.agent-interaction pre')).toHaveLength(1)
+  await click(original.querySelector('summary')!)
+  expect(original.querySelector('pre')?.textContent).toBe(toolInput)
+  expect(f.respond).toHaveBeenCalledOnce()
   const { response, operationId } = f.respond.mock.calls[0]![0]
   const request = value.pendingInteraction.request
   if (request.kind !== 'permission' || response.kind !== 'permission') throw Error('Expected a permission')
@@ -629,7 +637,7 @@ it.each(['saved', 'unknown'] as const)('the original Mote permission distinguish
   expect(f.respond).toHaveBeenCalledOnce()
   const settled = { ...original }; delete settled.pendingInteraction
   await act(async () => f.emit({ type: 'agent-session', session: settled }))
-  const retained = view.element.querySelector(`[data-original-response="${input.operationId}"][data-original-request="original-permission"]`)!
+  const retained = view.element.querySelector<HTMLElement>(`[data-original-response="${input.operationId}"][data-original-request="original-permission"]`)!
   expect(retained.querySelector('.mobile-send-status__subject > strong')?.textContent).toBe('此前的请求 · Original permission')
   expect(button(retained, '查询答复结果')).not.toBeNull()
 })

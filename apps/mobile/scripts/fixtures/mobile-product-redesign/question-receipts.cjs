@@ -66,7 +66,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await button('发送答案', '.agent-interaction--async')
   await until('document.querySelector("[data-question-state=unknown] .agent-question__original")')
   const retainedSubject = '[data-original-request="request-original"] .mobile-send-status__subject > strong'
-  await until(`document.querySelector(${JSON.stringify(retainedSubject)})?.textContent==="请确认本次资料读取"`)
+  await until(`document.querySelector(${JSON.stringify(retainedSubject)})?.textContent==="此前的请求 · 请确认本次资料读取"`)
   const originalToggle = '.agent-interaction--async > details.agent-question__write > summary'
   await until('!document.querySelector(".agent-interaction--async > .agent-interaction__error")')
   await capture('native-question-unknown')
