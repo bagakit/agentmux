@@ -44,7 +44,7 @@ export function codexTimingOptions(args: readonly string[], env: NodeJS.ProcessE
   }
 }
 
-type Report = (key: string, generationMs: number) => void
+type Report = (key: string, generationMs: number, engineMs: number) => void
 
 function consume(line: Buffer, report: Report): boolean {
   if (!line.includes(target) && !line.includes(message)) return false
@@ -61,7 +61,7 @@ function consume(line: Buffer, report: Report): boolean {
     const generation = path.sampling_and_stream_total_ms, total = path.engine_iapi_total_ms
     const key = codexTimingKey(fields.thread_id, fields.turn_id, metrics.response_id)
     if (key && Number.isFinite(generation) && Number.isFinite(total) && generation > 0 && generation <= total && total <= Number.MAX_SAFE_INTEGER) {
-      report(key, generation)
+      report(key, generation, total)
     }
   } catch { /* A damaged envelope or failed observer must not reach the PTY. */ }
   return true
