@@ -260,3 +260,47 @@ describe('AgentInteractionCard', () => {
     expect(markup).toContain('Full suite')
   })
 })
+
+it('folds a released approval into a reversible terminal review without answering or hiding a new callback', async () => {
+  const host = document.createElement('div'), root = createClientUiRoot(host)
+  document.body.append(host)
+  const onRespond = vi.fn(), onOpenTerminal = vi.fn()
+  const request = {
+    kind: 'permission' as const, agentSessionId: 'agent', id: 'review', title: 'Allow Bash?', toolName: 'Bash',
+    toolInput: '{"command":"show changes"}', options: [{ id: 'allow', kind: 'allow-once' as const, label: 'Allow' }],
+    evidence: { source: 'native-hook' as const, observedAt: 1, run: { runId: 'run' }, hookReceiptId: 'review' },
+    permissionHook: { receiptId: 'review', closed: 'abstained' as const }
+  }
+  const review = () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  const render = () => act(async () => root.render(<AgentInteractionCard request={structuredClone(request)}
+    onOpenTerminal={onOpenTerminal} onRespond={onRespond} responseUnavailableReason="Check in terminal" />))
+  try {
+    await render()
+    expect(host.textContent).not.toContain('Confirmation pending')
+    expect(host.textContent).not.toContain('Allow Bash?')
+    expect(review().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => review().click())
+    expect(host.textContent).toContain('Terminal outcome unknown')
+    expect(host.textContent).toContain(request.toolInput)
+    const terminal = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Open terminal')!
+    terminal.click()
+    expect(onOpenTerminal).toHaveBeenCalledOnce()
+    terminal.focus()
+    await act(async () => { terminal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.activeElement).toBe(review())
+    expect(host.textContent).not.toContain(request.toolInput)
+    await act(async () => review().click())
+    await act(async () => review().click())
+    await render()
+    expect(review().getAttribute('aria-expanded')).toBe('false')
+    expect(onRespond).not.toHaveBeenCalled()
+    await act(async () => root.render(<AgentInteractionCard request={{ ...request, id: 'next',
+      permissionHook: { receiptId: 'next' }, evidence: { ...request.evidence, hookReceiptId: 'next' } }} onRespond={onRespond} />))
+    expect(host.textContent).toContain('Needs your answer')
+    expect(host.textContent).toContain(request.toolInput)
+    expect(onRespond).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})

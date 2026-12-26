@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import type { AgentDisplayState } from '@agentmux/core'
 import { CLAUDE_LAUNCH_OPTIONS, describeLaunchOptions } from '@agentmux/core'
+import { agentActivityCounts } from '../src/renderer/src/lib/project-board.js'
+import { observeAgentSession } from '../src/renderer/src/lib/agent-observation.js'
+import { agentStatusLabel, needsYou } from '@agentmux/client-ui/agent-presentation'
 import type { SessionSnapshot } from '../src/shared/contracts.js'
 import {
   buildAgentRoster,
@@ -155,6 +158,25 @@ describe('agent roster', () => {
 
     expect(rows.find((row) => row.sessionId === 'b')?.awaitingReply).toBe(true)
     expect(rows.find((row) => row.sessionId === 'a')?.awaitingReply).toBe(false)
+  })
+
+  it('keeps terminal review separate from attention across the roster, Focus and board', () => {
+    const session = agent('review', {
+      pendingInteraction: {
+        kind: 'permission', id: 'permission', agentSessionId: 'review', title: 'Allow command?', options: [],
+        evidence: { source: 'native-hook', observedAt: 1, run: { runId: 'run-review' }, hookReceiptId: 'permission' },
+        permissionHook: { receiptId: 'permission', closed: 'abstained' }
+      }
+    })
+    if (session.kind !== 'agent') throw new Error('Expected an Agent')
+    expect(observeAgentSession(session, 2)).toMatchObject({ semantic: 'active', readiness: 'pending' })
+    expect(buildAgentRoster({ sessions: [session], providerCatalog: [] })[0]?.awaitingReply).toBe(false)
+    expect(needsYou(session)).toBe(false)
+    expect(agentStatusLabel(session)).toBe('Working')
+    expect(agentActivityCounts([session], 2)).toMatchObject({ working: 1, needsYou: 0 })
+    const waiting = { ...session, status: { ...session.status, state: 'waiting' as const } }
+    expect(needsYou(waiting)).toBe(true)
+    expect(observeAgentSession(waiting, 2).semantic).toBe('awaiting-input')
   })
 
   it('shows what the Agent was authorized to do, resolved from the Provider declaration', () => {
