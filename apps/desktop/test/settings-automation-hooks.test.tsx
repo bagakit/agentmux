@@ -1628,6 +1628,7 @@ it.each([
   const reactions = pane().querySelector('[aria-label="My reactions"]')!
   expect(reactions.textContent).toContain('private note or to-do')
   await action('Set up My reactions')
+  expect(document.activeElement).toBe(reactions.querySelector('[aria-label="Reaction key 1"]'))
   expect(reactions.textContent).toContain('you add')
   expect(reactions.textContent).toContain('relevant context')
   expect(reactions.textContent).toContain('private Main conversation')
@@ -1644,6 +1645,8 @@ it.each([
   const otherPrompt = entry.value
   await click(label)
   expect(entry.value).toBe(renderAmuxProtocol('schedule-input', template))
+  expect(reactions.textContent).toContain('When you add BOOK in room-a')
+  expect(reactions.textContent).toContain(label === 'Private note' ? 'prepare a private note' : 'prepare a private to-do list')
   expect(entry.value).not.toBe(otherPrompt)
   expect(document.activeElement).toBe(entry)
   expect(reactions.querySelector('[aria-pressed="true"]')?.textContent).toBe(label)
@@ -1672,4 +1675,123 @@ it('keeps a custom reaction template intact when another reaction gets a private
     {key:'DONE',prompt:renderAmuxProtocol('schedule-input','reaction-task')}
   ]}}}])
   expect(pane().querySelector<HTMLTextAreaElement>('[aria-label="Template 1"]')?.value).toBe('My own instructions')
+})
+
+const savedReaction: AutomationHook = { ...privateSource, rules: [{event:'reaction', enabled:true, revision:3,
+  destination:{kind:'mote'}, prompt:'Review privately.', debounceMs:1000, maxWaitMs:10000,
+  triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'Keep a note.'}]}}] }
+const checkPage = {hooks:[savedReaction],next:null}
+const checked = {...checkPage,preview:{outcome:'match',ruleEvent:'reaction',latest:{
+  reason:'duplicate',key:'STAR',at:100_000,sequence:72,revision:3,receiptId:35,
+  execution:{count:2,event:'reaction',revision:3,status:'accepted',following:29}
+}}} as const
+
+it('checks only the saved subscription and shows the actual reaction and receipt independently of the example',async()=>{
+  const call=vi.spyOn(api.automation,'call').mockResolvedValueOnce(checkPage)
+    .mockResolvedValueOnce({...checkPage,preview:checked.preview})
+    .mockResolvedValueOnce({...checkPage,preview:{...checked.preview,outcome:'unlisted-key'}})
+    .mockResolvedValueOnce({receiptId:35,source:source.source,hit:{sequence:72,state:'current',preview:'The agreed deadline'}})
+    .mockRejectedValueOnce(new Error('Not confirmed'))
+  await open()
+  const {target}=call.mock.calls[0]![1]
+  const area=pane().querySelector('[aria-label="My reactions"]')!
+  expect(area.querySelector<HTMLInputElement>('[aria-label="Example reaction key"]')!.value).toBe('STAR')
+  expect(call).toHaveBeenCalledOnce()
+  await click('Check rule')
+  expect(call.mock.calls[1]).toEqual(['automation.hooks',{target,subscriptionId:'first',preview:{event:'reaction',key:'STAR'}}])
+  expect(area.textContent).toContain('Would match')
+  await field('Example reaction key','BOOK')
+  expect(area.textContent).not.toContain('Would match')
+  await click('Check rule')
+  expect(call.mock.calls[2]![1]).toMatchObject({preview:{event:'reaction',key:'BOOK'}})
+  expect(area.textContent).toContain('not on the saved rule')
+  const actual=area.querySelector('[aria-label="Latest verified reaction"]')!
+  for(const detail of ['STAR','Already recorded','Receipt #35','Completion unconfirmed','2 matches grouped','Following receipt #29'])
+    expect(actual.textContent).toContain(detail)
+  expect(actual.textContent).not.toContain('BOOK')
+  await click('View original')
+  expect(call.mock.calls[3]).toEqual(['automation.hit',{target,receiptId:35,sequence:72}])
+  expect(actual.textContent).toContain('The agreed deadline')
+  await click('Check rule')
+  expect(area.textContent).toContain('Showing the previous check')
+  expect(call.mock.calls.every(([method])=>method==='automation.hooks'||method==='automation.hit')).toBe(true)
+})
+
+it('rejects late checks, different source proofs and an original returned for a different account',async()=>{
+  const late=Promise.withResolvers<typeof checkPage & {preview:typeof checked.preview}>()
+  const other={...source.source,accountId:'another'}
+  const call=vi.spyOn(api.automation,'call').mockResolvedValueOnce(checkPage)
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce({...checkPage,preview:checked.preview,hooks:[{...savedReaction,source:other}]})
+    .mockResolvedValueOnce({...checkPage,preview:checked.preview})
+    .mockResolvedValueOnce({receiptId:35,source:other,hit:{sequence:72,state:'current',preview:'Outside this account'}})
+  await open()
+  await click('Check rule')
+  await field('Example reaction key','BAD')
+  await act(async()=>late.resolve({...checkPage,preview:checked.preview}))
+  expect(pane().textContent).not.toContain('Receipt #35')
+  await click('Check rule')
+  expect(pane().textContent).toContain('Subscription or rule changed')
+  expect(pane().textContent).not.toContain('Receipt #35')
+  await field('Example reaction key','STAR')
+  await click('Check rule')
+  await click('View original')
+  expect(pane().textContent).toContain('Original unavailable')
+  expect(pane().textContent).not.toContain('Outside this account')
+  expect(call).toHaveBeenCalledTimes(5)
+})
+
+it('keeps receipt matches on demand and refuses another account on a later page',async()=>{
+  const call=vi.spyOn(api.automation,'call').mockResolvedValueOnce(checkPage)
+    .mockResolvedValueOnce({events:[hookRun(25,{event:'reaction',status:'accepted'})],next:null,buckets:[]})
+    .mockResolvedValueOnce({receiptId:25,source:source.source,items:[{sequence:7,state:'current',preview:'Item seven'}],next:7})
+    .mockResolvedValueOnce({receiptId:25,source:{...source.source,accountId:'other'},items:[{sequence:8,state:'current',preview:'Private elsewhere'}],next:null})
+  await open()
+  await click('View activity')
+  const details=pane().querySelector<HTMLDetailsElement>('.hook-activity details')!
+  await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'))})
+  expect(call).toHaveBeenCalledTimes(2)
+  await action('Show matches for receipt 25')
+  expect(call.mock.calls[2]).toEqual(['automation.hits',{target:call.mock.calls[0]![1].target,receiptId:25,limit:3}])
+  expect(details.textContent).toContain('Item seven')
+  await action('Next matches for receipt 25')
+  expect(call.mock.calls[3]![1]).toMatchObject({receiptId:25,after:7})
+  expect(details.textContent).toContain('Couldn’t check matching messages')
+  expect(details.textContent).not.toContain('Private elsewhere')
+})
+
+it('checks native samples against saved rules only when requested',async()=>{
+  const call=vi.spyOn(api.automation,'call').mockResolvedValueOnce(checkPage)
+    .mockResolvedValueOnce({...checkPage,preview:{outcome:'no-rule'}})
+    .mockResolvedValueOnce({...checkPage,preview:{outcome:'no-rule'}})
+  await open()
+  await field('Example event','command')
+  await field('Example command','!review')
+  expect(call).toHaveBeenCalledOnce()
+  await click('Check command')
+  expect(call.mock.calls[1]![1]).toMatchObject({subscriptionId:'first',preview:{event:'command',key:'!review'}})
+  expect(pane().textContent).toContain('No saved rule handles this event')
+  await field('Example event','direct')
+  expect(pane().textContent).not.toContain('No saved rule handles this event')
+  await field('Sender ID (optional)','native-identity')
+  await click('Check direct message')
+  expect(call.mock.calls[2]![1]).toMatchObject({subscriptionId:'first',preview:{event:'direct',senderId:'native-identity'}})
+})
+
+it('distinguishes a full original, shortened preview and restricted metadata on the same receipt', async()=>{
+  const record={receiptId:35,source:source.source,hit:{sequence:72,state:'current' as const}}
+  vi.spyOn(api.automation,'call').mockResolvedValueOnce(checkPage)
+    .mockResolvedValueOnce({...checkPage,preview:checked.preview})
+    .mockResolvedValueOnce({...record,hit:{...record.hit,preview:'Short',truncated:true},
+      event:{id:'example',at:1,senderId:'writer',kind:'text',text:'Full original'}})
+    .mockResolvedValueOnce({...record,hit:{...record.hit,preview:'Short',truncated:true}})
+    .mockResolvedValueOnce({...record,hit:{...record.hit,issue:'Only metadata was retained.'}})
+  await open()
+  await click('Check rule')
+  for(const text of ['Full original','Short…','Only metadata was retained.']) {
+    await click('View original')
+    expect(pane().querySelector('.hook-check blockquote')?.textContent).toBe(text)
+    await click('Hide original')
+    expect(pane().querySelector('.hook-check blockquote')).toBeNull()
+  }
 })

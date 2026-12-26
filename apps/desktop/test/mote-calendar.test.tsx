@@ -356,6 +356,34 @@ describe('Calendar Automation hook history', () => {
     expect(read).toHaveBeenCalledTimes(5)
   })
 
+  it('keeps match pages on the opened receipt and its first confirmed source, including on retry', async () => {
+    await owner([])
+    const receipt = { ...receipts[0]!, execution: { event: 'direct' as const, status: 'completed' as const, revision: 1, count: 4 } }
+    const source = { adapterId: 'fixture', accountId: 'work', channelId: 'room' }
+    const last = { receiptId: receipt.id, source, items: [{ sequence: 4, state: 'current' as const, preview: 'Correct match' }], next: null }
+    const wrong = [{ sequence: 4, state: 'current' as const, preview: 'Wrong match' }]
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month)
+      .mockResolvedValueOnce({ events: [receipt], next: null, buckets: [] })
+      .mockResolvedValueOnce({ ...last, receiptId: receipt.id + 1, items: wrong })
+      .mockResolvedValueOnce({ ...last, items: [{ sequence: 3, state: 'current', preview: 'First page' }], next: 3 })
+      .mockResolvedValueOnce({ ...last, source: { ...source, accountId: 'personal' }, items: wrong })
+      .mockResolvedValueOnce(last)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    await dom.click('[data-focus-event]')
+    await button('Show matches')
+    expect(dom.container.textContent).not.toContain('Wrong match')
+    await button('Retry matches')
+    expect(dom.container.textContent).toContain('First page')
+    await button('Next matches')
+    expect(dom.container.textContent).not.toMatch(/Wrong match|First page/)
+    await button('Retry matches')
+    expect(dom.container.textContent).toContain('Correct match')
+    const params = { target: moteTarget, receiptId: receipt.id, limit: 3 }
+    expect(read.mock.calls.slice(2)).toEqual([params, params, { ...params, after: 3 }, { ...params, after: 3 }]
+      .map(input => ['automation.hits', input]))
+  })
+
   it('retires an outstanding match read when the receipt is closed', async () => {
     await owner([])
     const events = [{ ...receipts[0]!, execution: { event: 'direct' as const, status: 'accepted' as const, revision: 1, count: 1 } }]
@@ -2056,6 +2084,31 @@ describe('Mote calendar Human Context', () => {
     expect(control,title).toBeDefined()
     await act(async () => control!.click())
   }
+  async function calendarWithSettings() {
+    const open = vi.fn()
+    await dom.render(<SettingsNavigation.Provider value={{ open, openToolkit:vi.fn(), openHost:vi.fn(), openChannel:vi.fn(),
+      channelEntries:[],channelPresentation:() => null,openMoteConnection:vi.fn(),chooseAgent:vi.fn() }}>
+      <MoteCalendar scope={scope} reference={reference} active />
+    </SettingsNavigation.Provider>)
+    return open
+  }
+
+  it('opens hooks for the chosen live grant even when paused, without changing delivery or offering hooks on history', async () => {
+    await owner([])
+    const paused = { ...subscription, source:{ ...subscription.source, accountId:'personal' }, subscriptionId:'personal-design', receiving:false }
+    const archive = { ...subscription, subscriptionId:'past-design', scope:{ ...subscription.scope, range:{ from:2100, to:4800 } } }
+    const call = vi.spyOn(api.userContext,'call').mockResolvedValueOnce({ subscriptions:[subscription, archive, paused], next:null })
+    const open = await calendarWithSettings()
+    await button('Context')
+    const hooks = [...dialog().querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent === 'Hooks & activity')
+    expect(hooks.map(el => el.getAttribute('aria-label'))).toEqual([
+      expect.stringContaining('work · design'), expect.stringContaining('personal · design')
+    ])
+    await act(async () => hooks[1]!.click())
+    expect(dialog()).toBeNull()
+    expect(open.mock.calls).toEqual([['automation-hooks', undefined, JSON.stringify({ target:moteTarget, subscriptionId:paused.subscriptionId })]])
+    expect(call.mock.calls).toEqual([['context.ls', { target:moteTarget }]])
+  })
 
   it('keeps a pending pause across refresh and updates only delivery fields', async () => {
     await owner([])
@@ -2066,6 +2119,7 @@ describe('Mote calendar Human Context', () => {
       .mockResolvedValueOnce({ subscriptions:[{ ...subscription,reviewed:73 }],next:null })
     await dom.render(<MoteCalendar scope={scope} active />)
     await button('Context')
+    expect(dialog().textContent).not.toContain('Hooks & activity')
     await act(async () => toggle().click())
     await click('Refresh')
     expect(toggle().disabled).toBe(true)
@@ -2078,16 +2132,12 @@ describe('Mote calendar Human Context', () => {
 
   it('reads only on demand and uses the confirmed delivery revision and exact Home without changing schedules', async () => {
     await owner([saved('scheduled')])
-    const open = vi.fn()
     const call = vi.spyOn(api.userContext,'call').mockResolvedValueOnce({ subscriptions:[subscription],next:null })
       .mockResolvedValueOnce({ ...subscription,receiving:false,deliveryRevision:1 })
       .mockRejectedValueOnce(new Error('Subscription changed'))
       .mockResolvedValueOnce({ subscriptions:[{ ...subscription,receiving:false,deliveryRevision:3 }],next:null })
       .mockResolvedValueOnce({ ...subscription,receiving:true,deliveryRevision:4 })
-    await dom.render(<SettingsNavigation.Provider value={{ open, openToolkit:vi.fn(), openHost:vi.fn(), openChannel:vi.fn(),
-      channelEntries:[],channelPresentation:() => null,openMoteConnection:vi.fn(),chooseAgent:vi.fn() }}>
-      <MoteCalendar scope={scope} reference={reference} active />
-    </SettingsNavigation.Provider>)
+    const open = await calendarWithSettings()
     expect(call).not.toHaveBeenCalled()
     const schedules = vi.mocked(api.schedule.list).mock.calls.length
     await button('Context')

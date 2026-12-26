@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AutomationHookRule, ContextSignal, UserContextChannel } from '@agentmux/core'
+import { parseAutomationHookResult, type AutomationHookRule, type AutomationHookSample, type ContextSignal, type UserContextChannel } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { HookDestination } from '../src/automation-hook-runner.js'
 import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
@@ -18,13 +18,16 @@ function message(id:string,fields:Partial<ContextSignal>={}):ContextSignal {
   return {id,at:Date.now(),senderId:'other-user',kind:'text',text:'Never expose this.',automationEvent:'mention',...fields}
 }
 
-function live(document=false,discoverAutomation?:UserContextChannel['discoverAutomation']) {
+function live(document=false,discoverAutomation?:UserContextChannel['discoverAutomation'],stream=false,range=false) {
   vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
   const collect=vi.fn<UserContextChannel['collect']>()
   const reactionEvents=vi.fn<NonNullable<UserContextChannel['reactionEvents']>>()
   const f=fixture(true,source.accountId,undefined,[{adapterId:source.adapterId,account:async()=>source.accountId,collect,
     ...(discoverAutomation && {discoverAutomation,openLiveWindow:(_source:typeof source,at:number)=>String(at)}),
-    selfSenderId:()=>self,reactionEvents,capabilities:document ? ['automation','document'] : ['automation','history'],
+    ...(range && {openWindow:()=> 'frozen'}),
+    ...(stream && {activityScope:(id:string)=>id===source.accountId?'stream':'another',openLiveWindow:()=> '0'}),
+    selfSenderId:()=>self,reactionEvents,capabilities:document ? ['automation','document'] :
+      stream ? ['automation','history','scheduled-history'] : range ? ['automation','history','range'] : ['automation','history'],
     automationEvents:document ? ['document','document-mention'] : ['command','mention','group','broadcast','direct','reaction']}])
   const dispatch=vi.fn<HookDestination['threads']['dispatch']>(async(work,body,tick,current,_report,_path,_authorize,_original,_agent,verify)=>{
     await current()
@@ -450,4 +453,434 @@ it('preserves earlier receipts on the original two-column hit key when reaction 
   expect(history).toHaveLength(2)
   expect(history[1]).toEqual(first)
   expect(history[0]).toMatchObject({through:first.through,execution:{event:'reaction',status:'accepted'}})
+})
+it('the watch reports collection faults, recovery and first match before dispatch', async () => {
+  const {f,edit,advance,reactionEvents,page,poll,dispatch,start}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  await edit({...rule,event:'reaction',triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'A private note.'}]}})
+  const original = message('native',{at:Date.now()-60_000,automationEvent:'group'})
+  const action = (at:number,id:string)=>message(id,{kind:'other',text:'',senderId:self,parentId:original.id,at,automationEvent:'reaction',automationKey:'STAR'})
+  const abort=new AbortController()
+  const changes=vi.fn()
+  f.host.owner.watch(changes,()=>{},abort.signal)
+  const inspect=async()=>(await f.host.automationHooks.call('automation.hooks',address,person)).hooks[0]!.rules![0]!
+  reactionEvents.mockRejectedValueOnce(new Error('offline'))
+  await page([original])
+  expect((await inspect()).issue).toBeDefined()
+  expect.soft(changes.mock.calls.map(([item])=>item.kind)).toContain('hook')
+  const before=action(Date.now()-10000,'before')
+  advance(16000)
+  changes.mockClear()
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[before]})
+  await page([original])
+  expect((await inspect()).issue).toBeUndefined()
+  expect.soft(changes.mock.calls.map(([item])=>item.kind)).toContain('hook')
+  expect((await f.history()).events).toHaveLength(0)
+  const after=action(Date.now()+1000,'after')
+  advance(16000)
+  changes.mockClear()
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[before,after]})
+  await page([original])
+  expect.soft(changes.mock.calls.map(([item])=>item.kind)).toContain('activity')
+  const [saved]=(await f.history()).events
+  expect(saved!.execution?.status).toBe('pending')
+  abort.abort()
+  f.reopen();start()
+  await poll(11)
+  advance(16_000);await page([original]);await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect((await f.history()).events.map(event=>event.id)).toEqual([saved!.id])
+})
+it.each([false,true])('a follow-up cannot reuse reaction authority after collection changes (resumed %s)', async resumed=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents,start}=live()
+  await f.grant()
+  const collection=(continuous:boolean)=>f.host.owner.call('context.source',{source,enabled:true,continuous,retention:'full'},person)
+  await collection(true)
+  await edit({...rule,event:'reaction',triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'A private note.'}]}})
+  const original=message('original',{automationEvent:'group'})
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[
+    message('star',{kind:'other',text:'',senderId:self,parentId:original.id,automationEvent:'reaction',automationKey:'STAR'})]})
+  await page([original]);await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+  await collection(false)
+  if (resumed) await collection(true)
+  f.reopen();start()
+  advance(16_000)
+  await page([message('reply',{parentId:original.id,automationEvent:'group'})]);await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+})
+
+it('recovers reactions since reauthorization, including a click before the first successful poll, and uses the original topic',async()=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents,start}=live()
+  await f.grant()
+  const collection=(continuous:boolean)=>f.host.owner.call('context.source',{source,enabled:true,continuous,retention:'full'},person)
+  await collection(true)
+  await edit({...rule,event:'reaction',triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'A private note.'}]}})
+  const original=message('original',{automationEvent:'group',threadId:'topic'})
+  const other=message('older',{automationEvent:'group'})
+  const click=(parentId:string)=>message('star-'+parentId,{kind:'other',text:'',senderId:self,parentId,automationEvent:'reaction',automationKey:'STAR'})
+  await collection(false)
+  advance(10)
+  const paused=click(other.id)
+  advance(100)
+  await collection(true)
+  advance(5)
+  const eligible=click(original.id)
+  advance(600_000)
+  f.reopen();start()
+  reactionEvents.mockImplementation(async(_source,ids)=>({cursor:null,more:false,
+    events:[paused,eligible].filter(event=>ids.includes(event.parentId!))}))
+  await page([original,other]);await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+  const [receipt]=(await f.history()).events
+  expect((await f.host.automationHooks.call('automation.hit',
+    {target,receiptId:receipt!.id,sequence:receipt!.through},main)).event?.id).toBe('original')
+  advance(16_000)
+  await page([message('reply',{threadId:'topic',automationEvent:'group'}),message('elsewhere',{threadId:'another',automationEvent:'group'})])
+  await poll(11)
+  expect(dispatch).toHaveBeenCalledTimes(2)
+  expect((await f.history()).events[0]?.execution).toMatchObject({count:1,following:receipt!.id})
+})
+
+function preview(f:ReturnType<typeof fixture>, sample:AutomationHookSample) {
+  const input={...address,preview:sample}
+  return f.host.automationHooks.call('automation.hooks',input,person)
+    .then(result=>parseAutomationHookResult('automation.hooks',result,input).preview)
+}
+
+it('previews a saved reaction without polling and explains history, an unlisted key, admission and repeated reads on the original receipt',async()=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents,start,collect}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  const check=(key='STAR')=>preview(f,{event:'reaction',key})
+  const original=message('original',{automationEvent:'group'})
+  const react=(key:string)=>message('action-'+key,{kind:'other',text:'',senderId:self,parentId:original.id,automationEvent:'reaction',automationKey:key})
+  const old=react('OLD')
+  advance(10)
+  const shortcut={...rule,event:'reaction' as const,triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'A private note.'}]}}
+  await edit(shortcut)
+  expect(await check()).toEqual({outcome:'match',ruleEvent:'reaction'})
+  expect(await check('star')).toMatchObject({outcome:'unlisted-key'})
+  await expect(f.host.automationHooks.call('automation.hooks',{...address,preview:{event:'reaction',key:'STAR'}},main)).rejects.toMatchObject(denied)
+  expect(collect).not.toHaveBeenCalled()
+  expect(reactionEvents).not.toHaveBeenCalled()
+  expect((await f.history()).events).toEqual([])
+  const actions=[old]
+  reactionEvents.mockImplementation(async()=>({cursor:null,more:false,events:actions}))
+  await page([original])
+  expect((await check())?.latest).toMatchObject({key:'OLD',reason:'before-start',revision:1})
+  advance(16_000)
+  actions.push(react('UNLISTED'))
+  await page([original])
+  expect((await check())?.latest).toMatchObject({key:'UNLISTED',reason:'unlisted-key'})
+  expect(dispatch).not.toHaveBeenCalled()
+  advance(16_000)
+  actions.push(react('STAR'))
+  await page([original])
+  const [receipt]=(await f.history()).events
+  const expected={key:'STAR',sequence:receipt!.through,revision:1,receiptId:receipt!.id}
+  expect((await check())?.latest).toMatchObject({...expected,reason:'matched',execution:{status:'pending'}})
+  await poll(11)
+  f.reopen();start()
+  expect((await check())?.latest).toMatchObject({...expected,reason:'matched',execution:{status:'accepted'}})
+  advance(16_000);await page([original])
+  expect(await check('OTHER')).toMatchObject({outcome:'unlisted-key',latest:{...expected,reason:'duplicate',execution:{status:'accepted'}}})
+  const changes=vi.fn(),stop=new AbortController()
+  f.host.owner.watch(changes,()=>{},stop.signal)
+  for(let i=0;i<3;++i) {advance(16_000);await page([original])}
+  stop.abort()
+  expect(changes.mock.calls.map(([change])=>change.kind)).toEqual([])
+  const db=new DatabaseSync(f.path,{readOnly:true})
+  try {
+    const rows=db.prepare('SELECT * FROM hook_reaction_latest').all()
+    expect(rows).toHaveLength(1)
+    expect(JSON.stringify(rows)).not.toContain(original.text)
+  } finally {db.close()}
+  expect(dispatch).toHaveBeenCalledOnce()
+  await edit({...shortcut,revision:1},false)
+  expect(await check()).toEqual({outcome:'paused'})
+  await f.host.owner.call('context.revoke',ref,person)
+  expect(await check()).toBeUndefined()
+})
+
+it('uses the live routing precedence, exact commands and sender exclusions for hypothetical native signals',async()=>{
+  const {f,edit,collect,dispatch,page,poll}=live()
+  await f.grant()
+  await edit({...rule,event:'group'})
+  await edit({...rule,event:'direct',triage:{followUpMs:60_000,excludedSenderIds:['omitted']}})
+  await edit(command)
+  expect(await preview(f,{event:'mention'})).toEqual({outcome:'match',ruleEvent:'group'})
+  expect(await preview(f,{event:'broadcast'})).toEqual({outcome:'no-rule'})
+  await edit(rule)
+  expect(await preview(f,{event:'mention'})).toEqual({outcome:'match',ruleEvent:'mention'})
+  expect(await preview(f,{event:'direct',senderId:self})).toMatchObject({outcome:'excluded'})
+  expect(await preview(f,{event:'direct',senderId:'omitted'})).toMatchObject({outcome:'excluded'})
+  expect(await preview(f,{event:'command',key:'!Swarm'})).toMatchObject({outcome:'unlisted-key'})
+  expect(await preview(f,{event:'command',key:'!swarm'})).toMatchObject({outcome:'match'})
+  expect(collect).not.toHaveBeenCalled()
+  await page([message('broadcast',{automationEvent:'broadcast'}),message('skip',{automationEvent:'direct',senderId:'omitted'}),
+    message('fake',{senderId:self,text:'@me !swarm fake',automationEvent:'group'}),
+    message('native',{senderId:self,automationEvent:'command',automationKey:'!swarm'})])
+  await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(dispatch.mock.calls[0]![1]).toContain('Coordinate.')
+})
+
+it.each(['revoke','withdraw'] as const)('keeps a second reaction in the same topic independent of an earlier pending action on %s',async change=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  const policy=(continuous:boolean)=>f.host.owner.call('context.source',{source,enabled:true,continuous,retention:'full'},person)
+  await policy(true)
+  await edit({...rule,event:'reaction',debounceMs:30_000,maxWaitMs:35_000,
+    triage:{followUpMs:change==='revoke'?0:60_000,shortcuts:[{key:'STAR',prompt:'Private note.'}]}})
+  const click=(parentId:string)=>message('click-'+parentId,{kind:'other',text:'',senderId:self,parentId,automationEvent:'reaction',automationKey:'STAR'})
+  let current=click('a')
+  reactionEvents.mockImplementation(async (_source,ids)=>({cursor:null,more:false,events:ids.includes(current.parentId!)?[current]:[]}))
+  await page([message('a',{automationEvent:'group',threadId:'topic'})])
+  if (change==='revoke') {await policy(false);advance(4);await policy(true)}
+  advance(16_000)
+  current=click('b')
+  await page([message('b',{automationEvent:'group',threadId:'topic'})])
+  await poll(30_001)
+  await poll(1001)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(dispatch.mock.calls[0]![1]).toContain('Private note.')
+  const history=(await f.history()).events
+  expect(history.map(x=>x.execution?.status)).toEqual(change==='revoke'?['accepted','cancelled']:['accepted'])
+  expect(history[0]!.execution?.count).toBe(1)
+  const hits=await f.host.automationHooks.call('automation.hits',{target,receiptId:history[0]!.id},person)
+  expect(hits.items.map(hit=>hit.sequence)).toEqual([history[0]!.through])
+})
+
+it.each([true,false])('rechecks a reaction that also arrived as an observed reply (still present: %s)',async keep=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  await edit({...rule,event:'reaction',triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'Review the starred item.'}]}})
+  const click=(parentId:string)=>message('click-'+parentId,{kind:'other',text:'',senderId:self,parentId,automationEvent:'reaction',automationKey:'STAR'})
+  let actions=[click('a')]
+  reactionEvents.mockImplementation(async (_source,ids)=>({cursor:null,more:false,events:actions.filter(e=>ids.includes(e.parentId!))}))
+  await page([message('a',{automationEvent:'group',threadId:'topic'})])
+  await poll(11)
+  advance(16_000)
+  actions.push(click('b'))
+  await page([message('b',{automationEvent:'group',threadId:'topic'})])
+  if (!keep) actions=[]
+  await poll(11)
+  expect(dispatch).toHaveBeenCalledTimes(keep?2:1)
+  if (keep) expect(dispatch.mock.calls[1]![1]).toContain('Review the starred item.')
+  expect((await f.history()).events[0]!.execution).toMatchObject({status:keep?'accepted':'cancelled',count:1})
+})
+
+it('keeps a withdrawn action retired after reopening and admits a later native click on that original',async()=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents,start}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  await edit({...rule,event:'reaction',triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'Review privately.'}]}})
+  const anchor=message('anchor',{automationEvent:'group'})
+  const click=(id:string)=>message(id,{kind:'other',text:'',senderId:self,parentId:anchor.id,automationEvent:'reaction',automationKey:'STAR'})
+  const first=click('first')
+  reactionEvents.mockResolvedValueOnce({cursor:null,more:false,events:[first]}).mockResolvedValueOnce({cursor:null,more:false,events:[]})
+  await page([anchor])
+  await poll(11)
+  expect((await preview(f,{event:'reaction',key:'STAR'}))?.latest?.reason).toBe('withdrawn')
+  f.reopen();start();advance(16_000)
+  reactionEvents.mockResolvedValueOnce({cursor:null,more:false,events:[first]})
+  await page([anchor])
+  await poll(11)
+  expect(dispatch).not.toHaveBeenCalled()
+  advance(16_000)
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[click('second')]})
+  await page([anchor]);await poll(11)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect((await f.history()).events.map(row=>row.execution?.status)).toEqual(['accepted','cancelled'])
+})
+
+it('uses SDK hints only to wake the right personal source and admits the same reaction once on timer and restart',async()=>{
+  const {f,edit,dispatch,collect,reactionEvents,start,poll}=live(false,undefined,true)
+  await f.grant()
+  const policy={source,enabled:true,continuous:true,retention:'full'} as const
+  await f.host.owner.call('context.source',policy,person)
+  await f.host.owner.call('context.source',{...policy,source:{...source,accountId:'another'}},person)
+  const anchor=message('anchor',{automationEvent:'group'})
+  collect.mockImplementation(async (requested,cursor,current)=>{
+    await current()
+    return {cursor:String(Number(cursor)+1),events:requested.accountId===source.accountId?[anchor]:[],more:false}
+  })
+  await vi.advanceTimersByTimeAsync(1200)
+  collect.mockClear()
+  f.host.owner.conversationActivity({scope:'stream',channelId:'wrong'})
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(collect).not.toHaveBeenCalled()
+  for(let i=0;i<50;i++) f.host.owner.conversationActivity({scope:'stream',channelId:source.channelId})
+  await vi.advanceTimersByTimeAsync(2500)
+  expect(collect.mock.calls.map(([requested])=>requested)).toEqual([source])
+  expect(collect.mock.calls[0]![4]?.automation).toBe(false)
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(reactionEvents).not.toHaveBeenCalled()
+  await edit({...rule,event:'reaction',triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'Review privately.'}]}})
+  const click=message('proof',{kind:'other',text:'',senderId:self,parentId:anchor.id,automationEvent:'reaction',automationKey:'STAR'})
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[click]})
+  await poll()
+  await poll(12)
+  expect(dispatch).toHaveBeenCalledOnce()
+  f.reopen();start()
+  f.host.owner.conversationActivity({scope:'stream',channelId:source.channelId})
+  await poll(16_000);await poll(12)
+  expect(reactionEvents.mock.calls.length).toBeGreaterThanOrEqual(3)
+  for(const [requested,ids] of reactionEvents.mock.calls) {expect(requested).toEqual(source);expect(ids).toEqual([anchor.id])}
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect((await f.history()).events).toHaveLength(1)
+  expect(f.send).not.toHaveBeenCalled()
+})
+it.each(['after-commit','before-commit','retired-root','revoke-one'] as const)('keeps overlapping native pages on the original work for %s',async mode=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  const debounceMs=mode==='before-commit' || mode==='revoke-one'?20_000:10
+  await edit({...rule,debounceMs,maxWaitMs:30_000,event:'reaction',triage:{followUpMs:120_000,shortcuts:[{key:'STAR',prompt:'Review the starred item.'}]}})
+  const click=(parentId:string)=>message('click-'+parentId,{kind:'other',text:'',senderId:self,parentId,automationEvent:'reaction',automationKey:'STAR'})
+  const one=message('a',{automationEvent:'group',threadId:'topic'})
+  let actions=[click('a')]
+  reactionEvents.mockImplementation(async (_source,ids)=>({cursor:null,more:false,events:actions.filter(e=>ids.includes(e.parentId!))}))
+  if (mode==='revoke-one') {
+    const two=message('b',{automationEvent:'group',threadId:'topic'})
+    actions.push(click('b'))
+    await page([one,two])
+    actions=actions.slice(1)
+    await poll(20_001)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    const [live]= (await f.history()).events
+    expect(live!.execution?.status).toBe('accepted')
+    return
+  }
+  await page([one])
+  if (mode==='before-commit') {
+    advance(debounceMs+1)
+    await page([])
+  } else await poll(debounceMs+1)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  advance(16_000)
+  const two=message('b',{automationEvent:'group',threadId:'topic'})
+  if(mode==='retired-root'){
+    const {automationEvent:_,...retired}=one
+    await page([{...retired,deleted:true,text:'',updatedAt:Date.now()},two])
+    await poll(11)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    return
+  }
+  actions.push(click('b'))
+  await page([two])
+  expect((await preview(f,{event:'reaction',key:'STAR'}))?.latest).toMatchObject({sequence:2,reason:'matched',execution:{status:'pending'}})
+  if (mode==='after-commit') {
+    await poll(11)
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  } else actions=actions.slice(0,1)
+  advance(16_000)
+  await page([two])
+  await poll(debounceMs+1)
+  expect(dispatch).toHaveBeenCalledTimes(mode==='after-commit'?2:1)
+  // A revoked native action cannot silently revert into a plain follow-up.
+  if (mode==='before-commit') {
+    advance(31_000)
+    await page([two])
+    expect((await f.history()).events).toHaveLength(2)
+    await poll(debounceMs+1)
+    expect(dispatch).toHaveBeenCalledOnce()
+  }
+})
+
+it.each(['latest-withdrawn','frozen-tail'] as const)('retains independent reaction evidence on %s',async mode=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents,start}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  await edit({...rule,event:'reaction',triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'Private.'}]}})
+  const click=(parentId:string)=>message('click-'+parentId,{kind:'other',text:'',senderId:self,parentId,automationEvent:'reaction',automationKey:'STAR'})
+  const one=message('a',{automationEvent:'group',threadId:'topic'})
+  if(mode==='latest-withdrawn'){
+    let actions=[click('a')]
+    advance(1)
+    const two=message('b',{automationEvent:'group',threadId:'topic'})
+    actions.push(click('b'))
+    reactionEvents.mockImplementation(async (_source,ids)=>({cursor:null,more:false,events:actions.filter(e=>ids.includes(e.parentId!))}))
+    await page([one,two])
+    const first=(await preview(f,{event:'reaction',key:'STAR'}))?.latest
+    expect(first).toMatchObject({sequence:2,reason:'matched',execution:{status:'pending'}})
+    actions=actions.slice(0,1)
+    await poll(11)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    const latest=(await preview(f,{event:'reaction',key:'STAR'}))?.latest
+    const hits=await f.host.automationHooks.call('automation.hits',{target,receiptId:first!.receiptId!},person)
+    expect(hits.items.map(hit=>hit.sequence)).toEqual([1])
+    expect(latest).toMatchObject({sequence:2,reason:'withdrawn'})
+    expect(latest?.receiptId).toBeUndefined()
+  } else {
+    reactionEvents.mockImplementation(async (_source,ids,cursor)=>{
+      if(cursor==='obsolete') throw new Error('unconfirmed continuation')
+      return ids.includes('b')?{events:[],cursor:null,more:false}:{events:[],cursor:'obsolete',more:true}
+    })
+    await page([one])
+    expect(reactionEvents.mock.calls[0]![1]).toEqual(['a'])
+    f.reopen();start()
+    for (let i=0;i<12;i++) {advance(16_000);await page([message(i?'new'+i:'b',{automationEvent:'group'})])}
+    expect(reactionEvents.mock.calls.some(c=>c[2]==='obsolete')).toBe(true)
+    const checked=reactionEvents.mock.calls.findIndex(c=>c[1].includes('b'))
+    expect(checked).toBeGreaterThan(0)
+    expect(reactionEvents.mock.calls.slice(checked+1).some(c=>c[2]==='obsolete')).toBe(true)
+    expect(dispatch).not.toHaveBeenCalled()
+  }
+})
+
+it('does not apply a late reaction read or an earlier warning after collection is switched off and on',async()=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  const policy=(continuous:boolean)=>f.host.owner.call('context.source',{source,enabled:true,continuous,retention:'full'},person)
+  await policy(true)
+  await edit({...rule,event:'reaction',triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'Review privately.'}]}})
+  const original=message('a',{automationEvent:'group'})
+  reactionEvents.mockRejectedValueOnce(new Error('Connection lost'))
+  await page([original])
+  const sample={event:'reaction' as const,key:'STAR'}
+  expect((await preview(f,sample))?.outcome).toBe('unconfirmed')
+  advance(16_000)
+  const entered=Promise.withResolvers<void>()
+  const release=Promise.withResolvers<void>()
+  const click=message('a-star',{parentId:'a',senderId:self,kind:'other',text:'',automationEvent:'reaction',automationKey:'STAR'})
+  reactionEvents.mockImplementationOnce(async()=>{entered.resolve();await release.promise;return {events:[click],cursor:null,more:false}})
+  const read=page([original])
+  await entered.promise
+  await policy(false)
+  expect((await preview(f,sample))?.outcome).toBe('collection-required')
+  advance(10)
+  await policy(true)
+  const restarted=await f.host.automationHooks.call('automation.hooks',{...address,preview:sample},person)
+  expect(restarted.hooks[0]!.rules![0]!.issue).toBeUndefined()
+  expect(restarted.preview?.outcome).toBe('unconfirmed')
+  release.resolve()
+  await read;await poll(11)
+  expect(dispatch).not.toHaveBeenCalled()
+  expect((await f.history()).events).toEqual([])
+})
+
+it('keeps an active observation on the original grant when only a historical backfill is cancelled',async()=>{
+  const {f,edit,page,poll,dispatch,advance,collect,reactionEvents}=live(false,undefined,false,true)
+  const policy={source,enabled:true,retention:'full' as const,continuous:true}
+  await f.grant()
+  await f.host.owner.call('context.source',policy,person)
+  await edit({...rule,event:'reaction',triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'Review privately.'}]}})
+  const anchor=message('a',{automationEvent:'group'})
+  const click=message('a-star',{parentId:'a',senderId:self,kind:'other',text:'',automationEvent:'reaction',automationKey:'STAR'})
+  reactionEvents.mockResolvedValue({events:[click],cursor:null,more:false})
+  await page([anchor]);await poll(11)
+  const receipt=(await f.history()).events[0]!
+  expect(receipt.execution?.status).toBe('accepted')
+  const range={from:1000,to:3000}
+  collect.mockResolvedValueOnce({events:[],more:true,cursor:'older'})
+  const saved=await f.host.owner.call('context.collect',{source,range},person)
+  await f.host.owner.call('context.source',{...policy,cancelRange:range,expectedRevision:saved.revision},person)
+  advance(16_000)
+  await page([message('reply',{parentId:'a',automationEvent:'group'})]);await poll(11)
+  expect(dispatch).toHaveBeenCalledTimes(2)
+  expect((await f.history()).events[0]!.execution).toMatchObject({status:'accepted',following:receipt.id})
 })

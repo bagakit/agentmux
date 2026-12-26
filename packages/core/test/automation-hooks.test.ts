@@ -245,3 +245,24 @@ it('keeps follow-up pagination on distinct root receipts and documents both CLI 
   expect(agentMuxCommandHelp('automation.matter','full')).toContain('propose')
   expect(agentMuxModuleSkill('automation')).toContain('Private follow-ups and commitments')
 })
+
+it('confines preview to one saved subscription and validates exact input, rule, decision and original receipt facts',()=>{
+  const sample={event:'reaction' as const,key:'STAR'}
+  const query={target,subscriptionId:'alpha',preview:sample}
+  expect(request('automation.hooks',query)).toEqual(query)
+  expect(agentMuxCommandHelp('automation.hooks','full')).toContain('preview')
+  for (const fields of [{subscriptionId:undefined},{after:'x'},{preview:{event:'reaction'}},
+    {preview:{...sample,senderId:'someone'}},{preview:{...sample,execute:true}},{preview:{event:'mention',key:'!'}}])
+    expect(()=>request('automation.hooks',{...query,...fields})).toThrow()
+  const execution={revision:2,event:'reaction',count:1,destination:{kind:'mote'},status:'pending'}
+  const latest={revision:2,sequence:9,at:20,key:'STAR',reason:'matched',receiptId:1,execution}
+  const saved={...applied,context:{receiving:true,read:'full',retention:'full',archive:false},rules:[{
+    event:'reaction',revision:2,prompt:'Read privately',debounceMs:0,maxWaitMs:1000,destination:{kind:'mote'},enabled:true,
+    triage:{followUpMs:0,shortcuts:[{key:'STAR',prompt:'Note'}]}}]}
+  const page={hooks:[saved],next:null,preview:{ruleEvent:'reaction',outcome:'match',latest}}
+  expect(receipt('automation.hooks',page,query)).toEqual(page)
+  for(const change of [{revision:1},{sequence:0},{reason:'other'},{reason:'before-start'},{receiptId:0},
+    {execution:{...execution,event:'direct'}},{body:'private'}])
+    expect(()=>receipt('automation.hooks',{...page,preview:{...page.preview,latest:{...latest,...change}}},query)).toThrow()
+  expect(()=>receipt('automation.hooks',page,{target})).toThrow()
+})
