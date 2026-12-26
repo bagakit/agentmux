@@ -1,4 +1,5 @@
-import { AgentMuxError, connectAgentMuxRpc, type AgentMuxRpcCallContext, type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
+import { openNativeDeviceConnection } from '@agentmux/host/native-paired-routes'
+import { AgentMuxError, type AgentMuxRpcCallContext, type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
 import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { deviceAccessKeyFingerprint } from '@agentmux/relay/gateway'
@@ -34,12 +35,6 @@ export async function nativeMeshAccessFingerprint(signal: AbortSignal) {
   return deviceAccessKeyFingerprint(exportPublicKey(key.publicKey))
 }
 
-export async function openNativeMeshSpaceConnection(offer: AgentMuxRpcResult<'mesh.group.link'>['offer'], signal: AbortSignal) {
-  const key = await loadNativeRelayClientKeyPair({ createIfMissing: false, signal })
-  signal.throwIfAborted()
-  return await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer }, relayKeyPair: key })
-}
-
 function mismatch() {
   return new AgentMuxError('This Space belongs to a different original Runtime. Reopen it from the correct device.', 'RUNTIME_OWNER_MISMATCH')
 }
@@ -49,7 +44,7 @@ export class MeshSpaceConnections {
   private readonly entries = new Map<string, Connection>()
   private generation = 0
 
-  constructor(private readonly open: OpenConnection, private readonly openSaved = openNativeMeshSpaceConnection) {}
+  constructor(private readonly open: OpenConnection, private readonly openSaved = openNativeDeviceConnection) {}
 
   private async borrow(source: SpaceConnection, signal?: AbortSignal) {
     signal?.throwIfAborted()

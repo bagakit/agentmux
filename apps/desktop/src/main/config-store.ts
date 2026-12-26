@@ -1,3 +1,4 @@
+import { workbenchProfile } from '@agentmux/host/workbench-profile'
 import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { parseFocusProjects } from '../shared/focus-project-preferences.js'
 import { readMeshLocation } from '../shared/mesh-map-locations.js'
@@ -1106,7 +1107,7 @@ function retiredConfigReplacement(raw: unknown): AppConfig {
 export class ConfigStore {
   private saveTail: Promise<void> = Promise.resolve()
 
-  constructor(private readonly path = join(app.getPath('userData'), 'agentmux.config.json')) {}
+  constructor(private readonly path = workbenchProfile(app.getPath('userData')).configuration) {}
 
   /**
    * 这份配置在盘上的位置，用来在启动失败的对话框里告诉用户去哪里看。

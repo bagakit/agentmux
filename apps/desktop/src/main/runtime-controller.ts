@@ -3,7 +3,8 @@ import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
 import { runtimeReadInterrupted, selectRuntimeRead } from '@agentmux/core/observation-read'
 import { connectHostedHistoryReader } from '@agentmux/core/hosted'
-import { type SavedDeviceRoute, MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
+import { openNativeDeviceConnection } from '@agentmux/host/native-paired-routes'
+import { type SavedDeviceRoute, MeshSpaceConnections, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
@@ -511,7 +512,7 @@ const agentInputRun = (route: ResolvedAgentInputTarget) => route.kind === 'confi
 export class RuntimeController {
   private readonly meshSpace = new MeshSpaceConnections(async ({ domain, ...device }, signal) => {
     const { offer } = await this.callOriginalCore('local', 'mesh.group.link', { domain, networkId: domain, ...device }, { signal })
-    return await openNativeMeshSpaceConnection(offer, signal)
+    return await openNativeDeviceConnection(offer, signal)
   })
   private readonly hosts = new Map<string, RuntimeHost>()
   private readonly toolkitRuns = new Map<string, (event: AgentMuxClientEvent) => void>()

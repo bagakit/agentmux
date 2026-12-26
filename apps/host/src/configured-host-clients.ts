@@ -1,3 +1,4 @@
+import { profilePairedRoutes } from './native-paired-routes.js'
 import { watch, type FSWatcher } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute } from 'node:path'
@@ -8,6 +9,7 @@ import { parseHostConfigurations, type LocalHostConfig, type SshHostConfig } fro
 type Lease = { config: SshHostConfig; client: AgentMuxSshHostedClient }
 /** Read the original application configuration; own only these SSH consumer leases. */
 export function configuredHostClients(path: string | undefined) {
+  const pairedRoutes = profilePairedRoutes(path)
   const leases = new Map<string, Lease>()
   const listeners = new Set<() => void>()
   const changed = () => { for (const listener of listeners) { try { listener() } catch (error) {
@@ -79,7 +81,8 @@ export function configuredHostClients(path: string | undefined) {
           if (!accepted()) return
           previous.client.setRemoteCommand(config.remoteCommand); previous.config = config; retryDelay = 1000
         } else {
-          const client = await connectSshAgentMux({ expectedRuntimeId: runtimeId, waitForReady: false, target: { ...config, hostId: config.id } })
+          const client = await connectSshAgentMux({ expectedRuntimeId: runtimeId, waitForReady: false,
+            ...(pairedRoutes && { pairedRoutes }), target: { ...config, hostId: config.id } })
           await pending
           if (!accepted()) { await client.dispose(); return }
           leases.set(config.id, { config, client }); changed()

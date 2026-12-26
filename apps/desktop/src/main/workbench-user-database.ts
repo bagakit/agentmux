@@ -2,16 +2,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, unlinkSync } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
+import { openWorkbenchDatabase, readWorkbenchWitness, savedWorkbenchFields, workbenchApplicationId,
+  workbenchUnavailable as unavailable, workbenchUserDatabasePath, workbenchVersion } from '@agentmux/host/workbench-profile'
+import { meshDeviceMapId, readMeshDeviceLink, savedDeviceRoutes } from '@agentmux/host/mesh-device-link'
 import { durableWriteFile, DurableWriteError } from '@agentmux/core/durable-write'
 import { snapshotRecoverySqlite } from '@agentmux/core/storage-recovery'
 import { composerDraftFields, parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible, type WorkbenchUserStateDelta,
   type WorkbenchInputArchivePage, type WorkbenchInputArchiveQuery, type WorkbenchInputQueueDelta, type WorkbenchUserStateReceipt } from '../shared/workbench-user-state.js'
 import { holdRecoveredLaunchRequests, recoveryUnavailable } from './workbench-recovery-restore.js'
-import { meshDeviceMapId, readMeshDeviceLink } from '../shared/mesh-device-link.js'
+
+export { workbenchUserDatabasePath }
 
 type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchUserStateDelta }
@@ -19,13 +22,10 @@ export type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft' | 'sourceSe
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
 type Commit = Metadata & { fileStamp: string }
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
-const applicationId = 0x414d5857
-const version = 1
 const object = (value: unknown): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value)
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const issue = (message: string, code: string) => Object.assign(new Error(message), { code })
-const unavailable = () => issue('The original Desktop database is missing or has changed. Restore its original data before saving.', 'WORKBENCH_USER_DATABASE_UNAVAILABLE')
 const invalid = () => issue('Desktop user state must have the original document and input queue request shape. Original data is retained.', 'WORKBENCH_USER_STATE_INVALID')
 const operationKey = (id: string) => 'operation:' + id
 
@@ -53,10 +53,6 @@ export function decodeWorkbenchUserState(value: unknown): Document {
   return parsed as Document
 }
 
-export function workbenchUserDatabasePath(path: string): string {
-  return extname(path) === '.json' ? path.slice(0, -'.json'.length) + '.sqlite' : path + '.sqlite'
-}
-
 async function syncFile(path: string): Promise<void> {
   const file = await open(path, 'r')
   try { await file.sync() } finally { await file.close() }
@@ -75,8 +71,8 @@ function transaction<T>(database: DatabaseSync, change: () => T, mode: 'immediat
 }
 
 function createSchema(database: DatabaseSync, incarnation: string): void {
-  database.exec(`PRAGMA application_id = ${applicationId};
-    PRAGMA user_version = ${version};
+  database.exec(`PRAGMA application_id = ${workbenchApplicationId};
+    PRAGMA user_version = ${workbenchVersion};
     CREATE TABLE metadata (
       id INTEGER PRIMARY KEY CHECK(id = 1), incarnation TEXT NOT NULL, content_digest TEXT NOT NULL, size_bytes INTEGER NOT NULL, archive_receipt TEXT
     ) STRICT;
@@ -103,17 +99,9 @@ function metadata(database: DatabaseSync): Metadata {
 }
 
 function databaseAt(path: string, incarnation?: string, readOnly = false): DatabaseSync {
-  const url = pathToFileURL(path)
-  url.searchParams.set('mode', readOnly ? 'ro' : 'rw')
-  const database = new DatabaseSync(url, { readOnly })
-  try {
-    database.exec('PRAGMA busy_timeout = 0; PRAGMA trusted_schema = OFF')
-    if (!readOnly) database.exec('PRAGMA synchronous = EXTRA')
-    if (database.prepare('PRAGMA application_id').get()?.application_id !== applicationId ||
-        database.prepare('PRAGMA user_version').get()?.user_version !== version ||
-        incarnation !== undefined && metadata(database).incarnation !== incarnation) throw unavailable()
-    return database
-  } catch (error) { database.close(); throw error }
+  return openWorkbenchDatabase(path, readOnly, database => {
+    if (incarnation !== undefined && metadata(database).incarnation !== incarnation) throw unavailable()
+  })
 }
 
 function selectedRows(database: DatabaseSync, scope: string): JsonObject {
@@ -358,15 +346,7 @@ export class WorkbenchUserDatabase {
   }
 
   async acknowledged(): Promise<string | undefined> {
-    return this.incarnation ??= await this.readWitness()
-  }
-
-  private async readWitness(): Promise<string | undefined> {
-    let value: string
-    try { value = (await readFile(this.witness, 'utf8')).trim() }
-    catch (error) { if (missing(error)) return undefined; throw error }
-    if (!/^[a-f0-9-]{36}$/.test(value)) throw unavailable()
-    return value
+    return this.incarnation ??= await readWorkbenchWitness(this.witness)
   }
 
   private async confirm(incarnation: string): Promise<void> {
@@ -463,9 +443,7 @@ export class WorkbenchUserDatabase {
     const presence = await this.presence()
     let fields: JsonObject = {}
     if (presence === 'database') {
-      fields = await this.use(db => Object.fromEntries(db.prepare(
-        `SELECT name, body FROM document_rows WHERE scope = 'state' AND name IN (${names.map(() => '?').join(', ')})`
-      ).all(...names).map(row => [String(row.name), JSON.parse(String(row.body))])), true)
+      fields = await this.use(db => savedWorkbenchFields(db, names), true)
     } else if (presence === 'legacy') {
       if ((await lstat(this.legacyPath)).size > 4 * 1024 * 1024)
         throw issue('The legacy workbench exceeds the local diagnostic read budget.', 'DIAGNOSTIC_LEGACY_READ_LIMIT')
@@ -493,17 +471,8 @@ export class WorkbenchUserDatabase {
   /** Read only already paired endpoints bound to this original Runtime. An
    * unbound link or a draft can never supply an automatic connection. */
   async savedDeviceRoutes(runtimeId: string) {
-    const { fields: { meshDeviceLinks: links } } = await this.readSavedFields(['meshDeviceLinks'])
-    if (!object(links) || !Array.isArray(links.saved) || !object(links.bindings)) return []
-    const result: ReturnType<typeof readMeshDeviceLink>[] = []
-    for (const value of new Set(links.saved)) {
-      if (typeof value !== 'string') continue
-      try {
-        const route = readMeshDeviceLink(value), binding = links.bindings[meshDeviceMapId(route.offer)]
-        if (object(binding) && binding.runtimeId === runtimeId) result.push(route)
-      } catch { /* An unreadable link remains visible in meshDiagnosticSettings. */ }
-    }
-    return result
+    const { fields } = await this.readSavedFields(['meshDeviceLinks'])
+    return savedDeviceRoutes(fields.meshDeviceLinks, runtimeId)
   }
 
   async meshDiagnosticSettings() {
@@ -580,7 +549,7 @@ export class WorkbenchUserDatabase {
   async create(value: string, document: Document, source?: { legacy: string } | { rebuild: () => Promise<void> }): Promise<Commit> {
     const original = source && 'legacy' in source ? source.legacy : undefined
     const rebuild = source && 'rebuild' in source ? source.rebuild : undefined
-    const incarnation = rebuild ? await this.readWitness() : undefined
+    const incarnation = rebuild ? await readWorkbenchWitness(this.witness) : undefined
     const candidate = this.path + '.' + randomUUID() + '.candidate'
     const witnessCandidate = rebuild && incarnation === undefined ? candidate + '.identity' : undefined
     let published = false
@@ -607,7 +576,7 @@ export class WorkbenchUserDatabase {
       }
       if (rebuild) {
         await rebuild()
-        if (await this.readWitness() !== incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
+        if (await readWorkbenchWitness(this.witness) !== incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
       }
       const candidateStamp = this.fileStamp(candidate)
       // The candidate is complete before publication, and a competing
@@ -626,7 +595,7 @@ export class WorkbenchUserDatabase {
             })
             await this.syncDirectory(dirname(this.path))
           }
-          if (await this.readWitness() !== result.incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
+          if (await readWorkbenchWitness(this.witness) !== result.incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
         } catch (error) {
           // The caller still holds the original writer queue. Withdraw only
           // our unchanged blank inode so the returned witness can recover.

@@ -35,6 +35,18 @@
     "@types/luxon": "3.7.6"
   },
   "exports": {
+    "./mesh-device-link": {
+      "types": "./dist/mesh-device-link.d.ts",
+      "import": "./dist/mesh-device-link.js"
+    },
+    "./workbench-profile": {
+      "types": "./dist/workbench-profile.d.ts",
+      "import": "./dist/workbench-profile.js"
+    },
+    "./native-paired-routes": {
+      "types": "./dist/native-paired-routes.d.ts",
+      "import": "./dist/native-paired-routes.js"
+    },
     "./project-appearance": {
       "types": "./dist/project-appearance.d.ts",
       "import": "./dist/project-appearance.js"

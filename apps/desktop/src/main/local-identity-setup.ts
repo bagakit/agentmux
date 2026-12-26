@@ -1,3 +1,4 @@
+import { workbenchProfile } from '@agentmux/host/workbench-profile'
 import { localMeshIdentityNamespace } from './local-mesh-namespace.js'
 import { lstat, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -23,7 +24,7 @@ export function localMeshIdentity(originalUserData: string, installed = false) {
     if (!prepared || prepared.socketPath !== scope.socketPath || prepared.runtimeId !== runtimeId ||
       (retry && prepared.configuration.installedHost?.issue !== undefined)) {
       prepared = { socketPath: scope.socketPath, runtimeId, configuration: desktopHostConfiguration(
-        join(scope.profile, 'agentmux.config.json'), join(scope.profile, 'connectors'), installed, scope.environment
+        workbenchProfile(scope.profile).configuration, join(scope.profile, 'connectors'), installed, scope.environment
       ) }
     }
     return prepared.configuration

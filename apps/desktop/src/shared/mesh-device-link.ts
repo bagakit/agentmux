@@ -1,4 +1,4 @@
-import { parseConnectionLinkUrl, parseConnectionOfferUrl } from '@agentmux/relay/offer'
+import { parseConnectionLinkUrl } from '@agentmux/relay/offer'
 import type { NodeIdentity } from '@agentmux/core/node-publishing'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 
@@ -25,18 +25,4 @@ export function readPinnedMeshDeviceLink(input: string) {
   return link?.kind === 'pin' && url.pathname === '/' ? { url: url.href, pin: link.pin, endpoint: url.host } : undefined
 }
 
-/** A gateway issues a complete endpoint offer at its own advertised origin. */
-export function readMeshDeviceLink(input: string) {
-  const url = new URL(input.trim())
-  const offer = parseConnectionOfferUrl(url.href)
-  if (!offer || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search ||
-      url.pathname !== '/' || url.host !== offer.relay.endpoint || (url.protocol === 'https:') !== offer.relay.useTls) {
-    throw new Error('Paste the complete access link issued by the gateway.')
-  }
-  return { url: url.href, offer }
-}
-
-/** Endpoint identity is independent of its path through a gateway. */
-export function meshDeviceMapId(offer: { serverId: string; daemonPublicKeyB64: string }) {
-  return 'device:' + JSON.stringify([offer.serverId, offer.daemonPublicKeyB64])
-}
+export { meshDeviceMapId, readMeshDeviceLink } from '@agentmux/host/mesh-device-link'

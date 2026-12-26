@@ -13,7 +13,8 @@ import { RendererUpdates } from './renderer-updates.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import { openNativeMeshSpaceConnection } from './mesh-space-connections.js'
+import { nativePairedRoutes } from '@agentmux/host/native-paired-routes'
+import { workbenchProfile } from '@agentmux/host/workbench-profile'
 import { app, BrowserWindow, crashReporter, dialog, Menu, nativeTheme, shell, webContents, webFrameMain } from 'electron'
 import { resolveTheme } from '@agentmux/client-ui/theme'
 import { AgentMuxFileAgentSessionStore, defaultAgentMuxControlSocketPath, prepareProcessEnvironmentFromLoginShell, loginShellEnvironmentWarning } from '@agentmux/core'
@@ -115,7 +116,7 @@ function startPrimaryInstance(): void {
   const loadedPackage = readLoadedPackageIdentity(join(import.meta.dirname, '../../package-identity.json'))
   const clientIncidents = new ClientIncidentArchive(join(app.getPath('userData'), 'client-incidents'))
   // One application lifetime owns writes across Window/IPC reconstruction.
-  const workbenchUserState = new WorkbenchUserStateStore(join(app.getPath('userData'), 'workbench-user-state.json'))
+  const workbenchUserState = new WorkbenchUserStateStore(workbenchProfile(app.getPath('userData')).workbench)
   const workbenchWindowStore = new WorkbenchWindowStore(join(app.getPath('userData'), 'workbench-windows.json'))
   const workbenchCloseOwner = new WorkbenchCloseOwner(workbenchUserState)
   const storageRecoveryExports = new DesktopStorageRecoveryExports(workbenchUserState.path + '.recovery-exports',
@@ -150,7 +151,7 @@ function startPrimaryInstance(): void {
   const pairedRoutes = (runtimeId: string) => workbenchUserState.savedDeviceRoutes(runtimeId)
   const connectHost = configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
     ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged,
-    async runtimeId => (await pairedRoutes(runtimeId)).map(({ offer }) => signal => openNativeMeshSpaceConnection(offer, signal)))
+    nativePairedRoutes(pairedRoutes))
   const runtime = new RuntimeController(
     sessionStore, connectHost, scratchTopics, undefined, pairedRoutes
   )
