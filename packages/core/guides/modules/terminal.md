@@ -1,12 +1,38 @@
 ---
-summary: "Raw Terminal creation, observation, control and recovery"
-roles: "Authorized workface creation; person/device raw observation and control"
-when: "Open a terminal after inspecting its intended workface"
+summary: "Mounted project requests, Terminal creation, observation, control and recovery"
+roles: "Managed Agent requests, local user review, authorized creation and person/device control"
+when: "Request or review a mounted project Terminal, or work with an existing Terminal"
 ---
 
 # terminal
 
 <!-- amux:content -->
+For a new interactive Terminal in a mounted project, use the source machine's
+Desktop. Never redirect these commands to a remote --endpoint or --source-host.
+The managed Agent copies the full projected Region ID and source.runtimeId from
+app inspect and chooses one operation ID. Supply a simple program name without
+a path, arguments or shell syntax. Requesting starts nothing.
+
+amux terminal mounted request --region REGION --runtime RUNTIME --program PROGRAM --operation-id OP
+amux terminal mounted inspect --operation-id OP
+
+Only the requesting Agent and the authenticated local Unix user can inspect.
+The user must independently inspect the same OP on the source machine and
+verify the requester, full target, project directory and program. Only that
+user can review. Copy requestDigest from the inspected request. To decline,
+use reject. To authorize one new Tab under existing device permissions,
+replace reject with approve.
+
+amux terminal mounted review --operation-id OP --request-digest DIGEST --decision reject
+
+Read state on the original operation. pending awaits a decision, executing
+records an exclusive start claim without a final receipt, rejected records
+a refusal and unconfirmed
+leaves the outcome unknown. started confirms the original Run and Tab only.
+programReadiness stays unknown even when a Terminal was created. The program
+may be missing, may exit or may need sign-in. No raw Terminal access is granted.
+After an uncertain response, inspect the same OP without replaying either action.
+
 For an existing raw Terminal, use its original Host, persistent Native Runtime and
 Run from the creation/recovery receipt. Read terminal inspect --help, then:
 

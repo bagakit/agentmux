@@ -81,6 +81,16 @@ Agent 能用本产品既有 CLI 打开文件／Editor、切换 Region 展示模�
 - 只读模式查询与观察不触发读取、diff、持久写、refresh、Launcher 预热或生命周期。操作回执分别给出已应用、未确认和真实 save 事实；掉回执不能按未执行自动重放，尤其交换不能再执行一次。保存失败保已应用工作面与健康内容，持续服务窗说明哪步失败、当前状态和恢复动作；flush request 不能冒充磁盘 ACK。
 - 普通进程重启先恢复原 File／Agent Region、Tab／group／布局与 Session 引用。Agent 展示偏好沿原持久 owner；File Region 模式沿原临时策略恢复到格式默认，不另建持久模式 Map。读取与握手失败保原面，不把缺快照当已关闭。现有内容的观测与消费成本只随相关实体／occurrences 增长，不读取全量终端输出或为无关会话增加工作。
 
+### 挂载项目的单次终端启动
+
+受管 Agent 可向来源机 Desktop 提议在已挂载项目中新开交互终端。用 `terminal mounted request`（`terminal.mounted.request`）提交完整投影 Region、预期原 Runtime、单个程序名和操作 ID。原 Core 核实请求 Session 与 Run。Desktop 经当前挂载连接核对原 owner、成员、Zone、工作区和目录。请求只保存提议，不能指定路径、参数、环境或终端输入。
+
+来源机用户在自己的本机 Unix 控制台执行 `terminal mounted inspect`（`terminal.mounted.inspect`），独立核对申请者、实际机器、项目目录和程序名。用结果中的 `requestDigest` 和原操作 ID 执行 `terminal mounted review`（`terminal.mounted.review`），选择 `approve` 或 `reject`。只接受原本机 Unix 用户主体的单独决定。受管调用者、委派路由和远端通道不能批准。本机用户主体不提供额外的真人在场证明。
+
+批准时复核原目标，在原设备已有权限内仅创建约定的新标签和 Run。目标变化时保留申请，拒绝后不改判。每个操作按 ID 保存一份申请和至多一份决定，随原 Desktop 资料保留，用于核对和防止重复启动。读取不枚举历史。申请 Run 和本机用户均可查询。失去确认时只核对原创建与位置，不补发。已有终端、受管创建权限与消息信任均不变。
+
+`pending` 表示待决定，`rejected` 表示已拒绝，`executing` 表示已取得单次执行权、尚无最终回执，`unconfirmed` 表示结果未确认。`started` 只确认原 Run 和标签已创建。`programReadiness` 为 `unknown`，程序可能缺失、退出或等待登录。不能据此认定提供商或交互程序可用。
+
 ## 自举：在 AgentMux 里开一个 Agent 优化 AgentMux
 
 目标是在 AgentMux 里开一个 Agent 调试和优化 AgentMux 本身：它要能快速操作 AgentMux，而不是只靠 Computer Use 点击界面；操作之后能取得相关元信息和截图来加速迭代。用户提醒这对代码架构的挑战较高，需要深思熟虑。
