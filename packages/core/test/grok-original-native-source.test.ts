@@ -11,6 +11,7 @@ import { observeGrokSessionStatus, readGrokPromptExecutionEvidence, readGrokTerm
 import * as nativeProcess from '../src/agent-native-process.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
 import * as nativeHistory from '../src/native-jsonl-history-reader.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 const NATIVE = 'native-current', TURN = 'turn-current'
 let event = 0
@@ -304,9 +305,9 @@ it('cancelling original native source qualification cannot grant an outcome or r
 })
 
 it('the actual OS witness reaches public Core and CLI; the Host defers a marker-only cut and consumes its original confirmed result', async () => {
-  const [{ rpcOwnerFixture }, { AgentMuxRpcService }, { ObjectCliProbe }, { runSourceObjectCli }, { createGoalRuntime },
+  const [{ AgentMuxRpcService }, { ObjectCliProbe }, { runSourceObjectCli }, { createGoalRuntime },
     { ContinuousProgressLoopManager }, { deliverContinuousProgress }] = await Promise.all([
-      import('./helpers/public-rpc-owner.js'), import('../src/public-rpc-service.js'), import('./helpers/object-cli-rpc.js'),
+      import('../src/public-rpc-service.js'), import('./helpers/object-cli-rpc.js'),
       import('./helpers/source-object-cli.js'), import('../../../apps/host/src/goal-runtime.js'),
       import('../../../apps/host/src/continuous-progress-loop-manager.js'), import('../../../apps/host/src/continuous-progress-delivery.js')
     ])
@@ -328,9 +329,11 @@ it('the actual OS witness reaches public Core and CLI; the Host defers a marker-
   const cli = await runSourceObjectCli(['--endpoint', 'unix:' + probe.socketPath, 'agent', 'inspect', '--session', 'recipient'], probe.environment())
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.status.observation.semantic).toBe('idle')
-  let clock = Date.now(), records: any[] = []
+  const { ContinuousProgressLoopStore } = await import('../../../apps/host/src/continuous-progress-loop-store.js')
+  const store = new ContinuousProgressLoopStore(join(core.root, 'loops.json'))
+  let clock = Date.now()
   const runtime = createGoalRuntime({ clients: core.coreClients, checkIn: async () => ({ known: false, reason: 'not used' }) })
-  const manager = new ContinuousProgressLoopManager({ load: async () => records, save: async (next: any[]) => { records = structuredClone(next) } } as any,
+  const manager = new ContinuousProgressLoopManager(store,
     (...args) => deliverContinuousProgress(runtime, ...args), () => clock,
     (loop, tick, now, signal) => runtime.observeContinuousProgress(loop, tick, now, signal), runtime)
   close.push(() => manager.stop())
@@ -364,7 +367,7 @@ it('the actual OS witness reaches public Core and CLI; the Host defers a marker-
 })
 
 it('two independent OS Core owners reacquire the same original writable source without retained environment or locator', async () => {
-  const [{ rpcOwnerFixture }, { runSourceObjectCli }] = await Promise.all([import('./helpers/public-rpc-owner.js'), import('./helpers/source-object-cli.js')])
+  const { runSourceObjectCli } = await import('./helpers/source-object-cli.js')
   const core = await rpcOwnerFixture(['recipient'], undefined, () => ({ providerId: 'grok', executorId: 'grok' }))
   close.push(core.close)
   const f = await source(undefined, core.root), processId = await writer(f.events)
