@@ -7,7 +7,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { editGoalDraft } from '../src/renderer/src/lib/goal-edit-drafts'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { useAppStore } from '../src/renderer/src/store'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { chooseGoalSection, copyOriginalGoalLink, goalOutlineTrigger, openGoalMenu, pressGoalMenuKey } from './helpers/goal-reading-menu'
 import { chooseField } from './helpers/selection-field'
 
@@ -50,12 +50,12 @@ it('the mounted workspace tracks explicit reading and manual scroll without repl
   const detail = measure()
   const trigger = goalOutlineTrigger(detail)
   expect(trigger.closest('.goals-detail__toolbar')).not.toBeNull()
-  expect(selected()).toBe('Jump to section: Execution plan')
+  expect(selected()).toBe('Jump to section: Goal overview')
   expect(detail.querySelectorAll('[data-goal-outline-trigger]')).toHaveLength(1)
   const menu = await openGoalMenu(trigger)
   expect([...menu.querySelectorAll('[data-goal-destination]')].map(item => item.textContent?.trim()))
     .toEqual(['Execution plan', 'Goal overview', 'Execution records', 'Activity'])
-  expect(menu.querySelector('[aria-current="location"]')?.getAttribute('data-goal-destination')).toBe('plan')
+  expect(menu.querySelector('[aria-current="location"]')?.getAttribute('data-goal-destination')).toBe('overview')
   await pressGoalMenuKey(menu, 'Escape')
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
   expect(detail.scrollTop).toBe(0)
@@ -83,7 +83,7 @@ it('the mounted workspace tracks explicit reading and manual scroll without repl
   await scroll(detail, 1000)
   expect(selected()).toBe('Jump to section: Goal overview')
   await scroll(detail, 0)
-  expect(selected()).toBe('Jump to section: Execution plan')
+  expect(selected()).toBe('Jump to section: Goal overview')
   expect(dom.container.querySelector('[aria-label="Goal description"]')).toBe(editor)
   expect(dom.container.querySelector('[data-goal-reading-section="plan"]')).toBe(plan)
   expect(useAppStore.getState().goalEditDrafts[goal.id]?.description?.value).toBe('Keep the unsaved original draft.  ')
@@ -114,7 +114,7 @@ it('keeps a chosen plan current when brief and plan share a row and marks a visi
   await scroll(detail, 800)
   expect(selected()).toBe('Jump to section: Activity')
   await scroll(detail, 0)
-  expect(selected()).toBe('Jump to section: Execution plan')
+  expect(selected()).toBe('Jump to section: Goal overview')
 })
 
 it('the exact original plan entry sets the reading signal without moving focus, and copying keeps owner addresses', async () => {
@@ -168,4 +168,107 @@ it('omits empty Execution records for ended Goals with no work and keeps one sol
   await dom.render(<GlobalBoardSurface />)
   const primaries = [...dom.container.querySelectorAll<HTMLButtonElement>('.goals-detail .primary-button')].map(el => el.textContent?.trim())
   expect(primaries).toEqual(['Accept and finish'])
+})
+
+const handoffGoal = (): DemandRecord => ({
+  ...record(), closureBasis: 'verified-basis', supervisorSessionId: 'owner',
+  closeoutHandoff: { operationId: 'original-handoff', basis: 'verified-basis', hostId: 'local', agentSessionId: 'reviewer', delivery: 'unconfirmed' },
+  alignment: { summary: 'Agreed outcome', revision: 2, confirmedAt: 2, openQuestions: [], criteria: [{ id: 'guide', text: 'Publish a guide' }] },
+  description: 'Full original notes\n\nFinal appendix with the earlier guide.',
+  activities: [{ id: 'old', kind: 'closure', message: 'Earlier copy at drafts/guide.md', createdAt: 1, actorId: 'former' }],
+  responsibility: { scope: 'original', observedAt: 1, supervisor: { hostId: 'local', agentSessionId: 'owner', runId: 'run-owner', state: 'ended', reason: 'Stopped' }, executions: [] }
+})
+
+async function showHandoff(goal: DemandRecord, recipient = composerSession('reviewer')) {
+  const owner = composerSession('owner')
+  const inspect = vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recipient, ...recipient.control, retiredRuns: [] } as Awaited<ReturnType<typeof api.sessions.creation>>)
+  const observe = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(recipient)
+  const responsibility = vi.spyOn(api.demands, 'delegation').mockResolvedValue({ goalId: goal.id, goalUpdatedAt: goal.updatedAt,
+    delegations: [], observations: [], responsibility: goal.responsibility!, diskDurability: 'confirmed' })
+  const request = vi.spyOn(useAppStore.getState(), 'requestDemandPmoTask').mockResolvedValue(null)
+  useAppStore.setState({ demands: { [goal.id]: goal }, selectedDemandId: goal.id, mainSurface: 'board',
+    sessions: [owner, recipient], agentNames: { owner: 'Riley', reviewer: 'Morgan' }, goalReadingEntry: null,
+    goalDiscussionRequests: { [JSON.stringify([goal.id, 'grounding'])]: { goalId: goal.id, mode: 'grounding', requestId: 'independent' } } })
+  await dom.render(<GlobalBoardSurface />)
+  return { inspect, observe, responsibility, request }
+}
+
+it('distinguishes previous delivery, owner and actual reviewer before sending anything, and opens the original sources', async () => {
+  const goal = handoffGoal()
+  const { inspect, observe, responsibility, request } = await showHandoff(goal, { ...composerSession('reviewer'), processState: 'exited' })
+  const intro = dom.container.querySelector('.goals-detail__intro')!
+  expect(intro.querySelector('[data-goal-owner-state="ended"]')?.textContent).toContain('Riley')
+  expect(intro.querySelector('[data-recipient-state="exited"]')?.textContent).toContain('Morgan')
+  expect(intro.textContent).toContain('No report for this round')
+  expect(intro.textContent).toContain('Goal confirmed')
+  expect(intro.textContent).toContain('Earlier copy at drafts/guide.md')
+  expect(intro.querySelector('[data-goal-open-report], .goals-evidence__open')).toBeNull()
+  expect(intro.querySelectorAll('.primary-button')).toHaveLength(1)
+  expect(dom.container.querySelector('[data-goal-grounding]')?.closest('details:not([open])')).toBeTruthy()
+  expect(dom.container.querySelector<HTMLDetailsElement>('.goal-plan-disclosure')?.open).toBe(false)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith('local', 'reviewer')
+  expect(observe).toHaveBeenCalledExactlyOnceWith(composerSession('reviewer').control)
+  expect(responsibility).toHaveBeenCalledExactlyOnceWith('goal.delegations', { goalId: goal.id })
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, ...Array.from({ length: 100 }, (_, index) => composerSession('other-' + index))] })))
+  expect(inspect).toHaveBeenCalledTimes(1)
+  await dom.click('[data-goal-open-brief]')
+  expect(dom.container.querySelector('.goals-intent__reading:not(.goals-intent__reading--clamped)')?.textContent).toContain('Final appendix')
+  await act(async () => button('View history').click())
+  expect(dom.container.querySelector('.goal-history[open] [data-goal-activity-kind="closure"]')?.textContent).toContain('drafts/guide.md')
+  await dom.click('.goal-owner-change summary')
+  await act(async () => button('Select owner').click())
+  expect(dom.container.ownerDocument.querySelector('[role="dialog"]')).toBeTruthy()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('keeps one check in flight after double click and preserves an uncertain operation across a detail reopen', async () => {
+  const goal = handoffGoal()
+  const { request } = await showHandoff(goal)
+  const fresh = vi.spyOn(useAppStore.getState(), 'refreshDemand').mockResolvedValue(undefined)
+  let fail!: (error: Error) => void
+  request.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+  const primary = () => dom.container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff] .primary-button')!
+  await act(async () => { primary().click(); primary().click() })
+  expect(primary().disabled).toBe(true)
+  expect(request).toHaveBeenCalledExactlyOnceWith(goal.id, 'closeout')
+  await act(async () => fail(new Error('Observation timed out')))
+  expect(fresh).toHaveBeenCalledWith(goal.id)
+  expect(primary().disabled).toBe(false)
+  expect(dom.container.querySelector('[data-recipient-state="online"]')?.textContent).toContain('Observation timed out')
+  await act(async () => useAppStore.setState({ selectedDemandId: null }))
+  await act(async () => useAppStore.setState({ selectedDemandId: goal.id }))
+  expect(useAppStore.getState().demands[goal.id]?.closeoutHandoff).toEqual(goal.closeoutHandoff)
+  expect(request).toHaveBeenCalledTimes(1)
+  await act(async () => useAppStore.setState({ demands: { [goal.id]: { ...goal, closeoutHandoff: { ...goal.closeoutHandoff!, delivery: 'confirmed' } } } }))
+  expect(primary()).toBeNull()
+  expect(dom.container.querySelector('[data-goal-closeout-handoff="confirmed"]')?.textContent).toContain('Open conversation')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+it.each([['working', 'busy'], ['disconnected', 'offline'], ['waiting', 'waiting']] as const)('keeps %s independent of unconfirmed delivery', async (state, label) => {
+  const recipient = composerSession('reviewer')
+  await showHandoff(handoffGoal(), { ...recipient, status: { ...recipient.status, state } })
+  expect(dom.container.querySelector('[data-goal-closeout-handoff="unconfirmed"]')?.getAttribute('data-recipient-state')).toBe(label)
+})
+
+it('never offers a previous report as current and opens exact evidence for the current one', async () => {
+  const { closeoutHandoff: _handoff, supervisorSessionId: _owner, ...base } = handoffGoal()
+  const report = { alignmentRevision: 1, submissionId: 'draft', acceptedAt: 1, summary: 'Original draft',
+    checks: [{ criterionId: 'guide', outcome: 'met' as const, note: 'Checked', evidence: ['https://example.invalid/guide'] }] }
+  const goal = { ...base, grounding: report }
+  useAppStore.setState({ demands: { [goal.id]: goal }, selectedDemandId: goal.id, mainSurface: 'board' })
+  await dom.render(<GlobalBoardSurface />)
+  const outcome = () => dom.container.querySelector('.goal-outcome')!
+  expect(outcome().textContent).toContain('Previous report')
+  expect(outcome().querySelector('.goals-evidence__open')).toBeNull()
+  const current = { ...report, alignmentRevision: 2, submissionId: 'current', acceptedAt: null, summary: 'Current guide' }
+  await act(async () => useAppStore.setState({ demands: { [goal.id]: { ...goal, grounding: current, acceptedResults: [report] } } }))
+  expect(outcome().textContent).toContain('Current report · Not accepted')
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  await dom.click('.goal-outcome .goals-evidence__open')
+  expect(open).toHaveBeenCalledExactlyOnceWith(current.checks[0]!.evidence[0])
+  await dom.click('[data-goal-open-report]')
+  expect(dom.container.querySelector('[data-goal-grounding-submission="current"] .goal-review__disclosure[open]')).toBeTruthy()
+  await dom.click('.goal-outcome details summary')
+  await vi.waitFor(() => expect(outcome().textContent).toContain('Original draft'))
 })

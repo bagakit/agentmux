@@ -4,6 +4,8 @@ import { relative } from 'node:path'
 import original from './vitest.goal-current-work.config.mts'
 
 const owner = 'apps/desktop/src/renderer/src/components/GoalDetail.tsx'
+const outcome = 'apps/desktop/src/renderer/src/components/GoalOutcome.tsx'
+const status = 'apps/desktop/src/renderer/src/lib/use-goal-recipient-status.ts'
 const outline = 'apps/desktop/src/renderer/src/components/GoalReadingOutline.tsx'
 const mutation = process.env.GOAL_DETAIL_READING_MUTATION || null
 const mutations = {
@@ -14,9 +16,10 @@ const mutations = {
   'missing-discussion-icon': ['<DiscussionIcon size={14} aria-hidden="true" />', ''],
   'properties-disclosure': ['<details className="goals-detail__properties"', '<details open className="goals-detail__properties"'],
   'empty-done-execution': ['(!goalConclusion(demand).closed && !goalWorkEnded(demand.status))', '!goalConclusion(demand).closed'],
-  'competing-review-primary': ['variant="secondary" onClick={() => revealGoalReview(readDefinition)}', "variant={reviewResults && !currentDelivery ? 'primary' : 'secondary'} onClick={() => revealGoalReview(readDefinition)}"]
+  'wrong-recipient': ['api.sessions.creation(hostId, agentSessionId)', "api.sessions.creation(hostId, 'wrong-agent')"],
+  'competing-review-primary': ['variant="secondary" onClick={onReport}', 'variant="primary" onClick={onReport}']
 } as const
-const mutationOwner = mutation === 'selected-reading' ? outline : owner
+const mutationOwner = mutation === 'selected-reading' ? outline : mutation === 'competing-review-primary' ? outcome : mutation === 'wrong-recipient' ? status : owner
 if (mutation && !(mutation in mutations)) throw Error('Unknown detail reading mutation')
 const sha = (source: string) => createHash('sha256').update(source).digest('hex')
 // Bind only the bridge segments relevant to this reading change; unrelated Store/peer work is outside this proof.
@@ -25,7 +28,7 @@ const segments: Record<string, [string, string]> = {
   'apps/desktop/src/renderer/src/components/GoalWorkArea.tsx': ['    <GoalDelegationWork', 'onRevealResults={onRevealResults} />'],
   'apps/desktop/src/renderer/src/components/GoalDelegationWork.tsx': ['const recordNodes = embedded ?', '    ...records.filter(record => record.key === focusedKey)']
 }
-const full = [owner, outline, 'apps/desktop/src/renderer/src/components/GoalProperties.tsx', 'apps/desktop/src/renderer/src/lib/goal-edit-drafts.ts', 'apps/desktop/src/renderer/src/styles/goal-reading.css']
+const full = [owner, outline, outcome, status, 'apps/desktop/src/renderer/src/components/GoalProperties.tsx', 'apps/desktop/src/renderer/src/lib/goal-edit-drafts.ts', 'apps/desktop/src/renderer/src/styles/goal-reading.css']
 export default { ...original, plugins: [...original.plugins ?? [], {
   name: 'actual-goal-detail-reading', enforce: 'pre' as const,
   transform(source: string, id: string) {

@@ -309,7 +309,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
   it('places the original open discussion action by no-report facts, without sending a verification request', async () => {
     useAppStore.setState({ demands: { one: goal('one', { alignment: { ...alignment, confirmedAt: _reshape_fixtureEpoch(0, 0, 3) } }) }, selectedDemandId: 'one' }); await mount()
     const section = dom.container.querySelector('[data-goal-result-state="missing"]')!
-    expect(section.closest('.goals-alignment')?.textContent).toContain('No report yet')
+    expect(dom.container.querySelector('.goal-outcome')?.textContent).toContain('No report for this round')
     expect(section.querySelector('.primary-button')).toBeNull()
     expect([...dom.container.querySelectorAll('[aria-label="Open discussion for Recover the work one"]')]).toHaveLength(1)
     await click('Open discussion for Recover the work one')

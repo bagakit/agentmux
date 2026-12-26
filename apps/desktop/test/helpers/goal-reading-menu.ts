@@ -18,7 +18,7 @@ export async function openGoalMenu(trigger: HTMLElement): Promise<HTMLElement> {
   return menu!
 }
 
-export async function chooseGoalSection(scope: ParentNode, section: 'plan' | 'overview' | 'activity') {
+export async function chooseGoalSection(scope: ParentNode, section: 'plan' | 'overview' | 'activity' | 'execution' | 'results') {
   const menu = await openGoalMenu(goalOutlineTrigger(scope))
   const item = menu.querySelector<HTMLElement>(`[data-goal-destination="${section}"]`)
   expect(item, `the original outline offers ${section}`).not.toBeNull()
