@@ -194,20 +194,21 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
 
 const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: request.index })
 
-// A reference can be defined before or after the row. Replacing either end
-// would also remove navigation that the caller did not identify by its path.
-function carriesReference(body: string, line: number) {
-  if (!body.includes(']:')) return false
+// A row must stand alone: even a bare path can be part of another link's
+// label, destination or title. Resolve spans and references in the same revision.
+function sharesNavigation(body: string, line: number) {
+  if (!body.includes(']:') && !body.includes('](')) return false
   const intersects = (node: Root | RootContent): boolean => {
     const span = node.position
     if (span && (span.start.line > line || span.end.line < line)) return false
+    if ((node.type === 'link' || node.type === 'image') && span?.start.line !== span?.end.line) return true
     return node.type === 'linkReference' || node.type === 'imageReference' || node.type === 'definition' ||
       ('children' in node && node.children.some(intersects))
   }
   return intersects(unified().use(remarkParse).parse(body))
 }
 
-// Inline and legacy paths are local to the row. Labels and titles are not destinations.
+// Resolve the single destination on a self-contained row, including legacy paths.
 function routesTo(row: string, path: string) {
   const linkStart = row.indexOf('](')
   if (linkStart !== row.lastIndexOf('](')) return false
@@ -313,7 +314,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
           else if (!siblings.delete(row)) return conflict('AMBIGUOUS_NAVIGATION')
         }
         if (siblings.size || hits !== Number(selected !== null)) return conflict('AMBIGUOUS_NAVIGATION')
-        if (selected !== null && carriesReference(index.content, rows.indexOf(selected) + 1))
+        if (selected !== null && sharesNavigation(index.content, rows.indexOf(selected) + 1))
           return conflict('AMBIGUOUS_NAVIGATION')
       }
       const source = hash(q.sourceRef), target = targets[0] ?? targetKeys(q, q.path)[0]!
