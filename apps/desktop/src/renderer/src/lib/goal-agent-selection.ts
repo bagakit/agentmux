@@ -1,3 +1,4 @@
+import { goalText } from './goal-text'
 import { parseGoalRelationAccesses, type GoalRelationAccess } from '@agentmux/core/goal-agent-reference'
 import { parseDemandAgentReference, demandAgentReferenceKey, goalSupervisorHostWitnesses, mergeDemandAgentReferences, type DemandAgentReference } from '@agentmux/demand/relations'
 import type { AgentMuxControlRequest } from '@agentmux/core/control'
@@ -89,8 +90,8 @@ export function goalAgentRows(state: Inputs, goal: DemandRecord, retainedIds: re
     seen.add(viewKey)
     const session = goalAgentPresentation(candidates, id)
     if (!session) {
-      rows.push({ id: viewKey, reference: id, name: id, context: `Original reference · Hosts ${[...new Set(candidates.map(source => source.control.hostId))].join(', ')}`,
-        status: 'Session owner or Run is ambiguous · reference retained', selectable: false, related: goal.sessionIds.includes(id),
+      rows.push({ id: viewKey, reference: id, name: id, context: goalText(`Original reference · Hosts ${[...new Set(candidates.map(source => source.control.hostId))].join(', ')}`, `原引用 · 主机 ${[...new Set(candidates.map(source => source.control.hostId))].join('、')}`),
+        status: goalText('Session owner or Run is ambiguous · reference retained', '会话归属或运行实例不明确，已保留引用'), selectable: false, related: goal.sessionIds.includes(id),
         participated: Boolean(goal.participations?.some(source => source.agentSessionId === id)), project: false, mote: false })
       continue
     }
@@ -98,7 +99,7 @@ export function goalAgentRows(state: Inputs, goal: DemandRecord, retainedIds: re
     const projectId = workspace && workspace.id !== '__scratch__' ? workspaceProjectId(workspace) : null
     const project = projects.find(project => project.id === projectId), topic = topics?.find(topic => topic.id === topicId)
     const name = agentDisplayName({ userName: state.agentNames[session.id], firstPrompt: firstPromptFromTimeline(state.timelines[session.id]), fallbackLabel: session.label, providerLabel: session.providerId })
-    rows.push({ id: viewKey, reference: id, session, name, context: `${topic?.title ?? project?.name ?? 'No registered Project'} · ${session.workspacePath}`,
+    rows.push({ id: viewKey, reference: id, session, name, context: `${topic?.title ?? project?.name ?? goalText('No registered Project', '未登记项目')} · ${session.workspacePath}`,
       status: sessionStatusLabel(session), selectable: true,
       related: goal.sessionIds.includes(id) || goal.sessionIds.includes(session.id), participated: Boolean(goal.participations?.some(source => source.agentSessionId === id)), project: hasProject && projectId === goal.projectId,
       mote: Boolean(topic && scratchTopicKind(topic.id, topics) === 'mote') })
@@ -109,15 +110,15 @@ export function goalAgentRows(state: Inputs, goal: DemandRecord, retainedIds: re
     if (typeof reference !== 'string') {
       const id = demandAgentReferenceKey(reference)
       if (!seen.has(id)) { seen.add(id); rows.push({ id, reference, name: compactReferenceId(reference.execution.agentSessionId),
-        context: `Runtime ${compactReferenceId(reference.execution.runtimeId)} · Space ${compactReferenceId(reference.source.spaceId)}`,
-        status: 'Saved Source member · current execution not observed', selectable: true, related: goal.sessionIds.some(ref => demandAgentReferenceKey(ref) === id), participated: false, project: false, mote: false }) }
+        context: goalText(`Runtime ${compactReferenceId(reference.execution.runtimeId)} · Space ${compactReferenceId(reference.source.spaceId)}`, `运行环境 ${compactReferenceId(reference.execution.runtimeId)} · 空间 ${compactReferenceId(reference.source.spaceId)}`),
+        status: goalText('Saved Source member · current execution not observed', '已保存来源成员 · 未观测到当前执行'), selectable: true, related: goal.sessionIds.some(ref => demandAgentReferenceKey(ref) === id), participated: false, project: false, mote: false }) }
       continue
     }
     const id = reference, viewKey = demandAgentReferenceKey(reference)
     if (!seen.has(viewKey)) {
     seen.add(viewKey)
     const original = agents.find(session => session.id === id)
-    rows.push({ id: viewKey, reference: id, name: original ? agentDisplayName({ userName: state.agentNames[original.id], firstPrompt: firstPromptFromTimeline(state.timelines[original.id]), fallbackLabel: original.label, providerLabel: original.providerId }) : id, context: id, status: original ? 'Retained presentation reference' : 'Identity unavailable · reference retained', selectable: false, related: goal.sessionIds.includes(id), participated: Boolean(goal.participations?.some(source => source.agentSessionId === id)), project: false, mote: false })
+    rows.push({ id: viewKey, reference: id, name: original ? agentDisplayName({ userName: state.agentNames[original.id], firstPrompt: firstPromptFromTimeline(state.timelines[original.id]), fallbackLabel: original.label, providerLabel: original.providerId }) : id, context: id, status: original ? goalText('Retained presentation reference', '已保留原视图引用') : goalText('Identity unavailable · reference retained', '身份不可用，已保留引用'), selectable: false, related: goal.sessionIds.includes(id), participated: Boolean(goal.participations?.some(source => source.agentSessionId === id)), project: false, mote: false })
   }
   }
   return rows
