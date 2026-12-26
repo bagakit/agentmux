@@ -421,6 +421,47 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
 })
 
 
+it('keeps the newest work rounds after a single track crosses the shared history limit and retires', async () => {
+  const now = Date.now()
+  const session = composerSession('work-limit')
+  const { id, control } = session
+  const items = Array.from({ length: 202 }, (_, i) => {
+    const at = now - (202 - i) * 1000
+    return { id: 'observation-' + i, agentSessionId: id, kind: 'lifecycle' as const, source: 'acp' as const,
+      status: 'complete' as const, title: 'Status', createdAt: at, updatedAt: at,
+      activityState: { run: control.run, state: i % 2 ? 'done' as const : 'working' as const, stateEnteredAt: at,
+        ...(i && { previousObservationId: 'observation-' + (i - 1) }) } }
+  })
+  // Each public snapshot fits. Only merging overlapping observations
+  // into the mounted history can exceed the shared work budget.
+  const timelines = (end: number) => ({ [id]: { agentSessionId: id, revision: end, items: items.slice(end - 200, end) } })
+  useAppStore.setState({ ...initial, sessions: [session], config: composerConfig, loading: false, timelines: timelines(200) }, true)
+  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
+  const view = (active: boolean) => <RecentFocusTimeline entries={[]} contexts={active ? contexts : []} currentSessionId={null} onSelect={selected} />
+  await act(async () => root.render(view(true)))
+  const timeline = () => host.querySelector<HTMLElement>('.recent-focus')!.dataset
+  const starts = () => [...host.querySelectorAll<HTMLElement>('[data-work-end]')].map(node => Number(node.dataset.workingEnteredAt))
+  expect(timeline().workRecordCount).toBe('200')
+  expect(starts()).toHaveLength(100)
+  expect(timeline().readingTrimmed).toBeUndefined()
+  await act(async () => useAppStore.setState({ timelines: timelines(201) }))
+  expect(timeline().workRecordCount).toBe('200')
+  expect(timeline().readingTrimmed).toBe('true')
+  await act(async () => useAppStore.setState({ timelines: timelines(202) }))
+  expect(timeline().workRecordCount).toBe('200')
+  expect(timeline().readingTrimmed).toBe('true')
+  const expected = items.slice(2).filter(item => item.activityState.state === 'working').map(item => item.createdAt)
+  expect(starts()).toEqual(expected)
+  await act(async () => {
+    useAppStore.setState({ sessions: [], timelines: {} })
+    root.render(view(false))
+  })
+  expect(host.querySelector('[data-history-only="true"]')).not.toBeNull()
+  expect(starts()).toEqual(expected)
+  expect(timeline().mountedReaderCount).toBe('0')
+  expect(selected).not.toHaveBeenCalled()
+})
+
 async function zoomScene() {
   const measure = observeRulerWidth()
   const roots: Array<Element | Document | null> = []
