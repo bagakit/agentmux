@@ -16,7 +16,8 @@ export function GoalStartWork({ rows, supervisorSessionId, active, openAgent, re
   rows: GoalStartRow[]; supervisorSessionId: DemandAgentReference | null | undefined; active: boolean
   openAgent: (sessionId: string, hostId?: string) => Promise<void>; review: () => Promise<void>
 }) {
-  function reminderLabel(state: 'prepared' | 'unknown') {
+  function reminderLabel(state: 'prepared' | 'unknown' | 'confirmed') {
+    if (state === 'confirmed') return goalText('Supervisor reminder confirmed.', '已确认负责人收到提醒。')
     return state === 'prepared' ? goalText('Supervisor reminder prepared.', '已准备好给负责人的提醒。')
       : goalText('Supervisor reminder unknown.', '尚未确认负责人是否收到提醒。')
   }
@@ -44,7 +45,7 @@ export function GoalStartWork({ rows, supervisorSessionId, active, openAgent, re
         ? goalText('The Goal changed before this task was accepted. No input was saved.', '接收任务前目标已变更，未保存输入。')
         : goalText('The Agent was unassigned when this task was requested. No input was saved.', '请求任务时该 Agent 已不再负责此任务，未保存输入。') : undefined}
       details={<>
-      {embedded && observation?.attention ? <p>{observation.attention.state === 'confirmed' ? goalText('Supervisor reminder confirmed.', '已确认负责人收到提醒。') : reminderLabel(observation.attention.state)} {observation.attention.reason} {goalText('Reminder receipt does not accept this Goal.', '收到提醒不代表目标已验收。')}</p> : null}
+      {embedded && observation?.attention ? <p>{reminderLabel(observation.attention.state)} {observation.attention.reason} {goalText('Reminder receipt does not accept this Goal.', '收到提醒不代表目标已验收。')}</p> : null}
       <dl>{embedded ? <><dt>{goalText('Follow-up', '后续跟进')}</dt><dd>{supervisorSessionId ? demandAgentReferenceLabel(supervisorSessionId) : goalText('Needs an assigned Supervisor', '待指定负责人')}</dd></> : null}{'target' in start ? <>
           <dt>{goalText('Source Runtime', '来源运行环境')}</dt><dd>{start.target.source.runtimeId}</dd>
           <dt>{goalText('Space', '空间')}</dt><dd>{start.target.source.spaceId}</dd><dt>{goalText('Region', '区域')}</dt><dd>{start.target.source.regionId}</dd>
