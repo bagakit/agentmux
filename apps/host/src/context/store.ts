@@ -543,6 +543,21 @@ export class ContextStore {
       return resolvePersonalLink(reader, input)
     } finally { reader.close() }
   }
+  // Resolve, authorize and read one current original in the same snapshot. The
+  // durable address follows edits, but an Agent's temporary grant never does.
+  linkedSignal(url: string, sequence: number, pin?: { sourceKey: string; id: string; generation: number }) {
+    if (this.signal.aborted || !this.exists) unavailableLink()
+    return this.transaction(db => {
+      const { source, message } = resolvePersonalLink(db,{url})
+      const key = sourceKey(source)
+      if (!message || message.sequence !== sequence || pin && (key !== pin.sourceKey || pin.id !== message.id)) unavailableLink()
+      const { generation, retention } = this.sources.access(source,pin?.generation)
+      if (retention !== 'full') unavailableLink()
+      const event = this.currentSignal(source,sequence)
+      if (event.id !== message.id || event.deleted || event.retained || event.kind === 'document') unavailableLink()
+      return { sourceKey:key, generation, event }
+    },'read')
+  }
   around(input:UserContextParamsMap['context.around']) {
     this.sources.info(input.ref.source)
     return around(this.db,input)

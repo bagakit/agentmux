@@ -1,6 +1,7 @@
 import { MediaArchives } from '../human/media-archive.js'
 import { withoutLabels } from '../human/signals.js'
 import { MessageDownloads } from '../human/message-downloads.js'
+import { LinkGrants } from '../human/link-grants.js'
 import { messageResource } from '../human/message-resource.js'
 import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type ContextMessagePart,
   type ContextSource, type ContextMessagePresentation, AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
@@ -15,7 +16,7 @@ import type { createMoteContext } from '../mote/index.js'
 import { moteTargetKey } from '../../mote-main-observation.js'
 import { denied, ContextStore } from '../store.js'
 
-type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing'>
+type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing' | 'context.share-link' | 'context.read-link'>
 type Options = {
   channels?: readonly UserContextChannel[]
   profile: HumanContextOptions['profile']
@@ -31,9 +32,11 @@ export class ContextMux implements UserContextPort {
   private readonly checks: PersonalChecks
   private readonly archives: MediaArchives
   private readonly downloads = new MessageDownloads()
+  private readonly linkGrants: LinkGrants
   private readonly adapters: ReturnType<typeof humanChannels>
 
   constructor(private readonly options: Options, private readonly store = new ContextStore(options.path)) {
+    this.linkGrants = new LinkGrants(store)
     this.adapters = humanChannels(options.path, options.channels)
     this.archives = new MediaArchives(store,this.adapters.channel)
     this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel,
@@ -63,7 +66,7 @@ export class ContextMux implements UserContextPort {
     this.store.signal.throwIfAborted()
     return this.store.changes.watch(...args)
   }
-  close() { this.checks.close(); this.store.close() }
+  close() { this.linkGrants.close(); this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   isTemporary(id:string) { return this.store.intake.isTemporary(id) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
@@ -393,9 +396,17 @@ export class ContextMux implements UserContextPort {
   }
   async call<M extends UserContextMethod>(method: M, raw: UserContextParamsMap[M], caller: UserContextCaller): Promise<UserContextResultMap[M]> {
     const input = parseUserContextParams(method,raw)
+    if (method === 'context.read-link') {
+      const result = await this.linkGrants.read(input as UserContextParamsMap['context.read-link'],caller)
+      return parseUserContextResult(method,result,input)
+    }
     await caller.assertCurrent()
     if (caller.agent && requiresLocalContextUser(method)) denied()
     if (!caller.agent && requiresMoteContext(method,input)) denied()
+    if (method === 'context.share-link') {
+      const result = this.linkGrants.share(input as UserContextParamsMap['context.share-link'])
+      return parseUserContextResult(method,result,input)
+    }
     const result = method === 'context.sharing'
       ? this.store.sharing(input as UserContextParamsMap['context.sharing'],adapter=>this.supportsAutomation(adapter))
       : isHumanSourceMethod(method)

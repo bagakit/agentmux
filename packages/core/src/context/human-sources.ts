@@ -149,7 +149,7 @@ function checkAddress(row: Record<string, unknown>, code: Code) {
   }
 }
 
-function checkLink(value: unknown, code: Code) {
+export function checkLink(value: unknown, code: Code) {
   const url = id(value, code)
   let target
   try { target = parseAmuxObjectLink(url) } catch { invalid(code) }

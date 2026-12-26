@@ -17,6 +17,12 @@ export function isOriginalLocalUser(context: RpcAuthority) {
   return context.caller === undefined && isLocalUnixPrincipal(context)
 }
 
+// A single-message approval and the matching read both belong to the
+// original local Unix connection, including calls with an Agent identity.
+export function isLocalMessageLinkCall(method: string) {
+  return method === 'context.share-link' || method === 'context.read-link'
+}
+
 /** A remote stdio connection terminates on a local Unix socket. Block both spellings
  * before they could acquire its authority, without decoding unrelated SDK payloads. */
 export function isLocalStorageCall(method: string, params: unknown): boolean {

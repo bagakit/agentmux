@@ -13,7 +13,7 @@ export type ContextAccessResult = ContextAccessQuery & {
   caller: Caller
   required: ReturnType<typeof contextAudience>
   decision: 'denied' | 'unverified' | 'eligible'
-  next: 'use-original-local-user' | 'use-current-private-main' | 'check-private-main-and-grant' | 'check-operation'
+  next: 'use-original-local-user' | 'use-current-private-main' | 'check-private-main-and-grant' | 'check-operation' | 'check-message-grant' | 'use-authorized-agent'
 }
 
 export const accessFields = ['method', 'withContext'] as const
@@ -36,6 +36,9 @@ export function contextCaller(context: RpcAuthority, authenticated: { hostId: st
 export function contextAccess(input: ContextAccessQuery, caller: Caller): ContextAccessResult {
   const required = contextAudience(input.method, input.withContext)
   const check = { ...input, caller, required } as const
+  if (required === 'local-agent') return caller === 'agent'
+    ? { ...check, decision: 'unverified', next: 'check-message-grant' }
+    : { ...check, decision: 'denied', next: 'use-authorized-agent' }
   if (caller === 'agent') return required === 'local-user'
     ? { ...check, decision: 'denied', next: 'use-original-local-user' }
     : { ...check, decision: 'unverified', next: 'check-private-main-and-grant' }

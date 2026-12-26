@@ -1,10 +1,10 @@
 import { isObjectId } from '../object-id.js'
 import { parseAutomationHookResult, type AutomationHook, type AutomationHookReceipt } from '../automation-hooks.js'
-import { parseHumanSource, type HumanSource, HUMAN_SOURCE_METHODS, isHumanSourceMethod, parseHumanSourceParams, parseHumanSourceResult,
+import { checkLink, parseHumanSource, type HumanSource, HUMAN_SOURCE_METHODS, isHumanSourceMethod, parseHumanSourceParams, parseHumanSourceResult,
   type HumanSourceMethod, type HumanSourceParamsMap, type HumanSourceResultMap } from './human-sources.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '../mote/preferences.js'
-import { parseContextRange, type ContextRange, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal, protocol, sameSource,
+import { checkMessageKind, parseContextRange, type ContextRange, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal, protocol, sameSource,
   type Code, type ContextSignal, type ContextSource } from './human.js'
 import { checkEventContexts, parseResolution, type ContextResolve, type ContextResolution } from './resolve.js'
 
@@ -21,6 +21,8 @@ type Origin = Ref & { sequence: number }
 type Approval = Action & { source: ContextSource; text: string; origin?: Origin }
 export type ContextActionReceipt = Approval & { status: 'disclosed' | 'approved' | 'unknown' | 'sent' | 'revoked'; messageId: string | null }
 export type UserContextParamsMap = HumanSourceParamsMap & {
+  'context.share-link': { url: string; agentSessionId: string; sequence: number; allow: boolean }
+  'context.read-link': { url: string }
   'context.sharing': { source?: ContextSource; after?: string }
   'context.delivery': Ref & { target: MotePreferencesTarget; receiving: boolean; expectedRevision: number }
   'context.subscribe': Grant & { expectedRetention?: HumanSource['retention'] }
@@ -40,6 +42,10 @@ export type UserContextParamsMap = HumanSourceParamsMap & {
   'context.inspect': Action
 }
 export type UserContextResultMap = HumanSourceResultMap & {
+  'context.share-link': { url: string; agentSessionId: string; sequence: number; allowed: boolean; expiresAt: number | null }
+  'context.read-link': Pick<ContextSignal,'kind'|'at'|'text'|'updatedAt'> & {
+    url: string; sequence: number; truncated: boolean; hasParent: boolean; hasThreadKey: boolean
+  }
   'context.sharing': { items: { subscription: ContextSubscription; hook: AutomationHook; personal?: HumanSource; latest?: AutomationHookReceipt }[]; next: string | null }
   'context.delivery': ContextSubscription
   'context.subscribe': ContextSubscription
@@ -96,6 +102,7 @@ export type UserContextPort = {
 }
 export const USER_CONTEXT_METHODS = {
   ...HUMAN_SOURCE_METHODS,
+  'context.share-link': 'short', 'context.read-link': 'short',
   'context.delivery': 'short', 'context.sharing': 'short',
   'context.subscribe': 'short', 'context.revoke': 'short', 'context.ls': 'short', 'context.profile': 'short',
   'context.scan': 'short', 'context.commit-scan': 'short',
@@ -106,9 +113,10 @@ export const isUserContextMethod = (value: unknown): value is UserContextMethod 
   typeof value === 'string' && Object.hasOwn(USER_CONTEXT_METHODS, value)
 
 export const requiresLocalContextUser = (method: UserContextMethod) =>
-  isHumanSourceMethod(method) || method === 'context.sharing' || method === 'context.delivery' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.disclose' || method === 'context.approve'
+  isHumanSourceMethod(method) || method === 'context.share-link' || method === 'context.sharing' || method === 'context.delivery' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.disclose' || method === 'context.approve'
 
 export function contextAudience(method: UserContextMethod | 'context.watch', withContext = false) {
+  if (method === 'context.read-link') return 'local-agent'
   if (method === 'context.watch' || requiresLocalContextUser(method)) return 'local-user'
   if (method === 'context.scan' || method === 'context.commit-scan' || method === 'context.resolve' ||
     method === 'context.events' && withContext) return 'private-main'
@@ -136,6 +144,7 @@ function body(v: unknown, code: Code): string {
 export function parseUserContextParams<M extends UserContextMethod>(method: M, value: unknown): UserContextParamsMap[M] {
   const code = 'INVALID_CONTROL_REQUEST'
   const keys = {
+    'context.share-link': ['url','agentSessionId','sequence','allow'], 'context.read-link': ['url'],
     'context.sharing': ['source','after'], 'context.delivery': ['target','receiving','expectedRevision'],
     'context.subscribe': ['userId','source','target','scope','receiving','expectedRetention'], 'context.revoke': [], 'context.ls': ['target','after','subscriptionId'],
     'context.scan': ['stream','after','limit'], 'context.commit-scan': ['stream','after','through','count','deliveryRevision','version'],
@@ -145,6 +154,15 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   } as const satisfies Record<Exclude<UserContextMethod, HumanSourceMethod>, readonly string[]>
   if (!isUserContextMethod(method)) invalid(code)
   if (isHumanSourceMethod(method)) return parseHumanSourceParams(method, value) as UserContextParamsMap[M]
+  if (method === 'context.share-link' || method === 'context.read-link') {
+    const p = rpcRecord(value, keys[method as keyof typeof keys], code)
+    if (!checkLink(p.url, code).messageId) invalid(code)
+    if (method === 'context.share-link') {
+      if (!isObjectId(p.agentSessionId) || typeof p.allow !== 'boolean') invalid(code)
+      integer(p.sequence, code, 1)
+    }
+    return structuredClone(p) as UserContextParamsMap[M]
+  }
   const needsSubscription = method !== 'context.ls' && method !== 'context.sharing'
   const fields = keys[method as keyof typeof keys]
   const p = rpcRecord(value, needsSubscription ? ['subscriptionId', ...fields] : fields, code)
@@ -205,6 +223,26 @@ function subscription(value: unknown, input: UserContextParamsMap[UserContextMet
 export function parseUserContextResult<M extends UserContextMethod>(method: M, value: unknown, input: UserContextParamsMap[M]): UserContextResultMap[M] {
   const ref = input as Ref
   if (isHumanSourceMethod(method)) return parseHumanSourceResult(method, value, input as HumanSourceParamsMap[typeof method]) as UserContextResultMap[M]
+  if (method === 'context.share-link') {
+    const p = rpcRecord(value,['url','agentSessionId','sequence','allowed','expiresAt'],protocol)
+    const request = input as UserContextParamsMap['context.share-link']
+    if (p.url !== request.url || p.agentSessionId !== request.agentSessionId ||
+      p.sequence !== request.sequence || p.allowed !== request.allow) invalid()
+    if (p.allowed) integer(p.expiresAt,protocol,1)
+    else if (p.expiresAt !== null) invalid()
+    return structuredClone(p) as UserContextResultMap[M]
+  }
+  if (method === 'context.read-link') {
+    const p = rpcRecord(value,['url','sequence','kind','at','updatedAt','text','truncated','hasParent','hasThreadKey'],protocol)
+    if (p.url !== (input as UserContextParamsMap['context.read-link']).url || !checkLink(p.url,protocol).messageId ||
+        p.kind === 'document' || typeof p.text !== 'string' || p.text.length > 16384 ||
+        typeof p.truncated !== 'boolean' || typeof p.hasParent !== 'boolean' || typeof p.hasThreadKey !== 'boolean') invalid()
+    integer(p.sequence,protocol,1)
+    integer(p.at)
+    if ('updatedAt' in p) integer(p.updatedAt)
+    checkMessageKind(p.kind)
+    return structuredClone(p) as UserContextResultMap[M]
+  }
   if (method === 'context.sharing') {
     const p = rpcRecord(value,['items','next'],protocol)
     if (!Array.isArray(p.items) || p.items.length > 50) invalid()

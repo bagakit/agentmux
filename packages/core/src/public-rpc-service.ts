@@ -59,7 +59,7 @@ import { isSpaceAuthorityMethod, parseSpaceAuthorityParams, type SpaceApply, typ
 import { locatePublishedNodes, parseNodeLocateParams, type NodeLocatorMethod } from './node-locator.js'
 import { isNodePublishingMethod, parseNodePublishingParams, parseNodePublishingResult, type NodePublishingMethod, type NodePublishingPort } from './node-publishing.js'
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
-import { isLocalUnixPrincipal, isOriginalLocalUser } from './rpc-local-user.js'
+import { isLocalMessageLinkCall, isLocalUnixPrincipal, isOriginalLocalUser } from './rpc-local-user.js'
 import { parseAgentSessionTierInput, parseAgentSessionTierResult, SESSION_TIER_FIELDS, parseAgentSessionRecordInput, deletedAgentSessionRecord, parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, type AgentSessionRecordDeleteInput } from './agent-session-record.js'
 import { parseAgentSessionUsageInput, parseAgentSessionUsagePage } from './agent-session-usage.js'
 import { messageApprovalCandidate, parseMessageApprovalCandidate, parseSignedMessage, parseMessageReadAuthority, parseFederatedThread, parseSignedDispatchEvent } from './agent-message-federation.js'
@@ -2371,7 +2371,8 @@ export class AgentMuxRpcService {
       return parseAutomationHookResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
     if (method === 'context.access' || isUserContextMethod(method)) {
-      const caller = await this.authenticated(context, method === 'context.access' ? 'local' : true)
+      const localOnly = method === 'context.access' || isLocalMessageLinkCall(method)
+      const caller = await this.authenticated(context, localOnly ? 'local' : true)
       const actor = contextCaller(context, caller)
       if (method === 'context.access') {
         const query = parseContextAccessQuery(params)
@@ -2380,11 +2381,18 @@ export class AgentMuxRpcService {
         await this.assertRuntimeFence(context)
         return contextAccess(query, actor) as AgentMuxRpcResult<M>
       }
+      if (!caller && method === 'context.read-link')
+        throw new AgentMuxError('Use the local Agent Session authorized for this exact message.', 'CONTROL_PERMISSION_DENIED')
       if (caller && requiresLocalContextUser(method)) {
         throw new AgentMuxError(method + ' requires the original local user. An Agent, even a subscribed Main, cannot act as that user. Check with amux context access --method ' + method, 'CONTROL_PERMISSION_DENIED')
       }
       if (!this.ports.userContext) throw new AgentMuxError('Use the original local User Context Host. Other conversations remain available.', 'CONTROL_UNAVAILABLE')
       const input = parseUserContextParams(method,params)
+      if (method === 'context.share-link' && 'allow' in input && input.allow) {
+        const owner = await this.owner(input.agentSessionId, true, 'local')
+        if (!owner || owner.hostId !== 'local' || owner.agentSessionId !== input.agentSessionId || this.endpointUnverified(owner.client))
+          throw new AgentMuxError('Select the exact local Agent Session to share this message.', 'CONTROL_PERMISSION_DENIED')
+      }
       if (!caller && requiresMoteContext(method,input))
         throw new AgentMuxError('Use the current private Mote Main to read subscribed context.', 'CONTROL_PERMISSION_DENIED')
       const assertCurrent = async () => {
@@ -2392,7 +2400,7 @@ export class AgentMuxRpcService {
         await context.assertCurrent?.()
         await this.assertRuntimeFence(context)
         if (caller) {
-          const fresh = await this.authenticated(context, true)
+          const fresh = await this.authenticated(context, localOnly ? 'local' : true)
           if (fresh?.hostId !== caller.hostId || fresh.agentSessionId !== caller.agentSessionId)
             throw new AgentMuxError('The original User Context caller is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
         }

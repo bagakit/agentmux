@@ -1,5 +1,5 @@
 import { terminalSnapshotStream, unpackTerminalSnapshot } from './attachment-snapshot-wire.js'
-import { isLocalStorageCall } from './rpc-local-user.js'
+import { isLocalMessageLinkCall, isLocalStorageCall } from './rpc-local-user.js'
 import { parseAgentSessionTierInput } from './agent-session-record.js'
 import { parseScheduleRpcParams } from './public-rpc-schedules.js'
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
@@ -413,6 +413,8 @@ class RpcClient implements AgentMuxRpcClient {
     handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions & PromptOpening = {}, route = this.route, legacyReply = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
     if (this.closed) throw new AgentMuxError('RPC client is disposed.', 'CONTROL_CANCELLED')
     const endpoint = route.endpoint
+    if (isLocalMessageLinkCall(method) && endpoint.transport !== 'unix')
+      throw new AgentMuxError('Use the original local Unix endpoint to share or read a saved message.', 'CONTROL_PERMISSION_DENIED')
     if (method === 'system.metrics.storage.inspect' && endpoint.transport !== 'unix')
       throw new AgentMuxError('Inspect storage on the original local Unix endpoint.', 'CONTROL_PERMISSION_DENIED')
     const body = rpcRecord(params)
