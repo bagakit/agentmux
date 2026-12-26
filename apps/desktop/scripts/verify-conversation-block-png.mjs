@@ -33,7 +33,7 @@ try {
   }
   const assets = join(app,'assets')
   const scripts = (await readdir(assets)).filter(file => file.endsWith('.js'))
-  async function rejectMutation(needle, replacement, failure) {
+  async function rejectMutation(needle, replacement, failure, mode = 'mutation') {
     const matches = []
     for (const file of scripts) {
       const path = join(assets, file), original = await readFile(path, 'utf8')
@@ -42,12 +42,13 @@ try {
     assert.equal(matches.length, 1, 'one compiled mutation target: ' + needle)
     const [{path, original}] = matches
     await writeFile(path, original.replace(needle, replacement))
-    const result = probe('mutation')
+    const result = probe(mode)
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, failure)
     console.log('Rejected:', failure.source)
     await writeFile(path, original)
   }
+  await rejectMutation('.edgeLabel .label rect.background { opacity: 1; rx: 3px; }', '', /Connector ink must not cross the label/, 'edge-labels')
   await rejectMutation('previewMarkdownPng: setPng', 'previewMarkdownPng: undefined', /Original Conversation table must offer Export as PNG/)
   await rejectMutation(/\.copy\(node\d*\.source\)/, '.copy("changed")', /Default copy preserves the selected Markdown source/)
   await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)

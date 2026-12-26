@@ -14,6 +14,32 @@ it('Mermaid parser keeps exact fenced source and ignores syntax inside ordinary 
   expect(text.slice(nodes[0]!.start, nodes[0]!.end)).toBe('```mermaid\nsequenceDiagram\nA->>B: Hello\n```')
 })
 
+it('Mermaid publication keeps the colored line outside the edge label in the final PNG', async () => {
+  const source = 'flowchart LR\nA[Start] -->|Approved| B[Finish]\nlinkStyle 0 stroke:#ff00ff,stroke-width:4px'
+  const image = await renderMermaidDiagram(source, { signal: new AbortController().signal, maxBytes: 1024 * 1024 })
+  const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH
+  const reader = await browser.launch({ ...(executablePath ? { executablePath } : { channel: 'chrome' }), headless: true, pipe: true })
+  try {
+    const page = await reader.newPage()
+    const ink = await page.evaluate(async data => {
+      const png = new Image()
+      png.src = 'data:image/png;base64,' + data
+      await png.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = png.width; canvas.height = png.height
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(png, 0, 0)
+      const row = ctx.getImageData(0, Math.floor(png.height / 2), png.width, 1).data
+      const color = Array.from({ length: png.width }, (_, x) => Math.min(row[4*x]!, row[4*x+2]!) - row[4*x+1]!)
+      const mid = Math.floor(png.width / 2)
+      return [Math.max(...color.slice(0, mid-14)), Math.max(...color.slice(mid-14, mid+14)), Math.max(...color.slice(mid+14))]
+    }, image.dataBase64)
+    expect(ink[0]).toBeGreaterThan(150)
+    expect(ink[1]).toBeLessThan(10)
+    expect(ink[2]).toBeGreaterThan(150)
+  } finally { await reader.close() }
+})
+
 it('Mermaid uses the real private Node browser and releases it when the original render is cancelled', async () => {
   const abort = new AbortController(), launch = browser.launch
   let process: ReturnType<Awaited<ReturnType<typeof launch>>['process']>, exited: Promise<unknown> | undefined

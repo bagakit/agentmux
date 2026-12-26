@@ -66,6 +66,20 @@ app.whenReady().then(async () => {
         await wait(`!!${menu}?.querySelector("[role=menuitem]")`, 'Formats menu is open')
         assert.equal(await run(`${menu}.querySelectorAll("[role=menuitem]").length`), count, 'Only tables offer spreadsheet copy')
       }
+      if (mode === 'current' || mode === 'edge-labels') {
+        report.edgeLabels = {}
+        for (const [direction, appearance] of [['horizontal','light'], ['vertical','dark']]) {
+          await run(`pngScene.updateThemeSelection({appAppearance:"${appearance}"}); pngScene.show("${direction}")`)
+          await wait(`document.querySelector('main').innerText.includes('Sizing check') &&
+            document.querySelector(".md-diagram-image__thumb")?.naturalWidth > 0 &&
+            (document.querySelector(".md-diagram-image__thumb").naturalWidth > document.querySelector(".md-diagram-image__thumb").naturalHeight) === ${direction==='horizontal'}`, 'Rendered '+direction+' flowchart')
+          const ink = await run(`pngScene.edgeInk(${direction==='horizontal'})`)
+          assert.ok(ink.before > 0 && ink.after > 0, 'The labeled connector remains visible on both sides')
+          assert.equal(ink.inside, 0, 'Connector ink must not cross the label')
+          report.edgeLabels[direction] = ink
+          await capture('edge-'+appearance)
+        }
+      }
       await run('pngScene.show("comparison")')
       await wait('document.querySelectorAll(".md-table").length === 2', 'Two tables in the same reply')
       assert.equal(await run(`document.querySelectorAll('${copy}').length`), 2, 'Each table offers its own copy action')

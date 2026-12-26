@@ -35,7 +35,12 @@ const diagram = [
   '  classDef output fill:#d9e9e8,stroke:#4c7370,color:#244442;',
   '  class A,D stage;', '  class B check;', '  class C output;', '```'
 ].join('\n')
+const labeledEdge = (direction: string, label: string) => [
+  '```mermaid', 'flowchart ' + direction, '  A[Draft] -->|' + label + '| B[Publish]',
+  '  linkStyle 0 stroke:#ff00ff,stroke-width:4px', '```'
+].join('\n')
 const samples: Record<string,string> = { table, code, diagram, combined: [code,diagram].join('\n\n'),
+  horizontal: labeledEdge('LR', 'Approved'), vertical: labeledEdge('TD', '审核通过'),
   comparison: [
     '| 操作 | 应发送 | 实际发送 | macOS |',
     '| --- | --- | --- | --- |',
@@ -68,5 +73,27 @@ function show(kind: string, unrelated = 0) {
   </main></DesktopClientUiProvider>)
 }
 const source = (kind: string) => samples[kind]!.split('\n').slice(1,-1).join('\n')
-Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison, source } })
+// In each two-node fixture the line passes through the middle of the label.
+// Sample the decoded thumbnail, including the composited fill and SVG opacity.
+function edgeInk(horizontal: boolean) {
+  const image = document.querySelector<HTMLImageElement>('.md-diagram-image__thumb')!
+  const canvas = document.createElement('canvas')
+  const w = canvas.width = image.naturalWidth, h = canvas.height = image.naturalHeight
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(image, 0, 0)
+  const pixels = ctx.getImageData(0, 0, w, h).data
+  const ink = { before: 0, inside: 0, after: 0 }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = 4 * (y * w + x)
+    const along = horizontal ? x - w/2 : y - h/2
+    const magenta = Math.min(pixels[i]!, pixels[i+2]!) - pixels[i+1]!
+    // Outside the label only count saturated line pixels, ignoring the purple node borders.
+    if (magenta < (Math.abs(along) < 7 ? 12 : 150)) continue
+    if (Math.abs(along) < 7) ink.inside++
+    else if (along < 0) ink.before++
+    else ink.after++
+  }
+  return ink
+}
+Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison, source, edgeInk } })
 show('table')
