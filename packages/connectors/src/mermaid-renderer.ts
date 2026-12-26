@@ -40,6 +40,9 @@ export async function renderMermaidDiagram(source: string, options: {
       // Diagram directives cannot replace the renderer's policy, theme or resource budgets.
       mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false,
         flowchart: { htmlLabels: false }, theme: 'default', suppressErrorRendering: true,
+        // The default fill and the label rectangle both need to be opaque in the published PNG.
+        themeVariables: { edgeLabelBackground: '#f5f5f5' },
+        themeCSS: '.edgeLabel .label rect.background { opacity: 1; rx: 3px; }',
         // Render the whole original source instead of Mermaid's size-error diagram.
         maxTextSize: Math.max(mermaid.mermaidAPI.defaultConfig.maxTextSize!, text.length),
         secure: Object.keys(mermaid.mermaidAPI.defaultConfig) })
