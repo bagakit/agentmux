@@ -17,7 +17,7 @@ import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 const dom = composerDOM()
 const first: HostConfig = { id: 'remote-one', kind: 'ssh', label: 'Same device', hostname: 'one.invalid', transport: 'ssh-tailcat', tailcat: { address: 'tcprivateFixture', keyFile: '/private/client-key' } }
 const second: HostConfig = { ...first, id: 'remote-two', hostname: 'two.invalid', transport: 'tailcat' }
-const connected = (transport: 'ssh' | 'tailcat', fallback = false): HostTransportSnapshot => ({ state: 'connected', transport, fallback, establishedAt: 1_000, observedAt: 1_000 })
+const connected = (transport: 'ssh' | 'tailcat' | 'mesh', fallback = false): HostTransportSnapshot => ({ state: 'connected', transport, fallback, establishedAt: 1_000, observedAt: 1_000 })
 const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')!
 async function hover(element: HTMLElement) {
   await act(async () => element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
@@ -37,7 +37,7 @@ it('device names expose home and actual fallback through keyboard and hover with
   const read = vi.spyOn(api.hosts, 'inspect'), home = vi.spyOn(api.hosts, 'home'), check = vi.spyOn(api.hosts, 'check'), network = vi.spyOn(api.hosts, 'network')
   await dom.render(<WorkspaceSidebar />)
   const heading = dom.container.querySelector<HTMLElement>(`[data-folder-host="${first.id}"] .space-section-label`)!
-  expect(heading.textContent).toContain('Same device~0')
+  expect(heading.textContent).toBe('Same device~') // An unobserved directory has no confirmed count.
   await focus(heading)
   expect(tooltip().textContent).toContain('Current: Tailcat · Channel connected')
   expect(tooltip().textContent).toContain('Tailcat backup selected')
@@ -50,6 +50,19 @@ it('device names expose home and actual fallback through keyboard and hover with
   await hover(heading)
   expect(tooltip().textContent).toContain('Current: Tailcat')
   expect(read).not.toHaveBeenCalled(); expect(home).not.toHaveBeenCalled(); expect(check).not.toHaveBeenCalled(); expect(network).not.toHaveBeenCalled()
+})
+
+it('shows the paired device on the original Host and retains its configured preference', async () => {
+  const inspect = vi.spyOn(api.hosts, 'inspect')
+  await dom.render(<HostBadge context="Host" host={hostIdentityProjection(first.id, first)} />)
+  await focus(dom.container.querySelector<HTMLElement>('[data-host-id]')!)
+  await act(async () => useAppStore.setState({ hostTransports: { [first.id]: connected('mesh', true) } }))
+  expect(tooltip().textContent).toContain('Current: Mesh · Channel connected')
+  expect(tooltip().textContent).toContain('Saved preference: SSH first, Tailcat backup')
+  expect(inspect).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ hostTransports: { [first.id]: { ...connected('mesh', true), state: 'disconnected' } } }))
+  expect(tooltip().textContent).toContain('Last confirmed: Mesh')
+  expect(tooltip().textContent).not.toContain('Channel connected')
 })
 
 it('a passive channel close updates every badge immediately and never promotes the saved preference into a fact', async () => {
@@ -106,7 +119,7 @@ it('home failure stays one compact line and exposes safe stage/code detail rathe
 
 
 it('the original snapshot resync supplies passive facts and the persisted document never stores connected metadata', async () => {
-  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [composerSession('healthy')], timelines: {}, recoveryCandidates: [], hostTransports: { [first.id]: connected('ssh') } })
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [composerSession('healthy')], recoveryCandidates: [], hostTransports: { [first.id]: connected('ssh') } })
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: first.id, event: { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: 1_020 } } }))
   await vi.waitFor(() => expect(useAppStore.getState().hostTransports?.[first.id]).toEqual(connected('ssh')))
   expect(snapshot).toHaveBeenCalled()
@@ -137,7 +150,7 @@ it.each([false, true])('queued channel facts respect the original Main cut acros
     useAppStore.getState().applyEvent({ type: 'core', hostId: first.id, hostTransport: { ...connected('ssh'), state: 'disconnected' }, hostTransportSequence: later ? 3 : 1,
       event: { type: 'connection-state', state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: 1_020 } } })
     useAppStore.setState(state => ({ config: { ...state.config!, hosts: state.config!.hosts.map(host => host.id === first.id ? { ...first, transport: 'tailcat' } : host) } }))
-    resolve({ sessions: [composerSession('healthy')], timelines: {}, recoveryCandidates: [], hostTransports: { [first.id]: connected('tailcat') }, hostTransportCut: 2 })
+    resolve({ sessions: [composerSession('healthy')], recoveryCandidates: [], hostTransports: { [first.id]: connected('tailcat') }, hostTransportCut: 2 })
   })
   await vi.waitFor(() => expect(useAppStore.getState().hostTransports?.[first.id]).toEqual(later ? { ...connected('ssh'), state: 'disconnected' } : connected('tailcat')))
   expect(useAppStore.getState().agentComposerDrafts.healthy).toBe('original draft')

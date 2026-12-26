@@ -1,3 +1,4 @@
+import { attachmentOutput } from './helpers/attachment-output.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -55,7 +56,7 @@ it('updates only future SSH channels while the original consumer, live Attachmen
   await client.releaseRunAttachment({ runId: run.runId })
   await client.stopTerminal({ runId: run.runId })
   function nativeId() { return client.runtimeIdentity().instanceId }
-  function output() { return events.filter(event => event.type === 'terminal-output').map(event => event.data).join('') }
+  function output() { return attachmentOutput(events) }
 }, 60_000)
 
 it.each(['', '\n' + fixturePath("core"), fixturePath("core") + '\r', fixturePath("core") + '\0'])('rejects invalid launcher %j before changing the future connection', async command => {

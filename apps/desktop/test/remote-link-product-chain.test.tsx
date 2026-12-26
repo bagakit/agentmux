@@ -5,9 +5,9 @@ import { writeFile, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
-import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc } from '@agentmux/core'
 import { headlessFixture } from '../../../packages/core/test/helpers/headless-runtime-fixture'
-import { connectDesktopAgentMuxHost } from '../src/main/desktop-host'
+import { configuredDesktopAgentMuxHost, connectDesktopAgentMuxHost } from '../src/main/desktop-host'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { HostBadge } from '../src/renderer/src/components/HostBadge'
 import { hostIdentityProjection } from '../src/renderer/src/lib/region-execution-host'
@@ -75,6 +75,8 @@ await forwardAgentMuxRpcStdio({endpoint:{transport:'unix',path:${JSON.stringify(
     const badge = dom.container.querySelector<HTMLElement>('[data-host-id]')!, action = dom.container.querySelector<HTMLButtonElement>('button')!
     const callsBeforeHover = await readFile(methods, 'utf8'), snapshotsBeforeHover = snapshot.mock.calls.length
     await act(async () => badge.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Current: SSH · Channel connected')
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Saved preference: SSH first, Tailcat backup')
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -91,6 +93,34 @@ await forwardAgentMuxRpcStdio({endpoint:{transport:'unix',path:${JSON.stringify(
     expect(document.body.innerHTML).not.toContain(host.tailcat!.address)
   } finally {
     detach()
+    await controller.dispose()
+    await scope.cleanup()
+    vi.unstubAllEnvs()
+  }
+}, 30_000)
+
+it('keeps the configured SSH Host and projects its paired workbench through Main when SSH fails', async () => {
+  const scope = await headlessFixture()
+  // Private Unix endpoint stands in for a device after its pairing handshake.
+  const paired = vi.fn(async (runtimeId: string) => {
+    expect(runtimeId).toBe(scope.owner.runtimeId)
+    return [() => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })]
+  })
+  const connect = configuredDesktopAgentMuxHost(join(scope.root, 'config'), scope.root, false, paired)
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), connect)
+  try {
+    await writeFile(join(scope.root, 'ssh'), '#!/bin/sh\nexit 255\n', { mode: 0o700 })
+    vi.stubEnv('PATH', scope.root + ':' + process.env.PATH)
+    const host: SshHostConfig = { id: 'bound', kind: 'ssh', label: 'Original', hostname: 'private.invalid', runtimeId: scope.owner.runtimeId }
+    const config: AppConfig = { ...structuredClone(composerConfig), hosts: [host], executors: {}, workspaces: [] }
+    const prepared = await controller.prepare(config)
+    controller.validatePreparation(prepared); controller.commit(prepared)
+    await controller.rpcClients()[0]!.client.connect()
+    const transport = (await controller.snapshot(config)).hostTransports?.[host.id]
+    expect(transport).toMatchObject({ state: 'connected', transport: 'mesh', fallback: true })
+    expect(paired).toHaveBeenCalledOnce()
+    expect(host.kind).toBe('ssh')
+  } finally {
     await controller.dispose()
     await scope.cleanup()
     vi.unstubAllEnvs()
