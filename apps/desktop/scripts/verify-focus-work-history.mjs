@@ -60,6 +60,10 @@ async function run(label, executable, args, env = {}) {
   await writeFile(join(out, label + '.log'), output); return { code, signal, log: label + '.log' }
 }
 const expectedCount = 13
+const expectedLoss = {
+  'drop-closed-working': ['the real removeSessionProjection', 'two recorded rounds after retirement'],
+  'current-state-only': ['renders two independent public typed rounds', 'two recorded rounds on mount']
+}
 const code = await readFile(join(root, timeline), 'utf8')
 const changes = {
   'drop-closed-working': { path: timeline, sourceSHA256: before[timeline], from: 'const workItems = retainedItems ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)', to: 'const workItems = context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS' },
@@ -83,7 +87,11 @@ async function test(label, mutation) {
   if (mutation) {
     assert.equal(changed.length, 1); assert.equal(changed[0].mutation, mutation); assert.notEqual(changed[0].originalSHA256, changed[0].sha256)
     assert.ok(execution.code > 0 && execution.signal === null); assert.ok(actual.numFailedTests > 0)
-    assert.ok(actual.testResults.flatMap(file => file.assertionResults).some(item => item.failureMessages.some(text => text.includes('AssertionError'))), 'Actual loaded semantic AssertionRED, not preparation error')
+    const [scenario, missing] = expectedLoss[mutation]
+    const failure = actual.testResults[0].assertionResults.find(item => item.title.startsWith(scenario))
+    assert.equal(failure?.status, 'failed', 'The targeted history scenario must fail')
+    assert.ok(failure.failureMessages.some(text => text.includes('AssertionError') && text.includes(missing)),
+      'Expected the original mounted working bands to disappear')
   } else { assert.equal(execution.code, 0); assert.equal(actual.numFailedTests, 0); assert.equal(actual.numPassedTests, expectedCount); assert.deepEqual(changed, []) }
   return { ...execution, collected: actual.numTotalTests, passed: actual.numPassedTests, failed: actual.numFailedTests, report: relative(out, report), loaded: relative(out, loaded), changed }
 }
@@ -100,11 +108,9 @@ try {
   }
   const globalPath = 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', global = await readFile(join(root, globalPath), 'utf8')
   assert.match(global, /<RecentFocusTimeline\b/); receipt.callers.RecentFocusTimeline = [globalPath]
-  for (const symbol of ['projectFocusWorkHistory', 'createFocusWorkSelector', 'clipFocusWorkInterval', 'focusTimelineTrackKey']) {
-    assert.match(code, new RegExp('\\b' + symbol + '\\(')); receipt.callers[symbol] = [timeline]
-  }
-  assert.match(await readFile(join(root, product[1]), 'utf8'), /\bprojectAgentWorkHistory\(/)
-  receipt.callers.projectAgentWorkHistory = [product[1]]
+  // The loaded-source receipt and the two mounted losses above establish
+  // work history consumption, independent of local projector or import names.
+  receipt.callers.workingHistory = product.slice(0, 3)
   assert.match(await readFile(join(root, 'apps/desktop/src/renderer/src/styles/index.css'), 'utf8'), /focus\.css/); receipt.callers.workingHistoryCSS = ['apps/desktop/src/renderer/src/styles/index.css', timeline]
   receipt.sourceAfter = await bindings(); assert.deepEqual(receipt.sourceAfter, before); receipt.sourcePassed = true; receipt.passed = true
 } catch (error) { receipt.failure = { name: error.name, message: error.message, stack: error.stack }; process.exitCode = 1 }

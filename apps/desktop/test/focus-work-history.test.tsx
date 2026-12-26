@@ -85,19 +85,20 @@ async function pinOriginal(rawId: 'captured' | 'native-kept') {
   const content = rawId === 'captured' ? BODY : NATIVE_BODY
   expect(body.dataset.recordPreviewId).toBe(id)
   expect(body.textContent).toContain(content)
-  const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange()
-  range.selectNodeContents(text)
+  const message = body.querySelector<HTMLElement>('.log-turn__body')!
+  const range = document.createRange()
+  range.selectNodeContents(message)
   const selection = window.getSelection()!
   selection.removeAllRanges(); selection.addRange(range)
-  const selected = selection.toString()
-  expect(selected.length).toBeGreaterThan(0)
+  expect(selection.toString()).toBe(content)
   return (visible = true) => {
     expect(document.querySelector('.recent-focus__message-body')).toBe(body)
     expect(body.dataset.recordPreviewId).toBe(id)
     expect(body.textContent).toContain(content)
     expect(selection.rangeCount).toBe(1)
     expect(selection.getRangeAt(0)).toBe(range)
-    expect(selection.toString()).toBe(selected)
+    expect(body.querySelector('.log-turn__body')).toBe(message)
+    expect(selection.toString()).toBe(content)
     if (visible) marker()
     else expect([...document.querySelectorAll<HTMLElement>('[data-message-id]')].filter(node => node.dataset.messageId === id)).toHaveLength(1)
   }
@@ -129,7 +130,7 @@ async function mounted(items = rounds(), native = false, older = 0) {
     return createElement(RecentFocusTimeline, { contexts, lanes, entries: [], currentSessionId: null, onSelect: h.onSelect })
   }
   await act(async () => h.root.render(createElement(Surface)))
-  await h.wait(() => expect(h.element.querySelectorAll('[data-work-end]')).toHaveLength(2))
+  await h.wait(() => expect(h.element.querySelectorAll('[data-work-end]'), 'two recorded rounds on mount').toHaveLength(2))
   const bands = () => [...h.element.querySelectorAll<HTMLButtonElement>('[data-work-end]')]
   const close = () => act(async () => useAppStore.setState(state => removeSessionProjection(state, SID)))
   const refresh = async () => {
@@ -151,7 +152,7 @@ it('the real removeSessionProjection retains already seen state-only history wit
   const h = await mounted(), before = h.bands().map(node => node.dataset.workingEnteredAt)
   expect(h.element.querySelector('[aria-label="Conversation records Context"]')).toBeNull()
   await h.close()
-  await h.wait(() => expect(h.bands()).toHaveLength(2))
+  await h.wait(() => expect(h.bands(), 'two recorded rounds after retirement').toHaveLength(2))
   expect(useAppStore.getState().timelines[SID]).toBeUndefined()
   expect(h.bands().map(node => node.dataset.workingEnteredAt)).toEqual(before)
   expect(h.element.querySelectorAll('.recent-focus__live')).toHaveLength(0)

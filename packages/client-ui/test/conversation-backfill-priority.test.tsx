@@ -55,7 +55,7 @@ async function fixture(mode: 'coverage' | 'inputs' | 'shared' = 'shared') {
   let raw!: ReturnType<typeof useConversationView>, snapshot: typeof raw.snapshot = null, loading = false, hold = false
   function present(reading: ReturnType<typeof useSessionConversationWindow>['projection']) {
     return <ClientUiProvider platform={platform}>{reading ? <ConversationView sessionId={ref.agentSessionId} executionHostId="local"
-      page={reading.historyPage} timeline={reading.timeline} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
+      page={reading.historyPage} timeline={reading.captured} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
   }
   function Shared() {
     raw = useConversationView(f.client, ref, true, { beforeCommit: () => !hold })
@@ -68,21 +68,23 @@ async function fixture(mode: 'coverage' | 'inputs' | 'shared' = 'shared') {
     return present(current.projection)
   }
   function Inputs() {
-    const current = useSessionUserMessages({ ...ref, run: f.session.run }, { enabled: true, initialInputs: 1,
+    const current = useSessionUserMessages({ ...ref, kind: 'agent', run: f.session.run }, { enabled: true, initialInputs: 1,
       reading: { reference: ref, port: port!, identity: 'actual-input-seek' } })
     raw = current.conversation; snapshot = raw.snapshot; loading = raw.loading
     return present(raw.reading ? describeConversationWindow(raw.reading) : null)
   }
   cleanups.push(async () => { await act(async () => root.unmount()); host.remove() })
+  let publishedEpoch: string | undefined
   const publish = async () => {
     const item = { id: 'captured-live', agentSessionId: ref.agentSessionId, kind: 'assistant_message' as const,
       source: 'native-hook' as const, status: 'complete' as const, title: 'Original captured reply',
       content: 'Live reply arrived during the older read.', createdAt: 1_700_000_001_000, updatedAt: 1_700_000_001_000 }
     const commit = await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item })
+    publishedEpoch = commit.stream.epoch
     Reflect.get(f.client, 'publisher').publishTimeline(commit, { source: 'user', observedAt: item.createdAt, run: f.session.run }, f.session.hostId)
     return item.content
   }
-  return { ...f, ref, host, publish, snapshot: () => snapshot, loading: () => loading, raw: () => raw,
+  return { ...f, ref, host, publish, publishedEpoch: () => publishedEpoch, snapshot: () => snapshot, loading: () => loading, raw: () => raw,
     hold: (value: boolean) => { hold = value }, render: () => act(async () => root.render(mode === 'coverage' ? <Coverage /> : mode === 'inputs' ? <Inputs /> : <Shared />)) }
 }
 
@@ -92,9 +94,10 @@ it.each([['coverage', 'before-source'], ['inputs', 'after-Core-commit']] as cons
     let entered = false, gateReleased = false, originalWindow: string | undefined, completedRevision: number | undefined
     const reopens: Array<unknown> = []
     vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
-      expect(input).not.toHaveProperty('background')
-      if (input.nativeSource) reopens.push(input.nativeSource)
-      if (input.cursor && !entered) {
+      if (entered && input.nativeSource) reopens.push(input.nativeSource)
+      // Only park the automatic Earlier page, not a first-source continuation.
+      if (input.cursor && input.preserveCurrent && !entered) {
+        expect(input.background).toBe(true)
         if (stage === 'before-source') { entered = true; await waiting.promise; return read(input, options) }
         const page = await read(input, options)
         if (page.window.complete) { originalWindow = page.window.id; completedRevision = page.window.revision; entered = true; await waiting.promise }
@@ -115,7 +118,12 @@ it.each([['coverage', 'before-source'], ['inputs', 'after-Core-commit']] as cons
       expect(reopens.length).toBeGreaterThan(0)
       expect(reopens.every(source => JSON.stringify(source) === JSON.stringify({ providerId: 'claude', nativeSessionId: 'native-main' }))).toBe(true)
       const accepted = f.snapshot()!
-      expect(accepted.sourceHostId).toBe(before.sourceHostId); expect(accepted.scope).toEqual(before.scope)
+      expect(accepted.sourceHostId).toBe(before.sourceHostId)
+      expect(accepted.agentSessionId).toBe(before.agentSessionId)
+      // An initially empty captured source gains its first epoch on write.
+      expect(f.publishedEpoch()).toBeTruthy()
+      expect(accepted.scope.sources).toEqual(before.scope.sources.map(source => source.kind === 'captured'
+        ? { ...source, epoch: source.epoch ?? f.publishedEpoch() } : source))
       expect(accepted.window.id).not.toBe(before.window.id)
       gateReleased = true; waiting.release()
       await until(() => !f.loading())
@@ -146,7 +154,7 @@ it('keeps an explicit Earlier intent even with preserveCurrent, instead of treat
     waiting.release(); await act(async () => { await older })
     await until(() => f.host.textContent!.includes(body))
     expect(f.snapshot()!.window.id).toBe(before.window.id)
-    expect(f.snapshot()!.units.some(unit => unit.records.some(record => record.original.item.id === 'original-0'))).toBe(true)
+    expect(f.snapshot()!.units.some(unit => unit.records.some(record => record.original.kind === 'native' && record.original.item.id === 'original-0'))).toBe(true)
   } finally { waiting.release() }
 })
 
@@ -155,8 +163,8 @@ it('keeps a held replacement and its selected original body while automatic work
   let armed = false, entered = false
   const reopens: unknown[] = []
   vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
-    if (input.nativeSource) reopens.push(input.nativeSource)
-    if (armed && input.cursor && !entered) { entered = true; await waiting.promise }
+    if (armed && input.nativeSource) reopens.push(input.nativeSource)
+    if (armed && input.preserveCurrent && input.cursor && !entered) { entered = true; await waiting.promise }
     return read(input, options)
   })
   try {

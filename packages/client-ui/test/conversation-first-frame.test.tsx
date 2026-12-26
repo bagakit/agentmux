@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
 import { isolateCoreFixtureEnvironment } from '../../../apps/desktop/test/helpers/isolate-core-environment.js'
+import { readCapturedHistoryOpening } from '../../core/src/captured-history.js'
 import { AgentMuxError } from '../../core/src/errors.js'
 import { AgentMuxClient } from '../../core/src/client.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
@@ -136,26 +137,45 @@ it.each([false, true])('finishes the new native opening behind a focused origina
   } finally { wait.release() }
 })
 
-it('continues the same explicit refresh behind a focused native message when captured records arrive first', async () => {
+it.each([
+  { slow: 'native', changed: false },
+  { slow: 'captured', changed: false },
+  { slow: 'captured', changed: true }
+] as const)('continues a protected refresh while $slow is still opening (changed epoch $changed)', async ({ slow, changed }) => {
   const f = await fixture(), wait = gate(), agentSessionId = f.session.agentSessionId
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
-    id: 'captured-original', agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+  const commit = await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'captured-original', agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
     title: 'Captured', content: 'Captured original.', createdAt: 2, updatedAt: 2 } })
-  await f.render()
-  await until(() => f.view().reading?.historyPage?.items.length === 1 && !f.view().inspect().inFlight &&
-    f.view().inspect().watch.bound && !f.view().inspect().dirty)
-  const displayed = f.view().snapshot!
-  const action = f.host.querySelector<HTMLButtonElement>('[data-native-record-id] .conversation-actions-trigger')!
-  await act(async () => action.focus())
-  const opening = pauseNativeOpening(f.client, wait.promise)
-  const reads = vi.spyOn(f.client, 'readAgentConversation')
+  const captured = f.store[readCapturedHistoryOpening].bind(f.store)
+  const pauseCaptured = (gate: Promise<void>) =>
+    vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+      await gate
+      const opening = await captured(...args)
+      if (!changed || !('page' in opening)) return opening
+      const { page } = opening
+      return { page: { ...page, stream: { ...page.stream, epoch: 'replacement-epoch' } } }
+    })
+  // The first native body can be read even before captured has an epoch.
+  const initial = gate()
+  if (slow === 'native') pauseCaptured(initial.promise)
   try {
+    await f.render()
+    await until(() => f.view().reading?.historyPage?.items.length === 1 && f.view().inspect().watch.bound &&
+      (slow === 'native' || f.view().reading?.captured.items.length === 1 && !f.view().inspect().inFlight))
+    const displayed = f.view().snapshot!
+    expect(displayed.scope.sources.find(source => source.kind === 'captured')?.epoch)
+      .toBe(slow === 'native' ? undefined : commit.stream.epoch)
+    const action = [...f.host.querySelectorAll<HTMLButtonElement>('.conversation-actions-trigger')]
+      .find(node => Boolean(node.closest('[data-native-record-id]')) === (slow === 'native'))!
+    await act(async () => action.focus())
+    const opening = slow === 'native' ? pauseNativeOpening(f.client, wait.promise) : pauseCaptured(wait.promise)
+    const reads = vi.spyOn(f.client, 'readAgentConversation')
     await act(async () => { void f.view().refresh() })
     await until(() => opening.mock.calls.length > 0 && f.view().held)
     const first = f.view().inspect().pending!
     expect(first.window.id).not.toBe(displayed.window.id)
-    expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
-    const cursor = first.coverage.find(source => source.source.kind === 'native')?.gaps
+    expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual([slow === 'native' ? 'captured' : 'native'])
+    const cursor = first.coverage.find(source => source.source.kind === slow)?.gaps
       .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
     expect(cursor).toBeTruthy()
     await until(() => reads.mock.calls.some(([request]) => request.cursor === cursor))
@@ -163,14 +183,21 @@ it('continues the same explicit refresh behind a focused native message when cap
     expect(document.activeElement).toBe(action)
     wait.release()
     await until(() => !f.view().inspect().inFlight)
+    expect(reads.mock.calls.filter(([request]) => request.cursor === cursor)).toHaveLength(1)
+    if (changed) {
+      expect(f.view().error).toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+      expect(f.view().snapshot).toBe(displayed)
+      expect(document.activeElement).toBe(action)
+      return
+    }
     await act(async () => action.blur())
     await until(() => !f.view().held && !f.view().inspect().dirty && !f.view().inspect().inFlight)
     expect(f.view().snapshot!.window.id).toBe(first.window.id)
+    expect(f.view().snapshot!.scope.sources.find(source => source.kind === 'captured')?.epoch).toBe(commit.stream.epoch)
     expect(f.view().snapshot!.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
-    expect(reads.mock.calls.filter(([request]) => request.cursor === cursor)).toHaveLength(1)
     expect(f.host.textContent).toContain('Original first accepted body.')
     expect(f.host.textContent).toContain('Captured original.')
-  } finally { wait.release() }
+  } finally { initial.release(); wait.release() }
 })
 
 it('keeps the accepted body while an empty first frame on a replacement connection is still opening', async () => {
