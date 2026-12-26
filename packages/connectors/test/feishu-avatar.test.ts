@@ -168,3 +168,70 @@ it('cancels oversized streams and ignores SVG, HTTP failures and unexpected cont
   }
   expect(cancel).toHaveBeenCalledOnce()
 })
+
+it('keeps two thumbnail slots busy and serves each contact before trying alternate keys', async () => {
+  const items = Array.from({length:7}, (_,i) => ({open_id:'ou_' + i,name:'Person ' + i,
+    avatar:{avatar_72:cdn.replace('fixture',i+'a'),avatar_240:cdn.replace('fixture',i+'b')}}))
+  const first = Promise.withResolvers<Response>(), second = Promise.withResolvers<Response>()
+  const keys: string[] = []
+  requests.mockResolvedValueOnce(reply({open_id:source.accountId})).mockResolvedValueOnce(reply({items}))
+    .mockImplementation(async input => {
+      const key = new URL(String(input)).pathname.split('/').at(-1)!
+      keys.push(key)
+      if (key === '0a~') return first.promise
+      if (key === '1a~') return second.promise
+      return key.endsWith('b~') ? art() : new Response('missing',{status:404})
+    })
+  const channel = createFeishuContextChannel(dir)
+  const check = vi.fn(current)
+  const reading = channel.senderProfiles!(source,items.map(row => row.open_id),check,signal)
+  try {
+    await vi.waitFor(() => expect(keys.length).toBeGreaterThanOrEqual(2))
+    expect(keys).toEqual(['0a~','1a~'])
+    second.resolve(new Response('missing',{status:404}))
+    await vi.waitFor(() => expect(keys).toHaveLength(8))
+    expect(keys).toEqual(['0a~','1a~','2a~','3a~','4a~','5a~','6a~','1b~'])
+    first.resolve(art())
+    const saved = await reading
+    expect(saved.map(row => row.senderId)).toEqual(items.map(row => row.open_id))
+    expect(saved.filter(row => row.avatarDataUrl).map(row => row.senderId)).toEqual(['ou_0','ou_1'])
+    expect(check).toHaveBeenCalledTimes(9)
+  } finally {
+    first.resolve(art())
+    second.resolve(art())
+    await reading
+  }
+})
+
+it('uses one six-second budget even when the transport ignores cancellation and another identity check stalls', async () => {
+  const expiry = new AbortController()
+  const timeout = vi.spyOn(AbortSignal,'timeout').mockReturnValue(expiry.signal)
+  const late = Promise.withResolvers<Response>(), blocked = Promise.withResolvers<void>()
+  const items = Array.from({length:5}, (_,i) => ({open_id:'ou_' + i,name:'Person ' + i,
+    avatar:{avatar_72:cdn.replace('fixture',String(i))}}))
+  const guard = vi.fn(current).mockImplementationOnce(current).mockImplementationOnce(current)
+    .mockImplementationOnce(() => blocked.promise)
+  requests.mockImplementationOnce(() => late.promise).mockResolvedValueOnce(art()).mockResolvedValue(art())
+  const done = vi.fn()
+  const reading = feishuProfiles(items.map(row => row.open_id),async () => ({items}),guard,signal).then(done)
+  try {
+    await vi.waitFor(() => expect(guard.mock.calls.length).toBeGreaterThanOrEqual(3))
+    expect(timeout.mock.calls).toEqual([[6000]])
+    expiry.abort()
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+    const saved = done.mock.calls[0]![0]
+    expect(saved).toEqual(items.map(({open_id,name}, i) => ({
+      senderId:open_id, name, ...(i === 1 && {avatarDataUrl:'data:image/png;base64,' + png})
+    })))
+    late.resolve(art())
+    blocked.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(saved[0]).not.toHaveProperty('avatarDataUrl')
+    expect(requests).toHaveBeenCalledTimes(2)
+  } finally {
+    late.resolve(art())
+    blocked.resolve()
+    timeout.mockRestore()
+    await reading
+  }
+})
