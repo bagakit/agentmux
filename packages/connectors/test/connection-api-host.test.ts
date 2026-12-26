@@ -15,9 +15,9 @@ const credential = 'original-private-credential', token = 'original-sdk-derived-
 const actor: ConnectionApiCallContext = { actor: { kind: 'agent', id: 'self' }, session: { hostId: 'local', agentSessionId: 'self' } }
 const binding: RoomBinding = { bindingId: 'original-group', revision: 1, connectionId: 'original-bot', application: { domain: 'chat.example', appId: 'original-app' }, externalConversationId: 'original-room', executionHostId: 'local', agentSessionId: 'self', scope: { input: 'all-messages', publication: 'future-shared-conversation' }, sourceCheckpoints: [], state: 'active', authorizedBy: { kind: 'user', id: 'original-person' } }
 const request: ConnectionApiRequestInput = { operationId: 'original-call', identity: { bindingId: binding.bindingId, bindingRevision: 1, connectionId: binding.connectionId, connectionRevision: 1 }, request: { method: 'POST', path: '/native/messages', body: { content: 'private-original-body' } } }
-async function fixture(perform?: ConnectionApiAdapter['request']) {
+async function fixture(perform?: ConnectionApiAdapter['request'], application = binding.application) {
   const directory = await mkdtemp(join(tmpdir(), 'amux-native-api-')); clean.push(() => rm(directory, { recursive: true, force: true }))
-  const state = { binding: structuredClone(binding) as RoomBinding | null }
+  const state = { binding: structuredClone({...binding, application}) as RoomBinding | null }
   const calls = vi.fn(perform ?? (async () => ({ status: 200, body: { format: 'json' as const, value: { code: 230002, message: 'not in chat' } } })))
   const adapter: ConnectionApiAdapter = { description: { documentationUrl: 'https://chat.example/native-api', requestFormats: ['json', 'multipart'], responseFormats: ['json', 'empty'] }, validate: vi.fn(), request: calls }
   const resolve = vi.fn(async () => credential)
@@ -25,7 +25,7 @@ async function fixture(perform?: ConnectionApiAdapter['request']) {
   let connections = new ConnectionHost(options)
   const owner = { sources: [() => state.binding ? [state.binding.bindingId] : []], current: () => state.binding }
   let api = new ConnectionApiHost(connections, owner)
-  await connections.configure({ operationId: 'save-bot', expectedRevision: null, connection: { connectionId: binding.connectionId, adapterId: 'native-chat', application: binding.application, label: 'Original bot', enabled: true, credentialRef: 'opaque-original-reference' } })
+  await connections.configure({ operationId: 'save-bot', expectedRevision: null, connection: { connectionId: binding.connectionId, adapterId: 'native-chat', application, label: 'Original bot', enabled: true, credentialRef: 'opaque-original-reference' } })
   clean.push(() => connections.close())
   return { state, adapter, resolve, calls, get connections() { return connections }, get api() { return api },
     reopen() { connections.close(); connections = new ConnectionHost(options); api = new ConnectionApiHost(connections, owner) } }
@@ -213,20 +213,50 @@ it('rechecks the caller before returning even after independent Main observation
   await expect(api.identities({ agentSessionId: 'self' }, { ...actor, assertCurrent })).rejects.toBe(problem)
 })
 
-async function meetingFixture() {
-  const f = await fixture()
+async function meetingFixture(domain = binding.application.domain) {
+  const application = {...binding.application,domain}
+  const f = await fixture(undefined,application)
   Object.assign(f.adapter,{meetings})
   const identity = {...request.identity,moteSpaceId:'meeting-main'}
-  const owner = {application:binding.application,idType:'open_id' as const,userId:'paired'}
+  const owner = {application,idType:'open_id' as const,userId:'paired'}
   const state = { active:true, paired:owner }
   const api = new ConnectionApiHost(f.connections,{sources:[],current:()=>null,main:{
     mainCandidates:()=>({spaceIds:['meeting-main'],incomplete:false}), meetingOwner:()=>state.paired,
     withMainBot: async (space, context, work) => work(()=>state.active && context.session?.agentSessionId === 'self'
-      ? {...identity,moteSpaceId:space,adapterId:'native-chat',application:binding.application,label:'Bot',
+      ? {...identity,moteSpaceId:space,adapterId:'native-chat',application,label:'Bot',
         api:f.adapter.description,executionHostId:'local',agentSessionId:'self'} : null)
   }})
   return {f,identity,owner,state,api}
 }
+
+it.each([
+  ['open.feishu.cn','vc.feishu.cn','vc.larksuite.com'],
+  ['open.feishu.cn','vc-my.larkoffice.com','vc-sg.larksuite.com'],
+  ['open.larksuite.com','vc-sg.larksuite.com','vc.feishu.cn']
+])('binds a share link to %s, joins %s once by number and rejects %s',async (domain,host,other) => {
+  const {f,identity,api} = await meetingFixture(domain)
+  const join = {action:'join' as const,identity,operationId:'by-link'}
+  const number = '012345678', direct = 'https://'+host+'/j/'+number
+  for (const link of [direct.replace(host,other),direct.replace(host,host+'.example'),direct.replace(host,host+':443'),
+    direct.replace('vc','vc.fake'),direct.replace('/j/','/other/../j/'),direct.replace('/j/','/w/'),direct.replace('/j/','/J/'),
+    direct+'9',direct+'/extra',direct+'?next='+direct]) {
+    await expect(api.meeting({...join,link},actor)).rejects.toMatchObject({code:'INVALID_CONNECTION_API_DATA'})
+  }
+  expect(f.resolve).not.toHaveBeenCalled()
+  expect(f.calls).not.toHaveBeenCalled()
+  expect((await api.inspect({operationId:join.operationId},actor)).operation).toBeNull()
+  f.calls.mockResolvedValueOnce({status:200,body:{format:'json',value:{code:0,data:{meeting:{id:'981',meeting_no:number}}}}})
+  const accepted = await api.meeting({...join,link:direct+'/?from=private-invite#ignored'},actor)
+  expect(accepted).toMatchObject({status:'accepted',meetingId:'981'})
+  expect(await api.meeting({...join,number},actor)).toEqual(accepted)
+  expect(await api.meeting({...join,link:direct},actor)).toEqual(accepted)
+  expect(await api.meeting({...join,link:'HTTPS://'+host.toUpperCase()+'/j/'+number},actor)).toEqual(accepted)
+  await expect(api.meeting({...join,number:'123456789'},actor)).rejects.toMatchObject({code:'CONNECTION_API_OPERATION_CONFLICT'})
+  expect(f.calls).toHaveBeenCalledOnce()
+  expect(f.calls.mock.calls[0]![2]).toEqual({method:'POST',path:'/open-apis/vc/v1/bots/join',body:{join_type:1,join_identify:{meeting_no:number}}})
+  const rows = JSON.stringify(f.connections.database.prepare('SELECT * FROM connection_api_operation').all())
+  for (const value of [host,'private-invite','#ignored']) expect(rows).not.toContain(value)
+})
 
 it('joins once, reads only ephemeral events with that exact receipt and leaves the original meeting', async () => {
   const {f,identity,state,api} = await meetingFixture()

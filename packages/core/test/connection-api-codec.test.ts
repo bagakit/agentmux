@@ -82,6 +82,14 @@ it('pins meeting participation to the private Main, explicit join and the exact 
   const input = { action:'join' as const, identity, operationId:'join-1', number:'123456789' }
   const saved = parseConnectionApiParams('connection.api.meeting',input)
   expect(saved).toEqual(input)
+  const {number,...base} = input
+  const link = 'https://meeting.example/j/012345678?from=invite'
+  expect(parseConnectionApiParams('connection.api.meeting',{...base,link})).toEqual({...base,link})
+  for (const item of [base, {...base,link,number}, {...base,link,action:'accept'}, {...base,link,action:'events',joinOperationId:'other'},
+    ...['', 'http://example.com/path', 'https://person:pass@example.org/path', 'https://example.org/link two',
+      'https://example.org:444/path','https://example.org/'+ 'x'.repeat(4096)].map(link=>({...base,link}))]) {
+    expect(()=>parseConnectionApiParams('connection.api.meeting',item)).toThrow()
+  }
   for (const item of [{...input, identity:apiInput.identity},{...input,callId:'untrusted'},{...input,number:' '},
     {...input,action:'accept'}, {...input,action:'leave'}, {...input,action:'events'}]) {
     expect(()=>parseConnectionApiParams('connection.api.meeting',item)).toThrow()
