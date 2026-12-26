@@ -2,7 +2,7 @@
   "name": "@agentmux/timeline",
   "version": "0.1.0",
   "description": "Reversible time scales, indexed intervals, collision-aware markers and optional React rulers",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "keywords": ["timeline", "time-scale", "intervals", "react", "ruler"],
   "repository": {
     "type": "git",
