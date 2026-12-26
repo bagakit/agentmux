@@ -59,6 +59,7 @@ export interface GoalRuntimePort {
   readInputEpoch(hostId: string): Promise<string | undefined>
   agentCreation(hostId: string, agentSessionId: string): Promise<AgentMuxAgentCreationInspection>
   checkEndedWorker(target: GoalWorkerTarget): Promise<GoalWorkerCheck>
+  recoverGoalRecipient(target: GoalAgentControl & { expectedRuntimeId: string; inputEpoch?: string }, operationId: string, context: AgentMuxRpcCallContext): Promise<AgentMuxAgentRuntimeStatus>
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
   goalHostRuntimeId(hostId: string): Promise<string>
   locateGoalAgentHost(agentSessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]): string
@@ -192,6 +193,27 @@ export function createGoalRuntime(options: {
         const matches = options.clients().filter(entry => entry.hostId === target.hostId)
         return matches.length === 1 && matches[0]!.client === client
       }, options.subscribeClients)
+    },
+    recoverGoalRecipient: async (target, operationId, context) => {
+      const { hostId, agentSessionId, run, expectedRuntimeId } = target
+      const client = exact(hostId)
+      await assertRuntime(client, hostId, expectedRuntimeId)
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      // Only restore the original conversation. Delivery stays with the original Goal input below.
+      const restored = await client.ensureAgentContinuity({ agentSessionId, expectedRun: run, trigger: 'input', operationId,
+        ...optionalInputEpoch(target.inputEpoch), policy: { reminderMode: 'off', continuationEnabled: false } })
+      if (restored.kind !== 'resumed' && restored.kind !== 'reattachable') {
+        const message = restored.kind === 'retired' || restored.kind === 'unavailable'
+          ? 'The original conversation cannot be resumed. Open its history or choose a separate verifier.'
+          : 'Recovery is unconfirmed. Open the original conversation or check this same handoff again.'
+        throw new AgentMuxError(message + ' No handoff was sent by this check.', 'GOAL_DISCUSSION_UNCONFIRMED')
+      }
+      await assertRuntime(client, hostId, expectedRuntimeId)
+      const observed = await status(hostId, agentSessionId)
+      if (restored.session.agentSessionId !== agentSessionId || restored.session.run.runId !== observed.run.runId || observed.run.state !== 'running')
+        throw new AgentMuxError('The recovered recipient is not confirmed running. Check this same handoff again.', 'GOAL_DISCUSSION_UNCONFIRMED')
+      return observed
     },
     observeGoalAgent: status,
     readInputEpoch: hostId => exact(hostId).readAgentInputEpoch(),
