@@ -701,7 +701,8 @@
     "storage-recovery-rpc": "packages/core/test/storage-recovery-rpc.test.ts",
     "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts",
     "channel-query-cost": "packages/core/test/channel-query-cost.test.ts",
-    "response-timing-wire": "packages/core/test/turn-timing-cli.test.ts"
+    "response-timing-wire": "packages/core/test/turn-timing-cli.test.ts",
+    "creator-main-intake": "packages/connectors/test/mote-creator-main.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -841,7 +842,8 @@
       "storage-recovery-rpc",
       "bot-identity-read",
       "channel-query-cost",
-      "response-timing-wire"
+      "response-timing-wire",
+      "creator-main-intake"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -1044,5 +1046,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "747a83183ec502bc61b32363a51b846a35432ab418e13e19e7620ed85f8e9aab"
+  "revision": "49a2793fc64045f43c2bc777811b947ad65b14b08990ad4c31fb25be340ce372"
 }

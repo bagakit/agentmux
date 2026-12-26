@@ -99,7 +99,9 @@
     "phone-snapshot-retention": "apps/host/test/mobile-snapshots.test.ts",
     "mobile-web-delivery": "apps/host/test/mobile-web.test.ts",
     "timeline-ledger": "apps/host/test/recall-trajectory.test.ts",
-    "macos-service-authority": "apps/host/test/macos-service-authority.test.ts"
+    "macos-service-authority": "apps/host/test/macos-service-authority.test.ts",
+    "creator-main-intake": "packages/connectors/test/mote-creator-main.integration.test.ts",
+    "creator-reply-receipt": "packages/connectors/test/mote-reply-wait.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -173,7 +175,9 @@
       "context-reactions",
       "context-message-presentation",
       "timeline-ledger",
-      "macos-service-authority"
+      "macos-service-authority",
+      "creator-main-intake",
+      "creator-reply-receipt"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -185,5 +189,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "3c7e6810efe6f8a3fa113c456c1754bf224a54b90097688a0803acff3c9b5da1"
+  "revision": "b9192f7e00ed1a7109520ea9d436978ea23582ecf0956f3273f75478793b973c"
 }

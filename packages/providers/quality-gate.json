@@ -23,7 +23,8 @@
     "machine-output": "packages/core/test/machine-output.test.ts",
     "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
     "response-events": "packages/core/test/codex-response-events.test.ts",
-    "response-timing": "packages/core/test/response-timing.test.ts"
+    "response-timing": "packages/core/test/response-timing.test.ts",
+    "channel-turn-cost": "packages/core/test/channel-query-cost.test.ts"
   },
   "coverage": {
     "performance": [
@@ -41,7 +42,8 @@
       "machine-output",
       "native-stream-reconnect",
       "response-events",
-      "response-timing"
+      "response-timing",
+      "channel-turn-cost"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -53,5 +55,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9b98677524eebfde5217781a9611b7c76fed61e16b1617131c3eacd63cfa8756"
+  "revision": "5c571c694c928a50f7b13fc120e65dca42f6f75d49037e150ddd0cc4914e9b55"
 }
