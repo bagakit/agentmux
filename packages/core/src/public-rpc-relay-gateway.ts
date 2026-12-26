@@ -3,7 +3,7 @@ import { startAgentMuxRpcRelayPublisher } from './rpc-relay-publisher.js'
 import { exportPublicKey } from '@agentmux/relay/e2ee'
 import type { AgentMuxControlServer } from './public-rpc-server.js'
 import { readFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { createServer, type RequestListener, type Server } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { isAbsolute } from 'node:path'
 import type { Socket } from 'node:net'
@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { acquireMeshPeerOwner, type MeshPeerLease } from './mesh-peer-owner.js'
 import { assertOriginalMeshJoinInput, MeshGroupStore, type MeshGroupAuthority } from './mesh-group-store.js'
 import { isMeshGroupMethod, type MeshGroupInspection, type MeshGroupMethod, type MeshGroupParams, type MeshGroupResults } from './mesh-group-rpc.js'
+import { GatewayMobileSite } from './gateway-mobile.js'
 import { MeshNetworkState } from './mesh-network-state.js'
 import type { MeshNetworkIdentity } from './mesh-network-identity.js'
 import { parseMeshNetworkResult, type MeshDeviceApproval, type MeshNetworkConfiguration, type MeshNetworkInspection, type MeshNetworkMethod, type MeshNetworkParams, type MeshNetworkPort, type MeshNetworkResults, type MeshOwner, type MeshApplyObservation, type MeshEndpointObservation, type MeshNetworkSummary, defaultMeshNetworkConfiguration } from './mesh-network.js'
@@ -78,6 +79,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private runtime: ReturnType<typeof createRelayGateway> | undefined
   private attachment: { detach(): void } | undefined
   private activeListener: { server: Server; tls: boolean; binding: unknown; owned: boolean } | undefined
+  private mobileSite: GatewayMobileSite | undefined
   private readonly listeners = new Map<Server, Set<Socket>>()
   private releaseObservation: (() => void) | undefined
   private shared: { server: Server; tls: boolean } | undefined
@@ -202,7 +204,13 @@ export class CoreRelayGateway implements MeshNetworkPort {
       return { ...this.shared, binding: sameBinding, owned: false }
     }
     this.shutdown.signal.throwIfAborted()
-    const receive = (_request: unknown, response: import('node:http').ServerResponse) => { response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end() }
+    const receive: RequestListener = (request, response) => {
+      const site = this.mobileSite
+      if (!site || this.activeListener?.server !== server) {
+        response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return
+      }
+      void site.serve(request, response).catch(() => response.destroy())
+    }
     const server = binding.tls ? createHttpsServer(binding.tls, receive) : createServer(receive), sockets = new Set<Socket>()
     this.listeners.set(server, sockets)
     server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)) })
@@ -224,6 +232,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     this.releaseObservation?.(); this.releaseObservation = undefined
     this.attachment?.detach(); this.attachment = undefined
     this.activeListener = next
+    this.mobileSite = undefined
     if (next) {
       this.attachment = this.runtime!.attach(next.server, { owned: next.owned })
       const unavailable = () => { if (!this.shutdown.signal.aborted && this.activeListener === next) this.unavailable('RELAY_GATEWAY_LISTENER_UNAVAILABLE', 'The original network listener is unavailable. Other Core services and Sessions are retained.') }
@@ -354,6 +363,8 @@ export class CoreRelayGateway implements MeshNetworkPort {
         if (!identity && this.publication) { await this.publication.close(); this.publication = undefined }
         if (!group && this.peerOwner) { await this.peerOwner.close(); this.peerOwner = undefined }
         this.activeRevision = state.revision; this.activeConfiguration = structuredClone(config); this.sourceKind = 'managed'
+        if (next?.owned && this.meshState && this.mobileSite?.domain !== config.networkId)
+          this.mobileSite = new GatewayMobileSite(this.meshState.directory, this.meshState.owner.runtimeId, config.networkId)
         this.applyState = { state: config.role === 'disabled' ? 'disabled' : 'active' }
         if (config.role !== 'disabled') this.refreshNodeProfile()
         if (config.role !== 'disabled' && this.localEndpoint) this.scheduleEndpoint(state.revision)
@@ -703,7 +714,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     await this.settings?.drainMutations()
     this.groups?.close()
     for (const [server, sockets] of this.listeners) { for (const socket of sockets) socket.destroy(); server.close(() => {}) }
-    this.listeners.clear(); this.activeListener = undefined
+    this.listeners.clear(); this.activeListener = undefined; this.mobileSite = undefined
     if (this.source !== undefined || this.activeRevision !== null) this.unavailable('RELAY_GATEWAY_STOPPED', 'The original network gateway stopped. Other Core services and Sessions are retained.')
     if (this.localEndpoint) this.endpointObservation = { state: 'unavailable', issue: { code: 'MESH_ENDPOINT_STOPPED', message: 'This original Host Mesh endpoint stopped; original Sessions remain retained.' } }
     if (this.meshState) this.applyState = { state: 'unavailable', issue: { code: 'MESH_STOPPED', message: 'This original Mesh network stopped; original Core objects are retained.' } }

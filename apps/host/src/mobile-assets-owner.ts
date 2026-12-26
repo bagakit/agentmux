@@ -7,7 +7,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { MobileAssetRelease, MobileAssetsActivateParams, MobileAssetsActivationAuthority,
   MobileAssetsActivationReceipt, MobileAssetsInspectParams, MobileAssetsInspection, MobileAssetsLoadedParams,
   MobileAssetsLoadedReceipt, MobileAssetsPort } from '@agentmux/core/mobile-web'
-import { loadMobileSnapshot, mobileCandidateDirectory, mobileDigest, MobileAssetCapacityError, MOBILE_ASSET_LIMITS, type MobileAsset, type MobileSnapshot } from './mobile-assets.js'
+import { loadMobileSnapshot, mobileCandidateDirectory, mobileDigest, MobileAssetCapacityError, MOBILE_ASSET_LIMITS, type MobileAsset, type MobileSnapshot } from '@agentmux/core/mobile-assets'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isMobilePageEntry, mobilePageUnavailable, mobileResourceUnavailable } from './mobile-page-response.js'
 import { mobileAssetNamespace } from '@agentmux/core/mobile-web-codec'

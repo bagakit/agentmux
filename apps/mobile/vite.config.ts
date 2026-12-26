@@ -93,8 +93,9 @@ export default defineConfig(({ command, mode }) => ({
         const html = Buffer.from(index.source).toString('utf8')
         if (!html.includes('</head>')) this.error('The Mobile Web document is missing its head.')
         const buildMeta = (id: string) => `<meta name="agentmux-mobile-build" content="${id}">`
+        const modeMeta = mode === 'standalone' ? '<meta name="agentmux-mobile-mode" content="standalone">\n  ' : ''
         const placeholder = buildMeta('')
-        index.source = html.replace('</head>', `  ${placeholder}\n  </head>`)
+        index.source = html.replace('</head>', `  ${modeMeta}${placeholder}\n  </head>`)
         // The Web Host excludes the desktop-only document. Leave the build ID
         // empty during hashing so the rest of the emitted markup also counts.
         const output = Object.values(bundle).filter(file => file.fileName !== 'device.html')

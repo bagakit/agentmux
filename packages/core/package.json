@@ -518,6 +518,10 @@
       "types": "./dist/agent-session-recovery.d.ts",
       "import": "./dist/agent-session-recovery.js"
     },
+    "./mobile-assets": {
+      "types": "./dist/mobile-assets.d.ts",
+      "import": "./dist/mobile-assets.js"
+    },
     "./mobile-web": {
       "types": "./dist/mobile-web.d.ts",
       "import": "./dist/mobile-web.js"
