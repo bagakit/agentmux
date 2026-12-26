@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AutomationHookRule, ContextSignal, UserContextChannel } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { HookDestination } from '../src/automation-hook-runner.js'
 import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
 
@@ -148,6 +149,7 @@ it.each(['command','reaction'] as const)('delivers replies to a %s without repea
   expect(dispatch).toHaveBeenCalledTimes(2)
   expect(dispatch.mock.calls[1]![1]).toContain('Previous receipt '+first.id)
   expect(dispatch.mock.calls[1]![1]).not.toContain('Research.')
+  expect(dispatch.mock.calls[1]![1]).not.toContain('amux context resolve --input -')
 })
 
 it('requires full retention and reading, refuses delegated installation, and fences a pending delivery on downgrade',async()=>{
@@ -293,7 +295,8 @@ it('keeps reaction evidence separate from an ordinary hit, rechecks removal, and
     await check()
     return {cursor:null,more:false,events:[...actions]}
   })
-  await page([message('a')])
+  const anchor=message('a',{parentId:'unavailable-parent'})
+  await page([anchor])
   const matched=(await f.history()).events
   expect(matched.map(item=>item.execution?.event)).toEqual(['reaction','reaction','mention'])
   expect(new Set(matched.map(item=>item.through)).size).toBe(1)
@@ -307,13 +310,96 @@ it('keeps reaction evidence separate from an ordinary hit, rechecks removal, and
   const original=await f.host.automationHooks.call('automation.hit',
     {target,receiptId:matched[1]!.id,sequence:matched[1]!.through},main)
   expect(original.event?.text).toBe('Never expose this.')
+  const privateInput=bodies.find(body=>body.includes('File privately.'))!
+  expect(privateInput).not.toContain('Never expose this.')
+  const resolve=/amux context resolve --input -\n([^\n]+)/.exec(privateInput)
+  expect(resolve).not.toBeNull()
+  const query=JSON.parse(resolve![1]!)
+  expect(query).toEqual({...ref,sequence:original.hit.sequence})
+  const context=await f.host.owner.call('context.resolve',query,main)
+  expect(context.incomplete).toBe(true)
+  expect(context.items[0]).toMatchObject({relation:'anchor',text:original.event!.text})
   f.reopen();start()
   advance(16_000)
-  await page([message('a')])
+  await page([anchor])
   await poll(11)
   expect((await f.history()).events).toHaveLength(3)
   expect(dispatch).toHaveBeenCalledTimes(2)
   expect(f.send).not.toHaveBeenCalled()
+})
+
+it.each(['reaction-digest','reaction-task'] as const)('anchors %s to the reacted message even when a later reply joins the batch',async template=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  const prompt=renderAmuxProtocol('schedule-input',template)
+  await edit({...rule,event:'reaction',debounceMs:20_000,maxWaitMs:30_000,
+    prompt:renderAmuxProtocol('schedule-input','reaction-private'),
+    triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt}]}})
+  const action=message('star',{kind:'other',text:'',senderId:self,parentId:'request',automationEvent:'reaction',automationKey:'STAR'})
+  reactionEvents.mockResolvedValue({cursor:null,more:false,events:[action]})
+  await page([message('prior',{text:'Prior decision',automationEvent:'group'}),
+    message('request',{parentId:'prior',text:'Review Thursday',automationEvent:'group'})])
+  advance(16_000)
+  await page([message('reply',{parentId:'request',text:'Already reviewed',automationEvent:'group'}),
+    message('noise',{text:'Unrelated',automationEvent:'group'})])
+  await poll(14_001)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const [,wire]=dispatch.mock.calls[0]!
+  expect(wire).toContain(prompt)
+  expect(wire).not.toMatch(/Prior decision|Review Thursday|Already reviewed|Unrelated/)
+  const receipt=JSON.parse(/amux automation hits --input -[^\n]*\n([^\n]+)/.exec(wire)![1]!)
+  const matches=await f.host.automationHooks.call('automation.hits',receipt,main)
+  expect(matches.items.map(hit=>hit.preview)).toEqual(['Review Thursday','Already reviewed'])
+  const requests=[...wire.matchAll(/amux context resolve --input -\n([^\n]+)/g)].map(match=>JSON.parse(match[1]!))
+  expect(requests).toEqual([{...ref,sequence:matches.items[0]!.sequence}])
+  const query=requests[0]
+  const evidence=await f.host.owner.call('context.resolve',query,main)
+  expect(evidence.items.map(item=>[item.relation,item.text])).toEqual([
+    ['anchor','Review Thursday'],['parent','Prior decision'],['topic','Already reviewed']])
+  expect(await f.host.owner.call('context.resolve',query,main)).toEqual(evidence)
+  expect((await f.host.owner.call('context.events',ref,main)).subscription.reviewed).toBe(0)
+  const draft=await f.host.automationHooks.call('automation.matter',receipt,person)
+  expect(draft).toMatchObject({revision:0})
+  expect(draft).not.toHaveProperty('proposal')
+  await f.host.owner.call('context.revoke',ref,person)
+  await expect(f.host.owner.call('context.resolve',query,main)).rejects.toMatchObject(denied)
+  await expect(f.host.automationHooks.call('automation.hit',{...receipt,sequence:query.sequence},main)).rejects.toMatchObject(denied)
+  expect(f.send).not.toHaveBeenCalled()
+})
+
+it('resolves only surviving reaction targets once when three originals share a native thread',async()=>{
+  const {f,edit,page,poll,dispatch,advance,reactionEvents}=live()
+  await f.grant()
+  await f.host.owner.call('context.source',{source,enabled:true,continuous:true,retention:'full'},person)
+  await edit({...rule,event:'reaction',debounceMs:20_000,maxWaitMs:30_000,
+    triage:{followUpMs:60_000,shortcuts:[{key:'STAR',prompt:'Review the originals.'}]}})
+  const threadId='topic'
+  const messages=['a','b','c'].map(id=>message(id,{threadId,text:id,automationEvent:'group'}))
+  const actions=messages.map(({id})=>message('star-'+id,{threadId,kind:'other',text:'',senderId:self,
+    parentId:id,automationEvent:'reaction',automationKey:'STAR'}))
+  reactionEvents.mockImplementation(async(_source,ids)=>({
+    events:actions.filter(event=>ids.includes(event.parentId!)),more:false,cursor:null}))
+  await page(messages)
+  expect((await f.history()).events).toMatchObject([{execution:{count:3}}])
+  advance(16_000)
+  const {automationEvent:_,...retired}=messages[0]!
+  await page([{...retired,edited:true,text:'replacement',updatedAt:Date.now()}])
+  await poll(4_001)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const [,wire]=dispatch.mock.calls[0]!
+  const receipt=JSON.parse(/amux automation hits --input -[^\n]*\n([^\n]+)/.exec(wire)![1]!)
+  const matches=await f.host.automationHooks.call('automation.hits',receipt,main)
+  const valid=matches.items.filter(hit=>hit.state==='current')
+  expect(valid.map(hit=>hit.preview)).toEqual(['b','c'])
+  const sections=wire.split('amux context resolve --input -\n').slice(1)
+  const requests=sections.flatMap(part=>part.split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line)))
+  expect(requests).toEqual(valid.map(({sequence})=>({...ref,sequence})))
+  expect(sections).toHaveLength(1)
+  for (const [index,query] of requests.entries()) {
+    const evidence=await f.host.owner.call('context.resolve',query,main)
+    expect(evidence.items[0]).toMatchObject({relation:'anchor',text:valid[index]!.preview})
+  }
 })
 
 it('follows a reply to a reply from a newest-first page without crossing the original bounded renewal ceiling',async()=>{

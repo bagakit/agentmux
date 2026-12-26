@@ -3,6 +3,7 @@ import type { AutomationHook, AutomationHookExecution, AutomationHookReceipt } f
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
@@ -1614,25 +1615,61 @@ it('keeps a saving source open and only submits the draft once after hiding and 
   expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hook', 'automation.hooks'])
 })
 
-it('prepares a private reaction digest using only keys on the selected source and waits for explicit enable', async () => {
+it.each([
+  ['Private note', 'reaction-digest', 'Private to-do list'],
+  ['Private to-do list', 'reaction-task', 'Private note']
+] as const)('prepares a %s for my own reaction only after explicit enable', async (label, template, other) => {
   const read = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ source: source.source, next:null, events:[], reactions:[
     {messageId:'original', reactions:[{key:'BOOK',label:'Book',emoji:'📖',count:2}]},
     {messageId:'second', reactions:[{key:'BOOK',label:'Book',emoji:'📖',count:1}]}] })
   const call = vi.spyOn(api.automation,'call').mockResolvedValueOnce({hooks:[privateSource],next:null})
     .mockRejectedValueOnce(new Error('Outcome unknown'))
   await open()
+  const reactions = pane().querySelector('[aria-label="My reactions"]')!
+  expect(reactions.textContent).toContain('private note or to-do')
   await action('Set up My reactions')
+  expect(reactions.textContent).toContain('you add')
+  expect(reactions.textContent).toContain('relevant context')
+  expect(reactions.textContent).toContain('private Main conversation')
+  expect(reactions.textContent).toContain('does not post a reply')
   expect(read).not.toHaveBeenCalled()
   await click('Choose a recent reaction')
   expect(read.mock.calls).toEqual([['context.history',{source:source.source,recent:true,order:'sent',limit:20,
     bodies:true,rich:'structured',reactions:true}]])
   expect(pane().querySelectorAll('[aria-label="Choose BOOK"]')).toHaveLength(1)
   await action('Choose BOOK')
-  await click('Digest privately')
+  const entry = reactions.querySelector<HTMLTextAreaElement>('[aria-label="Template 1"]')!
+  expect(document.activeElement).toBe(entry)
+  await click(other)
+  const otherPrompt = entry.value
+  await click(label)
+  expect(entry.value).toBe(renderAmuxProtocol('schedule-input', template))
+  expect(entry.value).not.toBe(otherPrompt)
+  expect(document.activeElement).toBe(entry)
+  expect(reactions.querySelector('[aria-pressed="true"]')?.textContent).toBe(label)
   expect(call).toHaveBeenCalledOnce()
   await click('Enable hook')
   expect(call.mock.calls[1]).toMatchObject(['automation.hook', {subscriptionId:source.subscriptionId,enabled:true,rule:{
-    event:'reaction',destination:{kind:'mote'},prompt:expect.stringMatching(/privately/),triage:{
-      followUpMs:0,shortcuts:[{key:'BOOK',prompt:expect.stringMatching(/evidence/)}]}}}])
+    event:'reaction',destination:{kind:'mote'},prompt:renderAmuxProtocol('schedule-input', 'reaction-private'),triage:{
+      followUpMs:0,shortcuts:[{key:'BOOK',prompt:renderAmuxProtocol('schedule-input', template)}]}}}])
   expect(read).toHaveBeenCalledOnce()
+})
+
+it('keeps a custom reaction template intact when another reaction gets a private to-do', async () => {
+  const call = vi.spyOn(api.automation,'call').mockResolvedValueOnce({hooks:[privateSource],next:null})
+    .mockRejectedValueOnce(new Error('Write unconfirmed'))
+  await open()
+  await action('Set up My reactions')
+  await field('Reaction key 1', 'REVIEW')
+  await field('Template 1', 'My own instructions')
+  await click('Add reaction')
+  await field('Reaction key 2', 'DONE')
+  await click('Private to-do list')
+  expect(call).toHaveBeenCalledOnce()
+  await click('Enable hook')
+  expect(call.mock.calls[1]).toMatchObject(['automation.hook',{rule:{event:'reaction',triage:{shortcuts:[
+    {key:'REVIEW',prompt:'My own instructions'},
+    {key:'DONE',prompt:renderAmuxProtocol('schedule-input','reaction-task')}
+  ]}}}])
+  expect(pane().querySelector<HTMLTextAreaElement>('[aria-label="Template 1"]')?.value).toBe('My own instructions')
 })
