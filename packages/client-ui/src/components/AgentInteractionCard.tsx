@@ -31,6 +31,7 @@ const defaultLabels = {
 }
 const defaultRecoveryLabels = {
   elevatedAccess: 'Elevated access requested', collapsePermission: 'Collapse request', expandPermission: 'Expand request',
+  reviewInTerminal: 'Review in terminal', reviewInTerminalHint: 'Return without allowing or denying. Choose a lasting rule if the Agent offers one in the terminal.',
   abstain: 'Return to CLI', abstainHint: 'Return the request to the native reviewer without allowing or denying it',
   terminalReview: 'Terminal outcome unknown', showReview: 'Review original permission request', closeReview: 'Close permission details',
   retryAnswers: 'Use “Send answers” to retry.',
@@ -279,10 +280,13 @@ export function AgentInteractionCard({
   </>
 
   const handedOff = agentInteractionHandedToTerminal(request)
+  const reviewInTerminal = request.kind === 'permission' && request.permissionHook ? onOpenTerminal : undefined
   if ((reason || handedOff) && !completed) {
     // The disclosure is local to this request. A saved answer or a host-owned operation
     // always keeps its own status and recovery controls visible.
-    const review = handedOff && phase === 'idle' && !awaitingReceipt && responseStatus == null && !failure
+    const returned = activeReceipt?.delivery === 'hook-written' && activeReceipt.response.kind === 'permission' &&
+      activeReceipt.response.decision.outcome === 'cancelled'
+    const review = handedOff && responseStatus == null && !failure && (returned || phase === 'idle' && !awaitingReceipt)
     const reviewLabel = labels.terminalReview ?? defaultRecoveryLabels.terminalReview
     const toggle = detailsOpen ? labels.closeReview ?? defaultRecoveryLabels.closeReview : labels.showReview ?? defaultRecoveryLabels.showReview
     const tool = request.kind === 'permission' && request.toolName || labels.permission
@@ -402,11 +406,16 @@ export function AgentInteractionCard({
           <button
             type="button"
             className="agent-interaction__dismiss"
-            title={request.permissionHook ? labels.abstainHint ?? defaultRecoveryLabels.abstainHint : undefined}
+            title={reviewInTerminal ? labels.reviewInTerminalHint ?? defaultRecoveryLabels.reviewInTerminalHint
+              : request.permissionHook ? labels.abstainHint ?? defaultRecoveryLabels.abstainHint : undefined}
             disabled={unavailable}
-            onClick={() => void respond(dismiss)}
+            onClick={() => {
+              // Navigate on the human gesture. A late receipt must never move focus.
+              void respond(dismiss)
+              reviewInTerminal?.()
+            }}
           >
-            {permissionDismissLabel(request, labels)}
+            {reviewInTerminal ? labels.reviewInTerminal ?? defaultRecoveryLabels.reviewInTerminal : permissionDismissLabel(request, labels)}
           </button>
           {/* 升列时紧凑行只剩否决；没升列时按 Core 的声明顺序画全部——顺序由取值层给，不在这里拼。 */}
           {(scoped ? rejects : choices).map(({ option, response }) => (
