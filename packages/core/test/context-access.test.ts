@@ -111,3 +111,56 @@ it('discovers the diagnostic in module help and parses enriched reads separately
   expect(agentMuxCommandHelp('context.access', 'full')).toContain('--method')
   expect(agentMuxModuleSkill('context')).toContain('amux context access')
 })
+
+it('routes a selected message only to a local Agent and never accepts an Agent as the approver', async () => {
+  const owner = await rpcOwnerFixture(['123456789XYZ','recipient'])
+  onTestFinished(owner.close)
+  const call = vi.fn().mockRejectedValue(Error('Unexpected lookup'))
+  const server = new AgentMuxControlServer({ socketPath: join(owner.root, 'links.sock'), coreClients: owner.coreClients, userContext: { call } })
+  await server.start()
+  onTestFinished(() => server.stop())
+  const agent = { ...local, caller:owner.credentials }
+  const url = 'amux://context/human/chat/123456789ABC/message/123456789DEF'
+  const grant = {url,agentSessionId:owner.credentials.agentSessionId,sequence:5,allow:true}
+  const receipt = {url,agentSessionId:grant.agentSessionId,sequence:5,allowed:true,expiresAt:100000}
+  const selected = {url,sequence:5,kind:'text',at:10,text:'One message',truncated:false,hasParent:true,hasThreadKey:false}
+  await expect(server.callRpc('context.share-link', grant, agent)).rejects.toMatchObject(denied)
+  await expect(server.callRpc('context.read-link', {url}, local)).rejects.toMatchObject(denied)
+  await expect(server.callRpc('context.read-link', {url}, {...agent,transport:'http'})).rejects.toMatchObject(denied)
+  await expect(server.callRpc('context.access', {method:'context.read-link'}, agent)).resolves.toMatchObject({
+    decision:'unverified',required:'local-agent',next:'check-message-grant'
+  })
+  expect(call).not.toHaveBeenCalled()
+  call.mockResolvedValueOnce(receipt).mockResolvedValueOnce(selected)
+  const env = objectCliEnvironment(owner.root, { HOME:owner.root,TMPDIR:owner.root,NODE_OPTIONS:'--experimental-transform-types --no-warnings' })
+  const loader = new URL('../../../apps/host/test/helpers/continuous-progress-source-loader.mjs', import.meta.url)
+  for (const [action,input,expected] of [['share-link',grant,receipt],['read-link',{url},selected]] as const) {
+    const who = action === 'read-link' ? {...env, AGENTMUX_AGENT_SESSION_ID:grant.agentSessionId, AGENTMUX_AGENT_CAPABILITY:owner.capability} : env
+    const reply = await runSourceObjectCli(['--endpoint','unix:'+server.path,'context',action,'--input','-'], who, JSON.stringify(input), 30_000, loader)
+    expect(reply.code,reply.stderr+reply.stdout).toBe(0)
+    expect(JSON.parse(reply.stdout)).toEqual({ok:true,operation:'context.'+action,result:expected})
+  }
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(call.mock.calls[0]![2].agent).toBeUndefined()
+  expect(call.mock.calls[1]![2].agent).toMatchObject({hostId:'local',agentSessionId:grant.agentSessionId})
+}, 90_000)
+
+it('asks only the local owner to authenticate a link reader, including at delivery', async () => {
+  const owner = await rpcOwnerFixture(['123456789XYZ'])
+  onTestFinished(owner.close)
+  const url = 'amux://context/human/chat/123456789ABC/message/123456789DEF'
+  const routes: (string|undefined)[] = []
+  const call = vi.fn().mockResolvedValue({url,sequence:3,kind:'text',at:1,text:'example',truncated:false,hasParent:false,hasThreadKey:false})
+  const service = new AgentMuxRpcService({ coreClients: host => {
+    routes.push(host)
+    return owner.coreClients()
+  },userContext:{call} })
+  onTestFinished(() => service.dispose())
+  await service.call('context.read-link',{url},{...local,caller:owner.credentials})
+  expect(routes.length).toBeGreaterThanOrEqual(3)
+  expect(new Set(routes)).toEqual(new Set(['local']))
+  routes.length = 0
+  await expect(service.call('context.read-link',{url},{...local,caller:{...owner.credentials,agentSessionId:'23456789WXYZ'}})).rejects.toThrow()
+  expect(routes).toEqual(['local'])
+  expect(call).toHaveBeenCalledOnce()
+})

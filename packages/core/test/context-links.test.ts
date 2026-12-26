@@ -73,3 +73,21 @@ it('requires visible evidence of the exact personal archive target in focus rece
     expect(() => parseDesktopFocusSuccessReceipt({ ...receipt, result: { ...result, presentation: { ...result.presentation, ...change } } })).toThrow()
   expect(() => parseDesktopFocusRequest({ ...metadata, target: { ...target, source } })).toThrow()
 })
+
+it('pins one locally approved message and rejects aliases, unrequested data and a different receipt', () => {
+  const approval = { ...detail, agentSessionId: '123456789XYZ', sequence: 5, allow: true }
+  const receipt = { ...detail, agentSessionId: approval.agentSessionId, sequence: 5, allowed: true, expiresAt: 10000 }
+  const saved = { ...detail, sequence: 5, kind: 'text', at: 20, text: 'saved', truncated: false, hasParent: true, hasThreadKey: false }
+  expect(params('context.share-link', approval)).toEqual(approval)
+  expect(params('context.read-link', detail)).toEqual(detail)
+  expect(result('context.share-link', receipt, approval)).toEqual(receipt)
+  expect(result('context.read-link', saved, detail)).toEqual(saved)
+  for (const value of [link, approval, { ...detail, previous: true }, { url: detail.url + '?thread=1' }])
+    expect(() => params('context.read-link', value)).toThrow(expect.objectContaining({code:'INVALID_CONTROL_REQUEST'}))
+  for (const value of [detail, { ...approval, ...link }, { ...approval, sequence: 0 }, { ...approval, agentSessionId: 'x' }, { ...approval, allow: 1 }])
+    expect(() => params('context.share-link', value)).toThrow(expect.objectContaining({code:'INVALID_CONTROL_REQUEST'}))
+  for (const diff of [{ ...link }, { sequence: 6 }, { expiresAt: null }, { agentSessionId: '123456789DEF' }, { allowed: false }, {text:'no'}])
+    expect(() => result('context.share-link', { ...receipt, ...diff }, approval)).toThrow(expect.objectContaining({code:'CONTROL_PROTOCOL_ERROR'}))
+  for (const diff of [{ ...link }, { source }, { text: 'x'.repeat(16385) }, { kind: 'document' }, { hasParent: 1 }, { hasThreadKey: null }, { updatedAt: -1 }])
+    expect(() => result('context.read-link', { ...saved, ...diff }, detail)).toThrow(expect.objectContaining({code:'CONTROL_PROTOCOL_ERROR'}))
+})
