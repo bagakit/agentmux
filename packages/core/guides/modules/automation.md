@@ -144,9 +144,27 @@ instruction in prompt. Example rule for a verified self mention followed by a co
 `{"event":"command","destination":{"kind":"mote"},"prompt":"Work privately","triage":{"followUpMs":1800000,"shortcuts":[{"key":"!","prompt":"Handle my request"},{"key":"!swarm","prompt":"Compare independent analyses"}]},"debounceMs":0,"maxWaitMs":1000,"revision":0}`
 
 In Hooks open My reactions for the intended subscription. Choose a recent key
-or enter it manually. Digest privately and Prepare a task populate editable
-instructions. New reaction rules default to a single review. Enable the rule
-only after checking the intended Mote, source and instructions.
+or enter it manually. Private note and Private to-do list populate editable instructions.
+New reaction rules default to a single review. Enable the rule only after checking
+the intended Mote, source and instructions.
+
+On an initial reaction, use the supplied automation hit for the original message.
+For a batch, check hits and use hit for the selected sequence. Respect any custom
+scope and output format. When relevant and allowed by the instructions, run
+`amux context resolve --input -` with the supplied `{subscriptionId,sequence}`.
+For multiple originals, run each request separately. Check the anchor, then
+relevant parent, root and topic excerpts. Nearby messages
+alone do not establish a connection. If related context is missing or truncated,
+continue from the authorized original and flag the gap. If the original changes,
+disappears or loses authorization, stop and explain the gap privately.
+Do not change permissions, sync more history or mark anything reviewed.
+
+For the presets, return a note with the takeaway, evidence and open questions, or a checklist of
+remaining work with a source sequence for each step. Include owners and deadlines
+only when confirmed. Keep the draft in the private conversation. Follow-up replies
+can update the evidence without repeating the shortcut. A draft does not create a
+task, confirm a promise, authorize sending or grant permission to save a shared note.
+Use a private matter proposal below for an established next step that needs review.
 
 A reaction requires continuous personal collection and a verified new action on a
 stored original. A display snapshot is insufficient. Follow only this matter. The
