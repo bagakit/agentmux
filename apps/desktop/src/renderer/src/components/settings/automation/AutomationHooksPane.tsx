@@ -6,9 +6,8 @@ import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap }
 import { sourceKey } from '../../../lib/context-source'
 import { hookEvents, hookLabels, isDocumentEvent, requiresTriage } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
-import { GrantTarget } from '../context/ContextConversation'
+import { GrantTarget, repeatedNames } from '../context/ContextConversation'
 import { selectedSubscription } from '../context/ContextHome'
-import { AutomationFlow } from './AutomationFlow'
 import { BatchHooks, type HookReview } from './BatchHooks'
 import { HookPreview } from './HookPreview'
 import { HookIntake, type IntakeDrafts } from './HookIntake'
@@ -51,6 +50,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   const startRead = () => ++serial.current
   const [reads, update] = useState<HookInventory>({})
   const page = useMemo(() => currentPage(reads), [reads])
+  const duplicates = useMemo(() => repeatedNames(page?.hooks.map(hook => hook.displayName) ?? []), [page])
   const [after, setAfter] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [issue, setIssue] = useState('')
@@ -105,16 +105,17 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
     })
   }
 
-  return <section>
+  return <section className="hook-subscriptions" aria-label="Existing subscriptions">
     <ContextSyncStatus />
     <div className="context-line">
-      <h3>Source events</h3>
+      <h3>Existing subscriptions</h3>
       <div className="context-actions">
+        <Button onClick={() => onNavigate('automation-matters')}>Follow-ups</Button>
         {selected && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Show all</Button>}
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Rules apply to new activity on each subscription. Your own messages count only for commands you set up.</p>
+    <p>Choose which new events start work for {home.name}. These rules use the access already granted to each subscription. Sending replies requires separate permission.</p>
     {active && !selected && <BatchHooks key={after} home={home} page={page} cursor={after} issue={!!issue}
       startRead={startRead} onReviewed={reviewed => update(previous => ({ ...previous, reviewed }))}
       onSaved={() => refresh(after)} onInspect={(subscriptionId, receiving) => onNavigate(
@@ -124,7 +125,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
       page.hooks.length ? <ul>{page.hooks.map(hook => {
-        const { subscriptionId, source, enabled, delegated, executable } = hook
+        const { subscriptionId, source, displayName, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
         const known = hook.rules?.map(item => item.event) ?? []
         const document = hook.eventTypes?.some(isDocumentEvent) || known.some(isDocumentEvent)
@@ -137,28 +138,41 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         const route = JSON.stringify({ target: home.target, subscriptionId })
         const status = !hook.context ? 'Status unknown' : hook.context.archive ? 'History only'
           : hook.context.receiving ? 'Receiving' : 'Receiving off'
+        const configured = hook.rules?.filter(item => item.enabled).length ?? 0
+        const access = hook.context?.read
         return <li className="hook-source" key={subscriptionId}>
           <div>
             <div className="context-line">
-              <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
-              <strong>{reading || issue ? 'Last confirmed · ' : ''}{status}</strong>
+              <h3>
+                <HumanConnectorIcon adapterId={source.adapterId} />
+                {displayName ? <bdi>{displayName}</bdi> : humanConnectorName(source.adapterId)}
+                {(!displayName || duplicates.has(displayName)) && <> · <code>{source.channelId}</code></>}
+              </h3>
+              <strong className="hook-receiving">{reading || issue ? 'Last confirmed · ' : ''}{status}</strong>
             </div>
-            <details className="context-home"><summary>Account and subscription</summary>
-              <p>Account <code>{source.accountId}</code></p>
+            <details className="context-home">
+              <summary>{displayName && humanConnectorName(source.adapterId) + ' · '}Account <code>{source.accountId}</code> · Subscription details</summary>
+              {displayName && <p>Source <code>{source.channelId}</code></p>}
               <p>Subscription <code>{subscriptionId}</code></p>
+              <p>Reading limit · {!access ? 'Unconfirmed' : access === 'metadata' ? 'Details only' :
+                access === 'summary' ? 'Message previews' : 'Full messages'}</p>
             </details>
+            {!hook.context ? <p>Refresh to check receiving and reading limits.</p> :
+              hook.context.archive ? <p>History only. New events need a live subscription.</p> :
+              !hook.context.receiving ? <p>Receiving is off. Turn it on in Subscriptions to process new events.</p> :
+              !executable && <p>Event execution unavailable for this source. Calendar records are separate.</p>}
           </div>
           {writeTarget?.subscriptionId === subscriptionId && save.error && <p role="alert">{save.error} <Button onClick={() => refresh(after)}>Refresh rules</Button></p>}
-          <HookPreview hook={hook} archived={home.archived} />
-          <div className="context-actions">
+          {active && <HookActivity name={home.name} displayName={displayName} target={home.target} source={source} subscriptionId={subscriptionId}
+            saving={save.saving} onFollowUp={followUp => change(hook, { enabled: true, followUp })}>
             <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>
             <Button onClick={() => onNavigate('context-access', route)}>Access &amp; Permissions</Button>
-          </div>
-          {active && <HookActivity name={home.name} target={home.target} source={source} subscriptionId={subscriptionId}
-            saving={save.saving} onFollowUp={followUp => change(hook, { enabled: true, followUp })} />}
+          </HookActivity>}
           {(available || !!hook.rules?.length) && <section aria-label="Event execution rules">
-            <h4>Event execution rules</h4>
-            <p>Set a prompt and destination for each event.{hook.triageSupported && ' Only you can configure private triage.'}</p>
+            <div className="hook-rule-heading">
+              <h4>Event execution rules</h4>
+              <span>{configured} enabled{hook.context?.receiving === false && ' · waiting for receiving'}</span>
+            </div>
             {[...events].map(event => {
               const supported = !!executable && offered.some(item => item === event)
               const draftKey = JSON.stringify([key, subscriptionId, event])
@@ -173,11 +187,13 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             })}
             {!!unsupported.length && <p className="context-home">Not supported by this source · {unsupported.map(event => hookLabels[event]).join(', ')}</p>}
           </section>}
+          <HookPreview hook={hook} archived={home.archived} />
           <details className="hook-controls">
             <summary>Calendar {enabled ? 'on' : 'off'} · Main management {delegated ? 'on' : 'off'}</summary>
-            <GrantTarget name={home.name} source={source} />
+            <GrantTarget name={home.name} source={source} displayName={displayName} />
+            <p>These controls are independent. Only you can enable private triage or account discovery. Neither setting lets Main reply on your behalf.</p>
           <div className="context-line">
-            <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark activity as reviewed.</p></div>
+            <div><h4>Calendar records</h4><p>Record unread activity at each heartbeat, without message text. This does not run a Hook or mark items reviewed. Turning it off stops Calendar records only.</p></div>
             <Switch aria-label={'Record activity in Calendar for ' + chat}
               checked={enabled} disabled={save.saving || (home.archived && !enabled)} onChange={() => void change(hook, { enabled: !enabled })} />
           </div>
@@ -222,14 +238,9 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
 export function AutomationHooksPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
-  const [intake] = useState<IntakeDrafts>(() => new Map())
+  const [intake] = useState<IntakeDrafts>(() => ({ edits: new Map(), writes: new Map() }))
   const [drafts] = useState<HookDrafts>(() => new Map())
-  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
-    intro={<div className="automation-hook-guide"><h3>How hooks work</h3><AutomationFlow label="How source hooks work" steps={[
-      ['Subscribed source', 'New activity'],
-      ['Mote rule', 'Match an event'],
-      ['Outcome', 'Run an event rule or record activity']
-    ]} /></div>}>
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)
       return <>

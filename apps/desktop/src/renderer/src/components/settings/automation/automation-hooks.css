@@ -72,3 +72,16 @@
 .hook-intake { display: grid; min-width: 0; gap: var(--sp-3); }
 .hook-intake fieldset > p { margin-top: calc(-1 * var(--sp-2)); }
 .hook-intake textarea { min-height: 3.5rem; resize: vertical; }
+.hook-intake-form:not([hidden]) { display: grid; min-width: 0; gap: var(--sp-3); }
+.hook-intake-status { border-block-start: 1px solid var(--line-soft); padding-block-start: var(--sp-3); }
+.hook-consent dl { display: grid; margin: var(--sp-2) 0 0; gap: var(--sp-1); overflow-wrap: anywhere; }
+.hook-consent dt { color: var(--text); font-weight: 500; }
+.hook-consent dd { margin: 0; }
+.hook-consent dd + dt { margin-top: var(--sp-2); }
+.hook-rule-heading { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: space-between; align-items: baseline; padding-bottom: var(--sp-2); }
+.hook-rule-heading span { font-size: var(--fs-meta); color: var(--text-2); }
+.hook-source .hook-rule + .hook-rule { margin-top: var(--sp-3); }
+.hook-source .hook-receiving { font-size: var(--fs-meta); font-weight: 500; }
+.hook-source summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.hook-subscriptions > .hook-batch, .hook-subscriptions > .agent-button { margin-top: var(--sp-3); }
+.hook-rule-heading h4, .hook-intake-status h4, .hook-controls h4 { margin: 0; color: var(--text); font-size: var(--fs-body); }

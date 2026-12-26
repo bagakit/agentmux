@@ -18,11 +18,17 @@ export function triageDraft(event: Event, triage?: Triage): TriageDraft {
   }
 }
 
+export function followUpDuration(value: string, intake: boolean) {
+  const minutes = Number(value)
+  if (/^\d+(?:\.\d+)?$/.test(value) && (!intake && minutes === 0 || minutes >= 1 && minutes <= 1440))
+    return Math.round(minutes * 60000)
+}
+
 export function readTriage(event: Event, draft: TriageDraft, intake = false): { issue: string } | { value: Triage } {
-  const minutes = Number(draft.minutes)
-  if (!/^\d+(?:\.\d+)?$/.test(draft.minutes) || (intake || minutes !== 0) && !(minutes >= 1 && minutes <= 1440))
+  const followUpMs = followUpDuration(draft.minutes, intake)
+  if (followUpMs === undefined)
     return { issue: intake ? 'Use 1–1440 minutes for each new chat.' : 'Use 1–1440 minutes, or 0 for no follow-up.' }
-  const value: Triage = { followUpMs: Math.round(minutes * 60000) }
+  const value: Triage = { followUpMs }
   if (event === 'direct' && draft.excluded.trim()) {
     const ids = draft.excluded.split(/\r?\n/).filter(line => line.trim())
     if (ids.length > 100 || new Set(ids).size !== ids.length) return { issue: 'Use up to 100 distinct sender IDs.' }
@@ -62,8 +68,9 @@ export function HookTriage({ event, draft, update, intake }: { event: Event; int
   return <div className="hook-triage">
     {!intake && <p><strong>Private Main triage</strong> · {isDocumentEvent(event) ? 'Document activity details only.' : 'Uses full messages from this subscription.'} This rule does not grant permission to send a reply.</p>}
     {shortcuts.length > 0 && <>
-      <p>{command ? 'Mention yourself first, then type ! or a named command such as !swarm. Use a space before your request. Keys are case-sensitive.'
-        : 'Requires continuous collection. Enter the exact key of a reaction you add to a saved message.'} Each template adds instructions to the prompt.</p>
+      <p>{command
+        ? <>Start your own message with a real mention of yourself. Add a case-sensitive command and a space before the request, such as <code>@me ! review this</code> or <code>@me !swarm compare options</code>. Only commands listed here work.</>
+        : <>Continuous collection must be on. Enter the exact key for a new reaction you add to a saved message.</>} Each template adds instructions to the prompt.</p>
       {shortcuts.map(({ key, prompt }, index) => <div className="hook-shortcut" key={index}>
         <label>{name} {index + 1}<TextInput aria-label={name + ' ' + (index + 1)} maxLength={command ? 33 : 64}
           placeholder={command ? '!swarm' : 'Reaction key'} value={key} onChange={e => replace(index, { key: e.target.value })} /></label>
@@ -89,7 +96,7 @@ export function HookTriage({ event, draft, update, intake }: { event: Event; int
     </label>}
     <label>Follow-up window (minutes)<TextInput aria-label="Follow-up window (minutes)" inputMode="decimal"
       value={draft.minutes} onChange={e => update({ ...draft, minutes: e.target.value })} /></label>
-    <p>{intake ? 'Choose 1–1440 minutes for each new chat.' :
-      'Use 0 for a single review. Open View activity to stop or renew a follow-up.'}</p>
+    <p>{intake ? 'Choose 1–1440 minutes for each new chat. Follow-up continues only when related activity arrives.' :
+      'Use 0 for a single review. Related activity can resume review during this window. Use View activity to stop or renew.'}</p>
   </div>
 }

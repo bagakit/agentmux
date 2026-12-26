@@ -17,7 +17,7 @@ import { agentsSettingsModule } from './modules/agents'
 import { promptsSettingsModule } from './modules/prompts'
 import { messageToolSettingsModule } from './modules/message-tool'
 import { a2aSettingsModule } from './modules/a2a'
-import { schedulesSettingsModule, hooksSettingsModule, progressSettingsModule, continuationSettingsModule, checkInSettingsModule } from './modules/automation'
+import { schedulesSettingsModule, hooksSettingsModule, mattersSettingsModule, progressSettingsModule, continuationSettingsModule, checkInSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
 import { humanConnectorsSettingsModule, humanAdapterSettingsModules, contextSourcesSettingsModule, contextSharingSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
 import { focusSettingsModule } from './modules/focus'
@@ -54,6 +54,7 @@ export const settingsModules = [
   agentObservationSettingsModule,
   schedulesSettingsModule,
   hooksSettingsModule,
+  mattersSettingsModule,
   progressSettingsModule,
   continuationSettingsModule,
   checkInSettingsModule,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap, ContextSubscription } from '@agentmux/core'
 import { forGrant, readContext } from '../../../lib/context-observation'
@@ -6,16 +6,19 @@ import { api } from '../../../lib/api'
 import { hookLabels, hookStatus } from '../../../lib/mote-automation'
 import { GrantTarget } from '../context/ContextConversation'
 
+// A completed run can still have an active observation or open commitments.
+const activityStatus = { ...hookStatus, completed: 'Run completed' }
+
 type FollowUp = NonNullable<AutomationHookParamsMap['automation.hook']['followUp']>
 type Controls = { saving: boolean; onFollowUp(change: FollowUp): Promise<boolean> }
-type Grant = Partial<Controls> & Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string }
+type Grant = Partial<Controls> & Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string; displayName?: string | undefined; children?: ReactNode }
 type PageRequest = { before?: number }
 
 function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: AutomationHookReceipt }) {
   const { execution } = event
   return <li>
     <div className="context-line">
-      <strong>{execution ? hookLabels[execution.event] + ' · ' + hookStatus[execution.status] : 'Calendar record'}</strong>
+      <strong>{execution ? hookLabels[execution.event] + ' · ' + activityStatus[execution.status] : 'Calendar record'}</strong>
       <time>{new Date(event.at).toLocaleString()}</time>
     </div>
     {execution && <p>{execution.count} {execution.count === 1 ? 'match' : 'matches'} · Rule v{execution.revision}
@@ -47,7 +50,7 @@ export function HookActivity(grant: Grant) {
   return <ActivityPages key={JSON.stringify([grant.target, grant.subscriptionId])} {...grant} />
 }
 
-function ActivityPages({ target, subscriptionId, source, name, saving, onFollowUp }: Grant) {
+function ActivityPages({ target, subscriptionId, source, name, displayName, saving, onFollowUp, children }: Grant) {
   const home = JSON.stringify(target)
   const [request, read] = useState<PageRequest>()
   const [confirmed, show] = useState<{ request: PageRequest; page: AutomationHookResultMap['automation.history'] }>()
@@ -86,10 +89,11 @@ function ActivityPages({ target, subscriptionId, source, name, saving, onFollowU
       <Button aria-expanded={!!request} onClick={toggle}>
         {request ? 'Hide activity' : 'View activity'}
       </Button>
+      {children}
       {request && <Button disabled={state === 'loading'} onClick={() => read({ ...request })}>Refresh activity</Button>}
     </div>
     {request && <section aria-label="Activity for this subscription">
-      <GrantTarget name={name} source={source} />
+      <GrantTarget name={name} source={source} displayName={displayName} />
       {state === 'loading' && <p role="status">Checking receipts…</p>}
       {state === 'failed' && <p role="alert">
         {changingPage ? request.before === undefined ? 'Latest receipts unavailable.' : 'Older receipts unavailable.' : 'Activity unconfirmed.'}

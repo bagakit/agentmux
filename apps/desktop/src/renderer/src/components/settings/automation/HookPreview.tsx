@@ -5,7 +5,7 @@ import type { AutomationHook } from '@agentmux/core'
 import { hookEvents, isDocumentEvent, requiresTriage, triageLimit, type HookRule } from '../../../lib/mote-automation'
 import { messageTextLimit } from './hook-reading'
 import { TriageSummary } from './HookTriage'
-import { ruleDestination } from './HookRuleEditor'
+import { groupFallback, ruleDestination } from './HookRuleEditor'
 
 type Event = HookRule['event']
 type Scope = NonNullable<AutomationHook['context']>
@@ -41,8 +41,7 @@ function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: bo
   if (!hook.executable) return <p>Event execution unavailable for this source.</p>
 
   const exact = rules?.find(item => item.event === event)
-  const group = rules?.find(item => item.event === 'group' && item.enabled)
-  const rule = exact?.enabled ? exact : event === 'mention' || (event === 'broadcast' && !group?.triage) ? group : undefined
+  const rule = exact?.enabled ? exact : groupFallback(hook, event)
   const limit = (requiresTriage(rule?.event ?? event) || rule?.triage) && triageLimit(hook, event)
   if (limit) return <p>{limit}</p>
   if (!rule) return <p>No run. {exact ? 'This rule is paused.' : 'There is no rule for this event.'}

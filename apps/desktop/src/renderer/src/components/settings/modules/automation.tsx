@@ -1,6 +1,7 @@
 import { normalizeAgentContinuityPolicy } from '@agentmux/core/agent-session-recovery'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { resolveAutomationPreferences } from '../../../../../shared/automation-preferences'
+import { AutomationMattersPane } from '../automation/AutomationMattersPane'
 import { AutomationHooksPane } from '../automation/AutomationHooksPane'
 import { CheckInDefaultsPane, ProgressDefaultsPane, ScheduleDefaultsPane } from '../automation/TaskDefaults'
 import { ContinuationSettingsPane } from '../ContinuationSettingsPane'
@@ -21,10 +22,18 @@ export const schedulesSettingsModule = {
 
 export const hooksSettingsModule = {
   id: 'automation-hooks', archetype: 'console', ...automation, title: 'Hooks', icon: semanticIconComponent('object.workflow'),
-  description: 'Configure event execution rules, Calendar activity records and Main hook management.',
+  description: 'Choose which new chats and subscribed sources can start work for a Mote.',
   keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread account discovery command reaction @all triage follow-up 自动化 事件触发 消息触发 来源 订阅 日历 私聊 群聊 提示词 账户发现 账号发现 本人命令 表情 全体成员 分诊 跟进',
   savedSummary: () => 'Events by Mote and source',
   Pane: AutomationHooksPane
+} as const satisfies SettingsModule
+
+export const mattersSettingsModule = {
+  id: 'automation-matters', archetype: 'console', ...automation, title: 'Follow-ups', icon: semanticIconComponent('object.schedule'),
+  description: 'Review private suggestions, next steps and commitments for each Mote.',
+  keywords: 'Mote follow-up triage board commitment promise overdue due date owner waiting 事项跟进 跟进看板 承诺 到期 逾期 任务 负责人 待办 建议',
+  savedSummary: () => 'Private plans and commitments',
+  Pane: AutomationMattersPane
 } as const satisfies SettingsModule
 
 export const progressSettingsModule = {
