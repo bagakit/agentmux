@@ -4314,6 +4314,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private historySource(db: DatabaseSync, agentSessionId: string): AgentSessionHistoryDescriptor | null {
     const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)
+    // historyRowsSql returns SQL NULL for malformed JSON. The row still owns its ID.
+    // Do not turn that sentinel into the JSON value null and report a schema error.
+    if (activeRow?.json === null) throw new AgentMuxError(
+      'The original Session record cannot be decoded. Keep its binding and retry after repairing the original store.',
+      'AGENT_SESSION_STORE_UNAVAILABLE')
     if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)
     const row = db.prepare('SELECT json FROM retired_sessions WHERE id=?').get(agentSessionId)
     if (!row) return null
