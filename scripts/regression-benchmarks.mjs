@@ -8,8 +8,17 @@ import { git } from './git-index.mjs'
 export function benchmarkCatalog(modules) {
   const entries = Object.entries(modules)
   const ids = entries.flatMap(([module, gate]) => Object.keys(gate.benchmarks).map(name => module + ':' + name))
+  // File identity joins owners to consumers even when their check names differ.
+  // Keep each benchmark's own configuration and samples.
+  const shared = {}
+  for (const [owner, gate] of entries) {
+    for (const name of Object.keys(gate.benchmarks)) {
+      const participants = entries.filter(([, other]) => Object.values(other.checks).includes(gate.checks[name]))
+      if (participants.length > 1) shared[owner + ':' + name] = participants.map(([module]) => module)
+    }
+  }
   return {
-    moduleCount: entries.length,
+    shared, moduleCount: entries.length,
     checkCount: entries.reduce((sum, [, gate]) => sum + Object.keys(gate.checks).length, 0),
     benchmarkCount: ids.length,
     modulesWithoutBenchmarks: entries.filter(([, gate]) => !Object.keys(gate.benchmarks).length).map(([module]) => module),
@@ -60,8 +69,17 @@ function measure(file, { config, samples }) {
   }
 }
 
-export function runBenchmarks({ ids, modules }, requested) {
-  const selected = requested.length === 1 && requested[0] === 'all' ? ids : requested
+export function runBenchmarks({ ids, modules, shared }, requested) {
+  const grouped = requested.length === 1 && requested[0] === 'shared'
+  const selected = grouped ? Object.keys(shared) : requested.length === 1 && requested[0] === 'all' ? ids : requested
+  const participants = {}
+  if (grouped) {
+    if (!selected.length) throw new Error('No shared benchmarks registered')
+    for (const module of new Set(Object.values(shared).flat())) {
+      if (!modules[module].reviewed) throw new Error('Stale shared benchmark participant ' + module)
+      participants[module] = modules[module].revision
+    }
+  }
   if (!selected.length || selected.length !== new Set(selected).size) throw new Error('Choose unique benchmark IDs or all')
   for (const id of selected) if (!ids.includes(id)) throw new Error('Unknown benchmark ' + id)
   const head = git(['rev-parse', 'HEAD']).trim()
@@ -76,5 +94,5 @@ export function runBenchmarks({ ids, modules }, requested) {
       process.exitCode = 1
     }
   }
-  return { head, platform: process.platform, arch: process.arch, node: process.version, results }
+  return { head, platform: process.platform, arch: process.arch, node: process.version, ...(grouped && { participants, shared }), results }
 }

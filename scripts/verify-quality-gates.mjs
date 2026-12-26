@@ -159,7 +159,7 @@ function main() {
   if (values.update && !modules.includes(values.update)) throw new Error('Unknown workspace module ' + values.update)
 
   let failed = false
-  const targeted = values.run && !positionals.includes('all')
+  const targeted = values.run && !positionals.some(value => value === 'all' || value === 'shared')
   const selected = values.update ? [values.update] : targeted
     ? modules.filter(module => positionals.some(id => id.startsWith(module + ':'))) : modules
   const gates = {}

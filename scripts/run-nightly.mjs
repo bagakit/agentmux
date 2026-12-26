@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 
 // Run serially to avoid overlapping builds and resource measurements.
 const failures = []
-for (const name of ['native', 'security', 'fuzz', 'reliability', 'resources']) {
+for (const name of ['native', 'security', 'fuzz', 'reliability', 'shared', 'resources']) {
   const task = 'test:' + name
   const result = spawnSync('pnpm', [task], { stdio: 'inherit' })
   if (result.error) throw result.error

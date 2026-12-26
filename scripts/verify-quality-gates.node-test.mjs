@@ -311,3 +311,35 @@ test('rejects incomplete, ambiguous or nonnumeric benchmark evidence', () => {
     assert.throws(() => read(report([{ status: 'passed', meta: { benchmark: { small } } }])), /numeric/)
   }
 })
+
+test('shared benchmarks require current consumers and execute the original measurement once across aliases', t => {
+  const f = fixture(t)
+  f.write(benchmark.config, 'export default { test: { globals: true } }')
+  f.write(f.checkPath, `
+    it('measures the original path', ({ task }) => {
+      task.meta.benchmark = { small: { missing: 0 }, large: { missing: 1 } }
+    })
+  `)
+  f.write(f.gate, { checks: { growth: f.checkPath }, coverage: f.coverage, benchmarks: { growth: benchmark } })
+  f.pass('--update', 'packages/a')
+  f.pass('--update', 'apps/b')
+  f.commit()
+  // Matching names in distinct modules carry no evidence about a shared path.
+  f.fail(/No shared benchmarks/, '--run', 'shared')
+  f.write(f.otherGate, { checks: { growth: f.sharedCheck, consumer: f.checkPath }, coverage: f.coverage })
+  f.fail(/Stale shared benchmark participant apps\/b/, '--run', 'shared')
+  f.pass('--update', 'apps/b')
+  const report = JSON.parse(f.pass('--run', 'shared'))
+  assert.deepEqual(report.shared, { 'packages/a:growth': ['apps/b', 'packages/a'] })
+  assert.deepEqual(report.participants, { 'apps/b': f.revision(f.otherGate), 'packages/a': f.revision(f.gate) })
+  assert.deepEqual(Object.keys(report.results), ['packages/a:growth'])
+  assert.equal(report.results['packages/a:growth'].samples.large.missing, 1)
+  f.write('apps/b/src/consumer.ts', 'export const updated = true')
+  f.fail(/Stale shared benchmark participant apps\/b/, '--run', 'shared')
+  f.write(f.checkPath, "it('passes without a measurement', () => {})")
+  f.pass('--update', 'apps/b')
+  f.pass('--update', 'packages/a')
+  const empty = f.checkIn(f.cwd, '--run', 'shared')
+  assert.equal(empty.status, 1)
+  assert.match(JSON.parse(empty.stdout).results['packages/a:growth'].error, /Missing sample/)
+})

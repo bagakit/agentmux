@@ -30,6 +30,7 @@
     "test:reliability": "pnpm --filter @agentmux/core... build && vitest run --maxWorkers=1 packages/core/test/reliability-stress.integration.test.ts",
     "test:resources": "pnpm --filter @agentmux/desktop measure:desktop",
     "test:benchmark-smoke": "pnpm --filter @agentmux/core test:benchmark-smoke",
+    "test:shared": "pnpm build:test-dependencies && pnpm benchmark:run shared",
     "test:nightly": "node scripts/run-nightly.mjs",
     "benchmark:daemon-cutover": "pnpm --filter @agentmux/core benchmark:daemon-cutover",
     "benchmark:daemon-cutover:smoke": "pnpm --filter @agentmux/core benchmark:daemon-cutover:smoke",
