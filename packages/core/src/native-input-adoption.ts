@@ -65,8 +65,10 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       ? message?.authorHuman === true && message.authorAgentSessionId === undefined && message.authorExternal === undefined
       : managedMessage && typeof message?.authorAgentSessionId === 'string' &&
         message.authorAgentSessionId === frame?.declaredAgentSessionId && message.authorHuman === undefined && message.authorExternal === undefined
-    const sameSource = intent?.messageId === undefined && channelMid !== undefined && managedMessage && claim
-      ? intent?.textInputSource === undefined && matchesNativeCarrier(claim, source)
+    const channelCarrier = channelMid !== undefined && managedMessage && claim &&
+      (intent?.messageId === undefined || native?.turnId !== undefined) && matchesNativeCarrier(claim, source)
+    const sameSource = intent?.messageId === undefined && channelMid !== undefined
+      ? intent?.textInputSource === undefined && channelCarrier
       : intent?.messageId === messageId && isDeepStrictEqual(intent.textInputSource, source)
     const adopted = key && key.agentSessionId === ref.agentSessionId &&
       claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId && !admission?.notApplied &&
@@ -82,6 +84,17 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     if (adopted && originalKey && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
         (ptyText || sameInputImages(message, recordedImages, originalKey, ref.hostId, intent.imageDelivery))) {
+      // A qualified channel echo may also prove the native turn. Preserve that
+      // witness only for the exact accepted carrier. Text or queue ACKs cannot
+      // associate a shared final reply with this message.
+      if (channelCarrier && admission?.transport === 'native' && admission.native.outcome === 'admitted' &&
+          admission.native.queuedSubmissionId === undefined && isDeepStrictEqual(intent.run, key.expectedRun) &&
+          native?.turnId && native.queuedSubmissionId === undefined && admission.native.plan.operation !== 'queue-idle' &&
+          native.turnId === item.turnId && native.turnId === admission.native.turnId &&
+          (admission.native.plan.expectedTurnId === undefined || admission.native.plan.expectedTurnId === native.turnId) &&
+          native.userMessageRecordId === undefined && isDeepStrictEqual(native.source, source) &&
+          native.clientCorrelation === admission.native.plan.clientCorrelation)
+        return { ...original, conversation: { ...conversation, adoptedInput: { key: originalKey } } }
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
           ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key: originalKey } } }
