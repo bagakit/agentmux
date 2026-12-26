@@ -219,12 +219,13 @@ describe('exact native recorded image through the original public Core owner',()
    }
    return response
   },subscribe:rpc.subscribe.bind(rpc)}
+  const connectRuntime=vi.spyOn(h.client,'connectRuntime').mockRejectedValue(new Error('Runtime unavailable in the isolated resource fixture'))
   const hosted=await connectHostedAgentMux({rpc:port as Parameters<typeof connectHostedAgentMux>[0]['rpc'],consumerId:'private-image-consumer'});closes.push(()=>hosted.dispose())
   // Existing Hosted admission probes runtimeProjection; this fixture rejects any actual Runtime connection.
   // Its asynchronous RPC must settle before measuring the independent native image operations.
   await initialProjection.promise
-  expect(h.client.connect).toHaveBeenCalledTimes(1)
-  vi.mocked(h.client.connect).mockClear()
+  expect(connectRuntime).toHaveBeenCalledTimes(1)
+  connectRuntime.mockClear()
   const abort=new AbortController()
   expect((await hosted.sessionHistoryResource('image-session',{...h.request,signal:abort.signal})).result).toMatchObject({status:'read',width:1,height:1})
   const mutable={...h.request,source:{...h.request.source}}
@@ -238,6 +239,7 @@ describe('exact native recorded image through the original public Core owner',()
   h.provider.readSessionHistoryRecord=async context=>{const record=await read(context);instance='replacement-image-host-owner';return record}
   await expect(hosted.sessionHistoryResource('image-session',h.request)).rejects.toMatchObject({code:'RUNTIME_OWNER_CHANGED'})
   expect(h.client.connect).not.toHaveBeenCalled()
+  expect(connectRuntime).not.toHaveBeenCalled()
  })
  it('forwards only to the exact semantic Host and rejects a mismatched remote resource receipt',async()=>{
   const h=await fixture(),input={hostId:'remote-host',agentSessionId:'image-session',...h.request}
