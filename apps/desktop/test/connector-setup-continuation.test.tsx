@@ -1,40 +1,48 @@
 // @vitest-environment happy-dom
-import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { act, useState } from 'react'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { appIconUrl } from '@agentmux/client-ui/app-icon-url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer } from '@agentmux/core'
+import { createCredentialAdministration } from '../../host/src/credential-administration.js'
+import { hostedTestOwner, hostedTestFence } from '../../../packages/core/test/helpers/hosted-runtime-port.js'
+import { AgentMuxClient, AgentMuxControlServer, AgentMuxHostedRuntimeService } from '@agentmux/core'
 import type { ConnectionMethod, ConnectionParamsMap, ConnectionRecord, ConnectionResultMap } from '@agentmux/core/connections'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
-import { registerConnectorIpc } from '../src/main/connector-ipc.js'
+import { openSettingsConnectionHost, startConnectionWorkbench } from './fixtures/settings-connection-host'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import type { ConnectionHostingTarget } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { ingressFixture } from '../../../packages/connectors/test/fixtures/ingress.js'
 import { defaultFeishuSdkTransport, feishuConfig, feishuPayload } from '../../../packages/connectors/test/fixtures/feishu.js'
 
 const dom = composerDOM(), privateCode = 'private-setup-sign-in-code', credential = 'private-setup-credential'
+let runtime: AgentMuxHostedRuntimeService
 let original: Awaited<ReturnType<typeof ingressFixture>>
 let services: Awaited<ReturnType<typeof createConnectionServices>>, server: AgentMuxControlServer
 let sdk: ReturnType<typeof defaultFeishuSdkTransport>, reopen: () => void
 let forward: typeof api.connections.call
 let calls: Array<{ method: ConnectionMethod; input: unknown; result: unknown }>
 let platformCalls: string[]
-let trusted: ReturnType<typeof vi.fn>
 
 async function openOwner(receiver = true) {
   services = await createConnectionServices({ directory: join(original.root, 'setup-continuation'),
     bindings: { spatial: original.spatial, checkpoint: async ref => await original.client.conversationCheckpoint(ref) },
     ...(receiver ? { ingress: { core: (hostId: string) => hostId === 'local' ? original.client : undefined } } : {}) })
-  server = new AgentMuxControlServer({ socketPath: join(original.root, 'setup-continuation.sock'), connections: services.connections, coreClients: original.coreClients })
+  services.connections.credential = createCredentialAdministration({ target: hostedTestFence, secrets: services.secrets })
+  server = new AgentMuxControlServer({ socketPath: join(original.root, 'setup-continuation.sock'), connections: services.connections, coreClients: original.coreClients, hostedRuntime: () => runtime })
   await server.start()
+  host = await openSettingsConnectionHost(server.path, hostedTestFence.runtimeId, hostedTestFence.ownerInstanceId)
 }
 
+let host: Awaited<ReturnType<typeof openSettingsConnectionHost>>
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  await startConnectionWorkbench()
   original = await ingressFixture(true, feishuConfig)
+  if (!(original.client instanceof AgentMuxClient)) throw new Error('Expected the compiled Core used by the Settings server')
+  runtime = new AgentMuxHostedRuntimeService(original.client, original.store.path, () => hostedTestOwner(original.client))
   sdk = defaultFeishuSdkTransport()
   calls = []; platformCalls = []
   const image = await readFile(join(import.meta.dirname, '../../../packages/client-ui/src/assets/app-icons/qingzhuan.png'))
@@ -58,23 +66,21 @@ beforeEach(async () => {
     if (target.pathname === '/developers/v1/app/upload/image') return Response.json({ code: 0, data: { url: 'https://images.example.test/setup-bot.png' } })
     if (target.pathname === '/developers/v1/manifest/upsert_by_template') return Response.json({ code: 0, data: { ClientID: feishuConfig.application.appId } })
     if (target.pathname === '/developers/v1/secret/' + feishuConfig.application.appId) return Response.json({ code: 0, data: { secret: credential } })
+    if (target.pathname === '/developers/v1/robot/' + feishuConfig.application.appId) {
+      expect(init?.method ?? 'GET').toBe('GET')
+      return Response.json({ code: 0, data: { enable: false } })
+    }
     throw new Error('Unexpected continuation Web request')
   }))
   await openOwner()
-  const handlers = new Map<string, (...args: any[]) => Promise<any>>()
-  trusted = vi.fn()
-  registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },  socketPath: server.path,
-    secrets: { store: input => services.secrets.store(input), inspect: operationId => services.secrets.inspect(operationId) } })
-  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const result = unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, input))
+  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const result = await host.call(method, input, target)
     calls.push({ method, input: structuredClone(input), result: structuredClone(result) })
     return result
   }
   vi.spyOn(api.connections, 'call').mockImplementation(forward)
-  vi.spyOn(api.connections, 'storeCredential').mockImplementation(async input => handlers.get('connections:storeCredential')!({}, input))
-  vi.spyOn(api.connections, 'inspectCredential').mockImplementation(async operationId => handlers.get('connections:inspectCredential')!({}, operationId))
 })
-afterEach(async () => { await server?.stop(); services?.close(); await original?.close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(async () => { await host?.close(); await server?.stop(); services?.close(); await runtime?.dispose(); await original?.close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function MountedSettings() {
   const [visible, setVisible] = useState(true)
@@ -137,9 +143,15 @@ function reads(connectionId: string) { return calls.filter(call => call.method =
 function checks(connectionId: string) { return calls.filter(call => call.method === 'connection.test' && (call.input as { connectionId: string }).connectionId === connectionId) }
 function deferred() { let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve }); return { gate, release } }
 function expectNoAdditionalWrites() {
+  for (const read of calls.filter(call => call.method === 'connection.profile.get')) {
+    expect(read.input).toEqual({ connectionId: expect.any(String), expectedConnectionRevision: expect.any(Number), view: 'identity' })
+  }
+  for (const status of calls.filter(call => call.method === 'connection.link-preview')) {
+    expect(status.input).toEqual({ action: 'status' })
+  }
   const methods = calls.map(call => call.method)
   expect(methods.length).toBeGreaterThan(0)
-  expect(methods.filter(method => !['connection.ls', 'connection.inspect', 'connection.test', 'connection.enrollment.ls', 'connection.enrollment.inspect', 'connection.service.get', 'connection.setup.ls'].includes(method))).toEqual([])
+  expect(methods.filter(method => !['connection.ls', 'connection.link-preview', 'connection.profile.get', 'connection.inspect', 'connection.test', 'connection.enrollment.ls', 'connection.enrollment.inspect', 'connection.service.get', 'connection.setup.ls'].includes(method))).toEqual([])
 }
 
 it('continues the original creation through current Host reads, explicit checks and the original SDK receiver without navigating away', async () => {
@@ -164,7 +176,7 @@ it('continues the original creation through current Host reads, explicit checks 
   await click('[data-connection-check]')
   await vi.waitFor(() => expect(stages()).toEqual({ authentication: 'ready', transport: 'ready', intake: 'ready', delivery: 'unknown' }))
   expect((await forward('connection.enrollment.inspect', { operationId: operation.operationId })).operation?.configured).toEqual(operation.configured)
-  expect(platformCalls).toEqual(['/accounts/qrlogin/init', '/accounts/qrlogin/polling', '/cross', '/', '/', '/app', '/developers/v1/app/upload/image', '/developers/v1/manifest/upsert_by_template', '/developers/v1/secret/' + feishuConfig.application.appId])
+  expect(platformCalls).toEqual(['/accounts/qrlogin/init', '/accounts/qrlogin/polling', '/cross', '/', '/', '/app', '/developers/v1/app/upload/image', '/developers/v1/manifest/upsert_by_template', '/developers/v1/secret/' + feishuConfig.application.appId, '/developers/v1/robot/' + feishuConfig.application.appId])
 
   expect(calls.filter(call => call.method.startsWith('connection.room.') || call.method.startsWith('connection.binding.') || call.method.startsWith('connection.profile.'))).toEqual([])
   expect(api.connections.storeCredential).not.toHaveBeenCalled()
@@ -172,7 +184,7 @@ it('continues the original creation through current Host reads, explicit checks 
 })
 
 it('continues an existing bot save in place and keeps accepted credentials separate from unconfirmed transport, intake and delivery', async () => {
-  await server.stop(); services.close(); await openOwner(false)
+  await host.close(); await server.stop(); services.close(); await openOwner(false)
   await mount(); await click('[data-enrollment-existing]')
   await fill('Connection app ID', feishuConfig.application.appId); await fill('Connection app secret', credential)
   await click('[data-connection-save]')
@@ -198,10 +210,10 @@ it('continues an existing bot save in place and keeps accepted credentials separ
 
 it('keeps the saved creation and usable check when a current lookup or explicit check reply is unavailable', async () => {
   let failRead = true, failCheck = true
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
     if (method === 'connection.inspect' && (input as { connectionId?: string }).connectionId && failRead) throw new Error('Controlled current lookup gap')
-    if (method === 'connection.test' && failCheck) { await forward(method, input); throw new Error('Controlled check reply gap') }
-    return await forward(method, input)
+    if (method === 'connection.test' && failCheck) { await forward(method, input, target); throw new Error('Controlled check reply gap') }
+    return await forward(method, input, target)
   })
   await mount(); const operation = await createAndSave()
   await vi.waitFor(() => expect(result()?.textContent).toContain('could not'))
@@ -223,7 +235,7 @@ it('keeps the saved creation and usable check when a current lookup or explicit 
   await vi.waitFor(() => expect(stages().transport).toBe('ready'))
   expect(result()?.textContent).not.toContain('Controlled check reply gap')
   expectNoAdditionalWrites()
-  expect(platformCalls).toEqual(['/accounts/qrlogin/init', '/accounts/qrlogin/polling', '/cross', '/', '/', '/app', '/developers/v1/app/upload/image', '/developers/v1/manifest/upsert_by_template', '/developers/v1/secret/' + feishuConfig.application.appId])
+  expect(platformCalls).toEqual(['/accounts/qrlogin/init', '/accounts/qrlogin/polling', '/cross', '/', '/', '/app', '/developers/v1/app/upload/image', '/developers/v1/manifest/upsert_by_template', '/developers/v1/secret/' + feishuConfig.application.appId, '/developers/v1/robot/' + feishuConfig.application.appId])
   expect((await forward('connection.enrollment.inspect', { operationId: operation.operationId })).operation?.configured).toEqual(operation.configured)
 })
 
@@ -231,8 +243,8 @@ it('does not let an earlier application check take over the next selected applic
   const a = await seed('application-a'), b = await seed('application-b', 'cli_fedcba9876543210')
   await mount(); await select(a.config.connectionId)
   const delayed = deferred(); let held = false
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const response = await forward(method, input)
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const response = await forward(method, input, target)
     if (method === 'connection.test' && (input as { connectionId: string }).connectionId === a.config.connectionId) { held = true; await delayed.gate; throw new Error('Earlier application reply unavailable') }
     return response
   })
@@ -254,8 +266,8 @@ it('does not let an earlier application check take over the next selected applic
 it('reads the current saved revision after reopening and rejects an older reply from the previous reading window', async () => {
   const saved = await seed('revision-application')
   const delayed = deferred(); let held = false, holdFirst = true
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const response = await forward(method, input)
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const response = await forward(method, input, target)
     if (method === 'connection.inspect' && (input as { connectionId?: string }).connectionId === saved.config.connectionId && holdFirst) { holdFirst = false; held = true; await delayed.gate }
     return response
   })
@@ -279,8 +291,8 @@ it('reads the current saved revision after reopening and rejects an older reply 
 
 it('does not certify a selected application with another application’s otherwise valid reply', async () => {
   const a = await seed('scope-application-a'), b = await seed('scope-application-b', 'cli_fedcba9876543210', false)
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const response = await forward(method, input)
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const response = await forward(method, input, target)
     if (method === 'connection.test' && (input as { connectionId: string }).connectionId === a.config.connectionId) return await forward('connection.test', { connectionId: b.config.connectionId }) as ConnectionResultMap[M]
     return response
   })
@@ -301,8 +313,8 @@ it('does not certify a selected application with another application’s otherwi
 it('keeps a new source lookup pending when an earlier source check replies in the same Settings component', async () => {
   const saved = await seed('source-application'), oldReply = deferred(), newRead = deferred()
   let checking = false, reading = false
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const response = await forward(method, input)
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const response = await forward(method, input, target)
     if (method === 'connection.test') { checking = true; await oldReply.gate }
     return response
   })
@@ -310,8 +322,8 @@ it('keeps a new source lookup pending when an earlier source check replies in th
   try {
     await mount(); await select(saved.config.connectionId)
     await click('[data-connection-check]'); await vi.waitFor(() => expect(checking).toBe(true))
-    api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-      const response = await forward(method, input)
+    api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+      const response = await forward(method, input, target)
       if (method === 'connection.inspect' && (input as { connectionId?: string }).connectionId === saved.config.connectionId) { reading = true; await newRead.gate }
       return response
     }

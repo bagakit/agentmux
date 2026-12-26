@@ -11,7 +11,7 @@ import { ExternalConnectionsSettings } from '../src/renderer/src/components/sett
 import { retainConnectorRoomIntent, useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { copyConnectorIdentity } from './helpers/connector-identity-copy'
-import { channelMetadataSubjectKey, type ChannelMetadataSubject } from '@agentmux/core/connections'
+import { channelMetadataSubjectKey, parseConnectionParams, type ChannelMetadataSubject } from '@agentmux/core/connections'
 import { ConnectorEntityIdentity, ConnectorIdentityField } from '../src/renderer/src/components/ConnectorEntityIdentity'
 import { useConnectorEntityProfiles } from '../src/renderer/src/lib/use-connector-room-name'
 
@@ -181,11 +181,11 @@ it('preserves later application choices through an earlier ACK and inspects the 
   const forward = f.forward
   let release!: () => void, held = true, failAccessRead = false, originalOperation = ''
   const barrier = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(api.connections, 'call').mockImplementation(async (method, input, target) => {
+  vi.mocked(api.connections.call).mockImplementation(async (method, input, target) => {
     const hold = method === 'connection.application.access.configure' && held
     if (method === 'connection.application.access.get' && failAccessRead) throw Error('Controlled access reading unavailable after the original receipt')
     const result = await forward(method, input, target)
-    if (hold) { originalOperation = input.operationId; await barrier; throw Error('Controlled lost original application ACK') }
+    if (hold) { originalOperation = parseConnectionParams('connection.application.access.configure', input).operationId; await barrier; throw Error('Controlled lost original application ACK') }
     return result
   })
   try {
@@ -209,6 +209,35 @@ it('preserves later application choices through an earlier ACK and inspects the 
     expect(actual.grants[0]?.capabilities).toEqual(['input', 'answer', 'permission'])
     facts.unknown = { originalOperation, originalInput: original?.input, preservedChoices: choices(appRow()).map(input => input.checked), actualGrant: actual.grants[0], lastConfirmed: appRow().textContent?.includes('Last confirmed · Send requests · Answer questions · Permission decisions'), writes: applicationWrites().length }
   } finally { held = false; release() }
+})
+
+it('checks the original member change on a replacement source without waiting for or replaying the earlier write', async () => {
+  const original = api.connections.call
+  let release!: () => void, accepted = false
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(original).mockImplementation(async (method, input, target) => {
+    const result = await f.forward(method, input, target)
+    if (method === 'connection.application.access.configure') { accepted = true; await pending }
+    return result
+  })
+  try {
+    await app()
+    await wait(() => expect(choices(appRow()).map(input => input.checked)).toEqual([true, true, true]))
+    await click(appRow().querySelector<HTMLElement>('[data-application-member-save]')!)
+    await wait(() => expect(accepted).toBe(true))
+    const { operationId } = parseConnectionParams('connection.application.access.configure', applicationWrites()[0]!.input)
+    const reads: unknown[] = []
+    api.connections.call = async (method, input, target) => {
+      if (method === 'connection.application.access.inspect') reads.push(input)
+      return f.forward(method, input, target)
+    }
+    await f.dom.render(<ExternalConnectionsSettings active hostingTarget={f.hostingTarget} />)
+    await wait(() => expect(reads).toEqual([{ operationId }]))
+    await wait(() => expect(appRow().dataset.memberState).toBe('saved'))
+    await act(async () => { release(); await pending })
+    expect(appRow().dataset.memberState).toBe('saved')
+    expect(applicationWrites()).toHaveLength(1)
+  } finally { release(); api.connections.call = original }
 })
 
 it.each([{ capabilities: [] }, { capabilities: ['input'] }] as Array<{ capabilities: Array<'input' | 'answer' | 'permission'> }>)('keeps an original revoked or limited creator rule through late profile observation and dirty edits: %j', async ({ capabilities }) => {
@@ -279,7 +308,7 @@ it('uses the original effective source, saves an empty local override and explic
   expect(choices(groupRow()).map(input => input.checked)).toEqual([false, true, false])
   const stale = f.calls.find(call => call.method === 'connection.binding.member.inherit')!
   expect(stale.input).toMatchObject({ expectedApplication: { connectionRevision: 1, grant: { grantId: 'application-creator', revision: 1 } } })
-  expect((await f.forward('connection.binding.inspect', { operationId: stale.input.operationId }, f.hostingTarget)).operation)
+  expect((await f.forward('connection.binding.inspect', { operationId: parseConnectionParams('connection.binding.member.inherit', stale.input).operationId }, f.hostingTarget)).operation)
     .toMatchObject({ state: 'refused', code: 'ROOM_APPLICATION_REVISION_CONFLICT' })
   await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
   await wait(() => {
@@ -309,7 +338,7 @@ it('reviews the bot rule before continuing the original undispatched inheritance
   await f.mount()
   await act(async () => {
     const saved = await retainConnectorRoomIntent({ method: 'connection.binding.member.inherit',
-      target: { executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId, regionAnchor: binding.regionAnchor },
+      target: { executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId, ...(binding.regionAnchor && { regionAnchor: binding.regionAnchor }) },
       hostingTarget: f.hostingTarget, phase: 'not-dispatched', input })
     expect(saved.clientStateWritten).toBe(true)
   })

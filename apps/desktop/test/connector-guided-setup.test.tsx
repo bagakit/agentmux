@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { act } from 'react'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +8,9 @@ import { AgentMuxControlServer } from '@agentmux/core'
 import type { ConnectionMethod, ConnectionParamsMap, ConnectionResultMap, ConnectionSetupView } from '@agentmux/core/connections'
 import { ConnectionSecrets } from '../../../packages/connectors/src/connection-secrets.js'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
-import { registerConnectorIpc } from '../src/main/connector-ipc.js'
+import { defaultFeishuSdkTransport } from '../../../packages/connectors/test/fixtures/feishu.js'
+import { openSettingsConnectionHost, startConnectionWorkbench } from './fixtures/settings-connection-host'
+import type { ConnectionHostingTarget } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { createMoteApp } from './fixtures/mote-app'
 import { useAppStore } from '../src/renderer/src/store'
@@ -18,11 +19,14 @@ import { defaultAgent, ordinaryAgent } from './fixtures/mote-workface'
 const APP = 'cli_guided_setup', VERSION = 'guided-original-version'
 let app: ReturnType<typeof createMoteApp>
 const dom = { get container() { return document.body } }
-const SCOPES = ['im:message:send_as_bot', 'im:message:readonly', 'im:message.group_msg', 'im:chat:create', 'im:chat:read', 'im:chat.members:read', 'im:chat.members:write_only', 'application:application:self_manage']
+const SCOPES = ['im:message:send_as_bot', 'im:message:readonly', 'im:message.group_msg', 'im:chat:create', 'im:chat:read', 'im:chat.members:read', 'im:chat.members:write_only', 'application:application:self_manage', 'im:message.reactions:write_only', 'contact:contact.base:readonly', 'contact:user.base:readonly']
 let bot: boolean, mode: number, callbackMode: number, cards: boolean, permissions: boolean, reception: boolean, submitted: boolean
 let directory: string, services: Awaited<ReturnType<typeof createConnectionServices>>, server: AgentMuxControlServer
 let failObservation: boolean, accept: boolean, native: Array<{ path: string; body: unknown }>, calls: Array<{ method: ConnectionMethod; input: unknown; result: unknown }>
+let host: Awaited<ReturnType<typeof openSettingsConnectionHost>>
 beforeEach(async () => {
+  await startConnectionWorkbench()
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   app = createMoteApp(); bot = false; mode = 1; callbackMode = 1; cards = false; permissions = false; reception = false; submitted = false;
   failObservation = false; accept = true; native = []; calls = []
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -30,11 +34,11 @@ beforeEach(async () => {
   services = await createConnectionServices({ directory: join(directory, 'connections') })
   server = new AgentMuxControlServer({ socketPath: join(directory, 'owner.sock'), connections: services.connections, coreClients: () => { throw new Error('Publication settings cannot borrow an Agent Runtime') } })
   await server.start()
-  const handlers = new Map<string, (...args: any[]) => Promise<unknown>>(), sender = { ownedRenderer: true }
-  registerConnectorIpc({ handleWithEvent: (channel, handler) => handlers.set(channel, handler),  socketPath: server.path, secrets: services.secrets })
-  vi.spyOn(api.connections, 'call').mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
+  defaultFeishuSdkTransport()
+  host = await openSettingsConnectionHost(server.path, 'settings-publication-runtime')
+  vi.spyOn(api.connections, 'call').mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
     if (failObservation && method === 'connection.setup.inspect') { failObservation = false; throw Error('Application observation interrupted') }
-    const result = unwrapSessionInputOperationResult(await handlers.get('connections:call')!(sender, method, input))
+    const result = await host.call(method, input, target)
     calls.push({ method, input: structuredClone(input), result: structuredClone(result) })
     return result as ConnectionResultMap[M]
   })
@@ -77,7 +81,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   const errors: unknown[] = []
-  for (const cleanup of [() => app?.dispose(), () => server?.stop(), () => services?.close(), () => rm(directory, { recursive: true, force: true }), () => { vi.restoreAllMocks() }]) try { await cleanup() } catch (error) { errors.push(error) }
+  for (const cleanup of [() => app?.dispose(), () => host?.close(), () => server?.stop(), () => services?.close(), () => rm(directory, { recursive: true, force: true }), () => { vi.restoreAllMocks() }]) try { await cleanup() } catch (error) { errors.push(error) }
   if (errors.length) throw new AggregateError(errors, 'Publication Settings cleanup failed')
 })
 afterAll(() => vi.unstubAllGlobals())
@@ -197,15 +201,15 @@ it('a failed settings check stops its finite reads, removes prior authority and 
   await open(); bot = true
   const call = vi.mocked(api.connections.call).getMockImplementation()!
   let failed = false
-  vi.mocked(api.connections.call).mockImplementation(async (method, input) => {
+  vi.mocked(api.connections.call).mockImplementation(async (method, input, target) => {
     if (!failed && method === 'connection.setup.inspect' && 'applicationConfiguration' in input && input.applicationConfiguration?.effect === 'use-persistent-connection') { failed = true; throw Error('Current settings check interrupted') }
-    return call(method, input)
+    return call(method, input, target)
   })
   await click('[data-guided-primary]'); await idle()
   expect(document.querySelector('.connector-management .connector-editor-title')?.textContent).toBe('Setup check interrupted')
   expect(document.querySelector('[data-guided-primary]')).toBeNull()
-  expect(document.querySelector('.connector-management__account')).not.toBeNull()
-  expect(document.querySelector('.connector-management__account')?.textContent).toContain('Last confirmed account')
+  expect(document.querySelector('.connector-account-summary')).not.toBeNull()
+  expect(document.querySelector('.connector-account-summary')?.textContent).toContain('Last confirmed account')
   expect(document.querySelector('[data-bot-setup-guide] [aria-current="step"]')?.textContent).toContain('Configure & publish')
   expect(document.querySelector('[data-management-inspect]')?.textContent).toBe('Retry setup check')
   expect(native.filter(call => call.path.startsWith('/developers/')).map(call => call.path)).toEqual(['/developers/v1/robot/' + APP])
@@ -226,9 +230,9 @@ it.each(['close', 'another-bot'] as const)('a late settings result after %s cann
   const call = vi.mocked(api.connections.call).getMockImplementation()!
   let release!: () => void, pending: Promise<unknown> | undefined
   const barrier = new Promise<void>(resolve => { release = resolve })
-  vi.mocked(api.connections.call).mockImplementation((method, input) => {
+  vi.mocked(api.connections.call).mockImplementation((method, input, target) => {
     const request = (async () => {
-      const result = await call(method, input)
+      const result = await call(method, input, target)
       if (method === 'connection.setup.advance' && 'applicationInspection' in result && result.applicationInspection?.selected?.subject === 'bot-settings') await barrier
       return result
     })()
@@ -247,7 +251,7 @@ it.each(['close', 'another-bot'] as const)('a late settings result after %s cann
       await click('[data-connection="another-bot"] button')
     }
     await act(async () => { release(); await pending })
-    expect(document.querySelector('.connector-management__account')).toBeNull()
+    expect(document.querySelector('.connector-account-summary')).toBeNull()
     expect(document.querySelector('[data-guided-primary]')).toBeNull()
     expect(native.filter(call => call.path.startsWith('/developers/')).map(call => call.path)).toEqual(['/developers/v1/robot/' + APP])
     expect(writes()).toEqual([])
@@ -382,20 +386,21 @@ it('an unknown write keeps the exact original result primary and never turns a f
 async function enableMenu(dialog: boolean, connectionId = 'settings-publication-bot', beforeSettings?: () => void, selectBot = true) {
   const policy = await services.connections.service!.get()
   await services.connections.service!.configure({ operationId: 'guided-menu-policy', expectedRevision: policy.revision, service: { enabled: true } })
-  if (dialog) {
+  {
     const record = (await services.connections.list()).connections.find(record => record.config.connectionId === 'settings-publication-bot')!
     await services.connections.configure({ operationId: 'guided-menu-bot', expectedRevision: record.revision, connection: { ...record.config, enabled: true } })
   }
   const item = await agentMenuItem(dialog)
   await act(async () => item.click())
-  if (dialog) {
+  {
     await ready(() => expect(document.querySelector('[aria-label="Close group setup"]')).not.toBeNull())
     const choice = document.querySelector<HTMLElement>('[aria-label="Group application"]')!
-    await act(async () => { choice.focus(); choice.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-    await ready(() => expect(document.querySelector('[role="menuitemradio"][data-value="settings-publication-bot"]')).not.toBeNull())
-    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="settings-publication-bot"]')!.click())
+    if (dialog || choice.dataset.value !== 'settings-publication-bot') {
+      await act(async () => { choice.focus(); choice.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+      await click('[role="option"][data-value="settings-publication-bot"]')
+    }
     expect(choice.dataset.value).toBe('settings-publication-bot')
-    await act(async () => useAppStore.getState().selectSession(ordinaryAgent.id))
+    if (dialog) await act(async () => useAppStore.getState().selectSession(ordinaryAgent.id))
     const details = [...document.querySelectorAll<HTMLDetailsElement>('[role="dialog"] details')].find(node => node.querySelector('summary')?.textContent === 'Connection details')!
     await act(async () => details.querySelector<HTMLElement>('summary')!.click())
     const application = [...details.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Application settings')!
@@ -414,8 +419,14 @@ async function agentMenuItem(dialog: boolean) {
   const trigger = document.querySelector<HTMLElement>('[data-workbench-region-id="default-region"] .agent-region-header__more')!
   expect(trigger).not.toBeNull()
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  let connections!: HTMLElement
+  await ready(() => {
+    connections = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Connections')!
+    expect(connections).toBeDefined()
+  })
+  await act(async () => { connections.focus(); connections.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })) })
   let item: HTMLElement | undefined
-  await ready(() => { item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === (dialog ? 'Shared group details' : 'Lark settings')); expect(item).toBeDefined() })
+  await ready(() => { item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === (dialog ? 'Shared group details' : 'Connect group…')); expect(item).toBeDefined() })
   return item!
 }
 
@@ -430,7 +441,8 @@ it.each([false, true])('the original Agent route from menu or dialog (%s) surviv
   expect(useAppStore.getState().agentFocus.pmo.sessionId).toBe(defaultAgent.id)
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(ordinaryAgent.id)
   expect(useAppStore.getState().reportError).not.toHaveBeenCalled()
-  expect(document.querySelector('[data-connector-settings]')).toBeNull()
+  const settings = document.querySelector('[data-connector-settings]')
+  if (settings) expect(settings.closest('[data-settings-page][hidden][inert]')).not.toBeNull()
   expect(useAppStore.getState().sessions).toBe(sessions); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
   expect(app.launch).not.toHaveBeenCalled(); expect(writes()).toEqual([])
 }, 30_000)
@@ -453,7 +465,10 @@ it('a missing original Agent presentation keeps the independent settings route u
     useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== defaultAgent.id) }))
     item.click()
   })
-  expect(document.querySelector('[data-settings-page="lark"]')?.hasAttribute('hidden')).toBe(false)
+  expect(useAppStore.getState().reportError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: expect.stringContaining('original Agent reference is unavailable') }), expect.anything())
+  expect(document.querySelector('.agent-connector-dialog')).toBeNull()
+  await click('[aria-label="Settings"]'); await click('nav [data-settings-target="agent-connectors"]'); await click('[data-connector-type="lark"]')
   await click('[data-connection="settings-publication-bot"] button')
   expect(document.querySelector('[data-connector-return-agent]')?.textContent).toBe('Choose an Agent')
   expect(app.launch).not.toHaveBeenCalled(); expect(writes()).toEqual([])
@@ -480,7 +495,9 @@ it('an unconfirmed original display occurrence opens the existing chooser rather
   })
   const before = useAppStore.getState().workbenchSpaceSelection, drafts = useAppStore.getState().agentComposerDrafts
   await click('[data-connector-return-agent]')
-  expect(useAppStore.getState().reportError).toHaveBeenCalled()
+  expect(useAppStore.getState().sessionLocationRequest?.sessionId).toBe(defaultAgent.id)
+  expect(document.querySelectorAll('[aria-label="Session locations"] [role="option"]')).toHaveLength(2)
+  expect(useAppStore.getState().reportError).not.toHaveBeenCalled()
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
   expect(document.querySelector('.quick-switch')).not.toBeNull()
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
@@ -493,8 +510,8 @@ it('a later bot-list response cannot replace the application the user selected w
   let hideOriginal = true
   await enableMenu(true, 'another-bot', () => {
     const call = vi.mocked(api.connections.call).getMockImplementation()!
-    vi.mocked(api.connections.call).mockImplementation(async (method, input) => {
-      const result = await call(method, input)
+    vi.mocked(api.connections.call).mockImplementation(async (method, input, target) => {
+      const result = await call(method, input, target)
       return method === 'connection.ls' && hideOriginal ? { ...(result as ConnectionResultMap['connection.ls']), connections: (result as ConnectionResultMap['connection.ls']).connections.filter(record => record.config.connectionId !== original.config.connectionId) } as typeof result : result
     })
   })
@@ -519,10 +536,10 @@ it('a later original-bot response preserves the new bot setup the user explicitl
   const barrier = new Promise<void>(resolve => { release = resolve })
   await enableMenu(true, 'another-bot', () => {
     const call = vi.mocked(api.connections.call).getMockImplementation()!
-    vi.mocked(api.connections.call).mockImplementation((method, input) => {
+    vi.mocked(api.connections.call).mockImplementation((method, input, target) => {
       const delayed = block
       const request = (async () => {
-        const result = await call(method, input)
+        const result = await call(method, input, target)
         if (method !== 'connection.ls') return result
         if (delayed) { await barrier; return result }
         return { ...(result as ConnectionResultMap['connection.ls']), connections: (result as ConnectionResultMap['connection.ls']).connections.filter(record => record.config.connectionId !== original.config.connectionId) } as typeof result

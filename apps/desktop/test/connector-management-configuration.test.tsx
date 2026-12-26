@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { act, useState } from 'react'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,8 +8,10 @@ import { ConnectionSecrets } from '../../../packages/connectors/src/connection-s
 import { AgentMuxControlServer } from '@agentmux/core'
 import type { ConnectionMethod, ConnectionParamsMap, ConnectionRecord, ConnectionResultMap, ConnectionSetupAdvance, ConnectionSetupBegin, ConnectionSetupInspectionReceipt, ConnectionSetupConfigurationReceipt, ConnectionSetupAction, ConnectionSetupView } from '@agentmux/core/connections'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
-import { registerConnectorIpc } from '../src/main/connector-ipc.js'
+import { defaultFeishuSdkTransport } from '../../../packages/connectors/test/fixtures/feishu.js'
+import { openSettingsConnectionHost, startConnectionWorkbench } from './fixtures/settings-connection-host'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import type { ConnectionHostingTarget } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -21,27 +22,27 @@ const USER = 'fixture-settings-configuration-account-id', TENANT = 'fixture-sett
 type Call = { method: ConnectionMethod; input: unknown; result?: unknown; delivered?: boolean; error?: { code?: string; message: string } }
 let directory: string, services: Awaited<ReturnType<typeof createConnectionServices>>, server: AgentMuxControlServer
 let forward: typeof api.connections.call, calls: Call[], beforeCall: ((call: Call) => Promise<void>) | undefined, afterCall: ((call: Call) => Promise<void>) | undefined
-let native: Array<{ url: string; at: number; init?: RequestInit }>, trusted: ReturnType<typeof vi.fn>
+let native: Array<{ url: string; at: number; init?: RequestInit | undefined }>
 let reopen: () => void
 const releases: Array<() => void> = []
 
+let host: Awaited<ReturnType<typeof openSettingsConnectionHost>>
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  useAppStore.setState({ botTaskSelections: {} })
+  await startConnectionWorkbench()
   directory = await mkdtemp(join(tmpdir(), 'settings-configuration-'))
   services = await createConnectionServices({ directory: join(directory, 'connections') })
   server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), connections: services.connections,
     coreClients: () => { throw new Error('Connection authentication may not borrow an Agent Runtime') } })
   await server.start()
-  const handlers = new Map<string, (...args: any[]) => Promise<any>>()
-  trusted = vi.fn(); calls = []; native = []; beforeCall = undefined; afterCall = undefined
-  registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },  socketPath: server.path,
-    secrets: { store: input => services.secrets.store(input), inspect: operationId => services.secrets.inspect(operationId) } })
-  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
+  defaultFeishuSdkTransport()
+  host = await openSettingsConnectionHost(server.path, 'settings-configuration-runtime')
+  calls = []; native = []; beforeCall = undefined; afterCall = undefined
+  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
     const call: Call = { method, input: structuredClone(input) }; calls.push(call)
     await beforeCall?.(call)
     try {
-      const result = unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, input))
+      const result = await host.call(method, input, target)
       call.result = structuredClone(result)
       await afterCall?.(call)
       call.delivered = true
@@ -62,7 +63,7 @@ async function cleanup(steps: Array<() => void | Promise<void>>) {
 }
 afterEach(async () => { await cleanup([
   ...releases.splice(0).map(release => () => { release() }),
-  () => server?.stop(), () => { services?.close() }, () => rm(directory, { recursive: true, force: true }),
+  () => host?.close(), () => server?.stop(), () => { services?.close() }, () => rm(directory, { recursive: true, force: true }),
   () => { vi.restoreAllMocks() }, () => { vi.unstubAllGlobals() }
 ]) })
 
@@ -132,9 +133,8 @@ function expectNoSetupWrites() {
 async function unchanged(saved: Awaited<ReturnType<typeof seed>>) {
   expect((await forward('connection.inspect', { operationId: saved.operationId })).operation).toEqual(saved)
   const current = (await forward('connection.inspect', { connectionId: saved.connection.config.connectionId })).connection!
-  const { capabilities, ...stored } = current
-  expect(stored).toEqual(saved.connection)
-  expect(capabilities).toEqual({ roomDiscovery: true, roomCreation: true, roomLink: true })
+  expect(current).toEqual(saved.connection)
+  expect(current.capabilities).toMatchObject({ roomDiscovery: true, roomCreation: true, roomLink: true })
 }
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }) }
 
@@ -150,7 +150,7 @@ function action(view: ConnectionSetupView, kind: ConnectionSetupAction['kind']):
     : kind === 'continue' || kind === 'confirm-account' || kind === 'renew' ? view.continuation?.actions : view.applicationInspection?.actions
   const offered = choices?.filter(value => value.kind === kind) ?? []
   expect(offered, 'One exact Host-offered ' + kind).toHaveLength(1)
-  return { operationId: view.operation!.operationId, expectedRevision: offered[0].expectedRevision, decision: { actionId: offered[0].actionId, value: kind === 'confirm-account' || kind === 'enable-messaging' ? 'confirm' : kind === 'renew' ? 'renew' : 'continue' } }
+  return { operationId: view.operation!.operationId, expectedRevision: offered[0]!.expectedRevision, decision: { actionId: offered[0]!.actionId, value: kind === 'confirm-account' || kind === 'enable-messaging' ? 'confirm' : kind === 'renew' ? 'renew' : 'continue' } }
 }
 function effect(view: ConnectionSetupView): ConnectionSetupConfigurationReceipt {
   expect(view.applicationConfiguration?.selected).toBeDefined(); expect(view.applicationConfiguration?.selected).not.toBeNull()
@@ -222,12 +222,12 @@ it('original mounted Settings reads the exact bot, explicitly enables once and c
   expect(configuration()?.querySelector('[data-management-current-setting]')?.textContent).toBe('Check current setting')
   expect(configuration()?.querySelector('[data-management-enable]')).toBeNull()
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].url).toBe('https://open.feishu.cn/developers/v1/robot/switch/' + saved.connection.config.application.appId)
-  expect(JSON.parse(String(writes()[0].init?.body))).toEqual({ clientId: saved.connection.config.application.appId, enable: true })
+  expect(writes()[0]!.url).toBe('https://open.feishu.cn/developers/v1/robot/switch/' + saved.connection.config.application.appId)
+  expect(JSON.parse(String(writes()[0]!.init?.body))).toEqual({ clientId: saved.connection.config.application.appId, enable: true })
   await settle(); expect(business()).toHaveLength(2)
   await clickAction('[data-management-current-setting]', 'read-bot-settings')
   expect(currentView().applicationConfiguration?.capability).toBe('disabled')
-  expect(panel()?.querySelector('h3')?.textContent).toBe('Prepare your bot for conversations')
+  expect(panel()?.querySelector('h3')?.textContent).toBe('Bot setup')
   expect(effect(currentView())).toEqual(effect(accepted))
   expect(configuration()?.querySelector('[data-management-enable]')).toBeNull()
   expect(writes()).toHaveLength(1); expect(business()).toHaveLength(3)
@@ -326,17 +326,17 @@ it('bounded original activity pages and selecting an old false are local, never 
   expect(currentView(operationId).applicationConfiguration?.capability).toBe('unknown')
   expect(configuration()?.querySelector('[data-management-enable]')).toBeNull()
   await click('[data-management-activity] > summary')
-  expect(panel()?.querySelector(`[data-management-read-result="${receipts[0].stepId}"]`)).toBeNull()
+  expect(panel()?.querySelector(`[data-management-read-result="${receipts[0]!.stepId}"]`)).toBeNull()
   const cursor = currentView(operationId).applicationInspection!.next
   expect(cursor).toEqual(expect.any(String)); expect(cursor).not.toBe('')
   await click('[data-management-more-reads]')
   await ready(() => expect(setupCalls('connection.setup.inspect').some(call => (call.input as { applicationInspection?: { cursor?: string } }).applicationInspection?.cursor === cursor && call.delivered)).toBe(true))
-  await click(`[data-management-read-result="${receipts[0].stepId}"]`)
+  await click(`[data-management-read-result="${receipts[0]!.stepId}"]`)
   await ready(() => expect(currentView(operationId).applicationInspection?.selected).toEqual(receipts[0]))
-  const selectedRow = panel()?.querySelector<HTMLElement>(`[data-management-read-result="${receipts[0].stepId}"]`)
+  const selectedRow = panel()?.querySelector<HTMLElement>(`[data-management-read-result="${receipts[0]!.stepId}"]`)
   expect(selectedRow).not.toBeNull()
   expect(selectedRow?.getAttribute('aria-pressed')).toBe('true')
-  expect(selectedRow?.textContent).toContain(receipts[0].stepId)
+  expect(selectedRow?.textContent).toContain(receipts[0]!.stepId)
   expect(selectedRow?.closest<HTMLDetailsElement>('details')?.open).toBe(true)
   expect(selectedRow?.closest('[hidden], [inert]')).toBeNull()
   expect(currentView(operationId).applicationConfiguration?.capability).toBe('unknown')
@@ -358,7 +358,7 @@ it.each(['API source', 'another target', 'Settings close'] as const)('a real lat
   const source = api.connections.call
   try {
     if (exit === 'API source') {
-      api.connections.call = async <M extends ConnectionMethod>(method: M, params: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => await forward(method, params)
+      api.connections.call = async <M extends ConnectionMethod>(method: M, params: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => await forward(method, params, target)
       await dom.render(<MountedSettings />)
       await ready(() => expect(setupCalls('connection.setup.ls').length).toBeGreaterThan(1))
     } else if (exit === 'another target') {

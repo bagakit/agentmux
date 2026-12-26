@@ -1225,7 +1225,10 @@
     "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts",
     "package-semantic-host-reload": "apps/desktop/test/package-semantic-host-reload.test.ts",
     "host-core-maintenance-public": "apps/desktop/test/host-core-maintenance-public.test.tsx",
-    "mesh-local-diagnostics": "apps/desktop/test/mesh-local-diagnostics.test.ts"
+    "mesh-local-diagnostics": "apps/desktop/test/mesh-local-diagnostics.test.ts",
+    "connector-local-locator": "apps/desktop/test/generic-setup-hosting.test.tsx",
+    "connector-setup-read-source": "apps/desktop/test/connector-setup-continuation.test.tsx",
+    "connector-management-recovery": "apps/desktop/test/connector-management-authentication.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1498,7 +1501,10 @@
       "normal-install-quit",
       "host-core-maintenance-public",
       "mesh-local-diagnostics",
-      "settings-connector-identity"
+      "settings-connector-identity",
+      "connector-local-locator",
+      "connector-setup-read-source",
+      "connector-management-recovery"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1941,7 +1947,10 @@
       "human-message-presentation",
       "app-page-approval",
       "host-project-migration",
-      "recall-timeline"
+      "recall-timeline",
+      "connector-local-locator",
+      "connector-setup-read-source",
+      "connector-management-recovery"
     ],
     "disk": {
       "gap": "performance-storage 与 performance-storage-bridge 核对了按需读数、缺测、应用级复用和结束观察，磁盘共享块计量由 Core 的 storage-scan 验证。project-workface-migration 核对了工作面备份先行、损坏保护、重复执行复用和丢回执恢复。app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -2018,5 +2027,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "bebc5d89476ff3b412fa783df0ebe680eb09e27194190031cdd18a9c677f6926"
+  "revision": "1eb0c242e558db7d98b919e1ee3ed927eeab200e2dbd26c557ff6f485f47b26f"
 }

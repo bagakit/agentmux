@@ -1,22 +1,23 @@
 // @vitest-environment happy-dom
-import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { act, useState } from 'react'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, AgentMuxRpcService, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxRpcService } from '@agentmux/core'
 import { ConnectionSetupHost } from '../../../packages/connectors/src/connection-setup.js'
 import { ConnectionSecrets } from '../../../packages/connectors/src/connection-secrets.js'
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionMethod, ConnectionParamsMap, ConnectionRecord, ConnectionResultMap, ConnectionSetupAdvance, ConnectionSetupBegin, ConnectionSetupView } from '@agentmux/core/connections'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
-import { registerConnectorIpc } from '../src/main/connector-ipc.js'
+import { defaultFeishuSdkTransport } from '../../../packages/connectors/test/fixtures/feishu.js'
+import { openSettingsConnectionHost, startConnectionWorkbench } from './fixtures/settings-connection-host'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import type { ConnectionHostingTarget } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
-import { setBotTaskSelection, useAppStore } from '../src/renderer/src/store'
+import { retainManualConnectionIntent, setBotTaskSelection, useAppStore } from '../src/renderer/src/store'
 import { managementTaskScope, restoredManagementTask } from '../src/renderer/src/lib/bot-task-selection'
-import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM } from './helpers/composer-dom-fixture'
 import { moteEnrollmentWeb } from './fixtures/mote-enrollment-web'
 import { imagePng } from './fixtures/mote-identity-image'
 import { copyConnectorIdentity } from './helpers/connector-identity-copy'
@@ -26,26 +27,20 @@ const TOKEN = 'fixture-settings-private-qr', FLOW = 'fixture-settings-private-fl
 const USER = 'fixture-settings-account-id', TENANT = 'fixture-settings-enterprise-id', SECRET = 'fixture-settings-saved-secret'
 type Call = { method: ConnectionMethod; input: unknown; result?: unknown; delivered?: boolean; error?: { code?: string; message: string } }
 let directory: string, services: Awaited<ReturnType<typeof createConnectionServices>>, server: AgentMuxControlServer
-let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>>, registration: ReturnType<typeof registerConnectorIpc>
 const hostingTarget = { hostId: 'local', runtimeId: 'original-settings-auth-runtime' }
 let forward: typeof api.connections.call, calls: Call[], beforeCall: ((call: Call) => Promise<void>) | undefined, afterCall: ((call: Call) => Promise<void>) | undefined
-let native: Array<{ url: string; at: number }>, trusted: ReturnType<typeof vi.fn>, secureAvailable: boolean
+let native: Array<{ url: string; at: number }>, secureAvailable: boolean
 let reopen: () => void
 const releases: Array<() => void> = []
 
+let host: Awaited<ReturnType<typeof openSettingsConnectionHost>>
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  // New effect intents await the original Workbench writer; use its real startup/hydration.
-  localStorage.removeItem('agentmux-workbench-v1')
-  vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
-  await useAppStore.persist.rehydrate()
-  const stopStartup = await useAppStore.getState().initialize(); stopStartup()
-  useAppStore.setState({ botTaskSelections: {} })
+  await startConnectionWorkbench()
   directory = await mkdtemp(join(tmpdir(), 'settings-auth-'))
   secureAvailable = true
   const available = ConnectionSecrets.prototype.assertAvailable
-  vi.spyOn(ConnectionSecrets.prototype, 'assertAvailable').mockImplementation(async function () {
+  vi.spyOn(ConnectionSecrets.prototype, 'assertAvailable').mockImplementation(async function (this: ConnectionSecrets) {
     if (!secureAvailable) throw new AgentMuxError('Original private credential storage unavailable.', 'CONNECTION_CREDENTIAL_UNAVAILABLE')
     await available.call(this)
   })
@@ -53,28 +48,14 @@ beforeEach(async () => {
   server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), connections: services.connections,
     coreClients: () => { throw new Error('Connection authentication may not borrow an Agent Runtime') } })
   await server.start()
-  rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
-  const handlers = new Map<string, (...args: any[]) => Promise<any>>()
-  trusted = vi.fn(); calls = []; native = []; beforeCall = undefined; afterCall = undefined
-  const runtime: import('../src/main/connection-host-ipc').ConnectionHostIpc = {
-    connectionHostingTarget: async () => structuredClone(hostingTarget),
-    callConnectionHost: async (target, method, input) => {
-      expect(target).toEqual(hostingTarget)
-      return await rpc.call(method, input)
-    },
-    watchConnectionMetadata: async (target, handlers) => {
-      expect(target).toEqual(hostingTarget)
-      return await rpc.subscribe('connection.metadata.watch', {}, handlers)
-    }
-  }
-  registration = registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },
-    runtime, metadata: { publish() {}, observation() {} } })
-  vi.spyOn(api.connections, 'hostingTarget').mockImplementation(hostId => runtime.connectionHostingTarget(hostId))
-  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: typeof hostingTarget): Promise<ConnectionResultMap[M]> => {
+  defaultFeishuSdkTransport()
+  host = await openSettingsConnectionHost(server.path, hostingTarget.runtimeId)
+  calls = []; native = []; beforeCall = undefined; afterCall = undefined
+  forward = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
     const call: Call = { method, input: structuredClone(input) }; calls.push(call)
     await beforeCall?.(call)
     try {
-      const result = unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, input, target))
+      const result = await host.call(method, input, target)
       call.result = structuredClone(result)
       await afterCall?.(call)
       call.delivered = true
@@ -90,7 +71,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   for (const release of releases.splice(0)) release()
-  registration?.dispose(); await rpc?.dispose()
+  await host?.close()
   await server?.stop()
   services?.close(); await rm(directory, { recursive: true, force: true })
   vi.restoreAllMocks(); vi.unstubAllGlobals()
@@ -165,9 +146,8 @@ function expectNoSetupWrites() {
 async function unchanged(saved: Awaited<ReturnType<typeof seed>>) {
   expect((await forward('connection.inspect', { operationId: saved.operationId })).operation).toEqual(saved)
   const current = (await forward('connection.inspect', { connectionId: saved.connection.config.connectionId })).connection!
-  const { capabilities, ...stored } = current
-  expect(stored).toEqual(saved.connection)
-  expect(capabilities).toEqual({ roomDiscovery: true, roomCreation: true, roomLink: true })
+  expect(current).toEqual(saved.connection)
+  expect(current.capabilities).toMatchObject({ roomDiscovery: true, roomCreation: true, roomLink: true })
 }
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }) }
 
@@ -179,7 +159,7 @@ async function enrollmentWithInitialSetup(pauseBeforeSecureHandoff = false) {
     initialPublication: { version: '1.0.0', notes: 'Enable AMUX conversations.' } }
   let originalInput: ConnectionSetupBegin | null = null
   const actualBegin = ConnectionSetupHost.prototype.begin
-  const begin = vi.spyOn(ConnectionSetupHost.prototype, 'begin').mockImplementation(async function (value, context) {
+  const begin = vi.spyOn(ConnectionSetupHost.prototype, 'begin').mockImplementation(async function (this: ConnectionSetupHost, value, context) {
     if (!originalInput) { originalInput = structuredClone(value); if (pauseBeforeSecureHandoff) secureAvailable = false }
     return await actualBegin.call(this, value, context)
   })
@@ -280,8 +260,8 @@ it('retains separate safe submissions before admission across Back and Settings 
   const a = deferred(), b = deferred(); let held = 0
   beforeCall = async call => { if (call.method === 'connection.setup.begin' && held < 2) await (++held === 1 ? a : b).promise }
   let uncertainDeliveries = 0
-  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const delivery = forward(method, input)
+  vi.mocked(api.connections.call).mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
+    const delivery = forward(method, input, target)
     if (method === 'connection.setup.begin' && ++uncertainDeliveries <= 2) {
       // The caller lost its transport receipt; the exact queued delivery still reaches real IPC later.
       void delivery.catch(() => {})
@@ -307,8 +287,11 @@ it('retains separate safe submissions before admission across Back and Settings 
   await leavePrivate(); await enter(saved.connection)
   await click('[data-management-select]')
   expect(panel()?.querySelector(`[data-management-original="${second.operationId}"]`)).not.toBeNull()
+  const readsBeforeSelection = setupCalls('connection.setup.inspect').length
   await click(`[data-management-original="${first.operationId}"]`)
-  await ready(() => expect(setupCalls('connection.setup.inspect').filter(call => (call.input as { operationId: string }).operationId === first.operationId && call.result !== undefined)).toHaveLength(3))
+  await ready(() => expect(setupCalls('connection.setup.inspect').slice(readsBeforeSelection)).toMatchObject([
+    { input: { operationId: first.operationId }, delivered: true, result: { operation: null } }
+  ]))
   await click('[data-management-resume]')
   await ready(() => expect(setupCalls('connection.setup.begin')[2]?.result).toBeDefined())
   await waitStage('unknown')
@@ -369,7 +352,7 @@ it('an API source replacement with identical saved IDs and revision rejects the 
   await ready(() => expect(held).toBe(true))
   const source = api.connections.call
   try {
-    api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => await forward(method, input)
+    api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => await forward(method, input, target)
     await dom.render(<MountedSettings />)
     await ready(() => expect(setupCalls('connection.setup.ls').length).toBeGreaterThan(1))
     await act(async () => { delayed.release(); await delayed.promise }); await settle()
@@ -545,7 +528,7 @@ it('retains the exact Enrollment cards selection across Back, category changes a
   expect(panel()?.textContent).not.toContain('No request yet')
   await click(`[data-management-original="${original.setupId}"]`); await waitStage('confirmed')
   const selections = structuredClone(useAppStore.getState().botTaskSelections)
-  expect(restoredManagementTask(selections)).toEqual({ scope: managementTaskScope(original.connection), operationId: original.setupId })
+  expect(restoredManagementTask(selections)).toEqual({ scope: managementTaskScope(original.connection), operationId: original.setupId, hostingTarget })
   expect(JSON.stringify(selections)).not.toMatch(/revision|account|csrf|qrPayload|initialPublication|preset|AMUX original bot/)
   await leavePrivate(); calls = []; await enter(original.connection); await waitStage('confirmed')
   await click('[data-settings-target="overview"]'); await click('[data-settings-target="agent-connectors"]'); await click('[data-connector-type="lark"]'); await waitStage('confirmed')
@@ -558,7 +541,7 @@ it('retains the exact Enrollment cards selection across Back, category changes a
 
 it('restores a known original independently of held discovery, keeps named read activity, and copies every safe receipt while the local view is held', async () => {
   const original = await enrollmentWithInitialSetup(), before = original.issuer.calls.length
-  setBotTaskSelection(managementTaskScope(original.connection), original.setupId)
+  await setBotTaskSelection(managementTaskScope(original.connection), { operationId: original.setupId, hostingTarget })
   const held = deferred(), listing = deferred(); let readingOriginal = false
   beforeCall = async call => {
     if (call.method === 'connection.ls' || call.method === 'connection.setup.ls') await listing.promise
@@ -594,7 +577,7 @@ it.each(['absent', 'foreign actor', 'revised'] as const)('retains a selected ori
     await foreign.call('connection.setup.begin', input, { principal: { kind: 'device', id: 'other-operator' } })
   } else if (boundary !== 'absent') await forward('connection.setup.begin', input)
   if (boundary === 'revised') await forward('connection.configure', { operationId: 'return-revised-save', expectedRevision: saved.connection.revision, connection: { ...saved.connection.config, label: 'Revised saved name' } })
-  setBotTaskSelection(managementTaskScope(saved.connection), input.operationId)
+  await setBotTaskSelection(managementTaskScope(saved.connection), { operationId: input.operationId, hostingTarget })
   const before = native.length; calls = []
   await mount(); await waitStage(boundary === 'revised' ? 'revised' : 'unknown')
   expect(panel()?.textContent).toContain(input.operationId)
@@ -607,9 +590,24 @@ it.each(['absent', 'foreign actor', 'revised'] as const)('retains a selected ori
   expect(setupCalls('connection.setup.begin')).toEqual([]); expect(setupCalls('connection.setup.advance')).toEqual([]); expect(native).toHaveLength(before)
 }, 30_000)
 
+it('keeps a new application draft ahead of the previous management route on the same Host', async () => {
+  const saved = await seed(), input = beginInput('return-during-edit', saved.connection)
+  await forward('connection.setup.begin', input)
+  await setBotTaskSelection(managementTaskScope(saved.connection), { operationId: input.operationId, hostingTarget })
+  const draft = { view: 'new', label: 'Unsaved name', domain: 'open.feishu.cn', appId: 'cli_unsaved', enabled: true } as const
+  await retainManualConnectionIntent({ channel: 'lark', target: hostingTarget, draft })
+  calls = []
+  await mount()
+  await ready(() => expect(calls.some(call => call.method === 'connection.ls' && call.delivered)).toBe(true))
+  await settle()
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection app ID"]')?.value).toBe(draft.appId)
+  expect(calls.filter(call => call.method === 'connection.inspect' || call.method.startsWith('connection.setup.'))).toEqual([])
+  expect(restoredManagementTask(useAppStore.getState().botTaskSelections)?.operationId).toBe(input.operationId)
+}, 30_000)
+
 it('keeps the exact target and diagnosis visible when restoring the saved application fails, then retries that same target', async () => {
   const saved = await seed(), input = beginInput('return-application-read', saved.connection)
-  await forward('connection.setup.begin', input); setBotTaskSelection(managementTaskScope(saved.connection), input.operationId)
+  await forward('connection.setup.begin', input); await setBotTaskSelection(managementTaskScope(saved.connection), { operationId: input.operationId, hostingTarget })
   const held = deferred(); let fail = true, requested = false
   beforeCall = async call => { if (call.method === 'connection.inspect' && (call.input as { connectionId?: string }).connectionId === saved.connection.config.connectionId) { requested = true; await held.promise; if (fail) throw new Error('fixture-original-application-read-unavailable') } }
   const before = native.length; calls = []; await mount(); await ready(() => expect(requested).toBe(true))
@@ -628,7 +626,7 @@ it('keeps the exact target and diagnosis visible when restoring the saved applic
 it('discards a late saved-application restoration after an explicit different target is opened', async () => {
   const a = await seed('return-target-a'), b = await seed('return-target-b', 'cli_return_other_bot')
   const input = beginInput('return-late-original', a.connection)
-  await forward('connection.setup.begin', input); setBotTaskSelection(managementTaskScope(a.connection), input.operationId)
+  await forward('connection.setup.begin', input); await setBotTaskSelection(managementTaskScope(a.connection), { operationId: input.operationId, hostingTarget })
   const held = deferred(); let reading = false
   afterCall = async call => { if (call.method === 'connection.inspect' && (call.input as { connectionId?: string }).connectionId === a.connection.config.connectionId) { reading = true; await held.promise } }
   const before = native.length; calls = []; await mount(); await ready(() => expect(reading).toBe(true))
@@ -646,7 +644,7 @@ it('reads the explicitly selected request beyond the first history page without 
   for (let index = 0; index < 26; index++) await forward('connection.setup.begin', beginInput('management-other-' + index, saved.connection))
   const firstPage = await forward('connection.setup.ls', { connectionId: saved.connection.config.connectionId })
   expect(firstPage.operations).toHaveLength(25); expect(firstPage.operations.some(operation => operation.operationId === original.operationId)).toBe(false)
-  setBotTaskSelection(managementTaskScope(saved.connection), original.operationId)
+  await setBotTaskSelection(managementTaskScope(saved.connection), { operationId: original.operationId, hostingTarget })
   const before = native.length; calls = []; await mount(); await waitStage('waiting')
   expect(panel()?.textContent).toContain(original.operationId)
   const observed = setupCalls('connection.setup.inspect').find(call => view(call)?.operation?.operationId === original.operationId)!
@@ -656,7 +654,7 @@ it('reads the explicitly selected request beyond the first history page without 
 
 it('keeps named activity visible throughout an explicitly resumed original sign-in reply without duplicating its action', async () => {
   const saved = await seed(), original = beginInput('management-held-continuation', saved.connection)
-  await forward('connection.setup.begin', original); setBotTaskSelection(managementTaskScope(saved.connection), original.operationId)
+  await forward('connection.setup.begin', original); await setBotTaskSelection(managementTaskScope(saved.connection), { operationId: original.operationId, hostingTarget })
   const held = deferred(); let inFlight: Call | undefined
   afterCall = async call => { if (!inFlight && call.method === 'connection.setup.advance') { inFlight = call; await held.promise } }
   calls = []; await mount(); await waitStage('waiting'); await click('[data-management-resume]')
