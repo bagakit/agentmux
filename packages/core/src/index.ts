@@ -357,3 +357,5 @@ export { agentLifecycleOperationIdentity } from './agent-session-identity.js'
 export { parseCumulativeUsage } from './agent-cumulative-usage.js'
 
 export * from './image-text.js'
+export * from './mounted-terminal-contract.js'
+export { MountedTerminalOwner } from './mounted-terminal.js'
