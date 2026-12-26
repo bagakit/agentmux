@@ -70,6 +70,21 @@ async function createFixture(rows: unknown[], mode?: 'paginated') {
   return value
 }
 
+async function nativeWindowRoles(f: Awaited<ReturnType<typeof createFixture>>) {
+  f.unifiedCapturedRead = true
+  f.nativeBefore = await readFile(f.transcriptPath)
+  const target = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const frame = await settledConversationOpening(input => f.client.readAgentConversation(input), target)
+  try {
+    const result = consumeConversationWindowPage(frame)
+    if (result.kind !== 'complete') throw Error('Expected a complete original window')
+    return new Map(result.snapshot.units.flatMap(unit => unit.records.flatMap(({ reference }) =>
+      reference?.source.kind === 'native' ? [[reference.source.recordId, unit.event.role] as const] : [])))
+  } finally {
+    if (frame.window.view) await f.client.releaseConversationView({ ...target, view: frame.window.view })
+  }
+}
+
 function compactionPayload(records = 130) {
   return { message: '', replacement_history: Array.from({ length: records }, (_, index) => ({
     type: 'message', role: 'user', content: [{ type: 'input_text', text: index + '中'.repeat(12_000) }]
@@ -156,6 +171,7 @@ it('replays an accepted reverse page without a partially appended record', async
   const page = await readCodexSavedSessionHistoryPage(context)
   expect(page.items.map(item => item.id)).toEqual(['complete'])
   await appendFile(f.transcriptPath, later.slice(-1) + '\n')
+  if (!page.replayCursor) throw Error('Missing the original page replay cursor')
   const replay = await readCodexSavedSessionHistoryPage({ ...context, cursor: page.replayCursor })
   expect(replay.items).toEqual(page.items)
   const fresh = await readCodexSavedSessionHistoryPage(context)
@@ -215,6 +231,61 @@ it('the original changes converter exposes recorded time and turn after a durabl
   const page = await f.client.readSessionHistoryChanges(f.session.agentSessionId, { checkpoint })
   expect(page.items).toEqual([expect.objectContaining({ id: 'appended', startedAt: AT + 2, turnId: 'appended-turn' })])
   expect(page.more).toBe(false)
+})
+
+it('keeps standalone browser completion commentary and its event in process details across original reads', async () => {
+  const title = 'Checked the "Overview" tab'
+  const text = `::browser-complete{title=${JSON.stringify(title)}}`
+  const content = [{ type: 'output_text', text, annotations: [] }]
+  const payload = { type: 'agent_message', phase: 'commentary', message: text }
+  const event = { type: 'event_msg', timestamp: iso(AT), payload }
+  const completion = { ...message('completion', { status: 'completed', content,
+    internal_chat_message_metadata_passthrough: { turn_id: 'browser-turn', content_item_kinds: ['unknown'] } }),
+    metadata: { client_authored: false } }
+  const f = await fixture([message('progress')])
+  const agentSessionId = f.session.agentSessionId
+  const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
+  await appendFile(f.transcriptPath, jsonl([event, completion, message('answer')]))
+  const changes = await f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })
+  const page = await f.client.sessionHistoryPage(agentSessionId)
+  expect(changes.items).toEqual(page.items.slice(1))
+  expect(changes.items).toHaveLength(3)
+  expect(changes.items.slice(0, 2).map(item => item.title)).toEqual(['Browser activity event', title])
+  for (const item of changes.items.slice(0, 2)) {
+    expect(item).toMatchObject({ kind: 'activity', recordPurpose: 'system-event', contentParts: [{ kind: 'text', text }] })
+    expect(item.messagePhase).toBeUndefined()
+    expect(await readCodexSavedSessionHistoryRecord({ source: SOURCE, transcriptPath: f.transcriptPath, workspacePath: f.root,
+      command: 'unused', args: [], env: {}, signal: new AbortController().signal, recordId: item.id })).toEqual(item)
+  }
+  expect(changes.items[1]).toMatchObject({ id: 'completion', turnId: 'browser-turn' })
+  const roles = await nativeWindowRoles(f)
+  expect(page.items.map(item => roles.get(item.id))).toEqual(['message', 'process', 'process', 'message'])
+})
+
+it('preserves quoted, mixed, malformed and unrelated messages that resemble a completion directive', async () => {
+  const text = '::browser-complete{title="Read the page"}'
+  const output = (text: string) => ({ type: 'output_text', text })
+  const content = [output(text)]
+  const f = await fixture([
+    message('quote', { role: 'user', content: [{ type: 'input_text', text }] }),
+    message('final', { phase: 'final_answer', content }),
+    message('mixed', { content: [...content, output('Keep this progress')] }),
+    message('example', { content: [output('Example: ' + text)] }),
+    message('more', { content: [output(text + '\nAnd another step')] }),
+    message('broken', { content: [output('::browser-complete{title="unterminated}')] }),
+    message('other', { content: [output('::example{title="Read the page"}')] }),
+    message('foreign', { thread_id: 'another', content }),
+    message('annotated', { content: [{ ...output(text), annotations: [{ type: 'citation' }] }] }),
+    message('not-completed', { status: 'in_progress', content }),
+    { ...message('authored', { content }), metadata: { client_authored: true } }
+  ])
+  const page = await f.client.sessionHistoryPage(f.session.agentSessionId)
+  expect(page.items.map(item => [item.id, item.kind])).toEqual([
+    ['quote', 'user-message'], ...['final', 'mixed', 'example', 'more', 'broken', 'other', 'foreign', 'annotated', 'not-completed', 'authored']
+      .map(id => [id, 'assistant-message'])
+  ])
+  expect(page.items.every(item => item.recordPurpose === undefined)).toBe(true)
+  expect(page.items[2]?.contentParts).toHaveLength(2)
 })
 
 it('keeps only native command session snapshots in process history, preserving user quotations and notices', async () => {
@@ -296,17 +367,10 @@ it('keeps model context addressable while only original completed items speak in
   expect(page.items.filter(row => row.id === 'shared-id')).toHaveLength(1)
   expect(await readCodexSavedSessionHistoryRecord({ source: SOURCE, transcriptPath: f.transcriptPath, workspacePath: f.root,
     command: 'unused', args: [], env: {}, signal: new AbortController().signal, recordId: context.id, turnId: context.turnId })).toMatchObject(context)
-  f.unifiedCapturedRead = true
-  f.nativeBefore = await readFile(f.transcriptPath)
-  const frame = await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: sessionId })
-  const result = consumeConversationWindowPage(frame)
-  expect(result.kind).toBe('complete')
-  if (result.kind !== 'complete') throw Error('Expected a complete original window')
-  const exactRoles = new Map(result.snapshot.units.flatMap(unit => unit.records.map(record => [record.original.item.id, unit.event.role] as const)))
+  const exactRoles = await nativeWindowRoles(f)
   expect(exactRoles.get(context.id)).toBe('process')
   expect(exactRoles.get('first-completion')).toBe('message')
   expect(exactRoles.get('second-completion')).toBe('message')
-  await f.client.releaseConversationView({ hostId: 'local', agentSessionId: sessionId, view: frame.window.view! })
 })
 
 it('the public resource reader can locate a saved message using its recorded metadata turn', async () => {
