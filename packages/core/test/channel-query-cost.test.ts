@@ -1,3 +1,7 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { ObjectCliProbe } from './helpers/object-cli-rpc.js'
 import { expect, it, vi } from 'vitest'
 import { codexTurnTiming } from '../../providers/src/codex/turn-timing.js'
 import { parseTurnTiming } from '../src/turn-timing.js'
@@ -135,3 +139,43 @@ it('compares exact native inputs within one turn, without interpreting or publis
     expect(() => parseTurnTiming({ truncated: false, responses: [{ ...all.responses[0], repeatedToolCalls }] }, 1)).toThrow()
   }
 })
+
+
+// Exercise the shipped recipe, including shell argument boundaries, actual CLI
+// serialization and the number of requests that reach the original reader.
+it('projects all channel facts in one read and never reuses that read for a later decision', async ({ task }) => {
+  let source = envelope
+  const probe = new ObjectCliProbe(request => {
+    if (request.params.messageId === 'denied') throw Object.assign(new Error('Denied'), { code: 'MESSAGE_PARTICIPANT_MISMATCH' })
+    return { hostId: 'local', message: { sequence: 1, inputOrigin: null,
+      delivery: { state: 'queued', at: base }, envelope: source } }
+  })
+  await probe.start()
+  try {
+    const guide = await probe.run(['connection', '--skill'])
+    expect(guide.code, guide.stderr).toBe(0)
+    const recipe = /~~~sh\n([\s\S]+?)\n~~~/u.exec(guide.stdout)?.[1]
+    if (!recipe) throw new Error('Missing runnable channel guide')
+    const run = (mid: string) => promisify(execFile)('/bin/sh', ['-c',
+      'amux() { "$NODE" "$CLI" --endpoint "$ENDPOINT" "$@"; }\n' + recipe], {
+      env: probe.environment({ mid, CLI: fileURLToPath(new URL('../bin/amux', import.meta.url)),
+        NODE: process.execPath, ENDPOINT: 'unix:' + probe.socketPath }), timeout: 15000
+    })
+    const first = JSON.parse((await run(envelope.messageId)).stdout)
+    expect(first).toEqual({ application: actor.application, chat: 'conversation',
+      message: 'platform-mid', profile: 'stale', hasQuote: false })
+    const reads = probe.requests.length
+    expect(reads).toBe(1)
+    if (envelope.sender.kind !== 'external') throw new Error('Invalid fixture')
+    const otherActor = { ...actor, application: { ...actor.application, appId: 'other-app' } }
+    source = { ...envelope, messageId: 'second-mid', channelProfile: { ...envelope.channelProfile!, actor: otherActor },
+      sender: { ...envelope.sender, externalConversationId: 'other-chat', actor: otherActor } }
+    const other = JSON.parse((await run(source.messageId)).stdout)
+    expect(other).toMatchObject({ application: { appId: 'other-app' }, chat: 'other-chat' })
+    await expect(run('wrong-mid')).rejects.toMatchObject({ stdout: '' })
+    await expect(run('denied')).rejects.toMatchObject({ stdout: '' })
+    expect(probe.requests.map(r => [r.method, r.params.messageId])).toEqual(
+      [envelope.messageId, source.messageId, 'wrong-mid', 'denied'].map(mid => ['message.read', mid]))
+    Object.assign(task.meta, { benchmark: { script: { reads, projections: Object.keys(first).length } } })
+  } finally { await probe.stop() }
+}, 30000)
