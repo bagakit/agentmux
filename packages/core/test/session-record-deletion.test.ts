@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, type AgentMuxAgentSessionStore } from '../src/agent-session-store.js'
 import { parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, parseAgentSessionRecordDeletion } from '../src/agent-session-record.js'
 import { agentSessionRetirementRevision } from '../src/agent-session-store.js'
-import { capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { capturedStorageSession, installOriginalHeads } from './helpers/captured-history-fixture.js'
 import { AgentMuxClient } from '../src/client.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { DatabaseSync } from 'node:sqlite'
@@ -47,6 +47,37 @@ async function fixture(memory = false, storedHostId = 'local') {
   await store.reserveLifecycle(reservation); const retired = (await store.commitLifecycle(reservation, null))!
   return { root, store, session, retired }
 }
+
+it.each(['original', 'clustered'])('cleans only the retired record heads in bounded batches (%s)', async layout => {
+  const { store, session, retired } = await fixture()
+  if (!(store instanceof AgentMuxFileAgentSessionStore)) throw Error('Expected a durable store')
+  const id = session.agentSessionId, db = new DatabaseSync(store.path)
+  try {
+    if (layout === 'original') installOriginalHeads(db)
+    db.exec('BEGIN')
+    const insert = db.prepare("INSERT INTO captured_record_heads VALUES (?, 'other', ?, ?, ?, 'tool_call', 0)")
+    for (let n = 1; n <= 128; n++) insert.run(id, 'head-' + n, n, n)
+    insert.run('independent', 'head-1', 1, 1)
+    db.exec('COMMIT')
+    const heads = (key: string) => Number(db.prepare('SELECT count(*) AS n FROM captured_record_heads WHERE session_id=?').get(key)!.n)
+    // A previous release must still be able to address its own deletion batches.
+    db.exec('BEGIN')
+    db.prepare(`DELETE FROM captured_record_heads WHERE session_id=? AND rowid IN
+      (SELECT rowid FROM captured_record_heads WHERE session_id=? LIMIT 128)`).run(id, id)
+    expect(heads(id)).toBe(1)
+    expect(heads('independent')).toBe(1)
+    db.exec('ROLLBACK')
+    let record = (await store.deleteRecord(retired, 'delete-heads')).retirement
+    const remaining = [heads(id)]
+    for (let page = 0; record.recordDeletion!.phase === 'pending' && page < 20; page++) {
+      record = await store.cleanRecord(record)
+      if (remaining.at(-1) !== heads(id)) remaining.push(heads(id))
+    }
+    expect(record.recordDeletion!.phase).toBe('complete')
+    expect(remaining).toEqual([129, 1, 0])
+    expect(heads('independent')).toBe(1)
+  } finally { db.close() }
+})
 
 for (const memory of [false, true]) it(`${memory ? 'Memory' : 'File'} keeps one terminal operation on the original retirement and rejects full-fact drift`, async () => {
   const f = await fixture(memory), original = structuredClone(f.retired), revision = agentSessionRetirementRevision(original)

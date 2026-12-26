@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -78,4 +79,17 @@ export async function collectCapturedStorage(port: CapturedHistoryPort, id = cap
     before = next
   }
   throw new Error('Captured fixture exceeded its bounded continuation guard.')
+}
+
+/** Restore the pre-clustering layout with a real first record already present. */
+export function installOriginalHeads(db: DatabaseSync) {
+  db.exec(`ALTER TABLE captured_record_heads RENAME TO clustered;
+    CREATE TABLE captured_record_heads (
+      session_id TEXT NOT NULL, epoch TEXT NOT NULL, record_id TEXT NOT NULL,
+      first_sequence INTEGER NOT NULL, latest_sequence INTEGER NOT NULL,
+      kind TEXT NOT NULL, activity INTEGER NOT NULL, PRIMARY KEY(session_id,epoch,record_id));
+    INSERT INTO captured_record_heads SELECT session_id,epoch,record_id,first_sequence,latest_sequence,kind,activity FROM clustered;
+    DROP TABLE clustered;
+    CREATE INDEX captured_first ON captured_record_heads(session_id,first_sequence);
+    CREATE INDEX captured_recent ON captured_record_heads(session_id,activity,kind,first_sequence)`)
 }

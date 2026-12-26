@@ -212,19 +212,25 @@ it('bounds sequential order growth and reopens every root after reverse journal 
   expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
 })
 
-it('shares historical order nodes as journaled inputs and tool calls alternate', async ({ task, onTestFinished }) => {
+it.for(['forward', 'backfill'])('shares historical order nodes across journaled inputs and tools (%s)', async (mode, { task, onTestFinished }) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-journal-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
   const session = capturedStorageSession(root), id = session.agentSessionId
   await store.compareAndSwap(null, session)
   const items: AgentTimelineItem[] = []
-  for (const item of capturedStorageRecords(32)) {
-    if (item.kind === 'user_message') {
-      items.push({ ...item, inputOrigin: { queueId: 'original', incarnation: 'journal', sequence: items.length / 2 + 1 },
-        inputRef: { kind: 'prompt', agentSessionId: id, expectedRun: session.run, submissionId: item.id },
-        inputSubmission: { status: 'waiting', observation: 'owned' } })
-    } else if (item.kind === 'tool_call') items.push(item)
+  const backfill = mode === 'backfill'
+  const fixtures = capturedStorageRecords(backfill ? 64 : 32)
+  const inputs = fixtures.filter(item => item.kind === 'user_message')
+  const tools = fixtures.filter(item => item.kind === 'tool_call')
+  for (let i = 0; i < inputs.length; i++) {
+    const sequence = backfill ? inputs.length - i : i + 1
+    const item = inputs[sequence - 1]!
+    const recordId = backfill ? `${item.id}/${createHash('sha512').update(item.id).digest('hex')}` : item.id
+    items.push({ ...item, id: recordId, inputOrigin: { queueId: 'original', incarnation: 'journal', sequence },
+      inputRef: { kind: 'prompt', agentSessionId: id, expectedRun: session.run, submissionId: recordId },
+      inputSubmission: { status: 'waiting', observation: 'owned' } })
+    if (!backfill || i % 8 === 0) items.push(tools[i]!)
   }
   const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
   const probe = await messageJournalIo()
@@ -245,14 +251,15 @@ it('shares historical order nodes as journaled inputs and tool calls alternate',
       order: { through, before: [] }, limit: items.length })
     expect(page.stream.sequence).toBe(through)
     expect(page.more).toBe(false)
-    expect(page.records.map(record => record.item)).toEqual(items.slice(0, through).reverse())
+    // The fixture's clocks follow each source's original order, independent of delivery.
+    expect(page.records.map(record => record.item)).toEqual(items.slice(0, through).sort((a, b) => b.createdAt - a.createdAt))
   }
   const read = probe.stats()
   Object.assign(task.meta, { growth, write, read })
   expect(write.failures + read.failures).toBe(0)
   expect(write.writeBytes).toBeGreaterThan(0)
   expect(read.readBytes).toBeGreaterThan(0)
-  expect(growth.nodes).toBeLessThanOrEqual(items.length * 4.5)
+  expect(growth.nodes).toBeLessThanOrEqual(items.length * (backfill ? 5 : 4.5))
 })
 
 it('measures committed tool results and reads the complete original page through a fresh FileStore', async ({ task }) => {

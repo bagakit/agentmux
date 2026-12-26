@@ -6,9 +6,9 @@ import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { commitCapturedMutation } from '../src/captured-history.js'
 import { AgentMuxClient } from '../src/client.js'
-import { capturedStorageRecords, capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { capturedStorageRecords, capturedStorageSession, installOriginalHeads } from './helpers/captured-history-fixture.js'
 
-it('Core reads the exact three recent windows through bounded SQLite head partitions', async ({ task }) => {
+it.each(['original', 'clustered'])('Core reads the exact three recent windows through bounded SQLite head partitions (%s)', async layout => {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-recent-window-'))
   const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
   const client = new AgentMuxClient({ store })
@@ -25,17 +25,26 @@ it('Core reads the exact three recent windows through bounded SQLite head partit
     const db = new DatabaseSync(store.path)
     try {
       db.exec('BEGIN')
+      if (layout === 'original') installOriginalHeads(db)
       for (const item of history.slice(1)) commitCapturedMutation(db, { type: 'append', agentSessionId, item })
       commitCapturedMutation(db, { type: 'upsert', agentSessionId, item: updated })
       db.exec('COMMIT')
       const sizes = db.prepare(`SELECT name, sum(pgsize) AS bytes FROM dbstat
-        WHERE name IN ('captured_first','captured_recent') GROUP BY name`).all()
+        WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name='captured_record_heads') GROUP BY name`).all()
       const bytes = Object.fromEntries(sizes.map(row => [String(row.name), Number(row.bytes)]))
-      Object.assign(task.meta, { heads: history.length, bytes })
+      const total = Object.values(bytes).reduce((sum, n) => sum + n, 0)
+      console.info({ layout, heads: history.length, bytes, total })
       // With 1,536 interleaved heads these indexes grow by 16 and 22 pages.
       // Allow two more pages each for splits, including their internal pages.
-      expect(bytes.captured_first).toBeLessThanOrEqual(72 * 1024)
-      expect(bytes.captured_recent).toBeLessThanOrEqual(96 * 1024)
+      if (layout === 'original') {
+        expect(bytes.captured_first).toBeLessThanOrEqual(72 * 1024)
+        expect(bytes.captured_recent).toBeLessThanOrEqual(96 * 1024)
+      } else {
+        // A single secondary tree now includes the epoch from the primary key.
+        expect(bytes.captured_first).toBeUndefined()
+        expect(bytes.captured_recent).toBeLessThanOrEqual(120 * 1024)
+        expect(total).toBeLessThanOrEqual(384 * 1024)
+      }
 
       // A stray row from another epoch sorts first. It must not take a
       // window slot or redirect this stream to an unrelated version.
@@ -53,8 +62,10 @@ it('Core reads the exact three recent windows through bounded SQLite head partit
         // within a head search would visit the entire partition before LIMIT.
         const sorts = queryPlan.filter(row => row.parent === parent && /USE TEMP B-TREE FOR .*ORDER BY/.test(row.detail))
         expect(sorts, detail).toEqual([])
+        if (layout === 'clustered') expect(detail).toContain('session_id=? AND epoch=?')
         expect(detail).toMatch(window === 'recent'
           ? /captured_recent \(session_id=\? AND (?:epoch=\? AND )?activity=\? AND kind=\?\)/
+          : layout === 'clustered' ? /PRIMARY KEY \(session_id=\? AND epoch=\? AND first_sequence<\?\)/
           : /captured_first \(session_id=\? AND (?:epoch=\? AND )?first_sequence<\?\)/)
       }
       queryPlan.length = 0

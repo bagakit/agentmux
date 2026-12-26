@@ -194,10 +194,13 @@ it.each(['anchor-removed', 'reordered'] as const)('refuses a %s captured source 
         .run(timeline.agentSessionId, stream.epoch, anchor!.id)
       expect(removed.changes).toBe(1)
     } else {
-      const swapped = db.prepare(`UPDATE captured_record_heads SET first_sequence=CASE record_id WHEN ? THEN ? ELSE ? END
-        WHERE session_id=? AND epoch=? AND record_id IN (?,?)`)
-        .run(firstHead!.id, secondHead!.firstSequence, firstHead!.firstSequence, timeline.agentSessionId, stream.epoch, firstHead!.id, secondHead!.id)
-      expect(swapped.changes).toBe(2)
+      // Use a free position while swapping the two unique original slots.
+      const move = db.prepare('UPDATE captured_record_heads SET first_sequence=? WHERE session_id=? AND epoch=? AND record_id=?')
+      db.exec('BEGIN')
+      expect(move.run(-1, timeline.agentSessionId, stream.epoch, firstHead!.id).changes).toBe(1)
+      expect(move.run(firstHead!.firstSequence, timeline.agentSessionId, stream.epoch, secondHead!.id).changes).toBe(1)
+      expect(move.run(secondHead!.firstSequence, timeline.agentSessionId, stream.epoch, firstHead!.id).changes).toBe(1)
+      db.exec('COMMIT')
     }
   } finally { db.close() }
   const items = change === 'anchor-removed' ? timeline.items.slice(0, -1) : [timeline.items[1]!, timeline.items[0]!, timeline.items[2]!]

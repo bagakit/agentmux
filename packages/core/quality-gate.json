@@ -617,6 +617,7 @@
     "backup-compaction-lifecycle": "packages/core/test/storage-recovery-compaction-lifecycle.test.ts",
     "remote-artifact-cleanup": "packages/core/test/remote-core-artifact-cleanup.test.ts",
     "project-template-contract": "packages/core/test/project-template.test.ts",
+    "captured-head-layout": "packages/core/test/captured-recent-window.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
     "captured-read-cost": "packages/core/test/captured-read-cost.test.ts",
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
@@ -799,6 +800,7 @@
       "managed-input-protocol",
       "launch-context",
       "live-session-diagnostics",
+      "captured-head-layout",
       "captured-storage-cost",
       "captured-read-cost",
       "captured-frame-maintenance",
@@ -962,6 +964,7 @@
       "project-topic-target",
       "project-catalog",
       "project-link-commit",
+      "captured-head-layout",
       "captured-storage-cost",
       "captured-frame-maintenance",
       "captured-frame-integrity",
@@ -1035,5 +1038,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "a712a7c8eeb9393d9583e6d2be92a9d2a3e3d16c8b4454047ab7c6605a236cf0"
+  "revision": "d86cf2ea286008ae4fdc3b21be58f7eedf551a8281f748ff31d927c2dd956e38"
 }
