@@ -3,6 +3,7 @@
     "publication-window-budget": "packages/connectors/test/publication-worker-consumer.test.ts",
     "publication-decision-growth": "packages/connectors/test/publication-decision-growth.test.ts",
     "publication-storage-compaction": "packages/connectors/test/publication-storage-compaction.test.ts",
+    "publication-maintenance": "packages/connectors/test/publication-maintenance.test.ts",
     "publication-media-storage": "packages/connectors/test/publication-media-storage.test.ts",
     "publication-media-recovery": "packages/connectors/test/publication-reopened-media.test.ts",
     "publication-resource-access": "packages/connectors/test/native-content-eligibility-consumer.test.ts",
@@ -52,6 +53,7 @@
     "performance": [
       "publication-window-budget",
       "publication-decision-growth",
+      "publication-maintenance",
       "publication-media-storage",
       "publication-resource-access",
       "binding-read-cost",
@@ -88,6 +90,7 @@
     "disk": [
       "publication-storage-compaction",
       "publication-decision-growth",
+      "publication-maintenance",
       "publication-media-storage",
       "publication-media-recovery",
       "recorded-image-publication-consumer",
@@ -97,7 +100,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d4ff754894d2748ef48f4c509f84621fc079bc03699861390b8a1c0f97a2670f",
+  "revision": "39bac9af9104f3a3f9ebfcbf8f8313b974ebd80c7d0709f9c9c88e8af4520a72",
   "benchmarks": {
     "independent-identity-sources": {
       "config": "packages/connectors/test/vitest.connection-api.config.mts",

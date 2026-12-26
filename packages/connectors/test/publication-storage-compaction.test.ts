@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
 import { publicationPartKey } from '../src/publication-content.js'
 import { publicationImage } from '../src/publication-resource.js'
+import { maintainPublicationStorage } from '../src/publication-maintenance.js'
 import { preparePublicationCompaction } from '../src/publication-storage-compaction.js'
 import { PublicationStore, type PublicationBoundary } from '../src/publication-store.js'
 import { publicationPage } from './fixtures/publication-page.js'
@@ -126,6 +127,9 @@ it('fits the verified candidate below the original size and restores all inline 
   expect(statSync(original.output).size).toBeLessThanOrEqual(limit)
   expect(statSync(original.output).mode & 0o777).toBe(0o600)
   verifyReopen(original.output, original, original.ids.slice(1, -1))
+  const copy = new DatabaseSync(original.output, { readOnly: true })
+  try { expect(copy.prepare('PRAGMA auto_vacuum').get()?.auto_vacuum).toBe(2) }
+  finally { copy.close() }
 
   const rollback = scratch(original.output), shared = stamp(rollback.source)
   // The compact form fits this budget, the full inline form cannot.
@@ -137,6 +141,50 @@ it('fits the verified candidate below the original size and restores all inline 
   expect(expanded).toMatchObject({ changed: 5, shared: 0, records: compact.records })
   expect(expanded.outputAllocation).toBeGreaterThan(expanded.inputAllocation)
   verifyReopen(rollback.output, original, [])
+})
+
+it('returns freed legacy pages after online sharing even when no more images need rewriting', ({ task }) => {
+  const original = fixture()
+  const owner = new DatabaseSync(original.source)
+  try {
+    expect(owner.prepare('PRAGMA auto_vacuum').get()?.auto_vacuum).toBe(0)
+    let progress = maintainPublicationStorage(owner)
+    for (let n = 0; n < original.ids.length && progress === 'more'; n++) progress = maintainPublicationStorage(owner)
+    expect(progress).toBe('done')
+    expect(links(owner).map(row => row.operation_id)).toEqual(original.ids.slice(1, -1))
+    // Account for the durable cursor created by the first online pass.
+    original.facts = retained(owner)
+    expect(Number(owner.prepare('PRAGMA freelist_count').get()?.freelist_count)).toBeGreaterThan(0)
+  } finally { owner.close() }
+  const before = stamp(original.source)
+  const result = preparePublicationCompaction(original.root, 'shared-v1')
+  expect(result).toMatchObject({ changed: 0, shared: 5 })
+  expect(result.outputAllocation).toBeLessThan(result.inputAllocation)
+  expect(stamp(original.source)).toEqual(before)
+  verifyReopen(original.output, original, original.ids.slice(1, -1))
+
+  // Subsequent cleanup must work without another full database copy.
+  const upgraded = new DatabaseSync(original.output)
+  const allocated = () => statSync(original.output).blocks * 512
+  let peak = 0
+  try {
+    expect(upgraded.prepare('PRAGMA auto_vacuum').get()?.auto_vacuum).toBe(2)
+    upgraded.exec('INSERT INTO notes(rowid,content) VALUES(500,zeroblob(524288)); DELETE FROM notes WHERE rowid=500')
+    const pages = () => Number(upgraded.prepare('PRAGMA page_count').get()?.page_count)
+    // In this isolated fixture we can drain the WAL and measure the main file.
+    expect(upgraded.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy).toBe(0)
+    peak = allocated()
+    const high = pages()
+    expect(upgraded.prepare('SELECT ordinal FROM connector_publication_image_progress WHERE id=1').get())
+      .toEqual(upgraded.prepare('SELECT max(ordinal) AS ordinal FROM connector_publication_operation').get())
+    expect(maintainPublicationStorage(upgraded)).toBe('more')
+    expect(pages()).toBeLessThan(high)
+    expect(high - pages()).toBeLessThanOrEqual(64)
+  } finally { upgraded.close() }
+  expect(allocated()).toBeLessThan(peak)
+  Object.assign(task.meta, { before: result.inputAllocation, compacted: result.outputAllocation,
+    peak, afterIncremental: allocated() })
+  verifyReopen(original.output, original, original.ids.slice(1, -1))
 })
 
 it('leaves only the same input after running out of candidate space and refuses an already compacted copy', () => {
@@ -180,4 +228,82 @@ it.each(['missing original', 'unstable number'])('rejects an existing link with 
     expect(readdirSync(files.root)).toEqual(['source.sqlite'])
     expect(stamp(files.source)).toEqual(before)
   }
+})
+
+it('does not publish an unrelated database rewrite for empty pages without shared images', () => {
+  const original = fixture()
+  const db = new DatabaseSync(original.source)
+  try {
+    const store = new PublicationStore(db)
+    expect(store.rewriteCancelledImage(original.ids[1]!, 'inline')).toBe(true)
+    db.prepare('INSERT INTO connector_publication_attempt(operation_id,attempt) VALUES(?,1)').run(original.ids[0]!)
+    db.exec('INSERT INTO notes(rowid,content) VALUES(500,zeroblob(524288)); DELETE FROM notes WHERE rowid=500')
+    expect(links(db)).toHaveLength(0)
+    expect(Number(db.prepare('PRAGMA freelist_count').get()?.freelist_count)).toBeGreaterThan(0)
+  } finally { db.close() }
+  const before = stamp(original.source)
+  expect(() => preparePublicationCompaction(original.root, 'shared-v1')).toThrow()
+  expect(stamp(original.source)).toEqual(before)
+  expect(readdirSync(original.root)).toEqual(['source.sqlite'])
+})
+
+it('revisits expanded images after downgrade and re-upgrade without replaying attempts', () => {
+  const original = fixture()
+  const pass = (file: string) => {
+    const db = new DatabaseSync(file)
+    try {
+      const store = new PublicationStore(db)
+      let result = maintainPublicationStorage(db)
+      for (let i = 0; result === 'more' && i < 12; i++) result = maintainPublicationStorage(db)
+      expect(result).toBe('done')
+      expect(store.list(boundary)).toEqual(original.operations)
+      expect(store.next(boundary)).toBeNull()
+      expect(links(db).map(row => row.operation_id)).toEqual(original.ids.slice(1, -1))
+      expect(retained(db).attempts).toEqual(original.facts.attempts)
+    } finally { db.close() }
+  }
+  pass(original.source)
+  expect(preparePublicationCompaction(original.root, 'inline')).toMatchObject({ changed: 5, shared: 0 })
+  pass(original.output)
+})
+
+it.each(['target.externalConversationId', 'target.application.appId', 'target.connectionId', 'publicationScope'])(
+  'keeps separate originals when both records lack %s', field => {
+    const original = fixture()
+    const db = new DatabaseSync(original.source)
+    try {
+      const store = new PublicationStore(db)
+      expect(store.rewriteCancelledImage(original.ids[1]!, 'inline')).toBe(true)
+      db.prepare('UPDATE connector_publication_operation SET operation_json=json_remove(operation_json,?)').run('$.' + field)
+      expect(store.rewriteCancelledImage(original.ids[1]!, 'shared-v1')).toBe(false)
+      expect(links(db)).toEqual([])
+    } finally { db.close() }
+  })
+
+it('keeps the image inline if the first row has no usable operation identity', () => {
+  const original = fixture()
+  const db = new DatabaseSync(original.source)
+  try {
+    const store = new PublicationStore(db)
+    expect(store.rewriteCancelledImage(original.ids[1]!, 'inline')).toBe(true)
+    db.prepare(`UPDATE connector_publication_operation
+      SET operation_id=' ',operation_json=json_set(operation_json,'$.operationId',' ') WHERE operation_id=?`).run(original.ids[0]!)
+    expect(store.rewriteCancelledImage(original.ids[1]!, 'shared-v1')).toBe(false)
+    expect(links(db)).toEqual([])
+  } finally { db.close() }
+})
+
+it('still reads and expands earlier references missing a scope that is now required for sharing', () => {
+  const original = fixture()
+  const db = new DatabaseSync(original.source)
+  try {
+    const store = new PublicationStore(db)
+    db.exec("UPDATE connector_publication_operation SET operation_json=json_remove(operation_json,'$.publicationScope')")
+    const before = store.list(boundary)
+    expect(before[1]!.payload).toEqual(original.operations[1]!.payload)
+    expect(store.rewriteCancelledImage(original.ids[1]!, 'inline')).toBe(true)
+    expect(links(db)).toEqual([])
+    expect(store.list(boundary)).toEqual(before)
+    expect(store.rewriteCancelledImage(original.ids[1]!, 'shared-v1')).toBe(false)
+  } finally { db.close() }
 })
