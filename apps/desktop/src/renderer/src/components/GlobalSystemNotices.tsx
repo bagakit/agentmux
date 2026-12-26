@@ -1,3 +1,4 @@
+import { createSourceNoticeSelector, type BindingNotice } from '../lib/source-binding-notices'
 import { Tabs } from '@agentmux/client-ui/components/Tabs'
 import { getModalOverlayContainer, ModalAttachmentDismissal } from '@agentmux/client-ui/components/Modal'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -188,6 +189,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const detectExecutors = useAppStore(state => state.detectExecutors)
   const settings = useContext(SettingsNavigation)
   const tabs = useAppStore((state) => state.tabs)
+  const bindingItems = useAppStore(useMemo(() => createSourceNoticeSelector(useAppStore.getState), []))
   const displacedIds = useAppStore((state) => state.displacedAgentSessionIds)
   const loading = useAppStore((state) => state.loading)
   const selectSession = useAppStore((state) => state.selectSession)
@@ -396,7 +398,8 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
     for (const item of fresh) announcedMotes.current.set(JSON.stringify(item.target), item.id)
     setMoteAnnouncement({ ids: fresh.map(item => item.id), text: fresh.map(item => `${item.label}: ${item.notice.notice.step}.`).join(' ') })
   }, [moteNotices, unreadMoteKey, moteAnnouncement])
-  const inboxes = [agentChecksInbox, environmentInbox, ownershipInbox, nameMetadataInbox, endpointInbox, displacedInbox, sessionInbox, storageInbox, chromeInbox, navigationInbox, currentErrorInbox, moteInbox]
+  const bindingInbox = useServiceNotices('global:source-bindings', bindingItems, !loading)
+  const inboxes = [agentChecksInbox, environmentInbox, ownershipInbox, nameMetadataInbox, endpointInbox, displacedInbox, sessionInbox, storageInbox, chromeInbox, navigationInbox, currentErrorInbox, moteInbox, bindingInbox]
   const notices = inboxes.flatMap((inbox) => inbox.notices)
   const currentCount = notices.length + projection.current.length + endedSessions.length
   const unread = inboxes.reduce((total, inbox) => total + inbox.unread.length, eventInbox.unread.length + endedRunInbox.unread.length)
@@ -441,7 +444,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
       return { kind: 'application' }
     }
     const sources = ['startup-agent-availability', 'environment', 'runtime-ownership', 'session-names', 'runtime-endpoints',
-      'displaced-agents', 'sessions', 'workbench-save', 'native-chrome', 'desktop-navigation', 'workflow', 'events'] as const
+      'displaced-agents', 'sessions', 'workbench-save', 'native-chrome', 'desktop-navigation', 'workflow', 'events', 'runtime-endpoints'] as const
     const unavailableSources: NotificationProjection['unavailableSources'] = inboxes.flatMap((inbox, index) => inbox.available ? [] : [sources[index]!])
     if (loading) unavailableSources.push('events')
     const eventPresentation = (event: NotificationEvent) => ({
@@ -461,9 +464,9 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
         label: label ?? names[object.kind], context: label ? names[object.kind] : object.id }
     }
     const append = (inbox: typeof environmentInbox, group: NotificationCategory,
-      subject: (item: ServiceNoticeItem) => NotificationSubject, actionLabel?: string) => {
+      subject: (item: ServiceNoticeItem) => NotificationSubject, actionLabel?: string, entries = inbox.notices) => {
       const unreadIds = new Set(inbox.unread.map(item => item.id))
-      for (const item of inbox.notices) currentEntries.push({
+      for (const item of entries) currentEntries.push({
         id: JSON.stringify([inbox.scope, item.id]), noticeId: item.id, category: group, subject: subject(item), kind: item.notice.kind,
         title: item.summary?.step ?? item.notice.notice.step,
         impact: item.summary?.mode ?? item.notice.notice.mode,
@@ -485,6 +488,11 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
         const hostId = endpointSubjects.get(item.id)!
         return { key: JSON.stringify(['host', hostId]), label: config?.hosts.find(host => host.id === hostId)?.label ?? hostId }
       })
+      for (const category of ['connections', 'agents'] as const) {
+        const notices = bindingItems.filter(item => item.category === category)
+        if (notices.length) append(bindingInbox, category, item => ({
+          key: item.id, label: (item as BindingNotice).label }), undefined, notices)
+      }
       append(displacedInbox, 'agents', item => {
         const session = sessions.find(session => session.id === item.id)
         return { key: JSON.stringify(['displaced', session?.control.hostId, item.id]), label: session?.label ?? 'Retained Session' }

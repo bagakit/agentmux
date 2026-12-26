@@ -1,3 +1,4 @@
+import { bindingStatus, placedTabIds } from '../src/shared/workbench-binding-status.ts'
 import { originalSourceAgentAddress } from '../src/shared/original-source-address.ts'
 
 // Keep the safety decision independent of display addresses, including for older observations.
@@ -49,20 +50,59 @@ export function unconfirmedBindings(workbench) {
   })
 }
 
+// The raw control gap is preserved for Runtime handoff. Only this projection
+// explains the impact on the workbench. Never use it to prove a Run absent.
+export function bindingReview(workbench) {
+  const placed = placedTabIds(workbench.layouts)
+  const receipts = Array.isArray(workbench.sourceTabProjections) ? new Map() : undefined
+  for (const tab of workbench.sourceTabProjections ?? []) indexOnce(receipts, tab.tabId, tab)
+  const matches = new Map(), checks = new Map()
+  const key = row => JSON.stringify([row.tabId, row.regionId])
+  for (const match of workbench.desktop?.mountedRunMatches ?? []) indexOnce(matches, key(match), match)
+  for (const check of workbench.desktop?.mountedChecks ?? []) indexOnce(checks, key(check), check)
+  const counts = { session: 0, history: 0, device: 0, recovery: 0, checking: 0 }
+  const summary = { counts, detached: 0, affected: 0, pending: 0 }
+  function record(row, evidence) {
+    const inLayout = placed?.has(row.tabId)
+    const status = bindingStatus({ ...evidence, placed: inLayout })
+    counts[status]++
+    if (inLayout === false) summary.detached++
+    else if (status === 'device' || status === 'recovery') summary.affected++
+    else if (status === 'checking') summary.pending++
+    return { status, ...(inLayout !== undefined && { inLayout }) }
+  }
+  function source(row) {
+    if (!row.projection) return {}
+    const id = key(row), saved = checks.get(id)?.check
+    const source = receipts?.get(row.tabId)?.source
+    if (!source?.ownerInstanceId || !Number.isSafeInteger(source.revision) || source.revision < 0) {
+      const failed = saved === 'accessDenied' || saved === 'sourceTimeout' || saved === 'sourceUnavailable'
+      return failed && receipts && !receipts.has(row.tabId) ? { check: saved } : {}
+    }
+    if (matches.get(id) && !checks.has(id)) return { receipt: 'mountedRun', mounted: true }
+    return { receipt: 'position', check: saved === 'sourceTimeout' || saved === 'sourceUnavailable' ? undefined : saved }
+  }
+  return { summary, record, source, receipts }
+}
+
 export function bindingDiagnostics(workbench) {
   const rows = unconfirmedBindings(workbench)
   if (!rows.length) return
+  const review = bindingReview(workbench)
+  for (const row of rows) review.record(row, review.source(row))
   return {
+    review: review.summary,
     originalSpaceProjections: rows.filter(row => row.projection),
     otherRegions: rows.filter(row => !row.projection)
   }
 }
 
-export function bindingSummary({ originalSpaceProjections, otherRegions }) {
+export function bindingSummary({ originalSpaceProjections, otherRegions, review }) {
   const total = originalSpaceProjections.length + otherRegions.length
   const sample = otherRegions.slice(0, 3).map(row => row.regionId).filter(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id))
   const examples = sample.length ? ' (' + sample.join(', ') + ')' : ''
-  return `Run continuity remains unconfirmed for ${total} Regions from before the update. ` +
+  const impact = review ? `Affected views ${review.affected}, awaiting evidence ${review.pending}, outside layouts ${review.detached}. ` : ''
+  return impact + `Direct Run controls unconfirmed at ${total} positions before the update. ` +
     `Original Space projections ${originalSpaceProjections.length}, other Regions ${otherRegions.length}${examples}. ` +
     'Projection addresses identify views only. Check the original bindings with pnpm package:mac:bindings.'
 }

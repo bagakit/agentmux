@@ -56,6 +56,7 @@ export function createSourceBindingLifecycle(get: () => AppState, publish: Publi
       started = true
       return drain(true)
     },
+    retired(ids: ReadonlySet<string>) { if (!disposed) local?.retired(ids) },
     reviewLocal() { if (!disposed) local?.check() },
     refresh() { if (!disposed) { local?.check(); retry() } },
     connected() { if (!disposed) { local?.connected(); retry() } },

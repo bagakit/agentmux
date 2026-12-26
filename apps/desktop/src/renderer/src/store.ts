@@ -8712,7 +8712,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     publishRuntimeObservation(state => { const before = state.mountedSpaceSessions[key], next = observeMountedSessions(target, before, update)
       return before === next ? state : { mountedSpaceSessions: { ...state.mountedSpaceSessions, [key]: next } }
     })
-    if (update.opening) bindings?.readerReady(key)
+    if (update.opening || update.observation?.type === 'removed') bindings?.readerReady(key)
   },
   mountSpace(target, reveal = true) {
     if (reveal) { get().openOriginalSpaceLocation({ target }); return }
@@ -12160,6 +12160,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         !record.plan.projection.resources.some(resource => resource.kind === 'session' && resource.control.kind === 'agent' &&
           hasBufferedAgentSuccessor(resource.control)))
       client.layoutApplied = spatial.layoutApplied = projection.applied
+      if (projection.applied) bindings?.retired(new Set(record.plan.projection.resources.flatMap(resource =>
+        resource.kind === 'session' && resource.control.kind === 'agent' && resource.control.hostId === 'local'
+          ? [resource.control.agentSessionId] : [])))
     }
     return { operation: 'workbench.close.commit', requestId: request.requestId, result: { clientProjection: { ...projection, save: client }, spatialContribution: { save: spatial } } }
   },

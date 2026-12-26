@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { catalogSessionRun, sessionRunAtSource } from '../../../packages/core/src/session-binding.ts'
-import { unconfirmedBindings } from './package-binding-diagnostics.mjs'
+import { bindingReview, unconfirmedBindings } from './package-binding-diagnostics.mjs'
 
 const exec = promisify(execFile)
 const cli = process.env.AGENTMUX_CLI || join(homedir(), 'Applications/AgentMux.app/Contents/Resources/app/node_modules/@agentmux/core/bin/amux')
@@ -105,10 +105,11 @@ function nextAction(outcome, reason, check) {
 export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
+  const review = bindingReview(observation.workbench)
   const counts = { retiredProjection: 0, localSession: 0, remoteSession: 0, mountedSession: 0, connectionFailure: 0, unknown: 0 }
   const unknownReasons = { localCatalogMiss: 0, missingExecution: 0,
     projectionWithoutConfiguredHost: 0, projectionWithoutCurrentReceipt: 0, other: 0 }
-  const report = { observedAt: new Date().toISOString(), total: rows.length,
+  const report = { review: review.summary, observedAt: new Date().toISOString(), total: rows.length,
     projections: rows.filter(row => row.projection).length, counts, unknownReasons,
     localStates: { running: 0, exited: 0, interrupted: 0 }, remoteStates: { running: 0, exited: 0, interrupted: 0 },
     hosts: [], unavailable: [], actions: {} }
@@ -130,12 +131,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const positions = indexUnique(regions, r => position(r.tabId, r.regionId))
   const placed = new Set(regions.map(r => r.agentSessionId))
   // An omitted receipt list supplies no evidence about which Tabs were observed.
-  const receipts = observation.workbench.sourceTabProjections
-  const observedTabs = Array.isArray(receipts) ? indexUnique(receipts, tab => tab.tabId) : undefined
-  const checks = observation.workbench.desktop?.mountedChecks
-  const restored = Array.isArray(checks) ? indexUnique(checks, m => position(m?.tabId, m?.regionId)) : undefined
-  const matches = observation.workbench.desktop?.mountedRunMatches
-  const matchingPositions = Array.isArray(matches) ? indexUnique(matches, m => position(m?.tabId, m?.regionId)) : undefined
+  const observedTabs = review.receipts
   const hosts = settings?.hosts ?? []
   const byHost = indexUnique(hosts, h => h.id)
   const byRuntime = indexUnique(hosts.filter(h => h.runtimeId), h => h.runtimeId)
@@ -143,15 +139,6 @@ export async function reportBindings(query = read, { details = false } = {}) {
   function targetFor(host) {
     if (!targets.has(host.id)) targets.set(host.id, { host })
     return targets.get(host.id)
-  }
-  // Preserve what the Desktop observed independently of the configured Host.
-  // A position alone says nothing about the Run or the reader's lifetime.
-  function sourceReceipt(row) {
-    if (!row.projection) return
-    const source = observedTabs?.get(row.tabId)?.source
-    if (typeof source?.ownerInstanceId !== 'string' || !source.ownerInstanceId ||
-        !Number.isSafeInteger(source.revision) || source.revision < 0) return
-    return matchingPositions?.get(position(row.tabId, row.regionId)) ? 'mountedRun' : 'position'
   }
   // A projection on another Core identifies a route to that Core, not a local Session.
   const evidence = rows.map(row => {
@@ -170,7 +157,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
       }
       // A different route (e.g. a mounted Mesh Space) may still be healthy.
       if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId)) {
-        if (sourceReceipt(row) === 'mountedRun') return { mounted: true }
+        if (review.source(row).mounted) return { mounted: true }
         return { reason: seen ? 'projectionWithoutConfiguredHost' : 'projectionWithoutCurrentReceipt' }
       }
       return {}
@@ -228,20 +215,20 @@ export async function reportBindings(query = read, { details = false } = {}) {
     if (unknownReason) unknownReasons[unknownReason]++
     counts[outcome]++
     const { tabId, regionId, projection } = rows[index]
-    const receipt = sourceReceipt(rows[index])
-    const saved = restored?.get(position(tabId, regionId))?.check
-    const failed = (saved === 'accessDenied' && !receipt) || saved === 'sourceTimeout' || saved === 'sourceUnavailable'
-    const check = (failed ? projection && observedTabs && !observedTabs.has(tabId) : receipt === 'position') ? saved : undefined
+    const { receipt, check, mounted: matched } = review.source(rows[index])
     // A valid Session can now have a different Run. Preserve its state while
     // keeping the saved binding separate, including when no Run was assigned.
     const expected = evidence[index].expectedRun
     const runCheck = outcome === 'localSession' && expected !== undefined
       ? sessionRunAtSource({ agentSessionId: id, runId: expected }, current.session) : undefined
-    const action = runCheck === 'otherRun' ? 'verifyOriginalRun' : runCheck === 'sessionOnly'
+    const impact = review.record(rows[index], { mounted: matched, check,
+      disconnected: !!link, retired: outcome === 'retiredProjection', run: runCheck })
+    const action = matched ? 'keepOriginalSession'
+      : runCheck === 'otherRun' ? 'verifyOriginalRun' : runCheck === 'sessionOnly'
       ? 'inspectOriginalCreation' : nextAction(outcome, unknownReason, check)
     report.actions[action] = (report.actions[action] ?? 0) + 1
     if (details) {
-      report.regions.push({ tabId, regionId, projected: !!projection, outcome, action,
+      report.regions.push({ tabId, regionId, ...impact, projected: !!projection, outcome, action,
         cleanup: outcome === 'retiredProjection' ? 'desktopRecheck' : 'keep',
         ...(check && { restoreCheck: check }),
         ...(runCheck && { runCheck }),

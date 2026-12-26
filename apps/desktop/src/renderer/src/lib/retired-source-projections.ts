@@ -1,3 +1,4 @@
+import { placedTabIds } from '../../../shared/workbench-binding-status'
 import { retiredSessionBinding, sameSessionAuthority } from '@agentmux/core/space-sessions'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { spaceMountKey } from '../../../shared/space-mount'
@@ -39,7 +40,7 @@ function retainedMembers(state: AppState, source: NonNullable<WorkbenchTab['sour
 /** A saved local folder can outlive its private mirror. Its original membership,
  * ordinary composer and Agent history belong to their existing owners. */
 function detached(state: AppState, graph: AgentMuxSpatialGraph, tabs: Iterable<WorkbenchTab>, waiting: Set<string>) {
-  const placed = new Set(Object.values(state.layouts).flatMap(layout => layout.groups.flatMap(group => group.tabOrder)))
+  const placed = placedTabIds(state.layouts)!
   const originals = new Set(graph.tabs.map(tab => tab.tabId))
   const regions = new Set(graph.regions.map(region => region.regionId))
   const sessions = new Set(graph.regions.map(region => region.agentSessionId))
@@ -62,7 +63,13 @@ function detached(state: AppState, graph: AgentMuxSpatialGraph, tabs: Iterable<W
     // A private request, reader or saved composition may still need this exact view.
     if (!mounts.has(key)) mounts.set(key, retainedMembers(state, source, waiting))
     const held = mounts.get(key)
-    if (!held || held.has(source.tabId) || held.has(member.regionId) || held.has(agentSessionId) || state.pendingAgentLaunches[agentSessionId]) continue
+    if (!held || state.pendingAgentLaunches[agentSessionId]) continue
+    // An original member can be released after the first snapshot. Wait for
+    // that specific reader, not a timer or an unrelated Session event.
+    if (held.has(source.tabId) || held.has(member.regionId) || held.has(agentSessionId)) {
+      waiting.add(key)
+      continue
+    }
     const owners = [surface.regionId, surface.sessionId, originalSourceInputOwnerKey(runtimeId, agentSessionId)]
     if (owners.some(id => state.agentComposerDrafts[id] || state.agentComposerNotes[id] || state.agentSteerQueues[id]?.length ||
       state.agentSteerInFlight[id] || state.pendingAgentLaunches[id])) continue
@@ -124,7 +131,18 @@ export function createRetiredSourceReview(spatial: DesktopSpatialPersistence, cu
     pending.add(key)
     void drain().catch(error => get().reportError(error))
   }
-  return { check, readerReady, connected() { generation++; if (disconnected) check() } }
+  function retired(ids: ReadonlySet<string>) {
+    if (!active() || !ids.size) return
+    // A close receipt is only a signal. The same original proof and a fresh
+    // check of saved inputs are still required before removing a mirror.
+    for (const tab of Object.values(get().tabs)) {
+      if (!tab.source || tab.layout.root.type !== 'leaf') continue
+      const member = originalSourceProjectionAt(tab, tab.workspaceId, tab.id, tab.layout.root.regionId)
+      if (member?.agentSessionId && ids.has(member.agentSessionId)) pending.add(spaceMountKey(tab.source.reference))
+    }
+    if (pending.size) void drain().catch(error => get().reportError(error))
+  }
+  return { check, readerReady, retired, connected() { generation++; if (disconnected) check() } }
 }
 
 type Review = {
