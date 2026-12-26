@@ -128,9 +128,10 @@ it('reads saved revisions from the local Host even when edits share the send tim
   const collect = vi.fn(async (_: typeof source, cursor: string | null) => {
     const index = Number(cursor)
     const text = [first, former, current][index]!.text
+    const message = { at: row.at, senderId: row.senderId, kind: row.kind, text }
     return { cursor: String(index + 1), more: false, events: [
-      { id: row.id, at: row.at, senderId: row.senderId, kind: row.kind, text,
-        ...(index > 0 && { edited: true as const, updatedAt: row.at, updatedAtUs: row.at * 1000 + index }) }
+      { ...message, id: row.id, ...(index > 0 && { updatedAt: row.at, updatedAtUs: row.at * 1000 + index }) },
+      ...(index > 1 ? [] : [{ ...message, id: 'explicit', ...(index > 0 && { edited: true as const, updatedAt: row.at }) }])
     ] }
   })
   const host = createHostContext({
@@ -145,8 +146,9 @@ it('reads saved revisions from the local Host even when edits share the send tim
     const saved = await api.userContext.call('context.source', { source, enabled: true, retention: 'full' })
     for (let i = 0; i < 3; i++) await api.userContext.call('context.collect', { source })
     await dom.render(<MessageTimeline item={saved} collected={false} />)
-    expect(dom.container.querySelector('.log-turn__text')?.textContent).toBe(current.text)
-    await dom.click('.hi-edit-trigger')
+    expect(dom.container.querySelector('[data-message-id="explicit"] .hi-edit-trigger')).not.toBeNull()
+    expect(dom.container.querySelector('[data-message-id="msg"] .log-turn__text')?.textContent).toBe(current.text)
+    await dom.click('[data-message-id="msg"] .hi-edit-trigger')
     expect(texts('.hi-edit-version [dir]')).toEqual([former.text, current.text])
     await dom.click(older)
     expect(texts('.hi-edit-version [dir]')).toEqual([first.text, former.text])
