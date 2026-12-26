@@ -9,7 +9,7 @@ import type { AgentFocusHistoryIdentity } from './agent-focus'
 import { desktopConversationDiagnostics } from './conversation-diagnostic-options'
 import { createFocusReadingBudget, EMPTY_READING_WINDOW, focusRecordDeleted, type FocusReadingWindow } from './focus-reading-budget'
 import { focusTimelineTrackKey } from './focus-history-timeline'
-import { EMPTY_FOCUS_WORK_ITEMS, mergeFocusWorkItems } from './focus-work-history'
+import { mergeFocusWorkItems } from './focus-work-history'
 import { EMPTY_FOCUS_MESSAGES, type FocusTimelinePartition } from './focus-timeline-records'
 
 const EMPTY_PARTITION: FocusTimelinePartition = {
@@ -104,17 +104,17 @@ export function useFocusTimelineWindow(target: ReaderTarget, deleted: ReadonlySe
     if (!items.length) return
     const workScope = JSON.stringify(['work', reference.hostId, reference.agentSessionId])
     const before = windowRef.current.partitions.get(workScope) ?? { ...EMPTY_PARTITION, scope: workScope, reference }
-    const merged = mergeFocusWorkItems(before.work?.items ?? EMPTY_FOCUS_WORK_ITEMS, items)
-    if (before.work && merged === before.work.items) return
-    const identities = new Map(before.work?.identities)
+    const work = mergeFocusWorkItems(before.work, items)
+    if (work === before.work) return
+    const previous = before.work?.identities
+    const identities = new Map<string, AgentFocusHistoryIdentity | undefined>()
     const tracks = new Map<string, AgentFocusHistoryIdentity | undefined>()
-    for (const item of merged) {
-      if (!identities.has(item.id)) identities.set(item.id, identity)
-      const original = identities.get(item.id)
+    for (const item of work.items) {
+      const original = previous?.has(item.id) ? previous.get(item.id) : identity
+      identities.set(item.id, original)
       tracks.set(focusTimelineTrackKey(reference.agentSessionId, original, reference.hostId), original)
     }
-    // mergeFocusWorkItems publishes an ordered, immutable partition.
-    admit({ ...before, work: { items: merged, identities, tracks, firstAt: merged[0]!.createdAt, trimmed: before.work?.trimmed ?? false, error: before.work?.error ?? null } })
+    admit({ ...before, work: { ...work, identities, tracks, firstAt: work.items[0]!.createdAt, error: before.work?.error ?? null } })
   }, [admit])
   const current = window.partitions.get(scope) ?? EMPTY_PARTITION
   const readers = [...window.partitions].flatMap(([key, part]) => {

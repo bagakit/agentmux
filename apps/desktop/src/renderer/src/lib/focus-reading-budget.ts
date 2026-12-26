@@ -100,6 +100,7 @@ export function createFocusReadingBudget() {
           part.reference.agentSessionId === next.reference.agentSessionId) remove(part)
       }
     }
+    if (next.work?.trimmed) trimmed = true
     partitions.set(next.scope, next)
     adjust(next, 1)
     // Release whole partitions in oldest-first order. Keep the original

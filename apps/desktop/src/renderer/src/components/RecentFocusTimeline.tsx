@@ -1084,7 +1084,7 @@ function FocusTimelineLegend({ active, reading, sources, serviceNotice, latestIn
           <strong>{read} {read === 1 ? 'source' : 'sources'} read · {sources} available</strong>
           {serviceNotice ? <p role="status">{serviceNotice}</p> : null}
           {latestIncomplete ? <p>Some recent records are outside this window. Refresh or load earlier pages in Conversation records.</p> : null}
-          {reading.trimmed && <p>Older sources were released. Reopen them in Conversation records.</p>}
+          {reading.trimmed && <p>Some older records are outside the timeline. Check Conversation records for earlier activity.</p>}
           <details><summary>About missing records</summary>
             {read < sources && <p>Other sources have not been read. Open a source in Conversation records to include it.</p>}
             <p>Being online does not mean it is working. Missing older observations are not reconstructed from messages or focus visits.</p>

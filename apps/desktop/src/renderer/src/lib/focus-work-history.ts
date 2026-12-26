@@ -43,13 +43,17 @@ export function createFocusWorkSelector(sessionId: string) {
     return retained
   }
 }
-/** Merge only this page's actually seen facts, never infer a missing transition. */
-export function mergeFocusWorkItems(before: readonly AgentTimelineItem[], incoming: readonly AgentTimelineItem[]): readonly AgentTimelineItem[] {
-  if (sameFocusWorkItems(before, incoming)) return before
-  const byId = new Map(before.map(item => [item.id, item]))
+/** Bound one source before the shared budget evicts whole partitions.
+ * Keep the original predecessor IDs so Core can still report a missing start. */
+export function mergeFocusWorkItems(before: FocusWorkFacts | null, incoming: readonly AgentTimelineItem[]): Pick<FocusWorkFacts, 'items' | 'trimmed'> {
+  if (before && sameFocusWorkItems(before.items, incoming)) return before
+  const byId = new Map(before?.items.map(item => [item.id, item]))
   for (const item of incoming) byId.set(item.id, item)
-  const items = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-  return sameFocusWorkItems(before, items) ? before : items
+  const ordered = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+  const overflow = ordered.length > MAX_FOCUS_WORK_RECORDS
+  const items = overflow ? ordered.slice(-MAX_FOCUS_WORK_RECORDS) : ordered
+  const trimmed = overflow || before?.trimmed === true
+  return before && before.trimmed === trimmed && sameFocusWorkItems(before.items, items) ? before : { items, trimmed }
 }
 /** The bounded reading window owns past coverage, not the current Session's
  * state. Only Core's validated current tail can supplement that window. */
