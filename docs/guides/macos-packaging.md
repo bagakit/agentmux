@@ -232,6 +232,15 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 - `sourceUnavailable`、`sourceTimeout` 表示没有取得原位置，先检查原设备。路由尚未发布或连接实例刚切换时，在同一 15 秒期限内最多重读一次原位置。
 - `accessDenied` 表示读取位置、成员或创建回执时权限被拒绝。核对原来源授权，后台不自动重试被拒的读取。
+
+可通过 `amux app inspect` 返回的 `workbench.desktop.mountedReads` 按原 Tab 核对读取过程。该字段可选，只含 Tab 标识、当前阶段和本次工作面累计后台检查次数。它不会改变安装的控制回执判定。
+
+- `foreground` 表示前台订阅持有读取权，`released` 表示准备交还，`reading` 表示后台核对中。读者更替不会使其他离线设备重新读取。
+- `observed` 只表示读到来源快照，仍要对照原位置和 `mountedChecks`。`superseded` 表示原视图、目标或观察已变，旧结果被丢弃。`timeout`、`unavailable`、`denied` 分别表示来源超时、不可读和拒绝。
+- 旧投影缺原创建操作号，或当前 Run 无法按该操作和首个 Run 核实，保留 `creationUnknown`。此时可以没有位置回执，不可据此发起或重发创建。
+
+原位置核验结果按下列规则解释。
+
 - `matchedAtRestore` 表示恢复时核实过同一原位置、实例、修订、Session 与 Run。`lastMatched` 表示原先匹配的前台读取器已释放。查看实时状态需打开原 Space。
 - `runUnconfirmed` 表示读取未能确认原 Run。`sessionMissing` 表示原来源本次未找到该成员，`priorRun` 和 `otherRun` 沿用上述历史核对规则。这些结果均不能授权清理或另起执行。
 - `noRun` 表示位置上没有 Run。`creationUnknown`、`creationOpened`、`creationRetired` 是原创建操作的只读核对结果。保留原请求，到原来源检查，不自动重发。
