@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { FocusTrackMessages, sameMessageGroups, type InspectTimelineEvent, type InspectTimelineMessage } from './FocusTrackMessages'
 import { focusSpeakerResolver, useFocusSpeakerResolver } from './FocusTimelineSpeaker'
 import { distinctExcerpt, narrowClipCaption } from '../lib/focus-clip-caption'
@@ -372,13 +373,25 @@ type FocusTimeTrackProps = {
   onInspect(segment: FocusVisit, anchor: HTMLElement): void; onInspectWork(segment: ObservedWork, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
 }
 
+// Only the counter and an open disclosure need the new total. Keep
+// the avatar, its subscriptions and the branch stable across cuts.
+const RecordCount = createContext(0)
+
+function TrackRecordTotal({ textOnly = false }: { textOnly?: boolean }) {
+  const count = useContext(RecordCount)
+  const label = `${count} loaded ${count === 1 ? 'record' : 'records'}`
+  return textOnly ? label : <span className="recent-focus__record-total" role="img" aria-label={label}>
+    <ThemeConversationMixedIcon size={10} />{count}
+  </span>
+}
+
 // Keep the avatar and its disclosure independent of the moving playhead.
 const FocusTrackIdentity = memo(function FocusTrackIdentity({
   track, branch, selected, observing, time, onSelect, onInspect, lanePath, laneSummary,
-  currentStateLabel, status, name, project, originalSource, messageCount, working, signal
+  currentStateLabel, status, name, project, originalSource, hasRecords, working, signal
 }: Pick<FocusTimeTrackProps, 'track' | 'branch' | 'selected' | 'observing' | 'time' | 'onSelect' | 'onInspect' | 'lanePath' | 'laneSummary'> & {
   currentStateLabel: string | undefined; status: string; name: string; project: string | undefined
-  originalSource: boolean; messageCount: number; working: boolean; signal: 'gap' | 'attention' | undefined
+  originalSource: boolean; hasRecords: boolean; working: boolean; signal: 'gap' | 'attention' | undefined
 }) {
   const { current: context, segments, identity, sessionId } = track
   const { dateClock } = time
@@ -390,8 +403,7 @@ const FocusTrackIdentity = memo(function FocusTrackIdentity({
   // A missing observation must never look like an idle or completed task.
   const source = observedName ?? (path && path !== name && path !== project ? path : undefined)
   const warning = signal === 'gap' ? 'Observation gap' : signal === 'attention' ? currentStateLabel : undefined
-  const records = messageCount ? `${messageCount} loaded ${messageCount === 1 ? 'record' : 'records'}` : undefined
-  const detail = [status !== currentStateLabel && status, warning !== currentStateLabel && warning !== status && warning, records].filter(Boolean).join(' · ')
+  const detail = [status !== currentStateLabel && status, warning !== currentStateLabel && warning !== status && warning].filter(Boolean).join(' · ')
   const historical = !context && (segments.length ? 'Retained focus observation' : 'Retained input records')
   const disclosure = {
     label: `Inspect ${name} Context`, scope: JSON.stringify([track.key, context?.runId, context?.hostId, context?.workspacePath, context?.topicId]),
@@ -408,7 +420,7 @@ const FocusTrackIdentity = memo(function FocusTrackIdentity({
       <p className="recent-focus__context-location">{project ?? 'Project not recorded'}{path ? <small>{path}</small> : null}
         {observedName ? <small>Observed as {observedName}</small> : !context && !identity?.name && name !== sessionId ? <small>{sessionId}</small> : null}
       </p>
-      {detail && <p>{detail}</p>}
+      {(detail || hasRecords) && <p>{detail}{detail && hasRecords && ' · '}{hasRecords && <TrackRecordTotal textOnly />}</p>}
       {context?.detail ? <p className="recent-focus__context-task">{context.detail}</p> : null}
       {context && laneSummary && laneSummary !== context.detail ? <p className="recent-focus__context-topic"><span>Topic summary</span>{laneSummary}</p> : null}
       <footer>{context?.lastActivityAt ? <span>Last activity <time>{dateClock(context.lastActivityAt)}</time></span> : !context ? <span>Observed identity · Current state not recorded</span> : <span>Current Context</span>}<span>{context ? 'Click to open' : segments.length ? 'Click to inspect' : 'Read-only history'}</span></footer>
@@ -416,18 +428,18 @@ const FocusTrackIdentity = memo(function FocusTrackIdentity({
   }
   return <span ref={gutter} className="recent-focus__gutter" {...(branch && focusCreationRowAttributes(branch))} title={`${name} · ${identity?.workspacePath ? displayPath(identity.workspacePath, identity.hostId) : context?.workspacePath ? displayPath(context.workspacePath, context.hostId) : 'Historical identity not recorded'}${path ? ` · ${path}` : ''}`}>
       {branch && <FocusCreationBranch branch={branch} name={name} guides />}
-      <span className="recent-focus__identity" data-detail={!!(source || warning || records) || undefined} data-working={working || undefined}>
+      <span className="recent-focus__identity" data-detail={!!(source || warning || hasRecords) || undefined} data-working={working || undefined}>
         <AgentAvatar sessionId={!originalSource && observing && context?.kind === 'agent' ? sessionId : undefined} executorId={context?.executorId} visible={observing} animateWork={false} label={historical ? `${name} · ${historical}` : name} inlineLabel={name} providerId={context?.providerId ?? identity?.providerId ?? undefined} state={context?.state} size={14} disclosure={disclosure}
           onOpen={context ? () => onSelect(context.id, context) : segments.length ? () => {
             const anchor = gutter.current?.querySelector<HTMLElement>('.agent-avatar')
             if (anchor) onInspect(segments[0]!, anchor)
           } : undefined} />
         {historical && (identity?.providerId || identity?.kind === 'terminal') && <span className="recent-focus__history-mark" aria-hidden="true"><ThemeObjectHistoryIcon size={10} /></span>}
-        {(source || warning || records) && <small className="recent-focus__state">
+        {(source || warning || hasRecords) && <small className="recent-focus__state">
           {warning && <span data-signal={signal}>{warning}</span>}
           {source && <span className="recent-focus__path" data-tail={!observedName && source.includes('/') || undefined}
             title={observedName ? `Observed as ${observedName}` : path}><bdi>{source}</bdi></span>}
-          {records && <span className="recent-focus__record-total" role="img" aria-label={records}><ThemeConversationMixedIcon size={10} />{messageCount}</span>}
+          {hasRecords && <TrackRecordTotal />}
         </small>}
       </span>
       {selected && <span className="recent-focus__current" role="img" aria-label="Current Context"><ThemeActionLocateIcon size={10} aria-hidden="true" /></span>}
@@ -662,7 +674,10 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
   const { range: window, layer, position } = useContext(TrackWindow)!
   // Time facts, keyboard order and project summaries always stay current.
   // Only the visual layout inside an offscreen work button is deferred.
-  const [skipped, setSkipped] = useState(false)
+  // Intersection belongs to the track. Crossing a time boundary can
+  // detach its content without scrolling the row into view.
+  const [offscreen, setOffscreen] = useState(false)
+  const skipped = !row.revealMatch && (!row.observing || offscreen)
   const { current, identity, inputReference, sessionId } = row.track
   const { framesFor, localIdentity, scope, canonicalSessionId, timeline, trackHost } = source
   const { observing, nativeMessages } = row
@@ -683,11 +698,15 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
   const participant = useMemo(() => hostId && kind !== 'terminal' ? { hostId, id, name, historical } : undefined,
     [hostId, id, name, historical, kind])
   const trackLayer = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    setSkipped(!row.observing && !row.revealMatch)
-    if (row.observing) return layer(node, setSkipped, participant)
-  }, [layer, row.observing, row.revealMatch, participant])
-  const reveal = useCallback(() => setSkipped(false), [])
+    if (node && row.observing) return layer(node, setOffscreen, participant)
+  }, [layer, row.observing, participant])
+  // Only a parked message needs its inspection handler installed before
+  // focus bubbles. Returning from a preview must not open it again.
+  const reveal = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    const fromPreview = event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview')
+    if (!fromPreview && event.target.matches('.recent-focus__message')) flushSync(() => setOffscreen(false))
+    else setOffscreen(false)
+  }, [])
   const markerRecords = localClips?.messages ?? source.trackRecords
   const { now, scaleWidth } = row
   // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
@@ -713,7 +732,7 @@ type SurfaceProps = ProjectionProps & {
   messageGroups: ReturnType<typeof focusMessageMarkers>
   localClips: ReturnType<ReturnType<typeof createFocusClipSelector>> | undefined
   trackKey: string | undefined
-  window: FocusTimeWindow; position: number; skipped: boolean; reveal: () => void
+  window: FocusTimeWindow; position: number; skipped: boolean; reveal: React.FocusEventHandler<HTMLDivElement>
   trackLayer: (node: HTMLDivElement | null) => void | (() => void)
 }
 
@@ -870,11 +889,13 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
       {gapPosition !== undefined && <path data-band="gap" d={`M${gapPosition} 8v5`} />}
     </TimelineBand>}
     <div className="recent-focus__track-content" ref={trackLayer} onFocusCapture={skipped ? reveal : undefined}>
-      <FocusTrackIdentity track={track} branch={row.branch} selected={selected} status={status} currentStateLabel={currentStateLabel}
-        project={project} lanePath={lanePath} laneSummary={laneSummary} time={time} name={name} originalSource={originalSource}
-        observing={observing} messageCount={messages.length} working={liveNow && working}
-        signal={gapVisible ? 'gap' : liveNow && (activitySemantic === 'unknown' || activitySemantic === 'unsupported' || context?.bucket === 'attention' || context?.sourceIssueLabel) ? 'attention' : undefined}
-        onSelect={onSelect} onInspect={onInspect} />
+      <RecordCount.Provider value={messages.length}>
+        <FocusTrackIdentity track={track} branch={row.branch} selected={selected} status={status} currentStateLabel={currentStateLabel}
+          project={project} lanePath={lanePath} laneSummary={laneSummary} time={time} name={name} originalSource={originalSource}
+          observing={observing} hasRecords={messages.length > 0} working={liveNow && working}
+          signal={gapVisible ? 'gap' : liveNow && (activitySemantic === 'unknown' || activitySemantic === 'unsupported' || context?.bucket === 'attention' || context?.sourceIssueLabel) ? 'attention' : undefined}
+          onSelect={onSelect} onInspect={onInspect} />
+      </RecordCount.Provider>
       <div className="recent-focus__lane" style={{ '--timeline-marker-size': `${TIMELINE_MARKER_SIZE}px`, '--timeline-marker-radius': `${TIMELINE_MARKER_RADIUS}px`, '--timeline-marker-height': `${TIMELINE_MARKER_HEIGHT}px` } as React.CSSProperties}>
         {position >= 0 && position <= 100 ? <span className="recent-focus__playhead" data-now={now} style={{ left: `${position}%` }} aria-hidden="true" /> : null}
         {work && context ? <button type="button" aria-keyshortcuts="F" className="recent-focus__working is-current" data-timeline-clip={clipFinish(currentCue, currentCaption)} data-clip-source={currentCue?.source} data-timeline-start={Math.max(window.start, work.enteredAt)} data-working-entered-at={work.enteredAt} data-working-through={Math.min(now, window.end)} data-run-id={context.runId}

@@ -37,7 +37,8 @@ export function useConnectorProfileGroups(groups: readonly ConnectorProfileGroup
       const profile = previous.get(key)
       return profile ? [[key, profile] as const] : []
     }))
-    setRead(retain)
+    // Revealing local speakers should not publish a new empty profile map.
+    setRead(previous => previous.size ? retain(previous) : previous)
     if (!active || !selected.size) return
     const requests = new Map<string, number>(), pendingReads = new Map<string, number>()
     const load = async (key: string, nativeOnMiss: boolean) => {
