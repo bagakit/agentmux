@@ -1497,7 +1497,8 @@
       "package-semantic-host-reload",
       "normal-install-quit",
       "host-core-maintenance-public",
-      "mesh-local-diagnostics"
+      "mesh-local-diagnostics",
+      "settings-connector-identity"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -2017,5 +2018,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "530fe578592b64fa43e433ebf40364c26cf8d4c386df88bb4c33475139ee98b9"
+  "revision": "405064815b098dc2dcebd1e452ce40e0974a2887259095cc440d0ea547f5e274"
 }

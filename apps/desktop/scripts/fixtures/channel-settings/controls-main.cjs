@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
     await click(pane() + ' .channel-environment__global > summary')
     await capture('platform-controls-discord-unknown-narrow')
     result.facts = await read('window.channelSettingsProof.facts()')
-    const allowed = new Set(['hosting-target', 'app-display-save', 'connection.owner.inspect', 'connection.service.get', 'connection.service.inspect', 'connection.service.configure', 'connection.ls', 'connection.inspect', 'connection.enrollment.ls', 'connection.setup.ls', 'connection.profile.ls', 'connection.metadata.ls', 'scratch.listTopics', 'scratch.readTopic', 'mote-preferences.read', 'space.mote.chat.inspect', 'space.mote.connection.ls'])
+    const allowed = new Set(['hosting-target', 'app-display-save', 'connection.owner.inspect', 'connection.service.get', 'connection.service.inspect', 'connection.service.configure', 'connection.ls', 'connection.profile.get', 'connection.inspect', 'connection.enrollment.ls', 'connection.setup.ls', 'connection.profile.ls', 'connection.metadata.ls', 'scratch.listTopics', 'scratch.readTopic', 'mote-preferences.read', 'space.mote.chat.inspect', 'space.mote.connection.ls'])
     assert.deepEqual(result.facts.calls.filter(call => !allowed.has(call.method)), [])
     const writes = result.facts.calls.filter(call => call.method === 'connection.service.configure')
     assert.equal(writes.length, 1); assert.equal(writes[0].input.adapterId, 'feishu'); assert.equal(writes[0].input.service.enabled, false)

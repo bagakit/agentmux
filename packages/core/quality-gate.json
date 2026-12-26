@@ -655,7 +655,8 @@
     "mesh-peer-owner": "packages/core/test/mesh-peer-owner.test.ts",
     "agent-authority-history": "packages/core/test/agent-authority-history.test.ts",
     "authority-history-public": "packages/core/test/authority-history-public.test.ts",
-    "storage-recovery-rpc": "packages/core/test/storage-recovery-rpc.test.ts"
+    "storage-recovery-rpc": "packages/core/test/storage-recovery-rpc.test.ts",
+    "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -790,7 +791,8 @@
       "agent-authority-history",
       "signing-owner-continuity",
       "authority-history-public",
-      "storage-recovery-rpc"
+      "storage-recovery-rpc",
+      "bot-identity-read"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -992,5 +994,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "9c545fbd9ff2a407d53b8f90fe04d6beb13922298bbc3d9a7617c9166a8a73ff"
+  "revision": "85008067c17565e1ef9e557de128c8aaf36ddcec0f78ba5a30eb787eadff1eee"
 }

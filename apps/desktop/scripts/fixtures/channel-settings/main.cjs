@@ -10,6 +10,14 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 980, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     win.webContents.on('console-message', message => { if (message.level === 'error') result.consoleErrors.push({ message: message.message, source: message.sourceId, line: message.lineNumber }) })
+    if (mode === 'bot-profiles') {
+      win.webContents.session.protocol.handle('https', ({ url }) => {
+        const match = /^https:\/\/bot\.example\.invalid\/(ink|flat)\.png$/u.exec(url)
+        if (!match) return new Response(null, { status: 404 })
+        const file = path.join(__dirname, '../../../resources/avatar-series/mote-silhouettes', match[1] + '.png')
+        return new Response(fs.readFileSync(file), { headers: { 'Content-Type': 'image/png' } })
+      })
+    }
     await win.loadFile(html, mode ? { query: { mode } } : undefined)
     const { read, until, settle, click, type, press } = nativeRendererInput(win, result.interactions, '')
     let channel = 'lark'
@@ -39,6 +47,33 @@ app.whenReady().then(async () => {
     await until('window.channelSettingsProof?.ready')
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
+    if (mode === 'bot-profiles') {
+      channel = 'agent-connectors'
+      const row = pane() + ' [data-connector-instance="feishu-complete"]'
+      const loaded = (selector, icon) => 'document.querySelector(' + JSON.stringify(selector + ' img[src$="/' + icon + '.png"]') + ')?.naturalWidth > 0'
+      await read('window.channelSettingsProof.theme("dark"); window.channelSettingsProof.show("agent-connectors","normal")')
+      await until(loaded(row, 'ink'))
+      await read('window.channelSettingsProof.updateBot()')
+      await click(pane() + ' [aria-label="Saved bots"] header button')
+      await until(loaded(row, 'flat'))
+      assert.equal(await read('document.querySelector(' + JSON.stringify(row + ' strong') + ').textContent'), '旅行手记')
+      await capture('directory-dark-wide')
+      win.setContentSize(520, 980)
+      await read('window.channelSettingsProof.theme("light")')
+      await until('innerWidth===520')
+      await capture('directory-light-narrow')
+      await show('lark', 'normal', true)
+      await until(loaded(pane() + ' [data-connection="feishu-complete"]', 'flat'))
+      await capture('platform-light-narrow')
+      win.setContentSize(1380, 980)
+      await read('window.channelSettingsProof.theme("dark")')
+      await until('innerWidth===1380')
+      await capture('platform-dark-wide')
+      result.facts = await read('window.channelSettingsProof.facts()')
+      assert.equal(result.facts.calls.some(call => call.method === 'forbidden-write'), false)
+      result.passed = true
+      return
+    }
     if (mode === 'bot-filter') {
       const search = pane() + ' [aria-label="Find saved bots"]'
       const ids = () => read(`[...document.querySelectorAll(${JSON.stringify(pane() + ' .connector-bot-list [data-connection]')})].map(node => node.dataset.connection)`)
@@ -153,7 +188,7 @@ app.whenReady().then(async () => {
     result.facts = await read('window.channelSettingsProof.facts()')
     assert.deepEqual(result.facts.errors, [])
     assert.equal(result.facts.draft, 'Keep this original conversation draft.')
-    const readMethods = new Set(['hosting-target', 'connection.owner.inspect', 'connection.service.get', 'connection.service.inspect', 'connection.ls', 'connection.inspect', 'connection.enrollment.ls', 'connection.setup.ls', 'connection.profile.ls', 'connection.metadata.ls', 'scratch.listTopics', 'scratch.readTopic', 'mote-preferences.read', 'space.mote.chat.inspect', 'space.mote.connection.ls'])
+    const readMethods = new Set(['hosting-target', 'connection.owner.inspect', 'connection.service.get', 'connection.service.inspect', 'connection.ls', 'connection.profile.get', 'connection.inspect', 'connection.enrollment.ls', 'connection.setup.ls', 'connection.profile.ls', 'connection.metadata.ls', 'scratch.listTopics', 'scratch.readTopic', 'mote-preferences.read', 'space.mote.chat.inspect', 'space.mote.connection.ls'])
     assert.ok(result.facts.calls.length > 0)
     assert.deepEqual(result.facts.calls.filter(call => !readMethods.has(call.method)), [], 'Native visual actions make only the exact original reads, with zero platform or credential writes')
     assert.ok(result.facts.calls.some(call => call.method === 'mote-preferences.read' && call.owner?.runtimeId === 'preview-bot-host-runtime'))

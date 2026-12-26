@@ -15,7 +15,7 @@ let f: Awaited<ReturnType<typeof moteBotUi>> | undefined
 let facts: Record<string, unknown> = {}
 afterEach(async () => {
   try {
-    if (f && process.env.AGENTMUX_BOT_LIBRARY_ARTIFACTS) {
+    if (f && facts.requestedConnectionId && process.env.AGENTMUX_BOT_LIBRARY_ARTIFACTS) {
       const directory = resolve(process.env.AGENTMUX_BOT_LIBRARY_ARTIFACTS)
       await mkdir(directory, { recursive: true })
       await writeFile(resolve(directory, 'facts.json'), JSON.stringify({ ...facts, scope: 'Actual Settings through registered Main IPC, Unix Core and original File/CAS owner. Hosting route, network and image/DOM leaves are controlled; no live platform or Host-startup qualification.',
@@ -182,3 +182,36 @@ it('distinguishes the same App ID by service instance and keeps single, unavaila
     expect(onManage).toHaveBeenCalledTimes(1)
   } finally { await act(async () => root.unmount()); host.remove() }
 })
+
+it('shows the current bot name and image in both Settings lists via original IPC, Core, Host and the SDK', async () => {
+  f = await moteBotUi({ hostId: 'local' })
+  const { credentialRef } = await f.connections.secrets.store({ operationId: 'display-only-credential', secret: 'fixture-bot-secret' })
+  const connection: ConnectionConfig = { connectionId: firstId, adapterId: 'feishu', application: application(firstId),
+    label: 'Saved alias', enabled: true, credentialRef }
+  await f.client.call('connection.configure', { operationId: 'display-original-save', expectedRevision: null, connection })
+  expect((await f.client.call('connection.service.get', {})).enabled).toBe(false)
+  await f.renderSettings({ section: 'agent-connectors' })
+  const directory = '[data-connector-instance="' + firstId + '"]'
+  const checkRow = (selector: string) => {
+    const row = f!.container.querySelector(selector)
+    expect(row?.querySelector('strong')?.textContent).toBe('Online bot')
+    expect(row?.textContent).toContain('Saved as Saved alias')
+    expect(row?.textContent).toContain(connection.application.appId)
+    expect(row?.querySelector('img')?.src).toBe('https://images.example.invalid/online.png')
+  }
+  await ready(() => checkRow(directory))
+  expect(f.calls.map(c => c.url)).toEqual(['https://open.feishu.cn/open-apis/bot/v3/info'])
+  const click = async (selector: string) => act(async () => f!.container.querySelector<HTMLButtonElement>(selector)!.click())
+  await click('[data-connector-type="lark"]')
+  const card = '[data-connection="' + firstId + '"]'
+  await ready(() => checkRow(card))
+  expect(f.connectionCalls.mock.calls.filter(([m]) => m === 'connection.profile.get')).toEqual(
+    Array(2).fill(['connection.profile.get', { connectionId: firstId, expectedConnectionRevision: 1, view: 'identity' }, f.hostingTarget]))
+  expect(f.calls.map(c => c.url)).toEqual(Array(2).fill('https://open.feishu.cn/open-apis/bot/v3/info'))
+  await click(card + ' button')
+  await ready(() => expect(f!.container.querySelector('[data-connection-editor]')?.textContent).toContain(connection.application.appId))
+  expect((await f.client.call('connection.ls', {})).connections[0]).toMatchObject({ revision: 1, config: connection })
+  expect(writes()).toEqual([])
+  expect(f.saves).not.toHaveBeenCalled()
+  expect(f.creationCount).toBe(0)
+}, 30000)

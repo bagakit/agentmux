@@ -135,3 +135,20 @@ it('retires old write RPCs and CLI commands while keeping independent saved conn
   expect((await f.sdk.call('connection.ls', {})).connections).toHaveLength(1)
   expect(f.calls).toHaveLength(0)
 }, 30000)
+
+it('limits directory reads to the original bot through both the SDK and the installed CLI', async () => {
+  const f = await fixture()
+  const request = { connectionId: f.config.connectionId, expectedConnectionRevision: 1, view: 'identity' } as const
+  const online = await f.sdk.call('connection.profile.get', request)
+  expect(online).toMatchObject({
+    connectionId: request.connectionId, connectionRevision: 1, application: f.config.application,
+    state: 'observed', botId: 'native-bot', profile: { name: 'Online name', avatarUrl: 'https://images.example.invalid/online.png' },
+    metadata: null, onlineVersionId: null, version: null
+  })
+  expect(online.creator).toBeUndefined()
+  expect(result(await f.cli(['get', '--connection', request.connectionId, '--revision', '1', '--identity-only']))).toEqual(online)
+  expect(f.calls.map(call => [call.method, call.url])).toEqual(Array(2).fill(['GET', 'https://open.feishu.cn/open-apis/bot/v3/info']))
+  expect(await f.sdk.call('connection.profile.get', { ...request, expectedConnectionRevision: 2 }))
+    .toMatchObject({ state: 'unknown', reason: 'connection-revised', profile: null })
+  expect(f.calls).toHaveLength(2)
+}, 30000)

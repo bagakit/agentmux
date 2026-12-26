@@ -19,7 +19,7 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
     const message = { id, channel_id: discordRoomId, guild_id: '500', type: 0, content, timestamp: new Date(Number(id)).toISOString(), author: { id: discordUserId, username: 'original-user', global_name: 'Original person', avatar: 'native_avatar' }, mentions: [{ id: discordBotId }], attachments: [], embeds: [], ...observation }
     history.set(id, message); return message
   }
-  let channelName = 'Original channel', applicationId = '100'
+  let channelName = 'Original channel', applicationId = '100', botAvatar: string | null = null
   const nativeComponents = (value: unknown): unknown => { let id = 0; const assign = (item: unknown): unknown => Array.isArray(item) ? item.map(assign) : item && typeof item === 'object' ? { ...(typeof (item as { type?: unknown }).type === 'number' ? { id: ++id } : {}), ...Object.fromEntries(Object.entries(item).map(([key, child]) => [key, assign(child)])) } : item; return assign(value) }
   const boundedComponents = (value: unknown): boolean => {
     let count = 0, characters = 0
@@ -57,7 +57,7 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
     let status = 200, result: unknown
     if (path === '/oauth2/applications/@me') {
       status = identityHttpStatus
-      result = status === 200 ? { id: applicationId, name: 'Application', flags: 524288, bot: { id: discordBotId, username: 'Original bot', avatar: null } }
+      result = status === 200 ? { id: applicationId, name: 'Application', flags: 524288, bot: { id: discordBotId, username: 'Original bot', avatar: botAvatar } }
         : { code: 0, message: 'Unauthorized' }
     }
     else if (path.startsWith('/interactions/') && path.endsWith('/callback')) { if (dropCallback) { dropCallback = false; request.socket.destroy(); return } status = 204 }
@@ -140,6 +140,7 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
     get pausedConnections() { return paused.size },
     disconnect(code = 4000) { pauseHello = true; for (const socket of sockets) if (socket.readyState === 1) socket.close(code) },
     resumeGateway() { pauseHello = false; for (const socket of paused) if (socket.readyState === 1) socket.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } })); paused.clear() },
+    changeBotAvatar(avatar: string | null) { botAvatar = avatar },
     changeApplication(id: string) { applicationId = id },
     setIdentityHttpStatus(status: number) { identityHttpStatus = status },
     setGatewayHttpStatus(status: number) { gatewayHttpStatus = status },

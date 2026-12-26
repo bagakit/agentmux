@@ -462,3 +462,135 @@ it.each([
   expect(save).not.toHaveBeenCalled()
   expect(context.mock.calls.some(([method]) => ['context.collect', 'context.source', 'context.discover', 'context.subscribe'].includes(method))).toBe(false)
 })
+
+function liveBot(id: string): ConnectionRecord {
+  const record = bot(id)
+  return { ...record, config: { ...record.config, enabled: true, label: 'Local ' + id },
+    observation: { ...record.observation, transport: { state: 'ready' }, intake: { state: 'ready' } } }
+}
+
+function online(record: ConnectionRecord, name?: string, avatarUrl?: string) {
+  return { connectionId: record.config.connectionId, application: record.config.application, connectionRevision: record.revision,
+    state: 'observed' as const, profile: { ...(name && { name }), ...(avatarUrl && { avatarUrl }) },
+    language: null, botId: 'native-' + record.config.connectionId, version: null, metadata: null, onlineVersionId: null, reviewingVersionId: null }
+}
+
+it('refreshes identity independently of the saved alias, connection status and failed avatar decodes', async () => {
+  const target = { hostId: 'local', runtimeId: 'original' }, record = liveBot('primary'), url = 'https://cdn.example.invalid/new.png'
+  const row = () => dom.container.querySelector<HTMLElement>('[data-connector-instance="primary"]')!
+  const refresh = () => dom.click('[aria-label="Saved bots"] header button')
+  let result = online(record, 'Earlier bot', 'https://cdn.example.invalid/earlier.png')
+  const human = vi.spyOn(api.userContext, 'call')
+  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue(target)
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.ls') return { connections: [structuredClone(record), bot('paused')] }
+    if (method === 'connection.profile.get') return result
+    throw Error('Unexpected write or lookup')
+  })
+  await dom.render(<SettingsPanel initialSection="agent-connectors" onClose={() => {}} />)
+  expect(row().querySelector('strong')?.textContent).toBe('Earlier bot')
+  result = online(record, 'Updated bot', url)
+  await refresh()
+  expect(row().querySelector('strong')?.textContent).toBe('Updated bot')
+  expect(row().querySelector('img')?.src).toBe(url)
+  expect(row().textContent).toContain('Saved as Local primary')
+  expect(row().textContent).toContain('Connected · messages received')
+  await act(async () => { row().querySelector('img')!.dispatchEvent(new Event('error')) })
+  expect(row().querySelector('img[src="' + url + '"]')).toBeNull()
+  expect(row().firstElementChild).toBeTruthy()
+  expect(row().querySelector('strong')?.textContent).toBe('Updated bot')
+  await refresh()
+  expect(row().querySelector('img')?.src).toBe(url)
+  for (const term of ['updated BOT', 'local PRIMARY']) {
+    await searchFor('Find a connection', term)
+    expect(row()).toBeTruthy()
+    expect(dom.container.querySelector('[data-connector-instance="paused"]')).toBeNull()
+  }
+  expect(calls.mock.calls).toEqual(Array(3).fill([
+    ['connection.ls', {}, target], ['connection.profile.get', { connectionId: 'primary', expectedConnectionRevision: 1, view: 'identity' }, target]
+  ]).flat())
+  result = online(record, 'Latest bot')
+  await refresh()
+  expect(row().textContent).toContain('Earlier avatar')
+  expect(row().querySelector('img')?.src).toBe(url)
+  result = online(record, 'Wrong app', 'https://cdn.example.invalid/foreign.png')
+  result.application = { ...record.config.application, issuer: 'another-issuer' }
+  await refresh()
+  expect(row().textContent).toContain('Profile refresh failed')
+  expect(row().querySelector('strong')?.textContent).toBe('Latest bot')
+  expect(row().querySelector('img')?.src).toBe(url)
+  record.revision++
+  await refresh()
+  expect(row().querySelector('strong')?.textContent).toBe('Local primary')
+  expect(row().querySelector('img[src="' + url + '"]')).toBeNull()
+  result = online(record, 'Recovered bot', url)
+  await refresh()
+  expect(row().querySelector('strong')?.textContent).toBe('Recovered bot')
+  expect(row().textContent).not.toContain('Profile refresh failed')
+  expect(human).not.toHaveBeenCalled()
+})
+
+it('bounds reads to the active list and discards a late batch after a Host route changes', async () => {
+  const records = Array.from({ length: 16 }, (_, i) => liveBot('original-' + i))
+  let runtimeId = 'first'
+  const pending = Promise.withResolvers<void>()
+  vi.spyOn(api.connections, 'hostingTarget').mockImplementation(async () => ({ hostId: 'local', runtimeId }))
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async (method, params, target) => {
+    if (method === 'connection.ls') return { connections: runtimeId === 'first' ? records : records.slice(0, 1) }
+    if (method !== 'connection.profile.get') throw Error('Unexpected operation')
+    const record = records.find(item => item.config.connectionId === (params as { connectionId: string }).connectionId)!
+    if (target?.runtimeId === 'first') await pending.promise
+    return online(record, 'Bot on ' + target?.runtimeId)
+  })
+  await dom.render(<SettingsPanel initialSection="agent-connectors" onClose={() => {}} />)
+  const rows = () => dom.container.querySelectorAll('[data-connector-instance]')
+  expect(rows()).toHaveLength(16)
+  expect(calls.mock.calls.filter(([method]) => method === 'connection.profile.get')).toHaveLength(4)
+  runtimeId = 'second'
+  await dom.click('[aria-label="Saved bots"] header button')
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]?.textContent).toContain('Bot on second')
+  await act(async () => pending.resolve())
+  expect(rows()[0]?.textContent).toContain('Bot on second')
+  expect(calls.mock.calls.filter(([method]) => method === 'connection.profile.get')).toHaveLength(5)
+})
+
+it('checks only the current saved bots when returning to a platform, and filters titles and aliases locally', async () => {
+  const hostingTarget = { hostId: 'remote', runtimeId: 'original' }
+  const records = [liveBot('primary'), liveBot('other')]
+  const render = (active: boolean) => dom.render(<ExternalConnectionsSettings active={active} hostingTarget={hostingTarget} />)
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async (method, params) => {
+    if (method === 'connection.ls') return { connections: structuredClone(records) }
+    if (method !== 'connection.profile.get') throw Error('Unexpected operation')
+    const record = records.find(item => item.config.connectionId === (params as { connectionId: string }).connectionId)!
+    return online(record, 'Public ' + record.config.connectionId)
+  })
+  const observed = () => calls.mock.calls.filter(([method]) => method === 'connection.profile.get').map(([, input]) => input)
+  await render(true)
+  for (const term of ['public PRIMARY', 'Local primary', '']) {
+    await searchFor('Find saved bots', term)
+    expect(dom.container.querySelector('[data-connection="primary"] strong')?.textContent).toBe('Public primary')
+    expect(!!dom.container.querySelector('[data-connection="other"]')).toBe(!term)
+  }
+  await render(false)
+  expect(observed()).toHaveLength(2)
+  records.pop()
+  await render(true)
+  expect(observed().slice(2)).toEqual([{ connectionId: 'primary', expectedConnectionRevision: 1, view: 'identity' }])
+})
+
+it('opens the exact application without reading unrelated profiles behind the editor', async () => {
+  const hostingTarget = { hostId: 'remote', runtimeId: 'original' }
+  const original = liveBot('primary'), { connectionId, adapterId, application } = original.config
+  useAppStore.setState({ manualConnectionIntents: {} })
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.ls') return { connections: [original, liveBot('unrelated')] }
+    throw Error('Unavailable')
+  })
+  await dom.render(<ExternalConnectionsSettings active hostingTarget={hostingTarget} navigationRequest={{
+    section: 'lark', botOrigin: { hostingTarget, connection: { connectionId, adapterId, application } }
+  }} />)
+  expect(dom.container.querySelector('[data-connection-editor]')?.textContent).toContain(application.appId)
+  expect(calls.mock.calls.some(([method, params]) => method === 'connection.profile.get' &&
+    (params as { connectionId: string }).connectionId === 'unrelated')).toBe(false)
+})

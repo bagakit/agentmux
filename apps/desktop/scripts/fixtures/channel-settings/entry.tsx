@@ -12,12 +12,14 @@ import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
 import { moteConnectionTarget } from '../../../src/renderer/src/lib/mote-connection-default'
-import { mountThemeRuntime } from '@agentmux/client-ui/theme'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { applyConfigEdit } from '../../../src/shared/config-edit'
 import '../../../src/renderer/src/styles/index.css'
 
 type Scenario = 'normal' | 'empty' | 'host-unavailable' | 'service-unavailable'
-type Channel = 'lark' | 'discord'
+type Channel = 'lark' | 'discord' | 'agent-connectors'
+const profiles = new URLSearchParams(location.search).get('mode') === 'bot-profiles'
+let updated = false
 const controls = new URLSearchParams(location.search).get('mode') === 'platform-controls'
 const owner: ConnectionHostingTarget = { hostId: 'local', runtimeId: 'preview-bot-host-runtime' }
 const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: (new URL('file:///').pathname + "preview/motes"), name: 'Motes', kind: 'folder' as const }
@@ -46,7 +48,7 @@ Object.assign(window, { channelSettingsSetup: setup })
 const note = (method: string, input?: unknown, target?: ConnectionHostingTarget) => { calls.push({ method, ...(input === undefined ? {} : { input: structuredClone(input) }), ...(target ? { owner: { ...target } } : {}) }) }
 const refuseWrite = async () => { note('forbidden-write'); throw Error('This visual preview never submits a platform or credential write.') }
 const base = await api.config.get()
-let config: AppConfig = { ...base, hosts: [{ id: 'preview-build-host', kind: 'ssh', label: 'Build server', hostname: 'build.invalid' }], workspaces: [workspace], startup: { ...base.startup, skipAgentAvailabilityCheckWait: true } }
+let config: AppConfig = { ...base, hosts: [{ id: 'local', kind: 'local', label: 'This device' }, { id: 'preview-build-host', kind: 'ssh', label: 'Build server', hostname: 'build.invalid' }], workspaces: [workspace], startup: { ...base.startup, skipAgentAvailabilityCheckWait: true } }
 const initialConfig = structuredClone(config)
 const serviceStates = new Map<string, ConnectionServiceState>(), serviceOperations = new Map<string, ConnectionServiceOperation>()
 // Bootstrap the same empty presentation shell as the manual-owner fixture. The
@@ -83,7 +85,7 @@ api.connections.hostingTarget = async (hostId = 'local') => {
 api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
   note(method, input, target)
   if (!target || target.hostId !== owner.hostId || target.runtimeId !== owner.runtimeId) throw Error('The original preview hosting target is required.')
-  const visible = scenario === 'empty' ? [] : records
+  const visible = scenario === 'empty' ? [] : profiles && channel === 'agent-connectors' ? records.slice(0, 1) : records
   const p = input as Record<string, unknown>
   const record = visible.find(item => item.config.connectionId === p.connectionId)
   let result: unknown
@@ -116,6 +118,13 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
   }
   else if (method === 'connection.enrollment.ls') result = { operations: [], next: null, capabilities: [] }
   else if (method === 'connection.setup.ls') result = { operations: [], next: null, support: null }
+  else if (method === 'connection.profile.get' && record && p.view === 'identity' && p.expectedConnectionRevision === record.revision) {
+    const full = profiles && record.config.connectionId === 'feishu-complete'
+    const name = full && updated ? '旅行手记' : record.config.label
+    const avatarUrl = full ? 'https://bot.example.invalid/' + (updated ? 'flat' : 'ink') + '.png' : undefined
+    result = { connectionId: record.config.connectionId, connectionRevision: record.revision, application: record.config.application,
+      language: null, state: 'observed', profile: { name, avatarUrl }, botId: 'preview-bot', metadata: null, version: null, onlineVersionId: null, reviewingVersionId: null }
+  }
   else if (method === 'connection.profile.ls') result = { operations: [], next: null }
   else if (method === 'connection.metadata.ls' && record) result = { connectionId: record.config.connectionId, connectionRevision: record.revision, application: record.config.application, entries: [], next: null }
   else throw Error('The controlled Settings preview does not perform ' + method)
@@ -155,6 +164,8 @@ const render = () => root.render(<div data-channel-settings-scene={sceneKey()}><
 }}><SettingsPanel key={epoch} initialSection={channel} visible onClose={() => { note('close-settings') }} /></SettingsNavigation.Provider></DesktopClientUiProvider></div>)
 const proof = {
   ready: false, calls, errors, owner, topics: topics.map(topic => ({ id: topic.id, title: topic.title })),
+  updateBot() { updated = true },
+  theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) },
   show(nextChannel: Channel, nextScenario: Scenario) {
     channel = nextChannel; scenario = nextScenario; epoch++
     if (controls) { config = structuredClone(initialConfig); serviceStates.clear(); serviceOperations.clear() }

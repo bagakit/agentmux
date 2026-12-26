@@ -61,3 +61,13 @@ it('preserves qualified creator identity when bot and unrelated application prof
   const f = fixture({ bot: { code: 0, bot: {} }, app: { code: 0, data: { app: { app_id: app, creator_id: 'creator-open-id', description: { malformed: true } } } } })
   expect(await f.adapter.profile.get(feishuConfig, 1, credential)).toMatchObject({ state: 'observed', creator: { idType: 'open_id', userId: 'creator-open-id' }, profile: null, metadata: null, reason: 'online-unconfirmed' })
 })
+
+it.each([
+  [{ app_name: 'New title', avatar_url: 'http://unsafe.invalid/bot' }, { name: 'New title' }],
+  [{ app_name: '', avatar_url: 'https://cdn.example.invalid/icon' }, { avatarUrl: 'https://cdn.example.invalid/icon' }]
+])('keeps independently observed display fields without looking up application versions: %j', async (fields, expected) => {
+  const f = fixture({ bot: { code: 0, bot: { open_id: 'verified-bot', ...fields } } })
+  const result = await f.adapter.profile.get(feishuConfig, 1, credential, undefined, 'identity')
+  expect(result.profile).toEqual(expected)
+  expect(f.calls).toHaveLength(1)
+})

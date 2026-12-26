@@ -12,7 +12,7 @@ import { createPublicationConversationPort } from '../src/core-conversation-port
 import { createBuiltinConnectionAdapters } from '../src/agent/index.js'
 import { context } from './fixtures/room-binding.js'
 import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
-import { discordTransport, discordConfig, discordRoomId } from './fixtures/discord.js'
+import { discordTransport, discordConfig, discordRoomId, discordBotId } from './fixtures/discord.js'
 import { discordConnectProxy, loopbackCertificate } from './fixtures/discord-connect-proxy.js'
 import { connectionProxy } from '../../../apps/host/src/connection-egress.js'
 import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
@@ -1111,3 +1111,17 @@ it.each([{ multipart: false, withdrawn: false }, { multipart: true, withdrawn: f
   expect((await f.services.ingress!.inspect({ ingressId: ingress.ingressId })).questionReceipt).toEqual(originalReceipt)
   expect(send).toHaveBeenCalledOnce(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 45_000)
+
+it('refreshes the bot name and avatar from the exact native app independently of actor profiles', async () => {
+  const wire = await discordTransport(), adapter = new DiscordAdapter({ http: wire.http })
+  cleanup.push(wire.close, () => adapter.close())
+  wire.changeBotAvatar('bot_icon')
+  const read = () => adapter.profile.get(discordConfig, 3, 'fixture-bot-token', undefined, 'identity')
+  expect(await read()).toMatchObject({
+    state: 'observed', connectionRevision: 3, botId: discordBotId,
+    profile: { name: 'Original bot', avatarUrl: 'https://cdn.discordapp.com/avatars/200/bot_icon.png?size=128' }
+  })
+  wire.changeApplication('999')
+  await expect(read()).rejects.toThrow()
+  expect(wire.calls.map(call => call.path)).toEqual(['/oauth2/applications/@me', '/oauth2/applications/@me'])
+})
