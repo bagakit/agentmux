@@ -77,9 +77,17 @@ async function fixture(providerId: 'claude' | 'codex') {
     const input = withInteractionOperation(h.client, { agentSessionId: id, expectedRun: { runId: `run-${id}` },
       response: { kind: 'permission' as const, requestId: receiptId, decision: { outcome: 'selected' as const, optionId: 'allow-once' } } })
     await rpc.call('agent.interaction.respond', input)
-    await expect.poll(() => { const current = request(); return current?.kind === 'permission' && current.permissionHook?.closed }).toBe('decision-returned')
-    const { receipt: operation } = await rpc.call('agent.interaction.inspect', { agentSessionId: id, operationId: input.operationId })
-    expect(operation).toMatchObject({ operationId: input.operationId })
+    const inspect = async () => (await rpc.call('agent.interaction.inspect', { agentSessionId: id, operationId: input.operationId })).receipt
+    // The native plugin can complete the invocation before RPC returns. Its exact
+    // operation retains both delivery and completion after the live card retires.
+    await expect.poll(async () => {
+      const current = request()
+      return current?.kind === 'permission' && current.permissionHook?.receiptId === receiptId
+        ? current.permissionHook.closed === 'decision-returned'
+        : (await inspect())?.nativeCompleted?.source === 'native-hook'
+    }).toBe(true)
+    const operation = await inspect()
+    expect(operation).toMatchObject({ operationId: input.operationId, delivery: 'hook-written', expectedRequest: { id: receiptId } })
     const cliOperation = await cli(['agent','interaction','inspect'], { agentSessionId: id, operationId: input.operationId })
     expect(cliOperation.receipt).toEqual(operation)
     expect((await fresh().readMetadata(id))!.interactionOperations?.[input.operationId]).toEqual(operation)
@@ -97,6 +105,13 @@ async function captured(read: (input: ConversationTimelineReadInput) => Promise<
     expect(page).toMatchObject({ hostId: 'local', sourceHostId: 'local', agentSessionId: input.agentSessionId })
     const result = consumeConversationWindowPage(page, pending)
     if (result.kind === 'complete') {
+      const opening = result.snapshot.coverage.find(source => source.source.kind === 'captured')?.gaps
+        .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (opening?.continuation) {
+        cursor = opening.continuation
+        pending = undefined
+        continue
+      }
       const projection = projectConversationWindow(result.snapshot)
       expect(projection.captured.items.length, 'nonempty original captured records').toBeGreaterThan(0)
       return projection.captured.items
