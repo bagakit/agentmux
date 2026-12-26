@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -40,6 +41,17 @@ it('reads only the original Codex response clocks through the compiled history C
       row(350, 'event_msg', { type: 'task_complete', turn_id: turn, time_to_first_token_ms: 40, duration_ms: 350 })
     ].map((record, ordinal) => JSON.stringify({ ...record, ordinal }) + '\n').join('')
     await writeFile(f.transcript, transcript)
+    const logs = new DatabaseSync(join(f.root, 'logs_2.sqlite'))
+    try {
+      logs.exec(`CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, target TEXT, feedback_log_body TEXT);
+        CREATE INDEX idx_logs_thread_id_ts ON logs(thread_id, ts DESC, ts_nanos DESC, id DESC)`)
+      const add = logs.prepare('INSERT INTO logs(ts,ts_nanos,thread_id,target,feedback_log_body) VALUES (?,?,?,?,?)')
+      const scope = `session_loop{thread_id=${thread}}:turn{thread.id=${thread} turn.id=${turn}}:run_turn{conversation.id=${thread} turn.id=${turn}}:` +
+        `run_sampling_request{turn_id=${turn} model=test cwd=private}:handle_response_stream_error{request=original}: retrying response stream turn_id=${turn} request=original `
+      for (const [at, reason] of [[23, 'stream'], [137, 'stream'], [248, 'request_timeout']] as const)
+        add.run(turnStartedAt / 1000, at * 1e6, thread, 'codex_core::responses_retry',
+          scope + `retries=1 max_retries=5 delay=200ms error_kind="${reason}"`)
+    } finally { logs.close() }
     const store = await readFile(f.storePath)
     const key = codexTimingKey(thread, turn, response)!
     reportDecodeTiming(key, 45, 68)
@@ -61,6 +73,13 @@ it('reads only the original Codex response clocks through the compiled history C
     ] })
     expect(full.stdout).not.toContain('private-')
     expect(full.stdout).not.toContain(key)
+    const withRetries = await run('native', '--timing-retries')
+    expect(withRetries.code, withRetries.stderr).toBe(0)
+    expect(JSON.parse(withRetries.stdout).result.turnTiming.responses).toEqual([
+      { ...page.result.turnTiming.responses[0], responseRetries: 1 },
+      { ...latest, responseRetries: 2, requestTimeoutRetries: 1 }
+    ])
+    expect(withRetries.stdout).not.toContain('private-')
     const original = await run('native')
     expect(original.code, original.stderr).toBe(0)
     const basic = JSON.parse(original.stdout).result.turnTiming

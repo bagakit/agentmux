@@ -138,6 +138,17 @@ it('rejects unsafe wire clocks and prevents ordinary history side effects on uns
   expect(client.sessionHistoryPage).not.toHaveBeenCalled()
 })
 
+it('keeps observed retries inside the requested receipt tail and isolates old wire contracts', async () => {
+  stub([{ at: epoch + 12, kind: 'retry', timedOut: true }, { at: epoch + 66, kind: 'retry', timedOut: false }])
+  const page = await observe(timeline, 1)
+  const last = parseTurnTiming(page, 1, 'retries').responses[0]!
+  expect(last).toMatchObject({ ordinal: 2, responseRetries: 1 })
+  expect(last).not.toHaveProperty('requestTimeoutRetries')
+  for (const mode of [false, true]) expect(() => parseTurnTiming(page, 1, mode)).toThrow()
+  for (const bad of [{ requestTimeoutRetries: 2 }, { responseRetries: 0 }, { responseRetries: 1.1 }, { requestTimeoutRetries: -1 }])
+    expect(() => parseTurnTiming({ ...page, responses: [{ ...last, ...bad }] }, 1, 'retries')).toThrow()
+})
+
 it('selects optional timing fields before the page budget and keeps legacy responses stable', async () => {
   const agentSessionId = 'original', hostId = 'local', providerId = 'codex'
   const input = { hostId, agentSessionId, source: 'native', kind: 'turn-timing', maxBytes: 4096 } as const

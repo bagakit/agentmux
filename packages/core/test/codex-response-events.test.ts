@@ -40,6 +40,25 @@ function fixture() {
 }
 const read = () => readCodexResponseEvents(path, thread, [window]).events.get(turnId)
 
+it('joins only scoped scheduled retries and rejects conflicting or unrelated evidence', () => {
+  using f = fixture()
+  const target = 'codex_core::responses_retry'
+  const retry = scope + `:run_sampling_request{turn_id=${turnId} model=test cwd=private}:handle_response_stream_error{request=original}: ` +
+    `retrying response stream turn_id=${turnId} request=original retries=2 max_retries=5 delay=383ms error_kind="request_timeout"`
+  f.record(12, target, retry)
+  f.record(30, target, retry.replace('request_timeout', 'stream'))
+  f.record(31, target, retry.replace('request=original}', 'request=foreign}'))
+  f.record(32, target, retry.replace('retries=2', 'retries=6'))
+  f.record(33, target, retry.replace('request_timeout', 'unknown'))
+  f.record(34, target, retry.replace('turn_id=' + turnId, 'turn_id=foreign'))
+  f.record(35, session, retry)
+  f.record(36, target, retry, 'foreign')
+  f.record(37, target, 'x'.repeat(4097))
+  f.record(38, session, preparation)
+  expect(read()).toEqual([{ at: start + 12, kind: 'retry', timedOut: true },
+    { at: start + 30, kind: 'retry', timedOut: false }, { at: start + 38, kind: 'prepare', resumedMs: 1.034 }])
+})
+
 it('reads only the original thread and turn, in native time order including nanoseconds and window edges', () => {
   using f = fixture()
   f.record(99, tools, toolCall)

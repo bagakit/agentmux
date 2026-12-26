@@ -1,5 +1,5 @@
 import { fixtureDay } from '../helpers/fixture-values.js'
-import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { vi, expect } from 'vitest'
@@ -10,7 +10,8 @@ import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 export async function historyReaderFixture(native = false, retired = false, body = 'Original task 中', managedCaller = false,
   provider: 'claude' | 'codex' = 'claude') {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-context-'))
-  const transcript = join(root, 'original.jsonl'), storePath = join(root, 'sessions.json')
+  if (provider === 'codex') await mkdir(join(root, 'sessions'))
+  const transcript = join(root, provider === 'codex' ? 'sessions/rollout-original.jsonl' : 'original.jsonl'), storePath = join(root, 'sessions.json')
   const nativeRows = ['older-native', 'newer-native'].map((id, index) => ({ sessionId: 'original-native', uuid: id,
     parentUuid: index ? 'older-native' : null, type: 'user', timestamp: `${fixtureDay(1)}T00:0${index}:00Z`,
     message: { role: 'user', content: index ? body : 'Older original native work' } }))
