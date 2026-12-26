@@ -133,7 +133,9 @@ try {
     const observed = JSON.parse(await readFile(join(candidate, 'main-build-observation.json'), 'utf8'))
     assert.equal(Object.keys(observed).length, 1, 'Actual original Host entry must be consumed once')
     assert.ok(Object.keys(observed)[0].endsWith('/apps/host/src/index.ts'))
-    return { entry: sha(await readFile(host)), transformed: observed, compiled: sha(await readFile(join(mainOutput, 'agentmux-host.js'))) }
+    const consumers = JSON.parse(await readFile(join(candidate, 'host-consumers.json'), 'utf8'))
+    assert.ok(consumers.length > 0, 'Exercise lazy consumers with live imports from the original Host')
+    return { entry: sha(await readFile(host)), transformed: observed, compiled: sha(await readFile(join(mainOutput, 'host-program.mjs'))), consumers }
   }
   receipt.mainOriginal = await buildMain('main-original')
   await copyDirectoryContents(mainOutput, join(snapshots, 'main-original'))
@@ -172,6 +174,14 @@ await import('@agentmux/demand');`, appResources)
     assert.equal(result?.code, 1); assert.ok(result.stderr.includes(message)); assert.ok(!result.stderr.includes('ERR_MODULE_NOT_FOUND'))
   }
   await consumeHost('copied-original-host', hostNeedle)
+  // Link each real late consumer in a fresh module graph. The Store guard
+  // should run only after Node has resolved all named imports in the cycle.
+  for (const [i, file] of receipt.mainOriginal.consumers.entries()) {
+    const entry = join(appResources, 'out/main', file)
+    await assert.rejects(command('copied-host-consumer-' + i, process.execPath, [entry], temporary,
+      { env: { PATH: process.env.PATH, NODE_PATH: '' } }),
+    error => error.code === 1 && error.stderr.includes(hostNeedle))
+  }
   await restore(mainOutput, join(snapshots, 'main-changed'))
   await copyRuntimeFiles(payload.copies.filter(item => item.target === 'out'), appResources)
   const changedHost = (await inspectRuntimeApplicationPayload(candidate)).generated.filter(item => item.target.startsWith('out/main/'))
@@ -190,7 +200,7 @@ await import('@agentmux/demand');`, appResources)
   receipt.gitCopiedChanged = await consumeGit('copied-changed-git', 'github.com/example/repo-payload-probe')
   for (const kind of ['host', 'git', 'renderer', 'foreign', 'current']) receipt.cases.push({ kind, result: await scenario(kind) })
   const mutants = [
-    { name: 'omit-main-host', file: 'runtime-application-payload.mjs', from: "if (!excluded(item.target)) leaves.set(item.target,", to: "if (item.target !== 'out/main/host-program.mjs' && !excluded(item.target)) leaves.set(item.target,", kind: 'host' },
+    { name: 'omit-main-host', file: 'runtime-application-payload.mjs', from: "if (excluded(target)) return", to: "if (target === 'out/main/host-program.mjs' || excluded(target)) return", kind: 'host' },
     { name: 'omit-workspace', file: 'runtime-application-payload.mjs', from: "['@agentmux/git', '@agentmux/capsule'", to: "['@agentmux/capsule'", kind: 'git' },
     { name: 'include-renderer', file: 'runtime-application-payload.mjs', from: "path === 'out/renderer' || path.startsWith('out/renderer/') ||", to: '', kind: 'renderer' },
     { name: 'include-foreign-native', file: 'update-identity.mjs', from: "[join(runtimeRelative, `${process.platform}-${process.arch}`)]", to: '[runtimeRelative]', kind: 'foreign' }

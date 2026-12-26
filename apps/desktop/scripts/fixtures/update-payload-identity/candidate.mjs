@@ -54,7 +54,12 @@ export async function prepareCandidate(repository, candidate) {
   const host = join(candidate, 'apps/host/src/index.ts'), observations = join(candidate, 'main-build-observation.json')
   await writeFile(join(candidate, 'apps/desktop/payload-proof.config.mjs'), `import actual from './electron.vite.config.ts';
 import {createHash} from 'node:crypto';import{writeFile}from'node:fs/promises';
-const seen={};const observe={name:'payload-original-host-source',transform(code,id){if(id===${JSON.stringify(host)})seen[id]=createHash('sha256').update(code).digest('hex')},async closeBundle(){await writeFile(${JSON.stringify(observations)},JSON.stringify(seen))}};
+const seen={};const observe={name:'payload-original-host-source',transform(code,id){if(id===${JSON.stringify(host)})seen[id]=createHash('sha256').update(code).digest('hex')},
+async generateBundle(_,bundle){
+  const entry=Object.values(bundle).find(chunk=>chunk.facadeModuleId===${JSON.stringify(host)});
+  const consumers=entry.dynamicImports.filter(name=>bundle[name]?.imports.includes(entry.fileName));
+  await writeFile(${JSON.stringify(join(candidate, 'host-consumers.json'))},JSON.stringify(consumers))
+},async closeBundle(){await writeFile(${JSON.stringify(observations)},JSON.stringify(seen))}};
 export default {main:{...actual.main,plugins:[...(actual.main.plugins??[]),observe]}};\n`)
   return borrowed
 }

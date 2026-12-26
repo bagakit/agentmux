@@ -33,13 +33,25 @@ async function fixture(t, portable = false, size = 40) {
     graph.push('export { n as n' + i + ' } from "./nested/' + i + '.js"')
   }
   await put(join(coreDist, 'index.js'), 'export * from "./a b.js"\nexport {default as selected} from "@fixture/shared"\n' + graph.join('\n'))
-  await put(join(root, target), `
+  const program = portable ? target : 'out/main/host-program.mjs'
+  if (!portable) {
+    await put(join(root, target), "import './host-program.mjs'")
+    await put(join(root, 'out/main/chunks/consumer.js'), `
+      import { original, advance } from '../host-program.mjs'
+      export function read() { advance(); return original }
+    `)
+  }
+  await put(join(root, program), `
+    export let original = 0
+    export function advance() { original++ }
     import * as core from '@agentmux/core'
     import { identity } from '@agentmux/core/identity'
     import { fileURLToPath } from 'node:url'
     if (process.argv[2] === 'fail') throw new Error('Original Host failure')
     setImmediate(async () => {
       const later = await import(new URL('./nested/later.js', core.url))
+      ${portable ? '' : `const consumer = await import('./chunks/consumer.js')
+      if (consumer.read() !== 1 || original !== 1) throw Error('Lost live Host binding')`}
       console.log(JSON.stringify({same:core.identity === identity, url:fileURLToPath(core.url),
         selected:core.selected, count:Object.keys(core).length, reads:globalThis.reads, entry:process.argv[1], arg:process.argv[2], later:later.default}))
     })`)
@@ -50,7 +62,7 @@ async function fixture(t, portable = false, size = 40) {
       if (url.includes('/core/') && url.endsWith('.js')) globalThis.reads.push(url)
       return next(url, context)
     } })`)
-  const entry = join(root, target)
+  const entry = portable ? join(root, target) : undefined
   const copies = portable ? undefined : [{ target: selected, source: join(root, selected) }]
   const files = await hostStartupFiles({ entry, target, coreTarget, coreDist, copies })
   for (const f of files) await put(join(root, f.target), f.contents)
