@@ -1,3 +1,5 @@
+import { readFocusTitles } from './navigation/offline-focus'
+import { useOfflineReading } from './recovery/offline-reading'
 import type { MobileFocusRequest } from './conversation/use-mobile-interaction-controller'
 import { mobileMemberDraftScope, mobileMemberSelection } from './navigation/mobile-member-target'
 import { hasMobileTerminal } from './conversation/mobile-conversation-client'
@@ -205,7 +207,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     const fence = runtime?.ownerInstanceId ? { runtimeId: runtime.runtimeId, ownerInstanceId: runtime.ownerInstanceId } : undefined
     return client.forwardRpc(method, params, undefined, fence)
   }, [client, connected])
-  const [showSession, setShowSession] = useState(restoreWorkface || initialPrimary === 'topics' ? initial.current.presentation?.showSession ?? true : true)
+  const returningToFocus = initial.current.workface.panel !== 'terminal' && initial.current.presentation?.primary === 'focus' && !initial.current.presentation.showSession
+  const [showSession, setShowSession] = useState(restoreWorkface || returningToFocus || initialPrimary === 'topics' ? initial.current.presentation?.showSession ?? true : true)
   const [showGoalWork, setShowGoalWork] = useState(restoreWorkface && (initial.current.presentation?.showGoalWork ?? false))
   const [conversationToolsTarget, setConversationToolsTarget] = useState<HTMLDivElement | null>(null)
   const [conversationStatusTarget, setConversationStatusTarget] = useState<HTMLSpanElement | null>(null)
@@ -490,7 +493,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const [chatStartIssue, setChatStartIssue] = useState<string | null>(restoreWorkface && !initial.current.workface.selectedSessionId ? '已回到上次的位置，可以选择 Mote 或已有对话。' : null)
   const [chatStartDiagnostic, setChatStartDiagnostic] = useState<string>()
   const [chatStartRevision, retryChatStart] = useState(0)
-  const chatStartDone = useRef(restoreWorkface || initial.current.workface.selectedSessionId !== null || initial.current.presentation?.primary === 'topics')
+  const chatStartDone = useRef(restoreWorkface || returningToFocus || initial.current.workface.selectedSessionId !== null || initial.current.presentation?.primary === 'topics')
   const chatStartExpectedRevision = useRef(0)
   useEffect(() => {
     if (chatStartDone.current || !client?.forwardRpc || !connected || !canPersist || navigationRevision.current !== chatStartExpectedRevision.current) return
@@ -586,7 +589,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     ...(initial.current!.presentation?.goals || goalsContext.goalId !== null ? { goals: goalsContext } : {}),
     ...(initial.current!.presentation?.survey !== undefined || surveyContext.zoneId !== null ? { survey: surveyContext } : {}),
     ...(initial.current!.presentation?.spatial !== undefined || spatialContext.spaceId !== null ? { spatial: spatialContext } : {}),
-    identity: retainObjectReference(objectIdentity), profile: profileOpen && profileIdentity
+    identity: objectIdentity?.provisionalTitle && !objectIdentity.member && !objectIdentity.context && !objectIdentity.mote
+      ? null : retainObjectReference(objectIdentity), profile: profileOpen && profileIdentity
       ? { identity: retainObjectReference(profileIdentity)!, sourcePath: profileSourcePath } : retainedProfile
   } satisfies MobilePresentationRoute), [routePrimary, routeSession, routeGoal, retainTopics, topicsRoute, recentMoteSpaceId,
     moteView, moteDirectAgent, goalsContext, surveyContext, spatialContext, objectIdentity, profileOpen, profileIdentity, profileSourcePath, retainedProfile])
@@ -711,9 +715,12 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const attentionPaused = directoryVisible || focusVisible || !exposed || openingConversation
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, attentionPaused, focusShown)
   const provisionalTitle = identityRecipient === workface.selectedSessionId ? objectIdentity?.provisionalTitle : undefined
-  const publishedName = provisionalTitle && selected && conversationClient === client
+  const publishedName = (provisionalTitle || !objectIdentity) && selected && selected.agentSessionId === workface.selectedSessionId && conversationClient === client
     ? attention.names.get(agentLocationKey(selected.hostId, selected.agentSessionId)) : undefined
   const sessionTitle = publishedName ?? provisionalTitle ?? objectIdentity?.name ?? null
+  const unlabelled = !connected && !memberSelection && !sessionTitle && current.conversation && !!workface.selectedSessionId
+  const savedTitles = useOfflineReading('focus', 'directory', undefined, unlabelled)
+  const savedTitle = unlabelled && readFocusTitles(savedTitles).find(([id]) => id === workface.selectedSessionId)?.[1]
   const needsYou = attention.items
   const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null, selected?.hostId)
   const threadsVisible = current.threads
@@ -841,9 +848,9 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     : null
   // Root pages carry the needs-you count on the tab bar; drilled pages carry it on back.
   const backBadge = !rootPage && (attention.unconfirmed || needsYouElsewhere > 0)
-  const headerName = moteConversation && !threadDetail ? moteTitle : sessionTitle ?? selected?.providerId ?? '对话'
+  const headerName = moteConversation && !threadDetail ? moteTitle : sessionTitle ?? selected?.providerId ?? (savedTitle || (unlabelled ? '会话名待确认' : '对话'))
   const headerContext = moteConversation && !threadDetail ? null : objectIdentity?.mote ? moteTitle
-    : provisionalTitle && !publishedName ? '名称待确认'
+    : savedTitle ? '上次读取' : provisionalTitle && !publishedName ? '名称待确认'
     : objectIdentity?.project && objectIdentity.project !== headerName ? objectIdentity.project : null
   const sessionHeading = <>
     <MobileIdentity identity={objectIdentity ?? { name: sessionTitle ?? '对话', project: pageName }} session={selected} client={client} connected={connected} size={30} visible={exposed} />

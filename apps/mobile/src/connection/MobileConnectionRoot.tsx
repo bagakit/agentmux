@@ -11,6 +11,7 @@ import { prepareMobileApp } from './prepare-mobile-app'
 import { LoadFailure } from '../navigation/defer-mobile-surface'
 import type { MobileConnection } from '../conversation/use-hosted-conversation'
 import { DEVICE_WORKFACE_KEY, DeviceHostMismatchError, DeviceWorkfaceRecordChangedError, getDeviceWorkface } from '../recovery/device-workface'
+import { OfflineReadingScope, offlineReadingScope } from '../recovery/offline-reading'
 import { withDeviceStorageLock } from '../recovery/device-storage-lock'
 import { deviceRelayIdentity, existingDeviceRelayIdentity } from './relay-identity'
 import type { KeyPair } from '@agentmux/relay/e2ee'
@@ -62,6 +63,15 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
   const [returnIssue, setReturnIssue] = useState('')
   const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp'] | null>(null)
   const [moduleIssue, setModuleIssue] = useState<string | null>(null)
+  // A verified update waits for the first successful preparation. Retrying a
+  // download must not repeat the connection request or bypass the locked read.
+  const [handoff] = useState(() => {
+    type Module = Awaited<ReturnType<typeof prepareMobileApp>>
+    let ready!: (module: Module) => void
+    const prepared = new Promise<Module>(resolve => { ready = resolve })
+    return { prepared, ready }
+  })
+  const [readingScope, setReadingScope] = useState<string | null>(null)
   const [metadataPending, setMetadataPending] = useState(false)
   const cancelMetadata = useRef<(() => void) | null>(null)
   const binding = useRef<{ client: AgentMuxHostedClient; offer: string; hostId: string; key: KeyPair; state: MobileConnection['state']
@@ -87,14 +97,29 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
     return prepareReloadIdentity(original.key, original.offer, reloadRecordIdentity(original.hostId))
   }, [])
   const mobileWeb = useMobileWebObservation(client, !native && !deviceAccess, { assetsManaged: import.meta.env.MODE !== 'standalone' })
+  const build = mobileWeb.observation?.page.buildId
   useEffect(() => {
+    if (import.meta.env.MODE !== 'standalone' || !App || !build || !readingScope || connection.state !== 'connected' ||
+      location.protocol !== 'https:' || !('serviceWorker' in navigator)) return
+    const worker = new URL('../mobile-web/agentmux-offline.js', import.meta.url)
+    worker.searchParams.set('build', build)
+    // A host may deliberately serve online-only. Never block first read or pairing.
+    void navigator.serviceWorker.register(worker, { scope: '/' }).catch(() => {})
+  }, [App, build, readingScope, connection.state])
+  useEffect(() => {
+    if (moduleIssue !== null) return
     let current = true
-    void prepareMobileApp().then(module => { if (current) setApp(() => module.MobileApp) }, error => {
+    void prepareMobileApp().then(module => {
+      if (!current) return
+      setApp(() => module.MobileApp)
+      handoff.ready(module)
+    }, error => {
       if (current) setModuleIssue(error instanceof Error ? error.message : String(error))
     })
     return () => { current = false }
-  }, [])
+  }, [handoff, moduleIssue])
   useEffect(() => {
+    setReadingScope(null)
     setMetadataPending(false)
     const controller = new AbortController()
     const metadata = new AbortController()
@@ -181,8 +206,8 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
         if (updating && offer) keepOffer(offer)
         if (updating) {
           // The actual component must be ready before the synchronous locked first read.
-          const module = await prepareMobileApp().catch(() => null)
-          if (!module || controller.signal.aborted) return
+          const module = await handoff.prepared
+          if (controller.signal.aborted) return
           // All DeviceWorkface writers take this same cross-page lock. React's
           // first read is committed inside its synchronous transaction callback.
           await withDeviceStorageLock(() => {
@@ -197,6 +222,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
         const savedRuntime = pairedHost?.runtimeId
+        if (pairedHost && !updating && pinSourceCurrent()) setReadingScope(offlineReadingScope(pinRecord, pairedHost))
         const savedRoute = !deviceAccess && !updating && !pin && !offer && !!savedRuntime
         if (savedRoute && !pinSourceCurrent()) {
           manualRetryRequired = true
@@ -258,6 +284,8 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
           if (owned === value) {
             release?.()
             if (binding.current?.client === value) binding.current = null
+            setReadingScope(null)
+            clearTimeout(timer)
             checkBoundWorkface = undefined
             recheckBoundReader = undefined
             owned = undefined
@@ -345,6 +373,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
             return
           }
           if (event.type !== 'connection-state' || event.observationOrigin?.boundary !== 'consumer-core') return
+          clearTimeout(timer)
           const detail = event.diagnostic ? { diagnostic: `${event.diagnostic.code}: ${event.diagnostic.message}` } : {}
           observation = event.state === 'restored'
             ? { state: 'connected', message: '已连接 Mac', ...(event.diagnostic ? { issue: '部分状态仍待确认，当前连接可以继续使用。', ...detail } : {}) }
@@ -354,18 +383,29 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
         })
         if (!deviceAccess) {
           checkBoundWorkface = () => { if (owned === value && !matchesWorkface()) retireChangedWorkface() }
-          recheckBoundReader = () => {
+          // An online notification can precede a usable route. Keep checking only
+          // the same inconclusive reader. Core owns handover and closed sockets.
+          let checking = false, failures = 0
+          const currentReader = () => !controller.signal.aborted && owned === value &&
+            binding.current?.state === 'connected' && document.visibilityState !== 'hidden'
+          recheckBoundReader = async () => {
             checkBoundWorkface?.()
-            if (owned !== value) return
-            void (async () => {
-              try {
-                const result = await value.recheckRelayReader?.()
-                if (result === undefined) { await value.connect(); return }
-                // A handover is not complete until the new reader reports ready.
-                if (result === 'unconfirmed') noteUpdates(true)
+            if (checking || !currentReader()) return
+            checking = true
+            try {
+              const result = await value.recheckRelayReader?.()
+              if (!currentReader()) return
+              if (result !== 'unconfirmed') {
+                failures = 0
+                if (result === undefined) await value.connect()
                 if (result === 'retained' && value.sessionObservation().state === 'ready') noteUpdates(false)
-              } catch { noteUpdates(true) }
-            })()
+                return
+              }
+            } catch { /* Retry the read without touching writes or the current binding. */ }
+            finally { checking = false }
+            if (!currentReader()) return
+            noteUpdates(true)
+            timer = setTimeout(() => recheckBoundReader?.(), Math.min(30_000, 2_000 * 2 ** Math.min(failures++, 4)))
           }
         }
         try {
@@ -376,6 +416,10 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
           if (controller.signal.aborted || owned !== value) return
           if (error instanceof DeviceWorkfaceRecordChangedError || error instanceof DeviceHostMismatchError) { retireChangedWorkface(); return }
           bindingNotice = '设备工作面保存尚未确认，当前连接可继续使用；请保全工作面或恢复设备存储。'
+        }
+        if (!deviceAccess && owned === value && !controller.signal.aborted && matchesWorkface()) {
+          const { recordId, host } = workface.snapshotIdentity()
+          setReadingScope(offlineReadingScope(recordId, host))
         }
         publish()
       } catch (error) {
@@ -399,7 +443,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
           setConnection({ state: 'unavailable', message: '这次连接尚未确认。可重新读取连接或从原 Mac 重新复制。', diagnostic, paired: true })
           return
         }
-        if (selected?.relay.useTls && code === 'CONTROL_PERMISSION_DENIED') {
+        if (selected && code === 'CONTROL_PERMISSION_DENIED') {
           manualRetryRequired = true
           const message = publicEntry ? '原 Mac 未允许本次访问。' : '原 Mac 未允许本次访问。请核对设备公钥和授权后重新连接。'
           setConnection({ state: 'unavailable', message, recovery: 'device-approval', diagnostic, paired: true })
@@ -415,13 +459,20 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
       }
     }
     const resume = () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.visibilityState === 'hidden') { if (recheckBoundReader) clearTimeout(timer); return }
       clearTimeout(timer)
       if (recheckBoundReader && binding.current?.state !== 'unavailable') recheckBoundReader()
       else void connect()
     }
-    const releaseWorkface = workface.subscribeRecordReplacement(() => checkBoundWorkface?.())
-    const workfaceChanged = (event: StorageEvent) => { if (event.key === DEVICE_WORKFACE_KEY || event.key === null) checkBoundWorkface?.() }
+    const verifyWorkface = () => {
+      if (checkBoundWorkface) checkBoundWorkface()
+      else {
+        const { recordId, host } = workface.snapshotIdentity()
+        if (offlineReadingScope(recordId, host) !== offlineReadingScope(pinRecord, originalHost)) setReadingScope(null)
+      }
+    }
+    const releaseWorkface = workface.subscribeRecordReplacement(verifyWorkface)
+    const workfaceChanged = (event: StorageEvent) => { if (event.key === DEVICE_WORKFACE_KEY || event.key === null) verifyWorkface() }
     window.addEventListener('online', resume); document.addEventListener('visibilitychange', resume)
     window.addEventListener('storage', workfaceChanged)
     void connect()
@@ -433,7 +484,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
       void owned?.dispose().catch(() => {})
       window.removeEventListener('storage', workfaceChanged); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume)
     }
-  }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening, returning])
+  }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening, returning, handoff])
   const recheckConnection = () => retryConnection(value => value + 1)
   const observationPanel = metadataPending ? <div className="mobile-startup-observation" role="status"><button type="button" onClick={() => cancelMetadata.current?.()}>取消本次读取</button></div>
     : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={recheckConnection}>重新检查连接</button></div> : null
@@ -441,7 +492,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
     identity={connection.state} copyLabel="复制连接诊断" />
   const waiting = <main className="mobile-startup" aria-live="polite" aria-busy={!moduleIssue}>
     {!moduleIssue && <strong>正在准备工作面</strong>}<p>{connection.message}</p>
-    {moduleIssue ? <LoadFailure active label="工作面" failure={moduleIssue} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} /> : <div className="mobile-startup-skeleton" aria-hidden="true"><span /><span /><span /></div>}
+    {moduleIssue !== null ? <LoadFailure active label="工作面" failure={moduleIssue} onRetry={() => setModuleIssue(null)} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} /> : <div className="mobile-startup-skeleton" aria-hidden="true"><span /><span /><span /></div>}
     {observationPanel}{diagnostic}{returnIssue && <p role="status">{returnIssue}</p>}
   </main>
   const recovery = <main className="mobile-chat-start mobile-update-recovery mobile-startup" aria-live="polite">
@@ -452,7 +503,7 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
       <button type="button" onClick={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，请恢复工作面、设备身份与 Mac 连接后重新检查。') }}>返回上一页</button>
     </div>
     {returnIssue && <p role="status">{returnIssue}</p>}
-    {moduleIssue && <LoadFailure active label="工作面" failure={moduleIssue} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} />}
+    {moduleIssue !== null && <LoadFailure active label="工作面" failure={moduleIssue} onRetry={() => setModuleIssue(null)} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} />}
     {metadataPending && observationPanel}{diagnostic}
   </main>
   const gatewayEndpoint = deviceAccess
@@ -476,10 +527,12 @@ export function MobileConnectionRoot({ platform, native, returning, focusCompose
       ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button className="mobile-primary" type="button" onClick={recheckConnection}>重新检查连接</button></>
       : undefined
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
+    <OfflineReadingScope.Provider value={connection.state === 'unavailable' ? null : readingScope}>
     {updatePending || !App ? <ClientUiProvider platform={platform}>{updatePending ? recovery : waiting}</ClientUiProvider> : <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
       {...(binding.current ? { relayEndpoint: binding.current.relay.endpoint, snapshotScope: binding.current.snapshotScope } : {})}
       {...(focusComposer ? { focusComposer } : {})} {...(gatewayEndpoint && (deviceAccess || publicEntry) ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess
         ? deviceAccess(retryDeviceConnection, connection.state === 'connected' && !desktopReaderUnconfirmed, binding.current !== null)
         : gatewayPanel ? <>{relayRecoveryPanel}{gatewayPanel}</> : relayRecoveryPanel} />}
+    </OfflineReadingScope.Provider>
   </MobileWebCatalogObservation.Provider></MobileWebUpdateSafetyProvider>
 }

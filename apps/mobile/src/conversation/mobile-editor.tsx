@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { loadMobileEditor, preparedMobileEditor } from '../connection/load-mobile-editor'
+import { useModuleRecovery } from '../connection/load-mobile-modules'
 import { mobileWebPageIdentity } from '../mobile-web/page-identity'
 import { useMobileWebReloadAction } from '../mobile-web/use-mobile-web-reload-action'
 
@@ -23,6 +24,7 @@ export function MobileEditor({ visible = true, children }: { visible?: boolean; 
 
 function EditorFailure({ retry }: { retry(): void }) {
   const { busy, issue, reload } = useMobileWebReloadAction()
+  useModuleRecovery(!busy, retry)
   return <div className="mobile-editor-wait" role="status">
     <span>输入框未加载，可继续阅读。</span>
     <button type="button" className="mobile-text-button" disabled={busy} onClick={retry}>重试</button>

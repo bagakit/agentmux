@@ -405,10 +405,17 @@ export class RelayMeshNetwork {
       incumbent?.ws.close(4009, 'Duplicate Mesh control');
       link.rttMs = Math.ceil(Math.max(1, Date.now() - link.started) / 10) * 10;
       this.retryCounts.delete(link.peerId);
-      link.timer = setInterval(() => { if (link.pingAt) {
-        link.ws.terminate();
-        return;
-      }
+      link.timer = setInterval(() => {
+        if (link.pingAt) {
+          // An overdue timer can run before an already queued pong. The first
+          // check phase may still be in this turn, so allow a poll between checks.
+          const pending = link.pingAt;
+          setImmediate(() => setImmediate(() => {
+            if (!this.stopped && this.links.get(link.peerId) === link && link.pingAt === pending)
+              link.ws.terminate();
+          }));
+          return;
+        }
         const membership = this.config?.membership;
         if (membership) this.sendDirectory(link, membership.directory);
         if (link.deferredDeviceAccess?.size) this.sendDeviceAccess(link, link.deferredDeviceAccess);

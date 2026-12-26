@@ -38,6 +38,7 @@ import type { PromptAttempt, ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
 import { useMobileReadingGesture } from './use-mobile-reading-gesture'
+import { OfflineConversation } from './OfflineConversation'
 import { withMobileConversationReading, type MobileConversationBodyProps } from './mobile-conversation-reader'
 import { MobileMessageTools, MobilePosturePicker } from './MobileMessageTools'
 import { MobileModelPicker } from './MobileModelPicker'
@@ -775,6 +776,7 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
           title={`最后观察：${new Date(workingObservedAt).toLocaleString()}`}><SemanticIcon name="status.presence-working" size={5} />{currentActivity ? '正在执行' : '最近观察：执行中'}</span> : null)}
         {inShellSlot(noticeTarget, !moteDirectAgent && moteTarget ? <MobileMoteSourceNotice roleIssue={moteMainIssue} readingIssue={moteDialogue?.issue} configurationIssue={moteConfigurationIssue}
           refresh={() => { moteDialogue?.refresh(); onRefreshMoteConfiguration?.() }} onMain={onReturnMoteMain} /> : null)}
+        {agentSessionId && !draftScope && <OfflineConversation reading={reading} client={client} id={agentSessionId} visible={visible} />}
         {agentSessionId ? <MobileMoteConversation client={pageClient ?? null} agentSessionId={pageSessionId ?? agentSessionId} hostId={reading.pageOwner?.hostId}
           issuePresented={!moteDirectAgent && Boolean(moteTarget)} target={!moteDirectAgent && pageClient === client && pageSessionId === agentSessionId ? moteTarget : undefined} dialogue={moteDialogue} name={moteName ?? 'Mote'}
           visible={visible} describeSpeaker={describeSpeaker}
@@ -909,11 +911,12 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           {...(deliveredDraft && !hasPendingAttachments ? { submitCaption: '已发过', submitLabel: '已发过，查看发送选项' } :
             checkingDraft ? { submitCaption: '核对结果', submitLabel: '核对原消息的发送结果' } :
-            pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } : {})}
+            pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } :
+            !client ? { submitCaption: '离线', submitLabel: '连接后可手动发送草稿' } : {})}
           {...(!pendingDraft && !checkingDraft && isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : receiptHint ?? '发消息'}
           hasPendingContent={hasPendingAttachments}
-          onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {
+          onChange={setDraft} {...((client || checkingDraft || deliveredDraft || pendingDraft) && conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {
             onSubmit: checkingDraft ?? (() => void submit(true, attachmentControls.current?.captureForSend())),
             onQueue: checkingDraft ?? (() => {
               const preparation = attachmentControls.current?.captureForSend()

@@ -298,8 +298,9 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         try {
           await waitForCarrierCheck(WORKFACE_PROGRESS_WAIT_MS, signal)
           let address = await findWorkfaceStandby(reader.fence, signal, CARRIER_CHECK_MS, route.address, 1)
-          if (address === null) {
-            // With one known address a fresh reader can still outlive a stale socket.
+          if (!address) {
+            // The original address may already work on another connection, even
+            // when every saved standby is unreachable. Keep the same owner fence.
             const owner = await readWorkface(relayFor(route.address), reader.fence, AbortSignal.any([signal, AbortSignal.timeout(CARRIER_CHECK_MS)]))
             if (owner.availability === 'connected') address = route.address
           }
@@ -376,6 +377,9 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       const probing = new AbortController()
       const readSignal = AbortSignal.any([lifetime, probing.signal])
       let selected: RelayAddress | undefined
+      // Rotating the bounded probes can discard earlier AggregateErrors. Keep
+      // the original admission result for each route, independent of diagnostics.
+      const denied = new Set<RelayAddress>()
       try {
         const qualify = async (address: RelayAddress, probeSignal: AbortSignal) => {
           try {
@@ -384,6 +388,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
               (phase, error) => { if (!readSignal.aborted) recordReadFailure(address, phase, probeSignal.aborted ? probeSignal.reason : error) })
             return { address, runtimeId }
           } catch (error) {
+            if (!probeSignal.aborted && error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') denied.add(address)
             throw new Error(address.endpoint + ' · ' + (error instanceof Error ? error.message : String(error)))
           }
         }
@@ -418,8 +423,12 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         return original
       } catch (error) {
         lifetime.throwIfAborted()
-        if (error instanceof AggregateError) throw new AgentMuxError(error.errors.flatMap(cause => cause instanceof AggregateError ? cause.errors : [cause])
-          .map((cause: Error) => cause.message).join('\n'), 'CONTROL_UNAVAILABLE')
+        if (error instanceof AggregateError) {
+          const refused = denied.has(offer.relay) && alternates.every(address => denied.has(address))
+          const causes = error.errors.flatMap(cause => cause instanceof AggregateError ? cause.errors : [cause])
+          throw new AgentMuxError(causes.map((cause: Error) => cause.message).join('\n'),
+            refused ? 'CONTROL_PERMISSION_DENIED' : 'CONTROL_UNAVAILABLE')
+        }
         throw error
       } finally {
         clearTimeout(grace)

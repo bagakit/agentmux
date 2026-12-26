@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ConversationOpening, withMobileConversationReading, type MobileConversationBodyProps } from './mobile-conversation-reader'
 import { MobileMoteComposer, mobileSessionComposerSource, mobileWelcomeComposerSource } from './mote-composer'
-import { loadMobileWorkspace, preparedMobileWorkspace } from '../connection/load-mobile-modules'
+import { loadMobileWorkspace, preparedMobileWorkspace, useModuleRecovery } from '../connection/load-mobile-modules'
 import { loadMobileEditor } from '../connection/load-mobile-editor'
 
 type Workspace = typeof import('./conversation-workspace')
@@ -36,6 +36,7 @@ export default function ConversationContent({ children }: { children(views: View
     return () => { active = false }
   }, [workspace, failed])
   const retry = () => setFailed(false)
+  useModuleRecovery(failed, retry)
   const pending = () => <ConversationOpening retry={failed ? retry : undefined} />
   const panels = workspace ?? { MobileMoteConversationStart: pending, MobileMoteStartRecovery: EmptyPanel,
     MotePeriodConversation: pending, MoteDirectThreads: EmptyPanel }

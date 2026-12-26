@@ -120,5 +120,5 @@ export default defineConfig(({ command, mode }) => ({
         ? { index: resolve(import.meta.dirname, 'index.html'), 'standalone-start': resolve(import.meta.dirname, 'src/standalone-start.ts') }
         : { index: resolve(import.meta.dirname, 'index.html'), device: resolve(import.meta.dirname, 'device.html') }
     },
-    assetsInlineLimit: filePath => /\.(woff2?|ttf|otf|png)$/iu.test(filePath) ? false : undefined }
+    assetsInlineLimit: filePath => filePath.endsWith('/agentmux-offline.js') || /\.(woff2?|ttf|otf|png)$/iu.test(filePath) ? false : undefined }
 }))

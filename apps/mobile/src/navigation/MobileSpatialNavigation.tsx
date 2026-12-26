@@ -29,6 +29,8 @@ import { mobileNeedsYouReason, type MobileNeedsYouItem } from './needs-you'
 import type { MobileFocusRequest } from '../conversation/use-mobile-interaction-controller'
 import { MobileNeedsYouAnswer, MobileTicketVisibility } from './MobileNeedsYouAnswer'
 import { MobileFocusSearch } from './MobileFocusSearch'
+import { OfflineReadingScope, useOfflineReading } from '../recovery/offline-reading'
+import { focusTitles, readFocusTitles } from './offline-focus'
 import './focus-home.css'
 import { useMobileWebCatalogObservation } from '../mobile-web/use-mobile-web-observation'
 import './navigation.css'
@@ -371,6 +373,17 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   }, [catalog])
   const focusRowById = useMemo(() => !focusActive || focusRows === catalog?.agentPresentation ? directory.rows
     : mobilePresentationIndex(focusRows, catalog?.regions), [focusActive, focusRows, catalog, directory])
+  const readingScope = useContext(OfflineReadingScope)
+  const confirmedTitles = useMemo(() => {
+    if (!readingScope || !focusConfirmed || !focusRows || !catalog) return
+    return focusTitles(focusRows, row => !mobileMemberSelection(client, catalog, row.agentSessionId, undefined,
+      row.hostId ?? undefined, sessionById.get(row.agentSessionId), directory))
+  }, [readingScope, focusConfirmed, focusRows, client, catalog, sessionById, directory])
+  const savedTitles = useOfflineReading('focus', 'directory', confirmedTitles, focusActive)
+  // Never feed device titles into the directory, SDK, pending tickets or search
+  // targets. Any current list (including a confirmed []) supersedes this view.
+  const offlineTitles = useMemo(() => focusRows === undefined && !metadata.sessions.length
+    ? readFocusTitles(savedTitles) : [], [focusRows, metadata.sessions.length, savedTitles])
   const reference = (id: string, hostId: string | null | undefined): SessionReference => {
     const candidate = sessionById.get(id), row = directory.rows.get(id, hostId)
     const known = hostId === undefined || candidate?.hostId === hostId ? candidate : undefined
@@ -563,7 +576,23 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
         return <section className="mobile-focus-project" key={key} data-project-key={key} data-project-confirmed={Boolean(project)}><h2 className="mobile-spatial-subheading">{project?.spaceId && <FocusProjectIdentity appearanceRevision={revision} objectSpaceId={project.spaceId} appearance={directory.appearances.get(project.spaceId)} identity={{ name: project.name, project: project.name, ...(directory.owners.get(project.spaceId)?.kind === 'mote' ? { mote: moteIdentity(directory.owners.get(project.spaceId)!) } : {}) }} client={client} connected={connected} size={20} />}<strong>{project?.name ?? '其他'}</strong>{project?.hostId && project.hostId !== 'local' && <small>{project.hostId}</small>}<span>{matchingValues.length}</span></h2><ul className="mobile-session-list">{matchingValues.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>
       })}</div>
       {focusConfirmed && !rows.length && <p className="mobile-spatial-empty">暂无会话</p>}
-      {!focusConfirmed && !rows.length && metadata.pending && !metadata.sessions.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
+      {!focusConfirmed && !rows.length && metadata.pending && !metadata.sessions.length && !offlineTitles.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
+      {offlineTitles.length > 0 && <section className="mobile-focus-available" aria-label="上次读取的会话">
+        <ul className="mobile-session-list">{offlineTitles.map(([id, title]) => {
+          if (search && !title.toLocaleLowerCase().includes(search)) return null
+          return <li className="mobile-agent-row" key={id}>
+            <button type="button" className="mobile-agent-row__open" onClick={event => {
+              const object = { name: '名称未确认', project: '项目未确认', provisionalTitle: title }
+              if (openFocusSession) openFocusSession(id, object, undefined, event.detail === 0 ? event.currentTarget : undefined)
+              else openSession(id, object)
+            }}>
+              <span className="mobile-row-avatar"><SemanticIcon name="object.conversation" size={18} /></span>
+              <span className="mobile-row-copy"><span className="mobile-row-title"><strong>{title}</strong></span></span>
+              <SemanticIcon name="navigation.disclosure" size={16} />
+            </button>
+          </li>
+        })}</ul>
+      </section>}
       {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话">
         {rows.length > 0 && <h2 className="mobile-spatial-subheading">已有会话<span>名称、项目与排序待确认</span></h2>}
         <ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul>
@@ -579,7 +608,9 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   const openConnection = !connected || !client ? onOpenConnection : undefined
   const readStatus = showReadStatus && <div className="mobile-focus-read-status" role="status">
       {availableOnly && <h2>已有会话</h2>}
-      <p>{!connected ? '连接暂不可用，恢复后自动更新目录' : firstRead ? '正在核对名称、项目与排序' : '名称、项目与排序待确认'}</p>
+      <p>{offlineTitles.length
+        ? !connected ? '上次读取的会话，连接恢复后自动更新' : firstRead ? '上次读取的会话，正在更新' : '上次读取的会话，目录待核对'
+        : !connected ? '连接暂不可用，恢复后自动更新目录' : firstRead ? '正在核对名称、项目与排序' : '名称、项目与排序待确认'}</p>
       {openConnection ? <button type="button" className="mobile-text-button" onClick={event => openConnection(event.currentTarget)}>
         <SemanticIcon name="object.connection" size={16} />连接详情
       </button> : <button type="button" className="mobile-text-button" aria-label="重新读取 Focus" onClick={retryDirectory}>

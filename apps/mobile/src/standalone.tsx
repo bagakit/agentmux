@@ -6,7 +6,7 @@ import type { ConnectionOffer } from '@agentmux/relay/offer'
 import { BrandIcon } from '@agentmux/client-ui/components/BrandIcon'
 import { MobileGatewayAccess } from './connection/MobileGatewayAccess'
 import { freshInstall, loadMobileClient, shouldPreloadConversation, takeStartup } from './standalone-start'
-import { loadMobileConversation, loadMobileShell } from './connection/load-mobile-modules'
+import { loadMobileConversation, loadMobileShell, useModuleRecovery } from './connection/load-mobile-modules'
 import './connection/startup.css'
 import './mobile.css'
 import './connection/connection.css'
@@ -47,8 +47,18 @@ function GatewayStart() {
     </section>
   </main>
 }
+function ClientFailure() {
+  const [pending, setPending] = useState(false)
+  function retry() {
+    setPending(true)
+    void open().catch(() => setPending(false))
+  }
+  useModuleRecovery(!pending, retry)
+  return <main className="mobile-startup" role="alert">
+    <p>工作面暂未加载。请检查网络后重新打开，设备记录仍保留。</p>
+    <button type="button" disabled={pending} onClick={retry}>{pending ? '正在准备工作面' : '重试加载'}</button>
+    <button type="button" onClick={() => location.reload()}>重新打开</button>
+  </main>
+}
 if (freshInstall()) root.render(<GatewayStart />)
-else void open().catch(() => root.render(<main className="mobile-startup" role="alert">
-  <p>工作面暂未加载。请检查网络后重新打开，设备记录仍保留。</p>
-  <button onClick={() => location.reload()}>重新打开</button>
-</main>))
+else void open().catch(() => root.render(<ClientFailure />))

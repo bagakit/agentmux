@@ -1,16 +1,30 @@
-// Reuse the exact import promise, including Vite's stylesheet readiness and
-// failure. A speculative download never mounts a reader or starts a connection.
-let shell: Promise<typeof import('../MobileApp')> | undefined
-let conversation: Promise<typeof import('../conversation/conversation-content')> | undefined
-export const loadMobileShell = () => shell ??= import('../MobileApp')
-export const loadMobileConversation = () => conversation ??= import('../conversation/conversation-content')
+import { useEffect } from 'react'
+import { shareModuleLoad } from './module-download'
+
+// Only an active failed slot observes recovery. An online + foreground burst
+// starts a single attempt, with no polling or connection lifecycle changes.
+export function useModuleRecovery(failed: boolean, retry: () => void) {
+  useEffect(() => {
+    if (!failed) return
+    function stop() {
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+    function resume() {
+      if (document.visibilityState === 'hidden') return
+      stop()
+      retry()
+    }
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return stop
+  }, [failed, retry])
+}
+
+export const loadMobileShell = shareModuleLoad(() => import('../MobileApp'))
+export const loadMobileConversation = shareModuleLoad(() => import('../conversation/conversation-content'))
 
 type Workspace = typeof import('../conversation/conversation-workspace')
-let workspace: Promise<Workspace> | undefined, prepared: Workspace | undefined
+let prepared: Workspace | undefined
 export function preparedMobileWorkspace() { return prepared }
-export function loadMobileWorkspace() {
-  return workspace ??= import('../conversation/conversation-workspace').then(module => prepared = module, error => {
-    workspace = undefined
-    throw error
-  })
-}
+export const loadMobileWorkspace = shareModuleLoad(async () => prepared = await import('../conversation/conversation-workspace'))

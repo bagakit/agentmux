@@ -20,3 +20,19 @@
   -webkit-line-clamp: 6;
   overflow: hidden;
 }
+
+.mobile-local-reading {
+  padding: var(--sp-3) var(--mobile-gutter);
+  font-size: var(--fs-prose);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.mobile-local-reading p {
+  margin: var(--sp-3) 0 0;
+}
+.mobile-local-reading small {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--mobile-muted);
+}

@@ -1,3 +1,4 @@
+import { shareModuleLoad } from './connection/module-download'
 import type { ReturningRelay } from './connection/returning-relay'
 import { StartupWorkface } from './recovery/startup-workface'
 import { OFFER_KEY } from './connection/offer-key'
@@ -15,13 +16,7 @@ export function freshInstall() {
 // This small module also runs directly from the standalone document. Start
 // fetching the SDK before React finishes downloading. The normal entry owns
 // rendering, failures and any subsequent change of device or navigation.
-let client: Promise<typeof import('./mobile-client')> | undefined
-export function loadMobileClient() {
-  return client ??= import('./mobile-client').catch(error => {
-    client = undefined
-    throw error
-  })
-}
+export const loadMobileClient = shareModuleLoad(() => import('./mobile-client'))
 let startup: StartupWorkface | undefined
 let returning: ReturningRelay | undefined
 const lifetime = new AbortController()
