@@ -20,7 +20,7 @@ import { moteDefaultExecutor } from '../lib/mote-quick-preferences'
 import { scratchTopicKind, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { scratchTopicIdentityPath } from '@agentmux/host/mote-model'
 import { directoryIdentity, homeZoneId } from '../../../shared/space-addresses'
-import { AgentAvatar } from './AgentAvatar'
+import { ResolvedAgentAvatar } from './AgentAvatar'
 import { GoalSourceCreation } from './GoalSourceCreation'
 import type { GoalSourceCreationDraft } from '../lib/goal-source-creation-draft'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
@@ -45,7 +45,7 @@ const agentSources = () => [
 ] as const
 export function GoalAgentFace({ row }: { row: GoalAgentRow }) {
   const avatar = useAppStore(state => row.session?.executorId ? state.config?.executors[row.session.executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[row.session.executorId] : undefined)
-  return <span inert aria-hidden="true" className="goal-agent-face"><AgentAvatar size={22} label={row.name} providerId={row.session?.providerId} state={row.session?.status.state} executorId={row.session?.executorId} appearance={avatar} visible={false} /></span>
+  return <span inert aria-hidden="true" className="goal-agent-face"><ResolvedAgentAvatar size={22} label={row.name} providerId={row.session?.providerId} state={row.session?.status.state} executorId={row.session?.executorId} appearance={avatar} /></span>
 }
 
 /** One editor for explicit business relationships; creation uses the original spatial/Core owner. */

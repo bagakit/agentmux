@@ -15,7 +15,7 @@ import type { DemandRecord } from '../lib/global-demand-board'
 import { agentSessionPresentationIndex, createFirstPromptSelector } from '../lib/session-presentation'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { goalAgentPresentation } from '../lib/goal-agent-selection'
-import { AgentAvatar } from './AgentAvatar'
+import { ResolvedAgentAvatar } from './AgentAvatar'
 import { GoalLoopIcon } from './GoalLoopPresentation'
 import { useAppStore } from '../store'
 
@@ -253,5 +253,5 @@ function LegacyGoalContinuationAgent({ agentSessionId, hostId, active, size }: {
   if (observed !== null) retained.current = { key, value: observed }
   if (retained.current?.key !== key) retained.current = { key, value: continuationAgentPresentation(useAppStore.getState(), agentSessionId, firstPrompt, hostId) }
   const face = retained.current.value
-  return <><span inert aria-hidden="true"><AgentAvatar label={face.name} providerId={face.providerId} executorId={face.executorId} appearance={face.appearance} size={size} visible={false} /></span><strong title={face.identity}>{face.name}</strong></>
+  return <><span inert aria-hidden="true"><ResolvedAgentAvatar label={face.name} providerId={face.providerId} executorId={face.executorId} appearance={face.appearance} size={size} /></span><strong title={face.identity}>{face.name}</strong></>
 }
