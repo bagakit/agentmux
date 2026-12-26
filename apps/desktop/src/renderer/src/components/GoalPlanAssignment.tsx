@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -63,13 +64,13 @@ function AgentChoice({ choice, onChoice, onAssign }: { choice?: NodeAssignmentDr
   }).sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value))
   const selected = choice ? executorKey(choice.executor) : ''
   return <div className="goal-node-assignment__choice">
-    <SelectionField label="Agent for this node" value={selected} missingOptionLabel={choice?.executor.agentSessionId}
-      options={[{ value: '', label: 'Choose an agent…', disabled: true }, ...existing]} onValueChange={id => {
+    <SelectionField label={goalText('Agent for this node', '此节点的 Agent')} value={selected} missingOptionLabel={choice?.executor.agentSessionId}
+      options={[{ value: '', label: goalText('Choose an agent…', '选择 Agent…'), disabled: true }, ...existing]} onValueChange={id => {
         const option = existing.find(row => row.value === id)
         if (option) onChoice(option.executor)
       }} />
-    <Button type="button" disabled={!existing.some(option => option.value === selected)} onClick={onAssign}>Assign</Button>
-    {!existing.length ? <small>No Agent sessions are available to select.</small> : null}
+    <Button type="button" disabled={!existing.some(option => option.value === selected)} onClick={onAssign}>{goalText('Assign', '指派')}</Button>
+    {!existing.length ? <small>{goalText('No Agent sessions are available to select.', '暂无可选的 Agent 会话。')}</small> : null}
   </div>
 }
 
@@ -83,10 +84,10 @@ export function GoalPlanAssignment({ demand, item }: { demand: DemandProjection;
   const [pending, setPending] = useState(false), inFlight = useRef(false)
   const ready = item.state === 'ready' && !item.delegation && demand.status !== 'done' && demand.status !== 'cancelled'
   if (!plan || !request && !draft?.choice && !ready && !node.claimOpen) return null
-  if (!address) return <p className="goals-caption">Node assignment needs the original Goal address.</p>
+  if (!address) return <p className="goals-caption">{goalText('Node assignment needs the original Goal address.', '分配节点需要原目标地址。')}</p>
   const { runtimeId, namespace } = address, expectedOwner = { runtimeId, namespace }
   if (request && (request.goalId !== demand.id || request.nodeId !== node.id || request.expectedOwner?.runtimeId !== runtimeId || request.expectedOwner.namespace !== namespace))
-    return <p className="goals-service" role="status">The saved request belongs to a different Goal or node. Its original operation is retained.</p>
+    return <p className="goals-service" role="status">{goalText('The saved request belongs to a different Goal or node. Its original operation is retained.', '保存的请求属于其他目标或节点，已保留原操作。')}</p>
   const revision = plan.revision
 
   async function observe(original: NodeAssignmentRequest, mode: 'submit' | 'check' | 'retry') {
@@ -107,25 +108,25 @@ export function GoalPlanAssignment({ demand, item }: { demand: DemandProjection;
           if (mode === 'submit')
             saveDraft(demand.id, key, prepared.choice ? { choice: prepared.choice } : undefined, original.operationId)
           const issue = cause instanceof Error ? cause.message : String(cause)
-          throw new Error(mode === 'submit' ? `Assignment was not sent. ${issue}` : `Retry was not sent. Check the original request. ${issue}`, { cause })
+          throw new Error(mode === 'submit' ? goalText(`Assignment was not sent. ${issue}`, `未发送分配请求。${issue}`) : goalText(`Retry was not sent. Check the original request. ${issue}`, `未发送重试请求，请核对原请求。${issue}`), { cause })
         }
         if (currentDraft() !== prepared) return
       }
       const result = mode === 'check'
         ? await api.demands.delegation('goal.plan', { goalId: original.goalId, expectedOwner: original.expectedOwner })
         : await api.demands.delegation('goal.plan.assignment', original)
-      if (result.goalId !== original.goalId || !result.plan) throw new Error('The original plan receipt is unavailable.')
+      if (result.goalId !== original.goalId || !result.plan) throw new Error(goalText('The original plan receipt is unavailable.', '无法获取原计划回执。'))
       const current = useAppStore.getState().demands[original.goalId]
       if (current?.address?.runtimeId === original.expectedOwner.runtimeId && current.address.namespace === original.expectedOwner.namespace)
         applyGoalDelegationResult(result, cut)
       if (matchesReceipt(result.plan, original)) {
         saveDraft(demand.id, key, undefined, original.operationId)
         setChoosing(false)
-        setNotice(original.assignment.kind === 'open' ? 'Opened for claims.' : original.assignment.kind === 'close' ? 'Claims closed.' : 'Agent assigned. Awaiting dispatch.')
+        setNotice(original.assignment.kind === 'open' ? goalText('Opened for claims.', '已开放认领。') : original.assignment.kind === 'close' ? goalText('Claims closed.', '已关闭认领。') : goalText('Agent assigned. Awaiting dispatch.', '已指派 Agent，等待派发。'))
       } else {
         // A different operation consuming this revision rules out a future commit of the frozen request.
         setReadRevision(mode === 'check' ? result.plan.revision : undefined)
-        setNotice('The original assignment is unconfirmed in the saved plan.')
+        setNotice(goalText('The original assignment is unconfirmed in the saved plan.', '已保存的计划未确认原分配。'))
       }
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
     finally { inFlight.current = false; setPending(false) }
@@ -136,30 +137,30 @@ export function GoalPlanAssignment({ demand, item }: { demand: DemandProjection;
     const original = { goalId: demand.id, expectedOwner, nodeId: node.id, operationId: mintObjectId(), expectedRevision, assignment }
     void observe(original, 'submit')
   }
-  return <section className="goal-node-assignment" aria-label="Node assignment" aria-busy={pending}>
-    <h4>Assignment</h4>
+  return <section className="goal-node-assignment" aria-label={goalText('Node assignment', '节点分配')} aria-busy={pending}>
+    <h4>{goalText('Assignment', '分配')}</h4>
     {request ? <>
-      <p className="goals-caption">Revision {request.expectedRevision} · {request.assignment.kind === 'assign'
-        ? `Assign to ${request.assignment.executor.agentSessionId} on ${request.assignment.executor.hostId}`
-        : request.assignment.kind === 'open' ? 'Open for claims' : 'Close claims'}</p>
+      <p className="goals-caption">{goalText('Revision', '版本')} {request.expectedRevision} · {request.assignment.kind === 'assign'
+        ? goalText(`Assign to ${request.assignment.executor.agentSessionId} on ${request.assignment.executor.hostId}`, `指派给 ${request.assignment.executor.hostId} 上的 ${request.assignment.executor.agentSessionId}`)
+        : request.assignment.kind === 'open' ? goalText('Open for claims', '开放认领') : goalText('Close claims', '关闭认领')}</p>
       <div className="goal-node-assignment__actions">
-        <Button type="button" disabled={pending} onClick={() => void observe(request, 'check')}>Check original request</Button>
-        {readRevision === request.expectedRevision ? <Button type="button" disabled={pending} onClick={() => void observe(request, 'retry')}>Retry original request</Button> : null}
+        <Button type="button" disabled={pending} onClick={() => void observe(request, 'check')}>{goalText('Check original request', '核对原请求')}</Button>
+        {readRevision === request.expectedRevision ? <Button type="button" disabled={pending} onClick={() => void observe(request, 'retry')}>{goalText('Retry original request', '重试原请求')}</Button> : null}
         {readRevision !== undefined && readRevision > request.expectedRevision ? <Button type="button" disabled={pending} onClick={() => {
           saveDraft(demand.id, key, draft?.choice ? { choice: { ...draft.choice, revision: readRevision } } : undefined, request.operationId)
           setReadRevision(undefined); setNotice('')
-        }}>Use revision {readRevision}</Button> : null}
+        }}>{goalText('Use revision', '使用版本')} {readRevision}</Button> : null}
       </div>
-      <details><summary>Operation details</summary><code>{request.operationId}</code></details>
+      <details><summary>{goalText('Operation details', '操作详情')}</summary><code>{request.operationId}</code></details>
     </> : <>
       <div className="goal-node-assignment__actions">
-        {node.claimOpen ? <Button type="button" onClick={() => submit({ kind: 'close' })}>Close claims</Button>
-          : ready && !node.executor ? <Button type="button" onClick={() => submit({ kind: 'open' })}>Open for claims</Button> : null}
-        {ready && !choosing ? <Button type="button" onClick={() => setChoosing(true)}>{node.executor ? 'Reassign agent…' : 'Assign agent…'}</Button> : null}
+        {node.claimOpen ? <Button type="button" onClick={() => submit({ kind: 'close' })}>{goalText('Close claims', '关闭认领')}</Button>
+          : ready && !node.executor ? <Button type="button" onClick={() => submit({ kind: 'open' })}>{goalText('Open for claims', '开放认领')}</Button> : null}
+        {ready && !choosing ? <Button type="button" onClick={() => setChoosing(true)}>{node.executor ? goalText('Reassign agent…', '重新指派 Agent…') : goalText('Assign agent…', '指派 Agent…')}</Button> : null}
       </div>
       {ready && choosing ? <AgentChoice choice={draft?.choice} onChoice={executor => saveDraft(demand.id, key, { choice: { executor, revision } })}
         onAssign={() => { if (draft?.choice) submit({ kind: 'assign', executor: draft.choice.executor }, draft.choice.revision) }} /> : null}
     </>}
-    {notice || pending ? <p role="status" className="goals-caption">{pending ? 'Checking the original plan…' : notice}</p> : null}
+    {notice || pending ? <p role="status" className="goals-caption">{pending ? goalText('Checking the original plan…', '正在核对原计划…') : notice}</p> : null}
   </section>
 }

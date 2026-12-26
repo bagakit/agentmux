@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { Fragment, useMemo } from 'react'
 import type { GoalPlanNodeState } from '@agentmux/demand/goal-plan'
 import { goalPlanEdgePath } from '../lib/goal-plan-routing'
@@ -67,7 +68,7 @@ export function GoalPlanThumbnail({ demand: { plan, planState }, highlightedTick
   }, [plan, planState])
   if (!graph) return null
   return <svg className={`goal-card-workflow${graph.wide ? ' goal-card-workflow--wide' : ''}`} data-goal-workflow-preview role="img"
-    aria-label={highlightedTickets ? 'Goal workflow with this Agent’s Tickets highlighted' : 'Goal workflow preview'}
+    aria-label={highlightedTickets ? goalText('Goal workflow with this Agent’s Tickets highlighted', '目标工作流，已突出显示此 Agent 的工单') : goalText('Goal workflow preview', '目标工作流预览')}
     viewBox={`0 0 ${graph.width} ${graph.height}`}>
     <path d={graph.edges} className="goal-card-workflow__edges" />
     <circle cx={graph.start.x} cy={graph.start.y} r="2.4" className="goal-card-workflow__boundary" />
