@@ -9,4 +9,4 @@ See [Schedule subscriptions](../../../../../docs/design/behavior/motes-and-coord
 
 ## DreamingRSI independent model evaluation
 
-An authorized isolated model environment must produce the result of an actual DreamingRSI subscription. Retain the original occurrence, admitted input, reporting Agent and Run, candidate content digest, and source references. Freeze the candidate before evaluating it on separate work. Compare the original method and the candidate using the same work inputs, with a similar case outside the candidate's scope and a recorded evaluator. Keep the prior method and an exact rollback reference. The controlled native fixture supplies engine and attribution evidence. Candidate quality, actual later use, and adoption require their own evidence.
+See the [knowledge evaluation contract](../../../../../docs/testing/mote-knowledge-reuse.md#证据能支持什么结论) for independent candidate review, subsequent use and adoption. The controlled reports above verify occurrence attribution only.

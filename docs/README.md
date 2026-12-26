@@ -66,6 +66,7 @@
 
 | 要作的判断 | 查哪一处 |
 | --- | --- |
+| 知识是否提高首交质量、减少重复纠正 | [Topic、Mote 与 Dreaming 的知识成长评测](testing/mote-knowledge-reuse.md) |
 | 任务通过了吗 | [可区分正反结果的场景](testing/product-behavior-validation.md#枚举有区分力的场景) · [变异与实际调用](testing/strategy.md#任务验收与假绿防护) |
 | 成本随什么增长 | [定向成本](testing/strategy.md#定向成本测试) · [模块门禁](testing/strategy.md#模块质量门禁) · [Runtime Benchmark](benchmarks/agentmux-daemon-cutover.md) |
 | 重启后恢复了什么 | [真实 Codex 的覆盖范围](guides/real-codex-private-lifecycle-test.md#覆盖什么) · [输入工作面重启](guides/composer-workface-restart.md) · [原身份恢复](testing/strategy.md#真实重启与恢复) |
