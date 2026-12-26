@@ -151,6 +151,17 @@ or enter it manually. Private note and Private to-do list populate editable inst
 New reaction rules default to a single review. Enable the rule only after checking
 the intended Mote, source and instructions.
 
+For a local user, `amux automation hooks --input FILE` with the original target,
+subscriptionId and `"preview":{"event":"reaction","key":"STAR"}` tests the saved rule.
+Use a listed command key for command, or an optional native senderId for direct.
+The sample assumes a new platform-confirmed event. It performs no live check or delivery.
+For reactions, preview.latest describes the latest observed action on the current rule,
+which may have a different key. Absence means no confirmed observation. Follow its
+receiptId and sequence through automation hit. A duplicate retains the original work.
+A withdrawn action cannot start work. A later click with a new native ID can qualify
+after confirmed withdrawal. Previously handled items do not cause a second delivery.
+Input acceptance alone never confirms a finished note, checklist or external action.
+
 On an initial reaction, use the supplied automation hit for the original message.
 For a batch, check hits and use hit for the selected sequence. Respect any custom
 scope and output format. When relevant and allowed by the instructions, run
