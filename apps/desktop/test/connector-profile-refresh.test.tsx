@@ -7,6 +7,7 @@ vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
 import { ChannelStorage } from '../../../packages/connectors/src/channel-storage'
 import { channelActorKey } from '@agentmux/core/connections'
 import { connectorJourneyFixture } from './fixtures/connector-journey'
+import { feishuPayload } from '../../../packages/connectors/test/fixtures/feishu'
 import { defaultHttpInstance } from '../../../packages/connectors/test/fixtures/room-discovery'
 import { deferred, profileLoopback } from '../../../packages/connectors/test/fixtures/profile-loopback'
 let wire: Awaited<ReturnType<typeof profileLoopback>>, transport: typeof defaultHttpInstance.request
@@ -25,7 +26,7 @@ beforeEach(async () => {
     return { code: 0, data: { name: 'Current group', avatar: 'https://cdn.example/group-' + avatar + '.png', chat_status: 'normal', chat_mode: 'group' } }
   })
 })
-const f = connectorJourneyFixture({ platform: input => transport({ ...input, adapter: 'http', url: wire.origin + new URL(input.url!).pathname }) })
+const f = connectorJourneyFixture({ ingress: true, platform: input => transport({ ...input, adapter: 'http', url: wire.origin + new URL(input.url!).pathname }) })
 afterEach(async () => { gates.forEach(gate => gate.resolve()); await wire.close() })
 const wait = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 8000 })
 const dialog = () => document.querySelector<HTMLElement>('.agent-connector-dialog')!
@@ -175,4 +176,33 @@ it('opening a group member page alone can leave a failed directory check without
   expect(read.source).toEqual({ first: { kind: 'on-demand', at: read.entry.observation.checkedAt }, latest: { kind: 'on-demand', at: read.entry.observation.checkedAt } })
   expect(f.calls.some(call => call.method === 'connection.grant')).toBe(false)
   expect(peopleCalls()).toHaveLength(1)
+})
+
+it('distinguishes a real inbound sender from a profile lookup on the public page even after both profiles are refreshed', async () => {
+  count = 2
+  denied = true
+  await open()
+  await section('members')
+  const query = { connectionId: f.config.connectionId, kind: 'actor' as const, includeActivity: true as const }
+  const page = () => f.forward('connection.metadata.ls', query, f.hostingTarget)
+  await vi.waitFor(async () => expect((await page()).entries.map(row => row.activity)).toEqual(['lookup', 'lookup']), { timeout: 8000 })
+  await vi.waitFor(async () => expect((await f.forward('connection.inspect', { connectionId: query.connectionId })).connection?.receiver?.state).toBe('ready'), { timeout: 8000 })
+  const payload = feishuPayload({ message_id: 'never-expose-this-message', chat_id: 'oc_original_dialog' })
+  payload.event.sender.sender_id.open_id = 'ou_person_0'
+  await f.ingressTransport!.receive(payload)
+  await vi.waitFor(async () => expect((await page()).entries.map(row => row.activity).sort()).toEqual(['lookup', 'message']))
+  denied = false
+  await act(async () => refresh().click())
+  await wait(() => expect(refresh().disabled).toBe(false))
+  const callsBefore = peopleCalls().length
+  const result = await f.cli(['metadata', 'ls', '--connection', query.connectionId, '--kind', 'actor', '--include-activity'])
+  expect(result.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ subject: subject(), activity: 'message' }),
+    expect.objectContaining({ subject: { kind: 'actor', actor: { ...subject().actor, userId: 'ou_person_1' } }, activity: 'lookup' })
+  ]))
+  expect(JSON.stringify(result)).not.toContain('never-expose-this-message')
+  expect(JSON.stringify(result)).not.toContain('oc_original_dialog')
+  expect(peopleCalls()).toHaveLength(callsBefore)
+  const plain = await f.forward('connection.metadata.ls', { connectionId: query.connectionId, kind: 'actor' }, f.hostingTarget)
+  expect(plain.entries.some(row => 'activity' in row)).toBe(false)
 })

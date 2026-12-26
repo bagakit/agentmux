@@ -73,6 +73,9 @@ app.whenReady().then(async () => {
       await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata summary') + ')')
       await click(pane() + ' .channel-metadata summary')
       await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata__retry') + ')')
+      const activities = () => read(`[...document.querySelectorAll(${JSON.stringify(pane() + ' .channel-metadata__activity')})].map(item => item.dataset.activity)`)
+      assert.deepEqual(await activities(), ['message', 'lookup', 'unknown', 'action'])
+      await read('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata') + ').scrollIntoView({block:"end"})')
       await capture('member-denied-wide')
       win.setContentSize(520, 980)
       await read('window.channelSettingsProof.theme("light")')
@@ -82,6 +85,7 @@ app.whenReady().then(async () => {
       const recheck = await read('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata__actions button') + ').getBoundingClientRect().toJSON()')
       await click(action('Recheck'))
       await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata') + ')?.innerText.includes("沈安")')
+      assert.deepEqual(await activities(), ['message', 'lookup', 'unknown', 'action'])
       await capture('member-recovered-narrow')
       const target = await read(`(() => {
         const button = document.elementFromPoint(${recheck.x + recheck.width / 2}, ${recheck.y + recheck.height / 2})?.closest('button')

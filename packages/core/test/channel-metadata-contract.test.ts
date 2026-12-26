@@ -75,3 +75,26 @@ it('only an explicit actor management read may return bounded source facts for t
     expect(() => parseConnectionResult('connection.metadata.get', { ...result, source: { latest: invalid } }, request)).toThrow()
   }
 })
+
+it('only an opted-in actor page carries bounded local activity, never chat IDs or bodies', () => {
+  const plain = { connectionId: result.connectionId, kind: 'actor' as const }
+  const input = { ...plain, includeActivity: true as const }
+  const { entry: _entry, ...scope } = result
+  const page = { ...scope, entries: [{ ...entry, activity: 'message' }], next: null }
+  expect(parseConnectionParams('connection.metadata.ls', input)).toEqual(input)
+  expect(parseConnectionResult('connection.metadata.ls', page, input)).toEqual(page)
+  expect(() => parseConnectionParams('connection.metadata.ls', { ...input, kind: 'conversation' })).toThrow()
+  expect(() => parseConnectionParams('connection.metadata.ls', { ...input, includeActivity: 'yes' })).toThrow()
+  expect(() => parseConnectionResult('connection.metadata.ls', page, plain)).toThrow()
+  for (const extra of [{}, { activity: 'access' }, { activity: 'lookup', body: 'x' }, { activity: 'message', externalConversationId: 'room' }]) {
+    expect(() => parseConnectionResult('connection.metadata.ls', { ...page, entries: [{ ...entry, ...extra }] }, input)).toThrow()
+  }
+})
+
+it('does not grant a managed Agent sender history through its own enrolled bot', async () => {
+  const { assertAgentConnectionAccess } = await import('../src/connection-agent-access.js')
+  const owner = { ownsEnrollmentConnection: async () => true } as unknown as import('../src/connections-contract.js').ConnectionPort
+  const plain = { connectionId: result.connectionId, kind: 'actor' as const }
+  await expect(assertAgentConnectionAccess(owner, 'connection.metadata.ls', plain, 'agent', 'host')).resolves.toBeUndefined()
+  await expect(assertAgentConnectionAccess(owner, 'connection.metadata.ls', { ...plain, includeActivity: true }, 'agent', 'host')).rejects.toThrow()
+})

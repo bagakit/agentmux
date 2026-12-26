@@ -37,7 +37,7 @@ it('checks a bounded page once, retries only missing IDs and never offers to cle
   const loaded = [...ids.map(id => person(id)), known]
   vi.spyOn(api.connections, 'call').mockImplementation(async (method, input) => {
     if (method === 'connection.metadata.ls') {
-      expect(input).toEqual({ connectionId: owner.connectionId, kind: 'actor', limit: 10 })
+      expect(input).toEqual({ connectionId: owner.connectionId, kind: 'actor', limit: 10, includeActivity: true })
       return page(loaded)
     }
     if (method !== 'connection.metadata.refresh') throw Error(method)
@@ -114,4 +114,35 @@ it.each(['unknown', 'changed', 'other person'])('discloses only the original pro
   expect(source.textContent).toContain(state === 'unknown' ? 'No source recorded' : 'Reload saved profiles')
   expect(source.textContent).not.toContain('unrelated-room')
   expect(calls.mock.calls.map(([method]) => method)).toEqual(['connection.metadata.ls', 'connection.metadata.get'])
+})
+
+it('keeps sender evidence separate from a readable name and preserves it after a recheck', async () => {
+  const incoming = { ...person('sender'), activity: 'message' as const }
+  const people = [incoming, { ...person('visible', 'Alex'), activity: 'lookup' as const },
+    { ...person('legacy', 'Lin'), activity: 'unknown' as const }, { ...person('action', 'Pat'), activity: 'action' as const }]
+  vi.spyOn(api.connections, 'call').mockImplementation(async (method, input) => {
+    if (method === 'connection.metadata.ls') return { ...owner, entries: people, next: null }
+    if (method === 'connection.metadata.refresh') {
+      expect((input as ChannelMetadataRefreshInput).subject).toEqual(incoming.subject)
+      return { ...owner, entry: person('sender', 'Sam') }
+    }
+    throw Error(method)
+  })
+  await open()
+  const rows = () => [...dom.container.querySelectorAll('.channel-metadata li')].map(node => node.textContent)
+  await vi.waitFor(() => expect(rows()[0]).toContain('Sam'))
+  expect(rows()).toMatchObject([expect.stringMatching(/Sam.*Sent a message/), expect.stringMatching(/Alex.*Profile lookup only/),
+    expect.stringMatching(/Lin.*Activity unknown/), expect.stringMatching(/Pat.*Interaction recorded/)])
+})
+
+it('keeps the original user list on older Hosts and never infers activity from a name', async () => {
+  const read = vi.spyOn(api.connections, 'call').mockImplementation(async (method, input) => {
+    if (method !== 'connection.metadata.ls') throw Error(method)
+    if ('includeActivity' in input) throw Object.assign(Error('Unsupported field'), { code: 'INVALID_CHANNEL_METADATA' })
+    return page([person('legacy', 'Old bot')])
+  })
+  await open()
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Activity unknown'))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(dom.container.textContent).toContain('Old bot')
 })

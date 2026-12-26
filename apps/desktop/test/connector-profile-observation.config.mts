@@ -3,6 +3,7 @@ import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import base from './connector-details-modern.config.mts'
 const mutations = {
+  'ignore-ingress-sender': ['packages/connectors/src/channel-metadata.ts', "if (sent) return 'message'", "if (sent) return 'lookup'"],
   'drop-native-group': ['packages/connectors/src/adapters/feishu/room-discovery.ts', 'observe(input.externalConversationId, p)', 'undefined'],
   'drop-native-recipient': ['packages/connectors/src/adapters/discord/rooms.ts', 'for (const user of channel.recipients) observe.actor(user)', 'for (const user of []) observe.actor(user)'],
   'lookup-unconfirmed-id': ['apps/desktop/src/renderer/src/components/ExactMemberAccount.tsx', 'setRequested(false)', 'setRequested(Boolean(idType && userId))'],
@@ -24,4 +25,4 @@ export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/con
     const marker = { path, originalSHA256: sha(original), loadedSHA256: sha(loaded), mutation: original === loaded ? null : mutant }
     return { code: "import { appendFileSync as __profileLoaded } from 'node:fs'; __profileLoaded(" + JSON.stringify(process.env.CONNECTOR_PROFILE_LOADED) + ', ' + JSON.stringify(JSON.stringify(marker) + '\n') + ');\n' + loaded, map: null }
   }
-}], test: { ...base.test, include: ['packages/connectors/test/room-profile-observation.test.ts', 'apps/desktop/test/connector-profile-refresh.test.tsx', 'apps/desktop/test/application-member-access.test.tsx'], testNamePattern: undefined, passWithNoTests: false, fileParallelism: false } })
+}], test: { ...base.test, include: ['packages/connectors/test/channel-profile-fields-consumer.test.ts', 'packages/core/test/channel-metadata-contract.test.ts', 'apps/desktop/test/channel-metadata-panel.test.tsx', 'packages/connectors/test/room-profile-observation.test.ts', 'apps/desktop/test/connector-profile-refresh.test.tsx', 'apps/desktop/test/application-member-access.test.tsx'], testNamePattern: undefined, passWithNoTests: false, fileParallelism: false } })

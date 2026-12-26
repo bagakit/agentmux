@@ -137,7 +137,11 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
           { state: 'observed', freshness: 'current', profile: { name, observedAt: checkedAt, avatarUrl: 'https://bot.example.invalid/ink.png' } }) } }
     }
     const missing = person('ou_example_member_8ac541')
-    if (method === 'connection.metadata.ls') result = { ...scope, entries: p.kind === 'actor' ? [missing, person('ou_preview_person_5eb731', '林晓')] : [], next: null }
+    if (method === 'connection.metadata.ls') result = { ...scope, entries: p.kind !== 'actor' ? [] : p.includeActivity ? [
+      { ...missing, activity: 'message' }, { ...person('ou_preview_person_5eb731', '林晓'), activity: 'lookup' },
+      { ...person('ou_preview_person_412b92', '陈露'), activity: 'unknown' },
+      { ...person('ou_preview_person_77ea13', '齐欢'), activity: 'action' }
+    ] : [missing, person('ou_preview_person_5eb731', '林晓')], next: null }
     else {
       if (JSON.stringify(p.subject) !== JSON.stringify(missing.subject)) throw Error('Recheck the original denied member')
       const entry = person(missing.subject.actor.userId, '沈安')
