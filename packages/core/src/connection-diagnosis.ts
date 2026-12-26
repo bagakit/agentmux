@@ -104,6 +104,7 @@ async function readGroup(owner: ConnectionPort, target: GroupTarget, window: Gro
     connection: { value: sameConnection ? { revision: c.revision, enabled: c.config.enabled, ...(c.receiver ? { receiver: { ...c.receiver } } : {}),
       authentication: { state: c.observation.authentication.state, ...(c.observation.authentication.reason ? { reason: c.observation.authentication.reason } : {}) },
       transport: { state: c.observation.transport.state, ...(c.observation.transport.reason ? { reason: c.observation.transport.reason } : {}) },
+      ...(c.observation.recovery ? { recovery: c.observation.recovery } : {}),
       intake: { state: c.observation.intake.state, ...(c.observation.intake.reason ? { reason: c.observation.intake.reason } : {}) },
       delivery: { state: c.observation.delivery.state, ...(c.observation.delivery.reason ? { reason: c.observation.delivery.reason } : {}) } } : null,
       issue: connection.issue ?? (sameConnection ? null : 'target-unconfirmed' as const) },
@@ -198,6 +199,8 @@ export function formatGroupDiagnosis(report: GroupDiagnosis) {
   if (service.value) lines.push(`Automatic service: ${service.value.enabled ? 'on' : 'off'} · revision ${service.value.revision}`)
   if (adapterService.value) lines.push(`Platform automatic service: ${adapterService.value.adapterId} · ${adapterService.value.enabled ? 'on' : 'off'} · revision ${adapterService.value.revision}`)
   if (connection.value) { lines.push(`Connection revision: ${connection.value.revision} · enabled ${connection.value.enabled}`); for (const stage of ['authentication', 'transport', 'intake', 'delivery'] as const) lines.push(`Application ${stage}: ${connection.value[stage].state} · ${connection.value[stage].reason ?? 'no recorded reason'}`) }
+  const recovery = connection.value?.recovery
+  if (recovery) lines.push(`Inbound recovery · scan ${recovery.scan} · pending work ${recovery.pending ?? 'unknown'} · dispatch failure ${recovery.dispatchFailed}`)
   if (binding.value) lines.push(`Binding state: ${binding.value.state} · current revision ${binding.value.currentRevision ?? 'unconfirmed'} · scope ${binding.value.scope.input} / ${binding.value.scope.publication} · active grants input ${binding.value.activeInputGrants} / answer ${binding.value.activeAnswerGrants} / permission ${binding.value.activePermissionGrants}`)
   const out = outgoing.value
   if (out) {

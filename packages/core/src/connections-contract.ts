@@ -31,6 +31,8 @@ export type ConnectionObservation = {
   authentication: ConnectionStage
   transport: ConnectionStage
   intake: ConnectionStage
+  /** Last bounded recovery pass. Pending work is not a delivery verdict. */
+  recovery?: { scan: 'observed' | 'unavailable'; pending?: boolean; dispatchFailed: boolean }
   delivery: ConnectionStage
 }
 /** Current native receiver consumer, separate from durable intake, input and publication receipts. */

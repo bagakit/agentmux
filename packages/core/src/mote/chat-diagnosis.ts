@@ -211,10 +211,10 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
   if (readiness.state !== 'unavailable' && readiness.code !== null) fail()
   const service = (value: unknown) => { const s = fields(value, ['enabled', 'revision']); return { enabled: bool(s.enabled), revision: count(s.revision, 0) } }
   const connection = nullable(p.connection, value => {
-    const c = rpcRecord(value, ['enabled', 'revision', 'authentication', 'transport', 'intake', 'delivery', 'receiver'], 'CONTROL_PROTOCOL_ERROR')
+    const c = rpcRecord(value, ['enabled', 'revision', 'authentication', 'transport', 'intake', 'delivery', 'recovery', 'receiver'], 'CONTROL_PROTOCOL_ERROR')
     try {
       return { enabled: bool(c.enabled), revision: count(c.revision, 1),
-        ...parseConnectionObservation({ authentication: c.authentication, transport: c.transport, intake: c.intake, delivery: c.delivery }),
+        ...parseConnectionObservation({ authentication: c.authentication, transport: c.transport, intake: c.intake, delivery: c.delivery, recovery: c.recovery }),
         ...(c.receiver === undefined ? {} : { receiver: parseConnectionReceiverLifecycle(c.receiver) }) }
     } catch { return fail() }
   })

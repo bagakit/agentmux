@@ -1387,7 +1387,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     })
   }
   /** Private recovery reader: unfinished observation or unclaimed input, bounded to this connection. */
-  received(connectionId: string, afterIngressId?: string, limit = 25): { ingressIds: string[]; recordingIds?: string[]; nextAfterIngressId: string | null } {
+  received(connectionId: string, afterIngressId?: string, limit = 25): { ingressIds: string[]; recordingIds?: string[]; deferred?: true; nextAfterIngressId: string | null } {
     return this.safe(() => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('INVALID_CONNECTION_INGRESS')
       const after = afterIngressId ? this.database.prepare(`SELECT sequence FROM (${intakeRows}) WHERE connection_id=? AND ingress_id=?`).get(connectionId, afterIngressId) : undefined
@@ -1424,7 +1424,8 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const page = [...candidates].sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id)
       const ingressIds = page.filter(id => input.has(id))
       const recordingIds = page.filter(id => recording.has(id))
-      return { ingressIds, ...(recordingIds.length ? { recordingIds } : {}), nextAfterIngressId: candidates.size > page.length ? page.at(-1)! : null }
+      const deferred = page.some(id => !input.has(id) && !recording.has(id) && (this.recoveryDelay.has(id) || this.recordingDelay.has(id) || this.recording.has(id)))
+      return { ingressIds, ...(recordingIds.length ? { recordingIds } : {}), ...(deferred ? { deferred: true as const } : {}), nextAfterIngressId: candidates.size > page.length ? page.at(-1)! : null }
     })
   }
 }

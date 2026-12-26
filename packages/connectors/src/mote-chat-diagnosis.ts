@@ -80,6 +80,7 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
       report.connection = { enabled: value.config.enabled, revision: value.revision,
         authentication: value.observation.authentication, transport: value.observation.transport,
         intake: value.observation.intake, delivery: value.observation.delivery,
+        ...(value.observation.recovery ? { recovery: value.observation.recovery } : {}),
         ...(receiver ? { receiver: { state: receiver.state,
           ...(receiver.reason === undefined ? {} : { reason: receiver.reason }),
           ...(receiver.nextAttemptAt === undefined ? {} : { nextAttemptAt: receiver.nextAttemptAt }) } } : {}) }

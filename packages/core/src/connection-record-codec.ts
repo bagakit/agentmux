@@ -44,13 +44,18 @@ export function parseConnectionConfig(value: unknown): ConnectionConfig {
     ...(p.queryReactions === undefined ? {} : { queryReactions: parseConnectionQueryReactions(p.queryReactions) }) }
 }
 export function parseConnectionObservation(value: unknown): ConnectionObservation {
-  const p = object(value, ['authentication', 'transport', 'intake', 'delivery'])
+  const p = object(value, ['authentication', 'transport', 'intake', 'delivery', 'recovery'])
   const stage = (value: unknown) => {
     const s = object(value, ['state', 'reason'])
     if (!['unknown', 'ready', 'unavailable', 'disabled'].includes(s.state as string) || s.reason !== undefined && !CONNECTION_STAGE_REASONS.some(reason => reason === s.reason)) fail()
     return { state: s.state, ...(s.reason === undefined ? {} : { reason: s.reason }) } as ConnectionObservation['authentication']
   }
-  return { authentication: stage(p.authentication), transport: stage(p.transport), intake: stage(p.intake), delivery: stage(p.delivery) }
+  const stages = { authentication: stage(p.authentication), transport: stage(p.transport), intake: stage(p.intake), delivery: stage(p.delivery) }
+  if (p.recovery === undefined) return stages
+  const r = object(p.recovery, ['scan', 'pending', 'dispatchFailed'])
+  if (r.scan !== 'observed' && r.scan !== 'unavailable' || typeof r.dispatchFailed !== 'boolean' ||
+    r.pending !== undefined && (r.scan !== 'observed' || typeof r.pending !== 'boolean')) return fail()
+  return { ...stages, recovery: { scan: r.scan, dispatchFailed: r.dispatchFailed, ...(r.pending === undefined ? {} : { pending: r.pending }) } }
 }
 export function parseConnectionOperation(value: unknown): ConnectionOperation {
   const p = object(value, ['operationId', 'status', 'connection'])

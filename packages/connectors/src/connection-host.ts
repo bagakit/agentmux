@@ -87,7 +87,7 @@ export class ConnectionHost implements ConnectionPort {
   delivery?: import('@agentmux/core/connections').ConnectionDeliveryPort
   ingress?: import('@agentmux/core/connections').ConnectionIngressPort
   sharedReply?: NonNullable<ConnectionPort['sharedReply']>
-  receiverObservation?: ((connectionId: string, revision: number) => (Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake'> & { receiver?: import('@agentmux/core/connections').ConnectionReceiverObservation }) | null) | undefined
+  receiverObservation?: ((connectionId: string, revision: number) => (Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake' | 'recovery'> & { receiver?: import('@agentmux/core/connections').ConnectionReceiverObservation }) | null) | undefined
   readonly database: DatabaseSync
   private readonly adapters: Map<string, ConnectionAdapter>
   private readonly observations = new Map<string, { revision: number; value: ConnectionObservation }>()

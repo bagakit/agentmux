@@ -29,8 +29,8 @@ export interface ConnectionIngressTransport {
     receive(input: ConnectionTransportEvent, acknowledge: () => void | Promise<void>): ReturnType<DurableIngressHost['receive']>
   }): Promise<ConnectionIngressReceiver>
 }
-type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
-type ReceiverObservation = Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake'> & { receiver?: ConnectionReceiverObservation }
+type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; pending?: boolean; passHasWork?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
+type ReceiverObservation = Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake' | 'recovery'> & { receiver?: ConnectionReceiverObservation }
 function terminalReceipt(receiver: ConnectionIngressReceiver): ConnectionReceiverEnd | undefined {
   return receiver.closed.aborted ? receiver.closed.reason as ConnectionReceiverEnd : undefined
 }
@@ -108,6 +108,11 @@ export class ConnectionReceivers {
     const retry = new Set<string>()
     try {
       const page = this.ingress.received(lane.record.config.connectionId, lane.after, RECOVERY_BATCH)
+      // An empty tail cannot clear earlier work. Only a new pass from the head
+      // can establish that the original work index had no pending entries.
+      if (!lane.after) lane.passHasWork = false
+      if (page.ingressIds.length || page.recordingIds?.length || page.deferred) lane.passHasWork = true
+      if (lane.passHasWork || !page.nextAfterIngressId) lane.pending = !!lane.passHasWork
       if (page.nextAfterIngressId) lane.after = page.nextAfterIngressId
       else delete lane.after
       delete lane.recoveryFailed
@@ -226,7 +231,9 @@ export class ConnectionReceivers {
   observation(connectionId: string, revision: number): ReceiverObservation | null {
     const lane = this.lanes.get(connectionId)
     if (!lane || lane.record.revision !== revision) return null
-    if (!lane.receiver) return { ...(lane.startup ?? { authentication: notTested, transport: notStarted }), intake: notStarted }
+    const recovery: ConnectionObservation['recovery'] = { scan: lane.recoveryFailed ? 'unavailable' : 'observed',
+      dispatchFailed: lane.dispatchFailures.size > 0, ...(lane.recoveryFailed || lane.pending === undefined ? {} : { pending: lane.pending }) }
+    if (!lane.receiver) return { ...(lane.startup ?? { authentication: notTested, transport: notStarted }), intake: notStarted, recovery }
     // SDK probes and the terminal receipt have independent lifetimes.
     const source = lane.receiver
     const failed = { state: 'unknown', reason: 'check-failed' } as const
@@ -235,7 +242,7 @@ export class ConnectionReceivers {
       const { authentication, transport, intake } = parseConnectionObservation(source.observation())
       stages = { authentication, transport, intake }
     } catch { /* Retain the independent receiver identity below. */ }
-    if (lane.recoveryFailed || lane.dispatchFailures.size) stages.intake = failed
+    stages.recovery = recovery
     try {
       const end = terminalReceipt(source)
       if (end) {
