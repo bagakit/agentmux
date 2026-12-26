@@ -268,13 +268,13 @@ describe('Recent Focus timeline', () => {
     expect(document.getElementById(clips[1]!.getAttribute('aria-describedby')!)?.textContent).toContain('Next request')
   })
 
-  it('retains source and image cues on a 2× ruler without borrowing evidence for silent work', async () => {
+  it.each([false, true])('retains source and image cues on a 2× ruler without borrowing evidence for silent work (dense=%s)', async dense => {
     const measure = observeRulerWidth()
     const scale = focusTimeWindow(NOW, 4, 2)
     const at = (percent: number) => Math.round(timeAtPosition(percent, scale))
     const hours = (percent: number) => (NOW - at(percent)) / HOUR_MS
     // Four cuts, each 9px wide at 600px, at different parts of the curve.
-    const items: AgentTimelineItem[] = [15, 30, 45, 60].flatMap((start, index) => {
+    const items: AgentTimelineItem[] = (dense ? [15, 17, 19, 21] : [15, 30, 45, 60]).flatMap((start, index) => {
       const mid = at(start + .75)
       const excerpt: AgentTimelineItem = index === 0
         ? { ...message('prompt', 'one', mid), authorHuman: true, content: 'Review **CSS**' }
@@ -293,13 +293,16 @@ describe('Recent Focus timeline', () => {
     await act(async () => measure(600))
     const clips = [...container.querySelectorAll<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__working')]
     const marks = () => clips.map(clip => clip.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon'))
-    expect(marks()).toEqual(['conversation.outgoing', 'conversation.incoming', 'file.image', undefined])
+    const labels = () => [...container.querySelectorAll('.recent-focus__shared-caption')].map(label => label.textContent)
+    expect(labels()).toEqual(dense ? [] : ['Review CSS', 'Export PNG'])
+    expect(marks()).toEqual(dense ? ['conversation.outgoing', 'conversation.incoming', 'file.image', undefined] : [undefined, undefined, 'file.image', undefined])
     expect(clips[0]!.getAttribute('aria-label')).toContain('Query during this interval, Review CSS')
     expect(clips[3]!.getAttribute('aria-label')).not.toContain('Export PNG')
     await act(async () => clips[1]!.focus())
     expect(document.getElementById(clips[1]!.getAttribute('aria-describedby')!)?.textContent).toContain('Export PNG')
     await act(async () => measure(1000))
-    expect(clips.slice(0, 3).map(clip => clip.textContent)).toEqual(['CSS', 'PNG', ''])
+    expect(labels()).toEqual(dense ? [] : ['Review CSS', 'Export PNG'])
+    if (dense) expect(clips.slice(0, 3).map(clip => clip.textContent)).toEqual(['CSS', 'PNG', ''])
     expect(marks()).toEqual([undefined, undefined, 'file.image', undefined])
     expect(document.activeElement).toBe(clips[1])
     await act(async () => clips[1]!.click())
@@ -330,7 +333,7 @@ describe('Recent Focus timeline', () => {
     // Each 25px cut has a centered 20px message control.
     await act(async () => measure(400))
     const [caption, film] = [...container.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
-    expect(caption!.textContent).toBe('CSS')
+    expect(container.querySelector('.recent-focus__shared-caption')?.textContent).toBe('Review CSS')
     expect(caption!.getAttribute('aria-label')).toContain('Review CSS')
     expect(film!.querySelector('.recent-focus__clip-mark [data-semantic-icon="file.image"]')).not.toBeNull()
     expect(film!.querySelector('.timeline-film-strip')).not.toBeNull()
@@ -341,6 +344,51 @@ describe('Recent Focus timeline', () => {
     expect(caption!.textContent).toBe('Review CSS')
     expect(film!.querySelector('.recent-focus__clip-mark')).toBeNull()
     expect(document.activeElement).toBe(film)
+  })
+
+  it.each(['**Build failed**', 'Has the new build failed yet?'])('uses clear space under a message without moving its short work target (%s)', async content => {
+    const plain = content.replaceAll('*', '')
+    const parse = vi.spyOn(markdown, 'parseAgentMarkdown')
+    const measure = observeRulerWidth()
+    const at = ago(1.4)
+    const items = [
+      activity('cut', 1.5, 'working'),
+      { ...message('result', 'one', at, 'assistant_message'), updatedAt: at, authorAgentSessionId: 'one',
+        content, source: 'native-hook' as const },
+      activity('done', 1.3, 'done', 'cut')
+    ]
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await render(vi.fn())
+    await act(async () => measure(300))
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"]')!
+    const clip = row.querySelector<HTMLButtonElement>('.recent-focus__working')!
+    const label = () => row.querySelector<HTMLElement>('.recent-focus__shared-caption')
+    const visible = label()!
+    expect(visible?.textContent).toBe(plain)
+    if (content.endsWith('?')) expect(visible.querySelector('.recent-focus__question-stem')?.textContent).toBe(plain.slice(0, -1))
+    else expect(visible.querySelector('strong')?.textContent).toBe(plain)
+    expect(visible.getAttribute('aria-hidden')).toBe('true')
+    expect(visible.querySelector('small')).toBeNull()
+    expect(parseFloat(clip.style.width)).toBeCloseTo(5)
+    expect(parseFloat(visible.style.width)).toBeGreaterThan(15)
+    expect(parseFloat(visible.style.left) + parseFloat(visible.style.width) / 2).toBeCloseTo(40)
+    expect(row.querySelectorAll('.recent-focus__message')).toHaveLength(1)
+    for (const size of [600, 1000]) {
+      await act(async () => measure(size))
+      expect(label()?.textContent).toBe(plain)
+      expect(parseFloat(label()!.style.width) * size / 100).toBeCloseTo(80)
+    }
+    await act(async () => clip.focus())
+    expect(clip.getAttribute('aria-label')).toContain(plain)
+    expect(document.getElementById(clip.getAttribute('aria-describedby')!)?.textContent).toContain(plain)
+    await act(async () => measure(1600))
+    expect(label()).toBeNull()
+    expect(clip.textContent).toBe(plain)
+    const before = parse.mock.calls.length
+    await act(async () => measure(300))
+    await act(async () => measure(1600))
+    expect(parse.mock.calls.length).toBe(before)
+    expect(document.activeElement).toBe(clip)
   })
 
   const words = ['已确认应用正常启动。', '签名未通过', 'Build failed', '核对时间轴内容']
@@ -708,6 +756,37 @@ describe('Recent Focus timeline', () => {
     expect(select).not.toHaveBeenCalled()
     await act(async () => bubbles()[0]!.click())
     expect(select).toHaveBeenCalledWith('one')
+  })
+
+  it('keeps a group preview through a position change and retires it when the group splits', async () => {
+    const measure = observeRulerWidth()
+    const items = [3, 2.9].map((hours, i) => ({ ...message('request-' + i, 'one', ago(hours)), authorHuman: true as const }))
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await render()
+    await act(async () => measure(300))
+    const group = container.querySelector<HTMLButtonElement>('[data-excerpt][data-record-count="2"]')!
+    const hover = () => act(async () => { group.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    await hover()
+    await act(async () => measure(1600))
+    await act(async () => { vi.advanceTimersByTime(200) })
+    expect(document.querySelector('[data-nearby-record="group"]')).toBeNull()
+    await act(async () => measure(300))
+    expect(container.querySelector('[data-record-count="2"]')).toBe(group)
+    await hover()
+    await act(async () => { vi.advanceTimersByTime(200) })
+    const preview = () => document.querySelector('[data-nearby-record="group"]')
+    expect(preview()?.textContent).toContain('Original message')
+    await act(async () => measure(400))
+    expect(preview()?.textContent).toContain('Original message')
+    await act(async () => measure(1600))
+    expect(container.querySelectorAll('[data-record-count="1"]')).toHaveLength(2)
+    expect(preview()).toBeNull()
+    await act(async () => measure(300))
+    await act(async () => group.focus())
+    expect(preview()).not.toBeNull()
+    const revised = items.map(item => ({ ...item, content: 'Corrected ' + item.id }))
+    await act(async () => useAppStore.setState({ timelines: { one: { agentSessionId: 'one', revision: 2, items: revised } } }))
+    expect(preview()).toBeNull()
   })
 
   it.each(['group', 'excerpt'])('opens the chosen original from a compact %s without selecting unrelated records', async trigger => {
@@ -1135,6 +1214,7 @@ describe('Recent Focus timeline', () => {
     vi.useRealTimers()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
+    const measure = observeRulerWidth()
     const source = (id: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + id })
     vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
     vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => ({
@@ -1154,6 +1234,12 @@ describe('Recent Focus timeline', () => {
     expect(container.querySelector('[data-focus-timeline-id="two"] [data-band="messages"]')?.getAttribute('d')).toContain('M62.5 ')
     await act(async () => markers[0]!.focus())
     expect(onSelect).not.toHaveBeenCalled()
+    const tip = () => document.querySelector('[role="tooltip"].recent-focus__message-preview')
+    expect(tip()?.textContent).toContain('Original message first')
+    await act(async () => measure(34))
+    expect(container.querySelector('[data-record-count="2"]')).not.toBeNull()
+    expect(tip()).toBeNull()
+    await act(async () => measure(300))
     await act(async () => markers[0]!.click())
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Message"]')
     expect(dialog).not.toBeNull()

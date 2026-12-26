@@ -331,7 +331,7 @@ it('moves both ends with the ruler in the same frame as each zoom without reread
     const x = (instant: number) => 148 + 500 * (instant - start) / (end - start)
     expect(points[0]!.x).toBeCloseTo(x(sent))
     expect(points.at(-1)!.x).toBeCloseTo(x(delivered))
-    expect([...reads.entries()]).toEqual([[original.id, 2], [peer.id, 2]])
+    expect(reads.size).toBe(0)
   }
   expect(read).toHaveBeenCalledTimes(2)
 })
@@ -430,9 +430,9 @@ function routePoints(line: SVGPathElement) {
   return numbers.flatMap((x, i) => i % 2 ? [] : [{ x, y: numbers[i + 1]! }])
 }
 
-const timelineEndpoint = (key: string, id: string, style?: { left: string; width: string }, marker?: number) =>
+const timelineEndpoint = (key: string, id: string, style?: { left: string; width: string }, marker?: number, cut?: number) =>
   <div className="recent-focus__track" data-focus-timeline-key={key} data-focus-timeline-id={id}>
-    <div className="recent-focus__lane"><button className="recent-focus__working" style={style} data-working-entered-at={10}
+    <div className="recent-focus__lane"><button key={cut} className="recent-focus__working" style={style} data-working-entered-at={10}
       data-working-through={95} data-run-id={key} data-work-end="state-change" />
       {marker !== undefined && <button className="recent-focus__message" data-direct-message-id="other" data-display-fraction={marker} />}
       {marker === .5 && [.436, .564].map(x => <button key={x} className="recent-focus__message" data-display-fraction={x} />)}
@@ -531,7 +531,67 @@ it.each([4, 80])('skips layout for %i out-of-window correspondents and restores 
   expect(await show(60)).toEqual(['message-0'])
   expect([...reads.entries()]).toEqual([[original.id, 2], ['b0', 2]])
   expect(await show(80)).toEqual(['message-0', 'message-1'])
-  expect([...reads.entries()]).toEqual([[original.id, 2], ['b0', 2], ['b1', 2]])
+  expect([...reads.entries()]).toEqual([['b1', 2]])
+})
+
+it('keeps the relationship index when zoom only adds an overview and parked controls', async () => {
+  const { reads } = timelineGeometry()
+  let resize: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(node: Element) {
+      if (node.matches('.recent-focus__time-scale')) resize = () => this.callback([], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  const messages = [{ at: 45, from: 'a', key: 'sent', messageId: 'letter', senderSessionId: original.id, recipientSessionId: peer.id }]
+  const scope = { edges: [{ kind: 'communication' as const, from: 'a', to: 'b', sender: 'A', recipient: 'B',
+    sent: 1, received: 0, coverage: 'original messages', messages }], cards: true, notice: null, setTracks() {} }
+  const show = async (count: number, key = 'b') => {
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start: 0, end: 100 + count }} />
+          <section className="recent-focus__project">
+            <div className="recent-focus__project-tracks">
+              {timelineEndpoint('a', original.id)}
+              {timelineEndpoint(key, peer.id, undefined, undefined, count)}
+              <div className="recent-focus__track" data-focus-timeline-key="other">
+                {count > 0 && <svg className="timeline-band" />}
+                <div className="recent-focus__lane">
+                  {Array.from({ length: count }, (_, i) => <button key={i} className="recent-focus__working" />)}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    return dom.container.querySelector<SVGPathElement>('[data-timeline-message-id="letter"]')
+  }
+  expect(await show(0)).not.toBeNull()
+  const tracks = dom.container.querySelector<HTMLElement>('.recent-focus__tracks')!
+  const scan = vi.spyOn(tracks, 'getElementsByClassName')
+  reads.clear()
+  const oldClip = tracks.querySelectorAll('.recent-focus__working')[1]
+  const next = await show(120)
+  expect(next).not.toBeNull()
+  expect(tracks.querySelectorAll('.recent-focus__working')[1]).not.toBe(oldClip)
+  expect(routePoints(next!).at(-1)!.x).toBeCloseTo(148 + 500 * 45 / 220)
+  expect(reads.size).toBe(0)
+  expect(await show(0)).not.toBeNull()
+  expect(scan).not.toHaveBeenCalledWith('recent-focus__track')
+  const ruler = dom.container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+  vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(178, 0, 470, 24))
+  await act(async () => {
+    resize()
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  })
+  expect(routePoints(relationLine('communication')!)[0]!.x).toBeCloseTo(178 + 470 * .45)
+  expect(reads.size).toBe(2)
+  expect(await show(5, 'replacement')).toBeNull()
+  expect(await show(5)).not.toBeNull()
 })
 
 it('skips empty journal gaps before layout and seeks into the original sorted messages on zoom', async () => {
@@ -575,7 +635,7 @@ it('skips empty journal gaps before layout and seeks into the original sorted me
     expect(path?.dataset.timelineMessageId).toBe('letter-4094')
     expect(path?.dataset.timelineCount).toBe('2')
     expect(timestamps).toBeLessThan(40)
-    for (const measure of layout) { expect(measure).toHaveBeenCalledTimes(1); measure.mockClear() }
+    for (const measure of layout) expect(measure).toHaveBeenCalledTimes(1)
   }
 })
 
@@ -586,7 +646,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
       senderSessionId: up ? peer.id : original.id, recipientSessionId: up ? original.id : peer.id, from: up ? 'b' : 'a' }] }
   const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
   const range = { start: 0, end: 100 }
-  const render = async (start: number, end: number, marker?: number, edgeMarker?: number) => {
+  const render = async (start: number, end: number, marker?: number, edgeMarker?: number, caption?: number) => {
     await dom.render(<FocusRelations.Provider value={scope}>
       <div className="recent-focus__viewport">
         <div className="recent-focus__time-scale" />
@@ -596,6 +656,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
           <div className="recent-focus__track" data-focus-timeline-id="middle">
             <div className="recent-focus__track-content"><div className="recent-focus__lane">
               <button className="recent-focus__working" data-working-entered-at={start} data-working-through={end}>Review</button>
+              {caption !== undefined && <span className="recent-focus__shared-caption" style={{ left: caption + '%', width: '10%' }}>Build</span>}
               {marker !== undefined && <button className="recent-focus__message" data-display-fraction={marker} />}
             </div></div>
           </div>
@@ -611,6 +672,12 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   // Aligned endpoints across an empty column need no detour. Moving
   // the middle clip onto that column must restore obstacle avoidance.
   await render(5, 20)
+  expect(points().map(p => p.x)).toEqual([clock, clock])
+  await render(5, 20, undefined, undefined, 25)
+  expect(points().map(p => p.x)).toEqual([clock, clock])
+  await render(5, 20, undefined, undefined, 45)
+  expect(points().some(p => p.x !== clock)).toBe(true)
+  await render(5, 20, undefined, undefined, 25)
   expect(points().map(p => p.x)).toEqual([clock, clock])
   const lowerTip = () => (up ? points()[0] : points().at(-1))!
   const face = lowerTip().y
@@ -1439,7 +1506,7 @@ it('shows the other two visible participants without selecting either, reads eac
     await dom.click('[aria-label="Zoom in Focus timeline"]')
     check()
     expect(reads.has(far.id)).toBe(false)
-    expect(reads.has(peer.id)).toBe(true)
+    expect(reads.size).toBe(0)
     expect(journal.mock.calls.map(([s]) => s.agentSessionId).sort()).toEqual([original.id, middle.id, peer.id].sort())
     expect(body).not.toHaveBeenCalled()
     await expose(false)

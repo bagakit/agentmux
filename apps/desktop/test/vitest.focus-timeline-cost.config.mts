@@ -76,5 +76,6 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-timeline-cost-vites
   }
 }], test: { ...base.test, include: ['apps/desktop/test/focus-timeline-cost.test.tsx',
   'apps/desktop/test/focus-card-message-connections.test.tsx',
+  'apps/desktop/test/recent-focus-timeline.test.tsx',
   'apps/desktop/test/focus-timeline-current-main.test.tsx',
   'apps/desktop/test/focus-timeline-original-source.test.tsx'], testTimeout: 20000 } })
