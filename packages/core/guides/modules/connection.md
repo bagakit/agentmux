@@ -10,10 +10,26 @@ when: "Act through a bound platform identity, call its native API, or inspect an
 The connection owner holds configured adapters, bindings, grants, ingress and delivery
 receipts. Managed Agents authenticate with their original Session capability, never as a user.
 
+## Plan the reads for one request
+
+Use the original inline message, channel header and supplied quote. Fetch any referenced fields
+by original MID and cursor. If you need the full envelope, one `amux message read --message-id MID`
+includes the original profile and any quote. Reuse this guide and the same read for all local
+projections. Group independent help, configuration and documentation reads in one tool turn.
+Keep sensitive results local and extract the necessary fields together. Reuse an existing response
+when correcting a filter. Refresh mutable facts when the subject, binding or authorization changes.
+Only the current owner can authorize an action. A profile, a platform CLI login or a successful
+read under a different identity cannot establish that authority.
+
 ## Reply in a connected conversation
 
 When the original input offers an explicit private reply, use
-`amux connection reply --source MID --operation-id ID --text TEXT`.
+`amux connection reply --source MID --operation-id ID --text TEXT --wait-ms 3000`.
+The optional wait (1–30000 ms) observes the original private deliveries. Without it the command
+returns immediately after admission. Once every delivery ID has a confirmed receipt, no further
+check is needed. For incomplete evidence inspect the same operation. A timeout never warrants
+a new send. If a CLI explicitly rejects the wait option before submission, omit that option
+and keep the original MID, operation ID and text. Shared mentions return immediately because publication depends on the final answer.
 Add `--mention-back` to explicitly mention the requester. In a shared group,
 use `amux connection reply --source MID --operation-id ID --mention-back`
 before writing the final answer in the Agent conversation. Use `--mention USER_ID`
