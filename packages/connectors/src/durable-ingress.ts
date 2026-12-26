@@ -1,3 +1,4 @@
+import { canWakeOwnedInput, originalInputAcceptance, originalInputCanRejoin, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { connectionApplicationScope } from '@agentmux/core/connections'
 import { grantAuthorReference, inheritanceId } from './effective-grant.js'
 import { parseExternalConversationReference, type AgentExternalAuthoritySource, type AgentExternalConversationAuthority, type AgentExternalConversationReference } from '@agentmux/core'
@@ -100,7 +101,11 @@ const recoveryOperationId = (ref: import('@agentmux/core').AgentInputWaitRef) =>
   .update(JSON.stringify(['connector-input', ref.key, ref.waitGeneration])).digest('hex')
 function receiverAction(receipt: import('@agentmux/core').AgentInputSubmissionReceipt) {
   if (receipt.control.state === 'stopped-before-dispatch' || receipt.status === 'not-applied') return 'backoff'
-  return receipt.status === 'waiting' || receipt.status === 'unknown' ? 'wake' : 'settled'
+  // An ambiguous effect is not an invitation to prepare a recipient again.
+  // Only Core can offer the original interrupted handoff, under its existing gate.
+  if (originalInputAcceptance(receipt)) return 'settled'
+  if (receipt.status !== 'waiting' && receipt.status !== 'unknown') return 'settled'
+  return originalInputCanRejoin(receipt) || canWakeOwnedInput(receipt) ? 'wake' : 'observe'
 }
 function fail(code: string): never { throw new AgentMuxError('This external intake cannot use the original target or authority. Existing Agents and inputs are retained.', code) }
 function verified(value: VerifiedIngressEvent): VerifiedIngressEvent {
@@ -145,6 +150,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
   private readonly authenticators: Map<string, IngressAuthenticator>
   private readonly pending = new Map<string, IngressWork>()
   private readonly recoveryDelay = new Map<string, RetryDelay>()
+  private readingNativeHistory = false
   private readonly recording = new Map<string, Promise<ConnectionIngressMessage>>()
   private indexedRecovery = false
   private readonly recordingDelay = new Map<string, RetryDelay>()
@@ -363,7 +369,8 @@ export class DurableIngressHost implements ConnectionIngressPort {
     const code = error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE'
     const state = !record.group?.recorded && code === 'INGRESS_BINDING_UNAVAILABLE' ? 'refused' as const : 'unavailable' as const
     const recording = { state, code }
-    if (state === 'unavailable') this.backOff(record.ingressId, this.recordingDelay.get(record.ingressId), this.recordingDelay)
+    if (state === 'unavailable') this.backOff(record.ingressId, this.recordingDelay.get(record.ingressId), this.recordingDelay,
+      !!record.group?.recorded && code === 'UNKNOWN_AGENT_SESSION')
     else this.recordingDelay.delete(record.ingressId)
     if (isDeepStrictEqual(record.group?.recording, recording)) return record
     return this.transaction(() => {
@@ -909,15 +916,16 @@ export class DurableIngressHost implements ConnectionIngressPort {
   private async continueInput(ingressId: string, intake: ConnectionIngressMessage, signal?: AbortSignal): Promise<ConnectionIngressInspection> {
     // Only the first observation shares deliver's read. A wake can change the original waiting generation.
     const input = parseIngressParams('connection.ingress.inspect', { ingressId })
-    const original = await this.inspectRecord(input, intake), record = original.ingress, receipt = original.inputReceipt
+    const original = await this.inspectRecord(input, intake, undefined, !signal?.aborted && this.inputRecoveryDue(ingressId))
+    const record = original.ingress, receipt = original.inputReceipt
     // Only an exact original receipt grants continuation; silence or an absent reply never does.
     if (!record || record.kind === 'action' || !record.input) return original
     const delay = this.recoveryDelay.get(ingressId)
     // Unavailable is not confirmed absence. Only an explicit Core action can
     // advance a stopped or not-applied generation; revisit it without replay.
     const action = receipt && receiverAction(receipt)
-    if (action === 'backoff' || !receipt && original.observation !== 'observed') {
-      if (!delay || delay.nextAt <= Date.now()) this.backOff(ingressId, delay)
+    if (action === 'backoff' || action === 'observe' || !receipt && original.observation !== 'observed') {
+      if (!delay || delay.nextAt <= Date.now()) this.backOff(ingressId, delay, this.recoveryDelay, action === 'observe')
       return original
     }
     if (action === 'settled') return original
@@ -949,8 +957,11 @@ export class DurableIngressHost implements ConnectionIngressPort {
     }
     return await this.inspect({ ingressId })
   }
-  private backOff(ingressId: string, delay: RetryDelay | undefined, retries = this.recoveryDelay): RetryDelay {
-    const failures = Math.min((delay?.failures ?? 0) + 1, 5), next = { failures, nextAt: Date.now() + Math.min(60_000, 5_000 * 2 ** (failures - 1)) }
+  // Slow only repeated observations of an existing effect or an unavailable
+  // recording target. Explicit inspection and unrelated work bypass the timer.
+  private backOff(ingressId: string, delay: RetryDelay | undefined, retries = this.recoveryDelay, observationOnly = false): RetryDelay {
+    const failures = Math.min((delay?.failures ?? 0) + 1, observationOnly ? 9 : 5)
+    const next = { failures, nextAt: Date.now() + Math.min(observationOnly ? 900_000 : 60_000, 5_000 * 2 ** (failures - 1)) }
     retries.set(ingressId, next)
     return next
   }
@@ -1023,7 +1034,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     return this.inspectRecord(input, this.read(input.ingressId), context)
   }
   private async inspectRecord(input: ConnectionIngressInspectInput, ingress: ConnectionIngressRecord | null,
-    context?: ConnectionIngressReadContext): Promise<ConnectionIngressInspection> {
+    context?: ConnectionIngressReadContext, reconcile = false): Promise<ConnectionIngressInspection> {
     await context?.authorize(ingress)
     const source = ingress && ingress.kind !== 'action' ? this.rejoinSource(ingress) : undefined
     const preparation = ingress && ingress.kind !== 'action' ? this.preparationObservation(ingress) : undefined
@@ -1039,10 +1050,31 @@ export class DurableIngressHost implements ConnectionIngressPort {
     try {
       const client = this.options.core(ingress.input.hostId, ingress.input.author.authoritySource?.executionRuntimeId)
       if (!client) return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...(source ? { rejoinSource: source } : {}) }
-      const inputReceipt = await client.inspectAgentInput({ kind: 'message-control', originalControlOperationId: ingress.input.operationId })
+      let inputReceipt = await client.inspectAgentInput({ kind: 'message-control', originalControlOperationId: ingress.input.operationId })
+      // Only unresolved native claims warrant a Provider history read. This is
+      // outside intake, ordinary inspection and delivery of unrelated messages.
+      if (reconcile && inputReceipt?.status === 'unknown' && inputReceipt.persistence === 'confirmed' &&
+        inputReceipt.admission?.admission?.transport === 'native' && inputReceipt.admission.admission.native.plan.clientCorrelation &&
+        !originalInputAcceptance(inputReceipt)) {
+        // Validate the operation, MID, Session and Run before following any returned key.
+        parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt, observation: 'observed' }, input)
+        // Proving uniqueness may scan a large source. Admit one background
+        // lookup per owner; other originals retain their place in the durable
+        // index and are due next tick, without queuing new inputs behind it.
+        if (this.readingNativeHistory) this.backOff(ingress.ingressId, undefined)
+        else {
+          this.readingNativeHistory = true
+          try {
+            const observed = await client.inspectAgentInput({ key: inputReceipt.key, inspectNativeAdoption: true })
+            if (observed && observed.originalControlOperationId === ingress.input.operationId &&
+              isDeepStrictEqual(observed.ref, inputReceipt.ref)) inputReceipt = projectInputReceipt(inputReceipt, observed)
+          } catch { /* Neither a failed read nor conflicting evidence authorizes another attempt. */ }
+          finally { this.readingNativeHistory = false }
+        }
+      }
       const context = this.inspectContext(ingress, inputReceipt)
       const result = parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt, observation: 'observed', ...(context ? { context } : {}), ...(preparation ? { preparation } : {}), ...(!inputReceipt && source ? { rejoinSource: source } : {}) }, input)
-      if (inputReceipt && (inputReceipt.status === 'admitted' || inputReceipt.status === 'terminal-confirmed' || inputReceipt.status === 'launch-carried')) {
+      if (inputReceipt && receiverAction(inputReceipt) === 'settled') {
         try { this.database.prepare('UPDATE connection_ingress_message SET input_settled=1 WHERE ingress_id=? AND input_settled=0').run(ingress.ingressId) }
         catch { /* A failed work-index update leaves extra observation work, never erases a valid Core receipt. */ }
         this.recoveryDelay.delete(ingress.ingressId)
