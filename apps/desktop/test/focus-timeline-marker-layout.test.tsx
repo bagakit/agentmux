@@ -80,12 +80,23 @@ function checkConsumers(points: number[], expected: [number, number, number[]][]
 }
 
 describe('bounded local packing of original timeline authors',()=>{
+ it('reserves the right edge for a later record when an earlier pair can share a target', () => {
+   checkConsumers([70, 70, 100], [[.7, .7, [0, 1]], [.9, 1, [2]]], 100)
+   checkConsumers([70, 70, 100, 100], [[.7, .7, [0, 1]], [.9, 1, [2, 3]]], 100)
+   checkConsumers([70, 70, 95, 100], [[.7, .7, [0, 1]], [.9, .95, [2, 3]]], 100)
+ })
+ it('keeps independent targets when merging an earlier pair would not free the occupied slot', () => {
+   checkConsumers([30, 30, 65, 75, 80], [
+     [.1, .15, [0]], [.2, .15, [1]], [.3, .325, [2]], [.4, .375, [3, 4]]
+   ], 200)
+ })
  it.each([1024, 2048, 4096])('keeps a long feasible prefix while packing coincident and distinct neighbours at width %i', width => {
    const prefix = Array.from({ length: width / 32 }, (_, index) => 16 + index * 32)
    for (const span of [0, 4]) {
      const tail = Array.from({ length: width / 4 }, (_, i) => width - 16 + span * (i + 1) / (width / 4))
+     // After packing the tail every remaining anchor fits, including the first at 16px.
      const expected = prefix.map<[number, number, number[]]>((x, index) => [
-       (index ? x : 20) / width, x / width, index === prefix.length - 1 ? [index, ...tail.map((_, i) => prefix.length + i)] : [index]
+       x / width, x / width, index === prefix.length - 1 ? [index, ...tail.map((_, i) => prefix.length + i)] : [index]
      ])
      checkConsumers([...prefix, ...tail], expected, width)
    }

@@ -24,7 +24,7 @@ beforeEach(() => {
     layouts: { workspace: createWorkspaceLayout('quality-group', [tabId]) },
     agentComposerDrafts: { [regionId]: 'Keep my complete request' }, launcherNameDrafts: {}, launcherOptionDrafts: {},
     warmTerminals: {}, detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: vi.fn(),
-    providerCatalog: [], recoveryCandidates: [], error: null, errorNoticeContext: null })
+    providerCatalog: [], providerCatalogsByHost: {}, recoveryCandidates: [], error: null, errorNoticeContext: null })
 })
 const launcher = () => <NewTabSurface tabGroupId="quality-group" tabId={tabId} regionId={regionId} />
 
@@ -33,11 +33,11 @@ describe('Launcher exact presentation and action targets', () => {
     const catalog = await api.providers.list()
     const provider = catalog.find(item => item.id === 'antigravity')!
     expect(provider.launchOptions.map(option => option.id)).toContain('interaction')
-    const launch = vi.fn(async (..._args: unknown[]) => null)
+    const launch = vi.fn<ReturnType<typeof useAppStore.getState>['launchAgent']>().mockResolvedValue(undefined)
     useAppStore.setState({
       config: { ...composerConfig, executors: { wrapper: { label: 'Terminal wrapper', providerId: provider.id, command: 'agy-wrapper',
         args: [], env: {}, injectAgentMuxGuide: true, terminalOnly: true } } },
-      providerCatalog: catalog, launchAgent: launch,
+      providerCatalog: catalog, providerCatalogsByHost: { local: catalog }, launchAgent: launch,
       launcherOptionDrafts: { [regionId]: { antigravity: { interaction, sandbox: 'sandboxed' } } }
     })
     await dom.render(launcher())
@@ -87,7 +87,10 @@ describe('Launcher exact presentation and action targets', () => {
   it('offers the existing Agent settings route when no Executor is configured', async () => {
     useAppStore.setState({ config: { ...composerConfig, executors: {} } })
     const open = vi.fn()
-    await dom.render(<SettingsNavigation.Provider value={{ open }}>{launcher()}</SettingsNavigation.Provider>)
+    await dom.render(<SettingsNavigation.Provider value={{ open, openToolkit: vi.fn(), openHost: vi.fn(),
+      openChannel: vi.fn(), openMoteConnection: vi.fn(), chooseAgent: vi.fn(), channelEntries: [], channelPresentation: () => null }}>
+      {launcher()}
+    </SettingsNavigation.Provider>)
     expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
     const button = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Configure an Executor')!
     await act(async () => button.click())

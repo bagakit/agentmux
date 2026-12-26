@@ -341,6 +341,70 @@ describe('Goal plan graph', () => {
     expect(point.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it.each([
+    { event: 'prepare', via: 'menu', focus: 'prepare' },
+    { event: 'report', via: 'menu', focus: 'menu' },
+    { event: 'report', via: 'shortcut', focus: 'shortcut' }
+  ] as const)('restores focus to $focus after opening $event via $via and zooming the timeline', async ({ event, via, focus }) => {
+    // On the 260px axis the three events start at 0, 15 and 17px. At 2×
+    // only the preparation separates from the menu anchored on the report.
+    const original = reported('api')
+    original.preparedAt = 0
+    original.linkedAt = 15_000
+    original.report!.submittedAt = 17_000
+    seed(goal({ plan: plan(nodes), delegations: [original], targetAt: 260_000 }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const row = timeline.querySelector('[data-goal-time-row="d-api"]')!
+    const menu = row.querySelector<HTMLButtonElement>('[data-goal-time-group]')!
+    const shortcut = row.querySelector<HTMLButtonElement>('[data-goal-time-event-id="report"]')!
+    expect(menu.getAttribute('aria-label')).toContain('3 events')
+    if (via === 'menu') {
+      const items = await openGoalMenu(menu)
+      await act(async () => items.querySelector<HTMLElement>(`[data-goal-time-event-id="${event}"]`)!.click())
+      await vi.waitFor(() => expect(items.isConnected).toBe(false))
+    } else await act(async () => shortcut.click())
+    const detail = timeline.querySelector('.goal-execution-time__detail')!
+    expect(detail.querySelector('time')?.dateTime).toBe(new Date(event === 'prepare' ? original.preparedAt : original.report!.submittedAt).toISOString())
+    await act(async () => timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!.click())
+    const prepare = row.querySelector<HTMLButtonElement>('[data-goal-time-event-id="prepare"]')!
+    expect(prepare).not.toBeNull()
+    expect(menu.isConnected).toBe(true)
+    expect(menu.getAttribute('aria-label')).toContain('2 events')
+    await act(async () => detail.querySelector('button')!.click())
+    expect(document.activeElement).toBe({ prepare, menu, shortcut }[focus])
+  })
+
+  it('returns from an attempt to the new menu containing its event when the old menu survives zoom', async () => {
+    const original = reported('api')
+    original.preparedAt = 0
+    original.linkedAt = 8_000
+    original.report!.submittedAt = 17_000
+    const review = { ...pass('api'), reviewedAt: 19_000 }
+    seed(goal({ plan: plan(nodes, [review]), delegations: [original], targetAt: 260_000 }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const row = timeline.querySelector('[data-goal-time-row="d-api"]')!
+    const oldMenu = row.querySelector<HTMLButtonElement>('[data-goal-time-group]')!
+    const items = await openGoalMenu(oldMenu)
+    await act(async () => items.querySelector<HTMLElement>('[data-goal-time-event-id="link"]')!.click())
+    await vi.waitFor(() => expect(items.isConnected).toBe(false))
+    const detail = timeline.querySelector('.goal-execution-time__detail')!
+    await act(async () => [...detail.querySelectorAll('button')].at(-1)!.click())
+    const back = graph()!.querySelector<HTMLButtonElement>('.goal-plan__reading-header button')!
+    expect(back.textContent).toBe('Back to event')
+    await act(async () => timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!.click())
+    const menus = [...row.querySelectorAll<HTMLButtonElement>('[data-goal-time-group]')]
+    expect(menus).toHaveLength(2)
+    expect(menus[1]).toBe(oldMenu)
+    await act(async () => back.click())
+    expect(document.activeElement).toBe(menus[0])
+    const current = await openGoalMenu(menus[0]!)
+    expect([...current.querySelectorAll<HTMLElement>('[data-goal-time-event-id]')].map(item => item.dataset.goalTimeEventId)).toEqual(['prepare', 'link'])
+    await pressGoalMenuKey(current, 'Escape')
+    await vi.waitFor(() => expect(current.isConnected).toBe(false))
+  })
+
   it('returns to the original row if its open event disappears', async () => {
     const record = goal({ plan: plan(nodes), delegations: [attempt('api')] })
     seed(record)
@@ -889,15 +953,37 @@ describe('Goal plan graph', () => {
     expect(graph()!.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
   })
 
+  it('retains the open full-screen timeline and zoom when the plan grows into a dense graph', async () => {
+    const record = goal({ plan: plan(nodes), targetAt: 260_000 })
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    await act(async () => graph()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!.click())
+    await act(async () => graph()!.querySelector<HTMLButtonElement>('[aria-label="Open timeline full screen"]')!.click())
+    const dialog = document.querySelector('.goal-timeline-fullscreen')!
+    expect(dialog.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
+    await act(async () => seed(owned({ ...record, plan: plan(Array.from({ length: 5 }, (_, i) => node('ticket-' + i))) })))
+    expect(document.querySelector('.goal-timeline-fullscreen')).toBe(dialog)
+    expect(dialog.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Exit full screen"]')!.click())
+    const toggle = graph()!.querySelector<HTMLButtonElement>('.goal-plan-history')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('keeps the full-screen exit when the same Goal temporarily has no times', async () => {
     const record = goal({ plan: plan(nodes), delegations: [attempt('api', { preparedAt: 60_000, linkedAt: 240_000 })] })
     seed(record)
     await dom.render(<GlobalBoardSurface />)
     await act(async () => graph()!.querySelector<HTMLButtonElement>('[aria-label="Open timeline full screen"]')!.click())
+    const exit = document.querySelector('.goal-timeline-fullscreen [aria-label="Exit full screen"]')
+    expect(document.activeElement).toBe(exit)
     await act(async () => seed(goal({ alignment: { ...alignment, confirmedAt: null } })))
+    expect(document.activeElement).toBe(exit)
     const dialog = document.querySelector<HTMLElement>('.goal-timeline-fullscreen')!
     expect(dialog).not.toBeNull()
     expect(dialog.textContent).toContain('No times recorded')
+    expect(graph()!.closest('details')?.open).toBe(true)
     await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Exit full screen"]')!.click())
     await vi.waitFor(() => expect(document.activeElement).toBe(graph()!.querySelector('[data-goal-time-open]')))
     await act(async () => seed(record))
@@ -1270,6 +1356,9 @@ describe('Goal plan graph', () => {
     expect(graph()!.querySelector('[data-goal-plan-detail="goal"]')).not.toBeNull()
     await act(async () => seed(owned({ ...original, plan: plan([node('goal'), node('followup', ['goal'])]) })))
     expect(graph()!.querySelector('[aria-label="Execution graph"]')).toBe(canvas)
+    const disclosure = graph()!.closest<HTMLDetailsElement>('.goal-plan-disclosure')!
+    expect(disclosure.open).toBe(true)
+    expect(disclosure.querySelector('summary')?.hidden).toBe(true)
     expect(canvas.querySelector('[data-goal-plan-origin]')).toBeNull()
     expect(canvas.querySelectorAll('[data-goal-plan-node]')).toHaveLength(2)
     expect(canvas.querySelector('[data-goal-plan-depends="goal"]')).not.toBeNull()
@@ -1284,7 +1373,7 @@ describe('Goal plan graph', () => {
     const firstCheck = dom.container.querySelector('[data-goal-outcome]')!
     expect(finish).not.toBeNull()
     expect(Boolean(firstCheck.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
-    expect(Boolean(graph()!.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(Boolean(finish.compareDocumentPosition(graph()!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
     expect(graph()!.querySelector('[aria-label="Execution graph"] [data-goal-plan-origin="goal"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-goal-work-area]')!.textContent).not.toContain('Ready when you are')
   })

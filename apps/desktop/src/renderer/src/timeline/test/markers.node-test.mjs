@@ -58,3 +58,28 @@ test('dense layouts read each marker once without enumerating unrelated applicat
     assert.deepEqual([fractions, members, unrelated], [input.length, input.length, 0])
   }
 })
+
+test('local merges preserve the maximum number of independent targets', () => {
+  // Earliest feasible placement gives an independent count for ordered anchors.
+  // A later anchor cannot finish earlier or have an earlier deadline.
+  const check = (xs, next, count) => {
+    if (xs.length === 5) {
+      const groups = layoutTimelineMarkers(markers(xs.map(x => x / 128)), 128)
+      assert.equal(groups.length, count, xs.join(','))
+      assert.deepEqual(groups.flatMap(group => group.members), [0, 1, 2, 3, 4])
+      let edge = 0
+      for (const { fraction, anchorFraction } of groups) {
+        assert.ok(fraction * 128 - 10 >= edge)
+        assert.ok(Math.abs(fraction - anchorFraction) * 128 <= 10)
+        edge = fraction * 128 + 10
+      }
+      return
+    }
+    for (let x = xs.at(-1) ?? 0; x <= 128; x += 8) {
+      const center = Math.max(next, x - 10)
+      const fits = center <= Math.min(118, x + 10)
+      check([...xs, x], fits ? center + 20 : next, count + Number(fits))
+    }
+  }
+  check([], 10, 0)
+})

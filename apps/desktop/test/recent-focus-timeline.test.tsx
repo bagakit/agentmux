@@ -10,8 +10,10 @@ import * as markdown from '@agentmux/client-ui/agent-markdown'
 import { focusClipDetails } from '../src/renderer/src/lib/focus-timeline-event-facts'
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { focusClipCues, matchFocusClipCues, focusClipStory, focusMessageCues, type FocusClipCue } from '../src/renderer/src/lib/focus-work-clips'
-import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
-import { createFocusClipSelector, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { launcherResumeRows } from '../src/renderer/src/lib/launcher-resume'
+import { focusConversationReading, launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
+import { compactCapturedTimeline, timelineSummaryItems } from '../src/renderer/src/lib/captured-timeline-presentation'
+import { createFocusClipSelector, createFocusProjectionSelector, focusTimelineReadingFacts } from '../src/renderer/src/lib/focus-context'
 import type { SessionSnapshot, AgentTimelineItem } from '../src/shared/contracts.js'
 import { api } from '../src/renderer/src/lib/api'
 import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
@@ -873,8 +875,67 @@ describe('Recent Focus timeline', () => {
     const body = 'Read the original layout '.repeat(80)
     const framed = { ...first, content: `<amux><msg h2a id="Ls1A9IoBX6Ku">\n${body}\n</msg></amux>` }
     expect(focusClipCues([framed], 'one')[0]?.text).toMatch(/^Read the original layout .*…$/u)
+    const compact = compactCapturedTimeline({ agentSessionId: 'one', revision: 1, items: [
+      { ...query, content: framed.content }, { ...query, id: 'private', content: framed.content, contentEligibility: 'private' }
+    ] }, _hygiene_fixturePath("repo"))
+    expect(createFocusClipSelector()(compact).cues.map(cue => cue.text)).toEqual([focusClipCues([framed], 'one')[0]?.text])
     const image = { ...first, content: '', contentParts: [{ kind: 'resource' as const, resourceType: 'image' as const, reference: 'attachment-reference' }] }
     expect(focusClipCues([image], 'one')).toEqual([expect.objectContaining({ source: 'Query', image: true, text: 'Image attachment' })])
+  })
+
+  it('keeps private and unconfirmed bodies out of card and resume excerpts without changing the reader source', () => {
+    const first = { ...message('visible'), authorHuman: true as const }
+    const full = { agentSessionId: 'one', revision: 1, items: [first,
+      { ...first, id: 'internal', contentEligibility: 'private' as const, content: 'Private prompt' },
+      { ...message('draft', 'one', NOW, 'assistant_message'), contentEligibility: 'unconfirmed' as const, content: 'Unconfirmed draft' }
+    ] }
+    const records = projectConversationRecords({ agentSessionId: 'one', timeline: full })
+    expect(focusConversationReading(records, 'draft').latest?.rawId).toBe(first.id)
+    expect(launcherTimelineRecap(records)?.reading?.text).toBe(first.content)
+    const candidate = { agentSessionId: 'one', hostId: 'local', providerId: 'codex', executorId: 'codex',
+      workspacePath: _hygiene_fixturePath('repo'), label: 'Saved work', createdAt: first.createdAt, updatedAt: NOW }
+    for (const snapshot of [full, compactCapturedTimeline(full, candidate.workspacePath)]) {
+      expect(focusTimelineReadingFacts(snapshot).recap?.reading?.text).toBe(first.content)
+      const rows = launcherResumeRows({ candidates: [candidate], config: null, timelines: { one: { ...snapshot, sourceHostId: 'local' } },
+        agentNames: {}, sessions: [], nativeRecaps: {} })
+      expect(rows[0]?.recap?.reading?.text).toBe(first.content)
+      expect(snapshot.items).toHaveLength(3)
+    }
+    expect(full.items[1]?.content).toBe('Private prompt')
+  })
+
+  it.each(['private', 'unconfirmed'] as const)('keeps an earlier recap without treating it as a current result after a %s input', contentEligibility => {
+    const reply = { ...message('reply', 'one', NOW - 1000, 'assistant_message'), source: 'native-hook' as const, authorAgentSessionId: 'one' }
+    const newest = { ...message('next', 'one', NOW), contentEligibility, authorHuman: true as const }
+    const read = (items: AgentTimelineItem[]) => focusConversationReading(projectConversationRecords({ agentSessionId: 'one',
+      timeline: { agentSessionId: 'one', revision: 1, items } }))
+    expect(read([reply]).currentResult).toBe(true)
+    const reading = read([reply, newest])
+    expect(reading.recap?.reading?.text).toBe(reply.content)
+    expect(reading.currentResult).toBe(false)
+  })
+
+  it('preserves a quoted message inside a compacted human input', () => {
+    const literal = '<amux><msg h2a id="Ls1A9IoBX6Ku">\nQuoted question\n</msg></amux>'
+    const item = { ...message('quote'), authorHuman: true as const,
+      content: `<amux><msg h2a id="Fg8L2InT3sO2">\n${literal}\n</msg></amux>` }
+    const full = { agentSessionId: 'one', revision: 1, items: [item] }
+    for (const snapshot of [full, compactCapturedTimeline(full, _hygiene_fixturePath("repo"))]) {
+      expect(createFocusClipSelector()(snapshot).cues[0]?.text).toBe(literal.replace(/\s+/gu, ' '))
+      expect(focusTimelineReadingFacts(snapshot).recap?.reading?.text).toBe(literal)
+      const records = projectConversationRecords({ agentSessionId: 'one', timeline: { ...snapshot, items: timelineSummaryItems(snapshot)! } })
+      expect(launcherTimelineRecap(records)?.reading?.text).toBe(literal)
+    }
+  })
+
+  it('removes a pasted path that straddles the compact excerpt boundary', () => {
+    const prefix = 'x'.repeat(760)
+    const item = { ...message('paste'), authorHuman: true as const,
+      content: `${prefix} @${_hygiene_fixturePath('repo')}/.agentmux/pasted/paste-abcdefghijklmnop.png` }
+    const full = { agentSessionId: 'one', revision: 1, items: [item] }
+    for (const snapshot of [full, compactCapturedTimeline(full, _hygiene_fixturePath('repo'))]) {
+      expect(createFocusClipSelector()(snapshot).cues[0]?.text).toBe(prefix)
+    }
   })
 
   it('keeps the original Run and image presence through compaction without retaining an upload or replaying automatic inputs', () => {
@@ -911,6 +972,15 @@ describe('Recent Focus timeline', () => {
     expect(result?.frames?.map(item => item.key)).toEqual(['first', '0', '1', '2', '3', '4'])
     expect(load).not.toHaveBeenCalled()
     expect(matchFocusClipCues([span], [caption, frame(11, 'boundary')], 12).get(span)?.frames).toBeUndefined()
+  })
+
+  it.each([0, 1])('keeps a reply before a follow-up question in a short clip (offset %i)', offset => {
+    const clip = focusClipStory([
+      { source: 'Reply', text: 'Draft ready', runId: undefined, image: false, at: NOW },
+      { source: 'Query', text: 'What changed?', runId: undefined, image: false, at: NOW + offset }
+    ])!
+    const details = focusClipDetails(clip, createFocusTimeFormatters('UTC'))
+    expect(details.lines?.map(line => line.text)).toEqual(['Draft ready', 'What changed?'])
   })
 
   it('keeps distinct image messages addressable and labels their own frames while scrubbing the same interval', () => {

@@ -1,3 +1,5 @@
+import { createFocusClipSelector } from '../src/renderer/src/lib/focus-context'
+import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { focusClipCues, focusMessageCues } from '../src/renderer/src/lib/focus-work-clips'
 import { focusRecordSummary } from '../src/renderer/src/lib/focus-record-summary'
@@ -332,6 +334,28 @@ it('zero width keeps exact-time records reachable and unrelated output does not 
   expect(reads.mock.calls.length).toBe(hidden); expect(Number(markers()[0]!.dataset.messageAt)).toBe(at); expect(Number(markers()[0]!.dataset.messageThrough)).toBe(through)
   if (process.env.AGENTMUX_COLLISION_PREFLIGHT_FACTS) await appendFile(process.env.AGENTMUX_COLLISION_PREFLIGHT_FACTS, JSON.stringify({ groupingCalls: before.groups, unrelatedGroupingDelta: 0, unrelatedReadDelta: 0, hiddenReadDelta: 0, groupStart: at, groupEnd: through }) + '\n')
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); healthy()
+})
+
+it.each([false, true])('keeps peer excerpts in their recorded Run in both directions (compact %s)', compact => {
+  const items = ['old', 'question', 'peer', 'unknown'].map((id, i) => captured(id, 'user_message', {
+    ...(id === 'question' ? { authorHuman: true } : { authorAgentSessionId: 'colleague' }),
+    ...(id !== 'unknown' && { source: 'user' as const, publicContent: 'confirmed' as const, inputRef: {
+      ...(id === 'question' ? { kind: 'prompt' as const, submissionId: id } : { kind: 'message' as const, messageId: id }),
+      agentSessionId: ID,
+      expectedRun: { runId: id === 'old' ? 'previous' : 'current' } } }),
+    content: id, createdAt: NOW - (4 - i) * 1000
+  }))
+  const full = { agentSessionId: ID, revision: 1, items }
+  const snapshot = compact ? compactCapturedTimeline(full, '') : full
+  const records = createFocusClipSelector()(snapshot).messages
+  const groups = items.map(({ id, createdAt }) => ({ records: [records.find(item => item.rawId === id)!],
+    startAt: createdAt, endAt: createdAt, anchorFraction: 0, fraction: 0 }))
+  const cues = focusMessageCues(focusClipCues(records, ID))
+  const nearby = (i: number) => focusMessageContext(groups, i, cues, speaker => ({ name: speaker.id }),
+    createFocusTimeFormatters('UTC')).map(line => line.text)
+  expect(nearby(0)).toEqual(['unknown'])
+  expect(nearby(1)).toEqual(['peer', 'unknown'])
+  expect(nearby(2)).toEqual(['question', 'unknown'])
 })
 
 it('limits neighbouring excerpts to a single track, ignores private records and keeps peer speech out of the recap', () => {

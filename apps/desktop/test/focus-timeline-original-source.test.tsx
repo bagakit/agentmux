@@ -392,7 +392,8 @@ it('renews the same mounted reader after a source gap without losing the pinned 
   await render(first)
   await showSources()
   const row = () => document.querySelector<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
-  await h.wait(() => expect(row()?.textContent).toContain('Original source body 0'))
+  await h.wait(() => expect(row()?.textContent).toContain('Open original'))
+  expect(row()!.textContent).not.toContain('Original source body 0')
   await act(async () => row()!.click())
   const body = () => document.querySelector<HTMLElement>('[data-input-preview-id]')
   await h.wait(() => expect(body()?.textContent).toContain('Original source body 0'))
@@ -625,7 +626,8 @@ it('pins only the original Runtime when 17 readers share the same Host, Session 
   await render()
   await showSources()
   const row = () => document.querySelector<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
-  await h.wait(() => expect(row()?.textContent).toContain('Original source body 0'))
+  await h.wait(() => expect(row()?.textContent).toContain('Open original'))
+  expect(row()!.textContent).not.toContain('Original source body 0')
   const id = row()!.dataset.conversationRecordId
   expect(id).toBeTruthy()
   await act(async () => row()!.click())
@@ -672,7 +674,7 @@ it('pins only the original Runtime when 17 readers share the same Host, Session 
 })
 
 it('keeps an explicit archive choice on its own Host when a current namesake appears', async () => {
-  const h = await fixture(1)
+  const h = await fixture(1, 1, 'native-', 'assistant')
   const archive = retained
   const other = { ...archive, hostId: 'other-host' }
   const local = retainedFocusContext(other, 'Other current task')
