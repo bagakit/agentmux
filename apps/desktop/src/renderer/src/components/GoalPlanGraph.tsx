@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { Fragment, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type Ref } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
@@ -35,7 +36,7 @@ import { markWindowOverlayDismissal, wasWindowOverlayDismissed } from './WindowO
 export type GoalPlanReadingTarget = { nodeId: string; attemptId?: string; wholeGoal?: true; reviewOperationId?: string }
 export type GoalPlanReveal = { target: GoalPlanReadingTarget; reviewDelivery?: boolean; trigger?: HTMLButtonElement; restore?: () => void; restoreFocus?: () => void }
 type GoalPlanSelection = GoalPlanReveal
-export type GoalPlanNodeView = Omit<GoalPlanNodeProjection, 'state' | 'unknown' | 'predecessors' | 'claimBasis' | 'claimToken'> & GoalPlanNodePresentation & { team?: DemandAgentReference[]; teamRole?: 'Task target' | 'Executor'; targetOnly?: true; claimed?: true; claimable?: true }
+export type GoalPlanNodeView = Omit<GoalPlanNodeProjection, 'state' | 'unknown' | 'predecessors' | 'claimBasis' | 'claimToken'> & GoalPlanNodePresentation & { team?: DemandAgentReference[]; teamRole?: 'target' | 'executor'; targetOnly?: true; claimed?: true; claimable?: true }
 /** A revision belongs to the saved breakdown. The whole Goal is revision-free. */
 export type GoalPlanView = { revision: number | null; nodes: GoalPlanNodeView[]; next: string[]; progress: { done: number; total: number } | null }
 export function goalPlanDeliveries(plan: GoalPlanView) {
@@ -61,6 +62,23 @@ const finishIcons = {
   'Awaiting acceptance': semanticIconComponent('action.review-source'),
   Accepted: semanticIconComponent('action.review-source'),
   Pending: semanticIconComponent('status.queued')
+}
+// These keys also identify the existing graph markers. Keep the visible text separate.
+const finishLabels: Record<keyof typeof finishIcons, string> = {
+  get Succeeded() { return goalText('Succeeded', '已达成') },
+  get 'Closed with gaps'() { return goalText('Closed with gaps', '已结束，仍有差距') },
+  get Unverified() { return goalText('Unverified', '未核实') },
+  get Cancelled() { return goalText('Cancelled', '已取消') },
+  get Closed() { return goalText('Closed', '已关闭') },
+  get 'Report needed'() { return goalText('Report needed', '需提交报告') },
+  get 'Evidence needed'() { return goalText('Evidence needed', '需补充证据') },
+  get 'Decision needed'() { return goalText('Decision needed', '待决定') },
+  get 'Mote verifying'() { return goalText('Mote verifying', 'Mote 核验中') },
+  get 'Handoff unconfirmed'() { return goalText('Handoff unconfirmed', '交接待确认') },
+  get 'Check coverage'() { return goalText('Check coverage', '核对覆盖范围') },
+  get 'Awaiting acceptance'() { return goalText('Awaiting acceptance', '待验收') },
+  get Accepted() { return goalText('Accepted', '已验收') },
+  get Pending() { return goalText('Pending', '待完成') }
 }
 const planFinishLabels = {
   'awaiting-decision': 'Decision needed', 'verify-scope': 'Check coverage',
@@ -98,17 +116,17 @@ function planLayout(projection: GoalPlanView) {
 function PlanLevels({ columns, highlight, jump, overview = false }: {
   overview?: boolean; columns: GoalPlanNodeView[][]; highlight: string | null; jump(id: string): void
 }) {
-  return <nav className="goal-plan-levels" aria-label="Dependency levels">
+  return <nav className="goal-plan-levels" aria-label={goalText('Dependency levels', '依赖层级')}>
     {!overview && <div className="goal-plan-levels__heading">
-      <span>Jump to a dependency level · Passed / total</span>
-      {highlight ? <Button type="button" onClick={() => jump(highlight)}>Jump to next Ticket<ForwardIcon size={13} aria-hidden="true" /></Button> : null}
+      <span>{goalText('Jump to a dependency level · Passed / total', '跳到依赖层级 · 已通过 / 总数')}</span>
+      {highlight ? <Button type="button" onClick={() => jump(highlight)}>{goalText('Jump to next Ticket', '跳到下一张工单')}<ForwardIcon size={13} aria-hidden="true" /></Button> : null}
     </div>}
     <div className="goal-plan-levels__steps">
       {columns.map((items, level) => {
         const passed = items.filter(item => item.state === 'done').length
         return <button type="button" key={level} onClick={() => jump(items[0]!.node.id)}
-          aria-label={`Show level ${level + 1}, ${passed} of ${items.length} passed`}>
-          <span>Level {level + 1}</span><strong>{passed}/{items.length}</strong>
+          aria-label={goalText(`Show level ${level + 1}, ${passed} of ${items.length} passed`, `查看第 ${level + 1} 层，${items.length} 张工单中有 ${passed} 张已通过`)}>
+          <span>{goalText('Level', '层级')} {level + 1}</span><strong>{passed}/{items.length}</strong>
           <span className="goal-plan-levels__bar"><span style={{ width: `${100 * passed / items.length}%` }} /></span>
         </button>
       })}
@@ -128,8 +146,8 @@ function PlanNeighbors({ before, after, visit, ordinals }: {
       </button>)}
     </details> : null
   }
-  return before.length || after.length ? <nav className="goal-plan-neighbors" aria-label="Direct dependencies">
-    {group('Depends on', before)}{group('Needed by', after)}
+  return before.length || after.length ? <nav className="goal-plan-neighbors" aria-label={goalText('Direct dependencies', '直接依赖')}>
+    {group(goalText('Depends on', '依赖的工单'), before)}{group(goalText('Needed by', '依赖此项的工单'), after)}
   </nav> : null
 }
 
@@ -150,14 +168,14 @@ function PlanTrace({ ref, layout, edgeCount, lastRead, enlarged }: {
   const current = active && byId.get(active)
   if (!current) return <div className="goal-plan__legend">
     <div className="goal-plan__key">
-      <span>Upstream</span><ForwardIcon size={12} aria-hidden="true" />Ticket<ForwardIcon size={12} aria-hidden="true" /><span>Downstream</span>
+      <span>{goalText('Upstream', '上游')}</span><ForwardIcon size={12} aria-hidden="true" />{goalText('Ticket', '工单')}<ForwardIcon size={12} aria-hidden="true" /><span>{goalText('Downstream', '下游')}</span>
     </div>
-    <span>{edgeCount} dependencies · Solid lines trace direct links</span>
-    <span className="goal-plan__hint">Hover or use arrow keys to trace · Enter opens a Ticket<span> · {enlarged ? 'Fit to see all Tickets' : 'Enlarge for titles'}</span></span>
+    <span>{edgeCount} {goalText('dependencies · Solid lines trace direct links', '条依赖 · 实线标出直接关联')}</span>
+    <span className="goal-plan__hint">{goalText('Hover or use arrow keys to trace · Enter opens a Ticket', '悬停或用方向键追踪，按 Enter 打开工单')}<span> · {enlarged ? goalText('Fit to see all Tickets', '缩放至全部工单可见') : goalText('Enlarge for titles', '放大查看标题')}</span></span>
   </div>
   function group(direction: 'upstream' | 'downstream', ids: readonly string[]) {
     return <div data-goal-trace-side={direction}>
-      <strong>{direction === 'upstream' ? 'Depends on' : 'Needed by'} · {ids.length}</strong>
+      <strong>{direction === 'upstream' ? goalText('Depends on', '依赖的工单') : goalText('Needed by', '依赖此项的工单')} · {ids.length}</strong>
       {ids.slice(0, 2).map(id => <span className="goal-plan__trace-title" key={id}>
         <span className="goal-plan-node__ordinal">{ordinals.get(id)}</span>{byId.get(id)?.node.title}
       </span>)}
@@ -197,9 +215,9 @@ export function goalPlanProjection(demand: DemandRecord, nextStep?: GoalNextStep
     return { revision: null, next: [], progress: null, nodes: [{
       node: { id: demand.id, title: demand.title, outcome: demand.alignment?.summary || demand.description,
         dependsOn: [], criterionIds: [], check: '', executor },
-      wholeGoal: { conclusion: demand.status === 'cancelled' ? 'Cancelled' : source.kind === 'patrol' ? 'Whole goal' : fact.text, assignees: demand.assigneeSessionIds?.length ?? 0 },
+      wholeGoal: { conclusion: demand.status === 'cancelled' ? goalText('Cancelled', '已取消') : source.kind === 'patrol' ? goalText('Whole goal', '整个目标') : fact.text, assignees: demand.assigneeSessionIds?.length ?? 0 },
       ...(executor && !confirmed ? { targetOnly: true as const } : {}),
-      ...(source.kind === 'start' && source.agentReference ? { team: [source.agentReference], teamRole: confirmed ? 'Executor' as const : 'Task target' as const }
+      ...(source.kind === 'start' && source.agentReference ? { team: [source.agentReference], teamRole: confirmed ? 'executor' as const : 'target' as const }
         : { team: demand.assigneeSessionIds ?? [] }),
       state: null, column: 0, delegation: null, attempts: 0, review: null, staleCriteria: [], unknown: []
     }] }
@@ -275,15 +293,20 @@ function useEdges(root: React.RefObject<HTMLElement | null>, projection: GoalPla
   return state
 }
 
-function TeamAssignment({ team, role = 'Assigned', compact = false }: { team: DemandAgentReference[]; role?: string | undefined; compact?: boolean }) {
+function teamRoleLabel(role: GoalPlanNodeView['teamRole']) {
+  return role === 'executor' ? goalText('Executor', '执行人') : role === 'target' ? goalText('Task target', '任务接收方') : goalText('Assigned', '已分配')
+}
+
+function TeamAssignment({ team, role, compact = false }: { team: DemandAgentReference[]; role?: GoalPlanNodeView['teamRole']; compact?: boolean }) {
+  const roleLabel = teamRoleLabel(role)
   const first = team[0]!
   const session = useAppStore(state => typeof first === 'string'
     ? goalAgentPresentation(agentSessionPresentationIndex(state.sessions).get(first) ?? [], first) : undefined)
   const presentation = useGoalAgentPresentation(session?.control.agentSessionId, session?.control.hostId)
   const name = presentation.name ?? (typeof first === 'string' ? first : first.execution.agentSessionId)
-  return <span className="goal-plan-node__who" title={`${role} · ${team.map(demandAgentReferenceLabel).join(', ')}`}><ThemeObjectAgentIcon size={11} aria-hidden="true" />
-    {compact && role !== 'Executor' ? <span className="goal-plan-node__role">{role} ·</span> : null}
-    <span className="goal-plan-node__name">{name}{team.length > 1 ? ` +${team.length - 1}` : ''}</span>{compact ? null : <span className="goal-node-assignment__qualifier">{role}</span>}</span>
+  return <span className="goal-plan-node__who" title={`${roleLabel} · ${team.map(demandAgentReferenceLabel).join(', ')}`}><ThemeObjectAgentIcon size={11} aria-hidden="true" />
+    {compact && role !== 'executor' ? <span className="goal-plan-node__role">{roleLabel}{goalText(' ·', '')}</span> : null}
+    <span className="goal-plan-node__name">{name}{team.length > 1 ? ` +${team.length - 1}` : ''}</span>{compact ? null : <span className="goal-node-assignment__qualifier">{roleLabel}</span>}</span>
 }
 
 function NodeExecutor({ item, compact = false }: { item: GoalPlanNodeView; compact?: boolean }) {
@@ -291,21 +314,22 @@ function NodeExecutor({ item, compact = false }: { item: GoalPlanNodeView; compa
   const presentation = useGoalAgentPresentation(executor?.agentSessionId, executor?.hostId)
   const hosts = useAppStore(state => state.config?.hosts)
   if (!executor) {
-    if (item.team?.length) return <TeamAssignment team={item.team} role={item.teamRole ?? 'Assigned'} compact={compact} />
+    if (item.team?.length) return <TeamAssignment team={item.team} role={item.teamRole} compact={compact} />
     const available = item.claimable
-    return <span className="goal-plan-node__who goal-plan-node__who--open" data-claim-open={available || undefined}>{available ? 'Open to claim' : item.state === null ? 'Executor unconfirmed' : 'Unassigned'}</span>
+    return <span className="goal-plan-node__who goal-plan-node__who--open" data-claim-open={available || undefined}>{available ? goalText('Open to claim', '可认领') : item.state === null ? goalText('Executor unconfirmed', '执行人待确认') : goalText('Unassigned', '未分配')}</span>
   }
-  const assignment = item.targetOnly || item.delegation && item.delegation.linkedAt === undefined ? 'Task target' :
-    !item.wholeGoal && !item.delegation ? (item.claimed ? 'Claimed' : 'Assigned') : null
-  const detail = assignment === 'Task target' ? 'Dispatch unconfirmed' : assignment ? `${assignment} · Awaiting dispatch` : null
+  const targetOnly = item.targetOnly || item.delegation && item.delegation.linkedAt === undefined
+  const assignment = targetOnly ? goalText('Task target', '任务接收方') :
+    !item.wholeGoal && !item.delegation ? (item.claimed ? goalText('Claimed', '已认领') : goalText('Assigned', '已分配')) : null
+  const detail = targetOnly ? goalText('Dispatch unconfirmed', '派发待确认') : assignment ? goalText(`${assignment} · Awaiting dispatch`, `${assignment} · 待派发`) : null
   if (compact) return <span className="goal-plan-node__who" title={`${executor.agentSessionId} · ${executor.hostId}${detail ? ` · ${detail}` : ''}`}><ThemeObjectAgentIcon size={11} aria-hidden="true" />
-    {assignment ? <span className="goal-plan-node__role">{assignment} ·</span> : null}
+    {assignment ? <span className="goal-plan-node__role">{assignment}{goalText(' ·', '')}</span> : null}
     <span className="goal-plan-node__name">{presentation.name ?? executor.agentSessionId}</span></span>
   const host = hosts?.find(host => host.id === executor.hostId)
   const toolsHost = presentation.toolExecution && hosts?.find(host => host.id === presentation.workPlacement?.resourceHostId)
-  const place = presentation.toolExecution ? `Tools · ${toolsHost?.label ?? presentation.workPlacement?.resourceHostId ?? 'Host unknown'}`
-    : presentation.hostId ? `${host?.kind === 'ssh' ? 'Remote' : 'Agent'} · ${host?.label ?? presentation.hostId}`
-      : `Agent · ${host?.label ?? executor.hostId} · position unknown`
+  const place = presentation.toolExecution ? goalText(`Tools · ${toolsHost?.label ?? presentation.workPlacement?.resourceHostId ?? 'Host unknown'}`, `工具 · ${toolsHost?.label ?? presentation.workPlacement?.resourceHostId ?? '主机未知'}`)
+    : presentation.hostId ? `${host?.kind === 'ssh' ? goalText('Remote', '远程') : 'Agent'} · ${host?.label ?? presentation.hostId}`
+      : goalText(`Agent · ${host?.label ?? executor.hostId} · position unknown`, `Agent · ${host?.label ?? executor.hostId} · 位置未知`)
   return <span className="goal-plan-node__who" title={`${executor.agentSessionId} · ${executor.hostId}${presentation.toolExecution ? ` · ${presentation.toolExecution.workspacePath}` : ''}`}>
     <ThemeObjectAgentIcon size={11} aria-hidden="true" /><span className="goal-plan-node__name">{presentation.name ?? executor.agentSessionId}</span>{detail ? <span className="goal-node-assignment__qualifier">{detail}</span> : null}<AgentWorkModeBadge source={presentation.hostId && presentation.workspacePath ? {hostId: presentation.hostId, workspacePath: presentation.workspacePath, toolExecution: presentation.toolExecution ?? undefined, workPlacement: presentation.workPlacement} : undefined} hosts={hosts} embedded /><span className="goal-plan-node__place">{place}</span>
   </span>
@@ -326,15 +350,15 @@ function GoalPlanNodeButton({ item, expanded, readingId, dependencyNames, depend
     </span>
     <span className="goal-plan-node__metadata" id={description}>
       {!item.wholeGoal ? <span className="goal-plan-node__state" {...(item.unknown.length ? { 'data-goal-plan-unknown': item.unknown.join(' ') } : {})}>
-        {item.state === 'ready' ? 'Ready' : item.state === 'waiting' ? 'Waiting' : goalPlanStateLabel(item)}</span> : null}
+        {item.state === 'ready' ? goalText('Ready', '可开始') : item.state === 'waiting' ? goalText('Waiting', '等待中') : goalPlanStateLabel(item)}</span> : null}
       {dependents !== undefined ? <span>
-        {item.node.dependsOn.length ? `Depends on ${item.node.dependsOn.length}` : 'No dependencies'}
-        {dependents ? ` · Needed by ${dependents}` : ''}
+        {item.node.dependsOn.length ? goalText(`Depends on ${item.node.dependsOn.length}`, `依赖 ${item.node.dependsOn.length} 项`) : goalText('No dependencies', '无依赖')}
+        {dependents ? goalText(` · Needed by ${dependents}`, ` · ${dependents} 项依赖此项`) : ''}
       </span> : null}
       <NodeExecutor item={item} compact />
     </span>
     {dependencyNames.length ? <span className={`goal-plan-node__depends${item.state === 'waiting' ? ' goal-plan-node__depends--waiting' : ''}`}>
-      Depends on · <DependencyNames names={dependencyNames} />
+      {goalText('Depends on ·', '依赖项 ·')} <DependencyNames names={dependencyNames} />
     </span> : null}
   </button>
 }
@@ -357,20 +381,20 @@ function NodeDetail({ demand, item, historical, dependencyNames, onIssue, draft,
   }
   const facts = <dl className="goal-plan-node__facts">
       {item.wholeGoal ? <>
-        {item.team?.length && !item.node.executor ? <div><dt>{item.teamRole ?? 'Goal team'}</dt><dd><TeamAssignment team={item.team} role={item.teamRole} />{item.teamRole !== 'Executor' ? ' · Executor unconfirmed' : ''}</dd></div> : null}
-        <div><dt>Status</dt><dd>{item.wholeGoal.conclusion}</dd></div>
-        {demand.alignment?.criteria.length ? <div><dt>Success criteria</dt><dd><ul>{demand.alignment.criteria.map(criterion => <li key={criterion.id}>{criterion.text}</li>)}</ul></dd></div> : null}
-      </> : <div><dt>Check</dt><dd><code>{item.node.check}</code></dd></div>}
-      {!item.delegation?.report && (item.delegation || item.node.executor) ? <div><dt>{item.targetOnly || item.delegation && item.delegation.linkedAt === undefined ? 'Task target' : item.wholeGoal || item.delegation ? 'Executor' : 'Assigned agent'}</dt><dd><NodeExecutor item={item} /></dd></div> : null}
-      {dependencyNames.length ? <div><dt>Depends on</dt><dd title={item.node.dependsOn.join(', ')}><DependencyNames names={dependencyNames} /></dd></div> : null}
-      {item.delegation ? <div><dt>Thread</dt><dd><code>{item.delegation.threadId}</code>{item.attempts > 1 ? ` · attempt ${item.attempts}` : ''}</dd></div> : null}
-      {item.unknown.includes('criteria') ? <div><dt>Criteria</dt><dd className="goal-plan-node__stale">{item.staleCriteria.length
-        ? `Changed or unavailable in the current goal: ${item.staleCriteria.join(', ')}` : 'Covers no success criterion of the current goal. Revise the plan to name what this node delivers.'}</dd></div> : null}
-      {item.unknown.includes('dispatch-link') ? <div><dt>Delivery</dt><dd className="goal-plan-node__stale">The original delegation link is unconfirmed. Read its receipt before acting; it is never resent automatically.</dd></div> : null}
+        {item.team?.length && !item.node.executor ? <div><dt>{item.teamRole ? teamRoleLabel(item.teamRole) : goalText('Goal team', '目标团队')}</dt><dd><TeamAssignment team={item.team} role={item.teamRole} />{item.teamRole !== 'executor' ? goalText(' · Executor unconfirmed', ' · 执行人待确认') : ''}</dd></div> : null}
+        <div><dt>{goalText('Status', '状态')}</dt><dd>{item.wholeGoal.conclusion}</dd></div>
+        {demand.alignment?.criteria.length ? <div><dt>{goalText('Success criteria', '成功标准')}</dt><dd><ul>{demand.alignment.criteria.map(criterion => <li key={criterion.id}>{criterion.text}</li>)}</ul></dd></div> : null}
+      </> : <div><dt>{goalText('Check', '检查')}</dt><dd><code>{item.node.check}</code></dd></div>}
+      {!item.delegation?.report && (item.delegation || item.node.executor) ? <div><dt>{item.targetOnly || item.delegation && item.delegation.linkedAt === undefined ? goalText('Task target', '任务接收方') : item.wholeGoal || item.delegation ? goalText('Executor', '执行人') : goalText('Assigned agent', '已指派的 Agent')}</dt><dd><NodeExecutor item={item} /></dd></div> : null}
+      {dependencyNames.length ? <div><dt>{goalText('Depends on', '依赖项')}</dt><dd title={item.node.dependsOn.join(', ')}><DependencyNames names={dependencyNames} /></dd></div> : null}
+      {item.delegation ? <div><dt>{goalText('Thread', '消息串')}</dt><dd><code>{item.delegation.threadId}</code>{item.attempts > 1 ? goalText(` · attempt ${item.attempts}`, ` · 第 ${item.attempts} 次执行`) : ''}</dd></div> : null}
+      {item.unknown.includes('criteria') ? <div><dt>{goalText('Criteria', '标准')}</dt><dd className="goal-plan-node__stale">{item.staleCriteria.length
+        ? goalText(`Changed or unavailable in the current goal: ${item.staleCriteria.join(', ')}`, `当前目标中已变更或不可用的标准有 ${item.staleCriteria.join('、')}`) : goalText('Covers no success criterion of the current goal. Revise the plan to name what this node delivers.', '此节点未覆盖当前目标的任何成功标准。请修订计划并注明节点的交付内容。')}</dd></div> : null}
+      {item.unknown.includes('dispatch-link') ? <div><dt>{goalText('Delivery', '交付')}</dt><dd className="goal-plan-node__stale">{goalText('The original delegation link is unconfirmed. Read its receipt before acting; it is never resent automatically.', '尚未确认原委派的关联。请先查看回执，系统不会自动重发。')}</dd></div> : null}
     </dl>
   const actions = item.delegation ? <div className="goal-plan-node__actions">
-      <Button type="button" data-goal-plan-open="executor" onClick={() => void open(item.delegation!.workerAgentSessionId, delegationWorkerHostId(item.delegation!))}>Open executor</Button>
-      <Button type="button" data-goal-plan-open="owner" onClick={() => void open(item.delegation!.ownerAgentSessionId, item.delegation!.hostId)}>Open owner</Button>
+      <Button type="button" data-goal-plan-open="executor" onClick={() => void open(item.delegation!.workerAgentSessionId, delegationWorkerHostId(item.delegation!))}>{goalText('Open executor', '打开执行人对话')}</Button>
+      <Button type="button" data-goal-plan-open="owner" onClick={() => void open(item.delegation!.ownerAgentSessionId, item.delegation!.hostId)}>{goalText('Open owner', '打开负责人对话')}</Button>
     </div> : null
   return <div className="goal-plan-node__detail" data-goal-plan-detail={item.node.id}>
     {item.node.outcome ? item.wholeGoal && !demand.alignment?.summary
@@ -381,7 +405,7 @@ function NodeDetail({ demand, item, historical, dependencyNames, onIssue, draft,
       {item.delegation ? <GoalPlanThread key={JSON.stringify([item.delegation.hostId, item.delegation.sourceMessageId])} delegation={item.delegation} /> : null}
     </>}
     {!item.wholeGoal && !historical && demand.plan ? <GoalPlanAssignment demand={demand} item={item} /> : null}
-    {item.wholeGoal && onOpenGoalWork ? <div className="goal-plan-node__actions"><Button type="button" onClick={onOpenGoalWork}>View current work</Button></div> : null}
+    {item.wholeGoal && onOpenGoalWork ? <div className="goal-plan-node__actions"><Button type="button" onClick={onOpenGoalWork}>{goalText('View current work', '查看当前工作')}</Button></div> : null}
   </div>
 }
 
@@ -535,9 +559,9 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     finally { setReadingState(false) }
   }
   const stateIssue = demand.planStateIssue ?? (!wholeGoal && !projection.progress
-    ? "Node states are unavailable: this Goal's Host returned the plan without them. Read this Goal again; update that Host if the state remains unavailable. The plan itself is unchanged." : undefined)
+    ? goalText("Node states are unavailable: this Goal's Host returned the plan without them. Read this Goal again; update that Host if the state remains unavailable. The plan itself is unchanged.", '无法获取节点状态。目标所在主机仅返回了计划。请重新读取目标，如仍无状态，请更新该主机。计划内容未变。') : undefined)
   const stateService = stateIssue ? <p className="goals-service" role="status" data-goal-plan-states-unavailable>{stateIssue}{' '}
-    <Button type="button" disabled={readingState} onClick={() => void readState()}>{readingState ? 'Reading Goal…' : 'Read Goal again'}</Button>
+    <Button type="button" disabled={readingState} onClick={() => void readState()}>{readingState ? goalText('Reading Goal…', '正在读取目标…') : goalText('Read Goal again', '重新读取目标')}</Button>
   </p> : null
   const highlight = goalPlanHighlight(projection)
   const selectedNode = open ? byId.get(open) : undefined
@@ -569,22 +593,22 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     : conclusion.kind === 'finished-with-gaps' ? 'Closed with gaps' : conclusion.kind === 'finished' ? 'Succeeded'
     : review ? planFinishLabels[review] : 'Pending'
   const FinishIcon = finishIcons[finishState]
-  return <section className={`goal-plan${wholeGoal || progress ? '' : ' goal-plan--unavailable'}`} aria-label="Goal plan" data-goal-plan-revision={projection.revision ?? undefined}>
+  return <section className={`goal-plan${wholeGoal || progress ? '' : ' goal-plan--unavailable'}`} aria-label={goalText('Goal plan', '目标计划')} data-goal-plan-revision={projection.revision ?? undefined}>
     <div className="goals-section-heading">
       <div className="goal-plan__heading">
-        <h2>Execution plan</h2>
-        {!wholeGoal ? <span className="goals-caption" data-goal-plan-progress>Revision {projection.revision}</span> : null}
-        {dense && progress ? <span className="goal-plan__passed">{progress.done}/{progress.total} Tickets passed</span> : null}
+        <h2>{goalText('Execution plan', '执行计划')}</h2>
+        {!wholeGoal ? <span className="goals-caption" data-goal-plan-progress>{goalText('Revision', '版本')} {projection.revision}</span> : null}
+        {dense && progress ? <span className="goal-plan__passed">{progress.done}/{progress.total} {goalText('Tickets passed', '张工单已通过')}</span> : null}
         {resultLink}
       </div>
       <div className="goal-plan__tools">
-        {dense ? <SurfaceModeSwitch className="goal-plan__views" active ariaLabel="Plan view" value={view} onChange={setView}
-          semantics="pressed" selectionMotion="fade" options={[{ value: 'graph', label: 'Graph' }, { value: 'list', label: 'List' }]} /> : null}
+        {dense ? <SurfaceModeSwitch className="goal-plan__views" active ariaLabel={goalText('Plan view', '计划视图')} value={view} onChange={setView}
+          semantics="pressed" selectionMotion="fade" options={[{ value: 'graph', label: goalText('Graph', '图表') }, { value: 'list', label: goalText('List', '列表') }]} /> : null}
         {overview ? <Button type="button" className="goal-plan__zoom" aria-pressed={enlarged} onClick={() => setEnlarged(value => !value)}>
-          {enlarged ? <ZoomOut size={13} aria-hidden="true" /> : <ZoomIn size={13} aria-hidden="true" />}{enlarged ? 'Fit' : 'Enlarge'}
+          {enlarged ? <ZoomOut size={13} aria-hidden="true" /> : <ZoomIn size={13} aria-hidden="true" />}{enlarged ? goalText('Fit', '适应窗口') : goalText('Enlarge', '放大')}
         </Button> : null}
         {projection.nodes.length > 1 ? <Button type="button" className="goal-plan__assignment-toggle" aria-expanded={showAssignments} aria-controls={assignmentsId}
-          onClick={() => setShowAssignments(value => !value)}>Assignments</Button> : null}
+          onClick={() => setShowAssignments(value => !value)}>{goalText('Assignments', '分工')}</Button> : null}
         {planLink}
         {planningLink}
       </div>
@@ -592,7 +616,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     {stateService}
     {issue ? <p className="goals-service" role="status">{issue}</p> : null}
     {projection.nodes.length > 1 ? <div className="goal-plan__assignments" id={assignmentsId} hidden={!showAssignments}>
-      {showAssignments ? <nav aria-label="Task assignments">
+      {showAssignments ? <nav aria-label={goalText('Task assignments', '任务分工')}>
         {projection.nodes.map(item => <button key={item.node.id} type="button"
           aria-current={open === item.node.id ? 'true' : undefined} onClick={event => toggleNode(item, event.currentTarget)}>
           <GoalPlanMark item={item} /><strong>{item.node.title}</strong>
@@ -606,11 +630,11 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     {listView ? <PlanLevels columns={columns} highlight={highlight} jump={jump} /> : null}
     {overview ? <div className="goal-plan__guide">
       <PlanTrace ref={preview} layout={layout} edgeCount={edges.length} lastRead={lastRead} enlarged={enlarged} />
-      {highlight ? <Button type="button" onClick={() => jump(highlight)}>Jump to next Ticket<ForwardIcon size={13} aria-hidden="true" /></Button>
-        : !resultLink ? <span className="goal-plan__finish"><FinishIcon size={13} aria-hidden="true" />{finishState}</span> : null}
+      {highlight ? <Button type="button" onClick={() => jump(highlight)}>{goalText('Jump to next Ticket', '跳到下一张工单')}<ForwardIcon size={13} aria-hidden="true" /></Button>
+        : !resultLink ? <span className="goal-plan__finish"><FinishIcon size={13} aria-hidden="true" />{finishLabels[finishState]}</span> : null}
     </div> : null}
     <div className="goal-plan__canvas" data-indexed={listView || undefined} data-overview={overview ? true : undefined} data-enlarged={overview && enlarged ? true : undefined} data-single-task={projection.nodes.length === 1 || undefined}
-      ref={canvas} tabIndex={0} aria-label={listView ? 'Ticket list' : 'Execution graph'}>
+      ref={canvas} tabIndex={0} aria-label={listView ? goalText('Ticket list', '工单列表') : goalText('Execution graph', '执行图')}>
       <div className="goal-plan__plot" style={overview ? {
         '--goal-plan-columns': columns.length, '--goal-plan-height': overview.height + 'px', '--goal-plan-card': overview.cardWidth + '%'
       } as CSSProperties : undefined}>
@@ -627,14 +651,14 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
         </svg> : null}
         <ol className="goal-plan__columns" style={{ '--goal-plan-columns': columns.length } as CSSProperties} data-single-column={columns.length === 1 || undefined}>
           <li className="goal-plan__boundary" data-goal-plan-boundary="start">
-            <span className="goal-plan__boundary-mark"><StartIcon size={13} aria-hidden="true" /></span><strong>Start</strong>
+            <span className="goal-plan__boundary-mark"><StartIcon size={13} aria-hidden="true" /></span><strong>{goalText('Start', '开始')}</strong>
           </li>
           {columns.map((column, index) => {
             const lane = overview?.rows[index]
             return <li key={index} className="goal-plan__column" data-goal-plan-column={index}
               data-density={lane ? lane.pitch < 24 ? 'compact' : lane.pitch < 58 ? 'short' : 'full' : undefined}>
               {progress && !wholeGoal && (columns.length > 1 || column.length > 1) ? <div className="goal-plan__depth">
-                <span>Level {index + 1}</span>{column.length > 1 ? <span>{column.length} tasks</span> : null}
+                <span>{goalText('Level', '层级')} {index + 1}</span>{column.length > 1 ? <span>{column.length} {goalText('tasks', '项任务')}</span> : null}
               </div> : null}
               <ol className="goal-plan__nodes" style={lane ? { gridAutoRows: lane.pitch } : undefined}>
                 {column.map((item, row) => {
@@ -656,12 +680,12 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
           })}
           <li className="goal-plan__boundary" data-goal-plan-boundary="finish" data-goal-finish-state={finishState}>
             <span className="goal-plan__boundary-mark"><FinishIcon size={14} aria-hidden="true" /></span>
-            <span className="goal-plan__boundary-label"><strong>Finish</strong><small>{finishState}</small></span>
+            <span className="goal-plan__boundary-label"><strong>{goalText('Finish', '结束')}</strong><small>{finishLabels[finishState]}</small></span>
           </li>
         </ol>
       </div>
     </div>
-    {!dense && measured.scrollable ? <p className="goal-plan__scroll-hint">Scroll to explore the full plan</p> : null}
+    {!dense && measured.scrollable ? <p className="goal-plan__scroll-hint">{goalText('Scroll to explore the full plan', '滚动查看完整计划')}</p> : null}
     {selected ? <GoalPlanReadingPlacement canvas={canvas} inline={inlineReader} target={selected.node.id} explicit={!overview && Boolean(selection?.trigger)}>
       <div className="goal-plan__reading" data-review-entry={selection?.reviewDelivery || undefined} id={readingId} onKeyDown={event => {
         if (selection?.restoreFocus && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !wasWindowOverlayDismissed(event.nativeEvent)) {
@@ -674,9 +698,9 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
         {dense ? <span className="goal-plan-node__ordinal">{ordinals.get(selected.node.id)}</span> : null}
         <h3 ref={readingHeading} tabIndex={-1}>{selected.node.title}</h3>
         {!historical && !selected.wholeGoal ? <span className="goal-plan__reading-status" data-goal-plan-state={selected.state ?? undefined}>{goalPlanStateLabel(selected)}</span> : null}
-        <Button type="button" onClick={() => closeNode(selected.node.id)}>{selection?.restoreFocus ? 'Back to event' : 'Back to node'}</Button></div>
-      {historical ? <p className="goals-caption" role={!exact ? 'status' : undefined}>{exact ? 'Previous attempt' : 'The selected original attempt is unavailable.'}</p> : null}
-      {selectedReviewId && !selectedReview ? <p className="goals-caption" role="status">The selected original review is unavailable.</p> : null}
+        <Button type="button" onClick={() => closeNode(selected.node.id)}>{selection?.restoreFocus ? goalText('Back to event', '返回事件') : goalText('Back to node', '返回节点')}</Button></div>
+      {historical ? <p className="goals-caption" role={!exact ? 'status' : undefined}>{exact ? goalText('Previous attempt', '此前的执行') : goalText('The selected original attempt is unavailable.', '无法获取所选的原执行记录。')}</p> : null}
+      {selectedReviewId && !selectedReview ? <p className="goals-caption" role="status">{goalText('The selected original review is unavailable.', '无法获取所选的原核验记录。')}</p> : null}
       {inlineHandoff && transfer}
       {dense ? <PlanNeighbors key={selected.node.id} ordinals={ordinals}
         before={selected.node.dependsOn.map(id => byId.get(id)!)} after={successors.get(selected.node.id) ?? []}
@@ -696,7 +720,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
         }} /> : null}
     </div></GoalPlanReadingPlacement> : null}
     {dense ? <button type="button" className="goal-plan-history" aria-expanded={showTimeline} onClick={() => setShowTimeline(shown => !shown)}>
-      <ForwardIcon size={14} aria-hidden="true" />{showTimeline ? 'Hide timeline' : 'Execution timeline'}
+      <ForwardIcon size={14} aria-hidden="true" />{showTimeline ? goalText('Hide timeline', '收起时间线') : goalText('Execution timeline', '执行时间线')}
     </button> : null}
     {!dense || showTimeline ? <GoalExecutionTimeline demand={demand} nodes={projection.nodes} selected={open ? selectedTarget ?? null : null} onSelect={select} onOpenRecord={onOpenTimelineRecord} /> : null}
     </div>
@@ -714,23 +738,23 @@ function GoalPlanHandoff({ demand, attempt, task, state }: { demand: DemandProje
   const hosts = typeof supervisor === 'string' && supervisor === attempt.ownerAgentSessionId ? goalSupervisorHostWitnesses(demand) : []
   const isSupervisor = typeof supervisor === 'string' ? hosts.length === 1 && hosts[0] === attempt.hostId
     : supervisor?.execution.agentSessionId === attempt.ownerAgentSessionId && supervisor.execution.runtimeId === attempt.runtimeIdentity?.ownerRuntimeId
-  const owner = { id: attempt.ownerAgentSessionId, host: attempt.hostId, role: isSupervisor ? 'Supervisor' : 'Task owner' }
-  const worker = { id: attempt.workerAgentSessionId, host: workerHost, role: 'Executor' }
+  const owner = { id: attempt.ownerAgentSessionId, host: attempt.hostId, role: isSupervisor ? goalText('Supervisor', '负责人') : goalText('Task owner', '任务负责人') }
+  const worker = { id: attempt.workerAgentSessionId, host: workerHost, role: goalText('Executor', '执行人') }
   const reported = attempt.report?.authorAgentSessionId === worker.id
-  const conclusion = state === 'done' ? 'Review passed' : state === 'changes' ? 'Changes requested'
-    : state === 'cancelled' ? 'Ticket cancelled' : state === 'previous' ? 'Previous attempt' : attempt.collection ? 'Report collected' : undefined
-  const phase = reported ? 'Delivery reported' : attempt.linkedAt !== undefined ? 'Dispatch linked' : 'Dispatch prepared'
+  const conclusion = state === 'done' ? goalText('Review passed', '核验通过') : state === 'changes' ? goalText('Changes requested', '需修改')
+    : state === 'cancelled' ? goalText('Ticket cancelled', '工单已取消') : state === 'previous' ? goalText('Previous attempt', '此前的执行') : attempt.collection ? goalText('Report collected', '已收取报告') : undefined
+  const phase = reported ? goalText('Delivery reported', '已提交交付报告') : attempt.linkedAt !== undefined ? goalText('Dispatch linked', '已关联派发记录') : goalText('Dispatch prepared', '已准备派发')
   const [from, to] = reported ? [worker, owner] : [owner, worker]
   const participant = (actor: typeof owner) => <div className="goal-plan-handoff__agent">
     <small>{actor.role}</small>
     <GoalContinuationAgent agentSessionId={actor.id} hostId={actor.host} active={active} size={18} />
   </div>
-  return <aside className="goal-plan-handoff" aria-label="Task handoff" data-goal-handoff={attempt.operationId}>
+  return <aside className="goal-plan-handoff" aria-label={goalText('Task handoff', '任务交接')} data-goal-handoff={attempt.operationId}>
     <span className="goal-plan-handoff__task" title={task ?? undefined}>{[task, conclusion].filter(Boolean).join(' · ')}</span>
     <div className="goal-plan-handoff__flow">
       {participant(from)}
       <span className="goal-plan-handoff__transfer">
-        <span>{phase}<span className="goals-visually-hidden"> to</span></span><ForwardIcon size={13} aria-hidden="true" />
+        <span>{phase}<span className="goals-visually-hidden"> {goalText('to', '至')}</span></span><ForwardIcon size={13} aria-hidden="true" />
       </span>
       {participant(to)}
     </div>
@@ -740,12 +764,12 @@ function GoalPlanHandoff({ demand, attempt, task, state }: { demand: DemandProje
 export function GoalTicketProgress({ progress, showUnit }: { progress: { done: number; total: number }; showUnit?: boolean }) {
   if (!progress.total) return null
   const circumference = 2 * Math.PI * 6, done = progress.done / progress.total
-  return <span className="goal-plan-ring" data-goal-plan-ring={`${progress.done}/${progress.total}`} aria-label={`${progress.done} of ${progress.total} Tickets passed`}
-    title={`${progress.done} of ${progress.total} Tickets passed`}>
+  const label = goalText(`${progress.done} of ${progress.total} Tickets passed`, `${progress.total} 张工单中有 ${progress.done} 张已通过`)
+  return <span className="goal-plan-ring" data-goal-plan-ring={`${progress.done}/${progress.total}`} aria-label={label} title={label}>
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="6" className="goal-plan-ring__track" />
       <circle cx="8" cy="8" r="6" className="goal-plan-ring__done" strokeDasharray={`${circumference * done} ${circumference}`} transform="rotate(-90 8 8)" />
     </svg>
-    <span>{progress.done}/{progress.total}{showUnit ? progress.total === 1 ? ' Ticket' : ' Tickets' : ''}</span>
+    <span>{progress.done}/{progress.total}{showUnit ? goalText(progress.total === 1 ? ' Ticket' : ' Tickets', ' 张工单') : ''}</span>
   </span>
 }
