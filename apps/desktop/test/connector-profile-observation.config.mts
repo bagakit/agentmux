@@ -5,7 +5,8 @@ import base from './connector-details-modern.config.mts'
 const mutations = {
   'drop-native-group': ['packages/connectors/src/adapters/feishu/room-discovery.ts', 'observe(input.externalConversationId, p)', 'undefined'],
   'drop-native-recipient': ['packages/connectors/src/adapters/discord/rooms.ts', 'for (const user of channel.recipients) observe.actor(user)', 'for (const user of []) observe.actor(user)'],
-  'drop-visible-missing': ['apps/desktop/src/renderer/src/lib/use-connector-room-name.ts', 'if (nativeOnMiss && missing) {', 'if (false && nativeOnMiss && missing) {'],
+  'lookup-unconfirmed-id': ['apps/desktop/src/renderer/src/components/ExactMemberAccount.tsx', 'setRequested(false)', 'setRequested(Boolean(idType && userId))'],
+  'drop-visible-missing': ['apps/desktop/src/renderer/src/lib/use-connector-room-name.ts', 'if (nativeOnMiss && missing && !deferAutomaticProfileLookup(observation)) {', 'if (false && nativeOnMiss && missing) {'],
   'drop-image-reset': ['apps/desktop/src/renderer/src/components/ConnectorEntityIdentity.tsx', 'key={JSON.stringify([identityKey, profileRead?.observation?.checkedAt])}', 'key={identityKey}'],
   'drop-visible-refresh': ['apps/desktop/src/renderer/src/components/ConnectorRoomSelection.tsx', "await refreshConnectorProfile({ ...scopeOf(connection), subject: next.value }, hostingTarget)", 'await Promise.resolve()']
 } as const

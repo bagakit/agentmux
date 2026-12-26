@@ -82,8 +82,8 @@ app.whenReady().then(async () => {
       const scene = await facts()
       scene.dialog = await read(`(() => {const node=document.querySelector('.agent-connector-dialog');if(!node)return null;const body=node.querySelector('.agent-connector-dialog__body');return {html:node.outerHTML,rect:node.getBoundingClientRect().toJSON(),body:body?{scrollTop:body.scrollTop,scrollHeight:body.scrollHeight,clientHeight:body.clientHeight}:null}})()`)
       assert.equal(scene.draft, 'Keep this original research draft.')
-      assert.deepEqual(scene.entries.map(item => item.adapter).sort(), ['discord', 'feishu'])
-      assert.ok(scene.entries.every(item => item.label && item.title), 'Both original contribution entries expose accessible state summaries')
+      assert.deepEqual(scene.entries.map(item => item.adapter).sort(), ['discord', 'feishu', 'slack', 'telegram'])
+      assert.ok(scene.entries.every(item => item.label && item.title), 'All contribution entries expose accessible state summaries')
       if (scene.menu) assert.equal(await read(`(() => {const m=document.querySelector(${JSON.stringify(menu)}),r=m.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`), true, 'Original portal panel stays inside the viewport')
       const file = name + '.png'
       fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())

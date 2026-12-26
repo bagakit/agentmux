@@ -135,3 +135,44 @@ it('Mote people reuse the original shared metadata lookup and late subscription 
   expect(document.querySelector('[data-mote-chat-person]')?.textContent).toContain('Current member')
   expect(peopleCalls()).toHaveLength(1)
 })
+
+it('editing an exact ID never checks partial IDs, but a requested profile uses the original group owner', async () => {
+  count = 0
+  await open()
+  await section('members')
+  await f.fill('Member access ID type', 'open_id')
+  for (const id of ['ou_', 'ou_al', 'ou_alex']) await f.fill('Member access ID', id)
+  const list = async () => (await f.forward('connection.metadata.ls', { connectionId: f.config.connectionId, kind: 'actor' }, f.hostingTarget)).entries
+  expect(await list()).toHaveLength(0)
+  expect(peopleCalls()).toHaveLength(0)
+  expect(dialog().querySelector('[data-member-row]')).not.toBeNull()
+  await f.button('Show profile')
+  await wait(() => expect(dialog().querySelector('[data-member-row] img')?.getAttribute('src')).toBe('https://cdn.example/first-ou_alex.png'))
+  await f.fill('Member access ID', 'ou_another')
+  expect(dialog().querySelector('[data-member-row] img')).toBeNull()
+  await f.button('Close')
+  await f.journey('details')
+  await wait(() => expect(refresh()?.disabled).toBe(false))
+  await section('members')
+  await wait(() => expect(dialog().querySelector<HTMLInputElement>('[aria-label="Member access ID"]')?.value).toBe('ou_another'))
+  expect(dialog().querySelector('[data-member-row] img')).toBeNull()
+  expect((await list()).map(entry => entry.subject)).toEqual([{ kind: 'actor', actor: { ...subject().actor, userId: 'ou_alex' } }])
+  expect(peopleCalls()).toEqual(['/open-apis/contact/v3/users/ou_alex'])
+  expect(f.calls.some(call => call.method === 'connection.grant')).toBe(false)
+})
+
+it('opening a group member page alone can leave a failed directory check without a sender or grant', async () => {
+  denied = true
+  await open()
+  expect((await profile()).entry.cacheRevision).toBeNull()
+  await section('members')
+  await wait(() => expect(peopleCalls()).toHaveLength(1))
+  await vi.waitFor(async () => expect((await profile()).entry.observation.reason).toBe('access-denied'))
+  const { connectionId } = f.config
+  const found = await f.forward('connection.metadata.ls', { connectionId, kind: 'actor' }, f.hostingTarget)
+  expect(found.entries).toMatchObject([{ subject: subject(), observation: { profile: null, reason: 'access-denied' } }])
+  const read = await f.forward('connection.metadata.get', { connectionId, subject: subject(), includeSource: true }, f.hostingTarget)
+  expect(read.source).toEqual({ first: { kind: 'on-demand', at: read.entry.observation.checkedAt }, latest: { kind: 'on-demand', at: read.entry.observation.checkedAt } })
+  expect(f.calls.some(call => call.method === 'connection.grant')).toBe(false)
+  expect(peopleCalls()).toHaveLength(1)
+})

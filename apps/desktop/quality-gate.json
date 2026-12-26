@@ -1238,6 +1238,7 @@
     "connector-setup-read-source": "apps/desktop/test/connector-setup-continuation.test.tsx",
     "connector-management-recovery": "apps/desktop/test/connector-management-authentication.test.tsx",
     "connector-settings-recovery": "apps/desktop/test/connection-settings-recovery.test.ts",
+    "connector-visible-members": "apps/desktop/test/connector-profile-refresh.test.tsx",
     "connector-profile-page": "apps/desktop/test/channel-metadata-panel.test.tsx",
     "channel-profile-read": "apps/desktop/test/channel-profile-consumer.test.tsx"
   },
@@ -1520,6 +1521,7 @@
       "connector-setup-read-source",
       "connector-management-recovery",
       "connector-settings-recovery",
+      "connector-visible-members",
       "connector-profile-page",
       "channel-profile-read"
     ],
@@ -1976,6 +1978,7 @@
       "connector-setup-read-source",
       "connector-management-recovery",
       "connector-settings-recovery",
+      "connector-visible-members",
       "connector-profile-page",
       "channel-profile-read"
     ],
@@ -2056,5 +2059,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "d4170916505e860979bdcfc3a587ca0c1ec91527cf2036fc20c636076df3d5b3"
+  "revision": "b3964e6f6ce2008eeb22d4506c7c88982cc27fbf90a2e59c373318d24a5bf60f"
 }

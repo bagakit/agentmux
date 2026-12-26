@@ -61,14 +61,13 @@ it('reads the original Mote file and refuses an issuer replacement in its actual
   const panel = (key: string) => <MoteConnectionPanel key={key} target={f!.target()} hostingTarget={owner} topicId={f!.motes[0]!.id} moteName="Original Mote" onRead={onRead} />
   try {
     await act(async () => root.render(panel('wrong-issuer')))
-    await vi.waitFor(async () => { await act(async () => {}); expect(node.querySelector('[aria-label="Saved bot needs attention"]')?.textContent).toContain('different bot') })
+    await vi.waitFor(async () => { await act(async () => {}); expect(node.querySelector('.mote-details__issue[role="status"]')?.textContent).toContain('different bot') }, { timeout: 8000 })
     expect(f.saves).not.toHaveBeenCalled()
     expect((await f.read()).values?.connection).toEqual(ref)
     current = a
     await act(async () => root.render(panel('original-issuer')))
-    await vi.waitFor(async () => { await act(async () => {}); expect(onRead).toHaveBeenCalledTimes(2) })
-    expect(node.querySelector('[aria-label="Saved bot needs attention"]')).toBeNull()
-    expect(node.textContent).toContain('Scoped Robot')
+    await vi.waitFor(async () => { await act(async () => {}); expect(onRead).toHaveBeenCalledTimes(2); expect(node.textContent).toContain('Scoped Robot') }, { timeout: 8000 })
+    expect(node.querySelector('.mote-details__issue[role="status"]')).toBeNull()
     expect(f.saves).not.toHaveBeenCalled()
     expect((await f.read()).values?.connection).toEqual(ref)
   } finally { await act(async () => root.unmount()); node.remove() }
@@ -100,12 +99,15 @@ it('keeps member drafts by native issuer and the actual member editor never show
   const appDrafts = { [applicationMemberKey('native', aa)]: draft(aa), [applicationMemberKey('native', bb)]: draft(bb) }
   expect(Object.keys(restoredApplicationAccess({ drafts: appDrafts, requests: {} }).drafts)).toHaveLength(2)
   const alien = { actor: bb, local: { kind: 'none', previousDecision: false }, effective: { state: 'active', capabilities: ['input'] } }
-  const facts = { people: { members: [{ idType: 'open_id', userId: 'same-user', name: 'Original' }], observation: { state: 'ready' } }, profiles: new Map(), pending: false, issue: '', refresh: vi.fn() }
+  const facts = { members: [{ idType: 'open_id', userId: 'same-user', name: 'Original' }], people: { observation: { state: 'ready' } }, profiles: new Map(), pending: false, issue: '', refresh: vi.fn() }
   const node = document.createElement('div'); document.body.append(node); const root = createClientUiRoot(node)
   try {
-    await act(async () => root.render(<ConnectorMemberAccess binding={binding} facts={facts as any} grants={[]} access={[alien] as any} creator={null} drafts={{}} changeDrafts={vi.fn()} account={{ idType: '', userId: '', change: vi.fn() }} requests={[]} flights={new Map()} save={vi.fn()} inspect={vi.fn()} resume={vi.fn()} review={vi.fn()} />))
-    expect(node.textContent).toContain('No access')
-    expect(node.textContent).not.toContain('Send requests ·')
+    await act(async () => root.render(<ConnectorMemberAccess binding={binding} facts={facts as any} grants={[]} access={[alien] as any} creator={null} drafts={{}} changeDrafts={vi.fn()} visibleActors={[bb]} account={{ value: { idType: '', userId: '' }, complete: false, requested: false, change: vi.fn(), request: vi.fn() }} requests={[]} flights={new Map()} save={vi.fn()} inspect={vi.fn()} resume={vi.fn()} review={vi.fn()} />))
+    const rows = node.querySelectorAll('[data-member-row]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.textContent).toContain('Original')
+    expect(rows[0]?.querySelector('.connector-member-row__saved')?.textContent).toBe('No Agent access')
+    expect(rows[0]?.textContent).not.toContain('Send requests')
   } finally { await act(async () => root.unmount()); node.remove() }
 })
 

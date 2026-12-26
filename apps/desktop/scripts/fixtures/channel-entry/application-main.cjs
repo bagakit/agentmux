@@ -11,7 +11,7 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 1100, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     await win.loadFile(html, { query: { 'application-access': '1' } })
-    const { read, until, settle, click, press } = nativeRendererInput(win, result.interactions, '')
+    const { read, until, settle, click, press, type } = nativeRendererInput(win, result.interactions, '')
     const entry = '[data-workbench-region-id="channel-preview-region"] [data-channel-entry="feishu"]'
     const identity = JSON.stringify(['user_id', '567890123456789012'])
     const appRow = '[data-application-member-row=' + JSON.stringify(identity) + ']'
@@ -41,6 +41,24 @@ app.whenReady().then(async () => {
       const file = name + '.png'; fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())
       result.frames.push(file); result.scenes.push({ file, ...scene })
     }
+    async function checkDraft(prefix, frame) {
+      const id = '[aria-label="' + prefix + ' ID"]'
+      const disclosure = 'details:has(> .agent-connector-fields ' + id + ')'
+      await click(disclosure + ' > summary')
+      await type('[aria-label="' + prefix + ' ID type"]', 'open_id')
+      await type(id, 'ou_partial')
+      await type(id, 'ou_exact_account')
+      await settle()
+      const lookups = (await facts()).requests.filter(r => r.method.startsWith('connection.metadata.') &&
+        ['ou_partial', 'ou_exact_account'].includes(r.input?.subject?.actor?.userId))
+      assert.deepEqual(lookups, [], 'Unsubmitted account text must stay local')
+      await capture(frame, disclosure)
+      await click(id)
+      win.webContents.selectAll()
+      await press('Backspace')
+      await until('document.querySelector(' + JSON.stringify(id) + ').value===""')
+      await click(disclosure + ' > summary')
+    }
     await until('window.channelEntryProof?.application && ' + exists(entry))
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input","change"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
@@ -52,6 +70,7 @@ app.whenReady().then(async () => {
     assert.deepEqual((await choices(appRow)).map(item => item.checked), [true, true, true], 'The exact confirmed absent creator is a proposal, not a saved grant')
     assert.equal((await facts()).requests.filter(item => item.method === 'connection.application.access.configure').length, 0)
     await capture('application-member-wide-proposal', '[data-application-access-settings]')
+    await checkDraft('Application member', 'application-member-wide-exact')
     await click(appRow + ' [data-application-member-save]')
     await until('document.querySelector(' + JSON.stringify(appRow) + ')?.dataset.memberState==="saved"')
     assert.equal(await read(exists(appRow + ' [data-member-editor]')), false)
@@ -101,6 +120,7 @@ app.whenReady().then(async () => {
     await read('window.channelEntryProof.setTheme("light")')
     win.setContentSize(520, 980); await until('innerWidth===520&&innerHeight===980'); await showMembers()
     await capture('group-member-narrow-local-draft', '[data-member-access]')
+    await checkDraft('Member access', 'group-member-narrow-exact')
     await click('[aria-label="Close group setup"]'); await until('!' + exists('.agent-connector-dialog'))
     await openGroup(); await showMembers()
     assert.equal(await read('document.querySelector(' + JSON.stringify(groupRow + ' select') + ').value'), 'room')

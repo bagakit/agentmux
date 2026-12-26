@@ -9,7 +9,7 @@ const mutations: Record<string, [string, string, string]> = {
   default: ['apps/desktop/src/renderer/src/lib/mote-connection-default.ts', '!sameConnectionApplication(record.config.application, ref.application)', 'record.config.application.domain !== ref.application.domain || record.config.application.appId !== ref.application.appId'],
   member: ['apps/desktop/src/renderer/src/lib/connector-member-draft.ts', ', ...(actor.application.issuer === undefined ? [] : [actor.application.issuer])', ''],
   locator: ['apps/desktop/src/renderer/src/lib/bot-task-selection.ts', 'sameConnectionApplication({ domain: scope.domain, appId: scope.appId, ...(scope.issuer === undefined ? {} : { issuer: scope.issuer }) }, record.config.application)', 'scope.domain === record.config.application.domain && scope.appId === record.config.application.appId'],
-  observation: ['apps/desktop/src/renderer/src/components/ConnectorMemberAccess.tsx', 'sameConnectionApplication(item.actor.application, value.application) && item.actor.idType', 'item.actor.idType'],
+  observation: ['apps/desktop/src/renderer/src/components/ConnectorMemberAccess.tsx', '[keyFor(item.actor), item]', '[keyFor({ ...item.actor, application: binding.application }), item]'],
   removal: ['apps/desktop/src/renderer/src/components/settings/ConnectionIdentityRemoval.tsx', '!sameConnectionApplication(current.config.application, originalApplication)', 'false'],
   speaker: ['packages/client-ui/src/lib/conversation-speaker.ts', 'sameConnectionApplication(room.application, author.actor.application)', 'room.application.domain === author.actor.application.domain && room.application.appId === author.actor.application.appId']
 }

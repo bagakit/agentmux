@@ -21,7 +21,7 @@ let effects=0,lose=false
 beforeEach(()=>{effects=0;lose=false})
 const f=connectorJourneyFixture({publication:true,ingress:true,conversationAuthority:{resolveConversationMessage:input=>f.services.ingress!.recordAuthority(input)},platform:async request=>{
  if(request.url?.endsWith('/messages')){if(lose)throw Error('Controlled original platform response loss');return {code:0,data:{message_id:'om_status_'+ ++effects,chat_id:'status-room',msg_type:'interactive'}}}
- if(request.url?.endsWith('/members'))return {code:0,data:{items:[{member_id_type:'open_id',member_id:'original-external-user',name:'Ada'},{member_id_type:'open_id',member_id:'status-lin',name:'Lin'}],has_more:true,page_token:'more-native-members'}}
+ if(request.url?.endsWith('/members'))return {code:0,data:{items:[{member_id_type:'open_id',member_id:'original-external-user',name:'Ada'},{member_id_type:'open_id',member_id:'status-lin',name:'Lin'},...Array.from({length:5},(_,i)=>({member_id_type:'open_id',member_id:'preview-'+i,name:'Member '+i}))],has_more:true,page_token:'more-native-members'}}
  return {code:0,data:{name:'Actual status group',chat_status:'normal',chat_mode:'group'}}
 }})
 const wait=(check:()=>unknown|Promise<unknown>)=>vi.waitFor(async()=>{await act(async()=>{});await check()},{timeout:10000,interval:25})
@@ -65,7 +65,12 @@ it('actual SDK custody and platform confirmation reach the opt-in diagnosis and 
  const popup=()=>document.querySelector<HTMLElement>('[data-group-status="status-original"]')!
  await wait(()=>expect(popup(),'actual selected group status is mounted').not.toBeNull())
  await wait(()=>expect(popup().textContent).toContain('Ada'))
- expect(popup().textContent).toContain('Chat, Answer');expect(popup().textContent).toContain('more members');expect(popup().textContent).toContain('1 recent messages recorded here')
+ await wait(()=>expect(popup().querySelectorAll('.connector-group-status__person')).toHaveLength(5))
+ const previewLookups=()=>f.calls.filter(call=>call.method==='connection.metadata.refresh').map(call=>(call.input as {subject:{actor?:{userId:string}}}).subject.actor?.userId).filter((id:string|undefined)=>id?.startsWith('preview-'))
+ await wait(()=>expect(previewLookups().sort()).toEqual(['preview-0','preview-1','preview-2']))
+ expect(popup().textContent).not.toContain('Member 3')
+ expect(popup().textContent).toContain('Chat, Answer');expect(popup().textContent).toContain('1 recent message · more members')
+ expect([...popup().querySelectorAll('[role=row] [role=cell]:nth-child(2)')].map(cell=>cell.textContent)).toEqual(['1','0','0','0','0'])
  expect([...popup().querySelectorAll('time')].map(node=>node.dateTime)).toContain(new Date(saved.receivedAt!).toISOString())
  expect(popup().querySelector('.connector-connection-overview')).toBeNull();expect(popup().textContent).not.toContain('Check status')
  expect(f.calls.some(call=>call.method==='connection.room.members'&&(call.input as any).expectedConnectionRevision===configured.revision)).toBe(true)
@@ -149,6 +154,9 @@ it('keeps the latest original send result and scoped message window through SDK 
  await f.mount();const trigger=()=>document.querySelector<HTMLButtonElement>('[data-channel-entry=feishu]')!
  await wait(()=>expect(trigger()).not.toBeNull());await act(async()=>{trigger().focus();trigger().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))})
  await wait(()=>expect(document.querySelector('[data-group-status]')?.textContent).toContain('Ada'))
- expect(document.querySelector('[data-group-status]')?.textContent).toContain('Not checked')
+ const status=document.querySelector('[data-group-status]')!
+ expect(status.textContent).toContain('Some details could not be checked')
+ expect(status.textContent).toContain('Delivery unconfirmed')
+ expect([...status.querySelectorAll('[role=row] [role=cell]:last-child')].map(cell=>cell.textContent)).toEqual(['—','—','—','—','—'])
  expect(document.querySelector('[data-group-status]')?.textContent).not.toContain('No access')
 })
