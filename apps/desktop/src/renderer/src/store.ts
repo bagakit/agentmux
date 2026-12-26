@@ -2873,6 +2873,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.alignment === undefined ? {} : { alignment: demand.alignment }),
     ...(demand.grounding === undefined ? {} : { grounding: demand.grounding }),
     ...(demand.closures === undefined ? {} : { closures: demand.closures }),
+    ...(demand.acceptedResults ? { acceptedResults: demand.acceptedResults } : {}),
     ...(demand.workRound === undefined ? {} : { workRound: demand.workRound }),
     ...(demand.cancelledAt === undefined ? {} : { cancelledAt: demand.cancelledAt }),
     ...(demand.closureBasis === undefined ? {} : { closureBasis: demand.closureBasis }),

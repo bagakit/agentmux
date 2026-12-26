@@ -13,7 +13,7 @@ import { goalNextStepFact, goalResultExplanation } from '../lib/goal-presentatio
 import { GoalEvidence } from './GoalEvidence'
 import { GoalConfirmationSupervisorAvatar, useGoalConfirmationSupervisor } from './GoalAgentGroup'
 import { refreshGoalDelegations } from '../lib/goal-delegation-work'
-import type { RequestGoalVerification, GoalVerificationReceipt } from '../lib/goal-discussion-request'
+import { goalDiscussionRequestKey, type RequestGoalVerification, type GoalVerificationReceipt } from '../lib/goal-discussion-request'
 import { GoalVerificationRequest } from './GoalVerificationRequest'
 import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { ConfirmationDialog } from './ConfirmationDialog'
@@ -118,12 +118,19 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   const ticketIds = new Set(ticketOnly)
   const prioritizeEvidence = (canCloseWithUnknown || checkScope) && !failure
   const review = JSON.stringify([demand.id, alignment?.revision, grounding?.submissionId])
-  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <GoalVerificationRequest
+  const verification = !conclusion.closed && alignment?.confirmedAt ? <GoalVerificationRequest
     key={review} receipt={feedback.verification?.review === review ? feedback.verification.receipt : undefined}
     onReceipt={receipt => onFeedbackChange({ verification: receipt ? { review, receipt } : null })}
     goalId={demand.id} original={recipient} scope={checkScope} paused={demand.goalLoop?.pauseReason === 'source-changed'}
     primary={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding}
     busy={Boolean(motePending)} sending={motePending === 'grounding'} onRequest={onGrounding} /> : null
+  const pendingCheck = useAppStore(state => Boolean(state.goalDiscussionRequests[goalDiscussionRequestKey(demand.id, 'grounding')]))
+  const resultRequest = verification && demand.closeoutHandoff && !prioritizeEvidence ? <details className="goal-separate-check">
+    <summary>{navigator.language.startsWith('zh')
+      ? pendingCheck ? '另一次核验 · 送达待确认' : '单独核验（不授予结案权限）'
+      : pendingCheck ? 'Separate verification · Delivery unconfirmed' : 'Separate verification without permission to close'}</summary>
+    {verification}
+  </details> : verification
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
   const needsDecision = step === 'awaiting-acceptance'
@@ -253,7 +260,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   </section> : null
   const noResults = <div className={`goals-no-results${compactAgreement ? ' goal-review__no-results--compact' : ''}`} data-goal-result-state="missing">
     {!compactAgreement && !missingDoneReport ? <div className="goals-section-heading"><h2>Results review</h2><span className="goals-caption">No report yet</span></div> : null}
-    {conclusion.closed ? null : missingDoneReport ? <p className="goals-muted">Ask the agent to check the finished work against the confirmed criteria.</p>
+    {conclusion.closed || demand.closeoutHandoff ? null : missingDoneReport ? <p className="goals-muted">Ask the agent to check the finished work against the confirmed criteria.</p>
       : !confirmation ? <p className="goals-muted">When the work is ready, ask for a check against the goal.</p> : null}
     {resultRequest ? <div className="goals-inline-actions">{resultRequest}</div> : null}
   </div>
@@ -291,7 +298,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     {currentReport ? report : alignment ? <section className={`goals-alignment goal-review${compactAgreement ? ' goal-review--compact' : ''}`} aria-label="Goal definition" data-goal-id={demand.id} data-goal-alignment-revision={alignment.revision} data-goal-confirmation-state={alignment.confirmedAt ? 'confirmed' : 'unconfirmed'}>
       {clarification}
       <details className="goal-review__disclosure" open={!compactAgreement}>
-      <summary className="goals-section-heading"><h2 ref={heading}><ThemeObjectGoalIcon key={cue.key} size={14} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal definition</h2><span className="goals-caption" title={agentConfirmer ? `Confirmed by Agent ${agentConfirmer.id} on ${agentConfirmer.hostId}` : undefined}>{alignment.confirmedAt ? `${agentConfirmer ? 'Confirmed by Agent' : 'Goal confirmed'} · ${alignment.criteria.length} success criteria${compactAgreement ? ' · No report yet' : ''}` : confirmIssue ? alignment.openQuestions.length ? 'Questions to clarify' : 'Define success criteria' : demand.responsibility?.supervisor.state === 'available' ? 'Ready for Supervisor confirmation' : 'Ready for confirmation'}</span></summary>
+      <summary className="goals-section-heading"><h2 ref={heading}><ThemeObjectGoalIcon key={cue.key} size={14} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal definition</h2><span className="goals-caption" title={agentConfirmer ? `Confirmed by Agent ${agentConfirmer.id} on ${agentConfirmer.hostId}` : undefined}>{alignment.confirmedAt ? `${agentConfirmer ? 'Confirmed by Agent' : 'Goal confirmed'} · ${alignment.criteria.length} success criteria` : confirmIssue ? alignment.openQuestions.length ? 'Questions to clarify' : 'Define success criteria' : demand.responsibility?.supervisor.state === 'available' ? 'Ready for Supervisor confirmation' : 'Ready for confirmation'}</span></summary>
       <div className="goal-review__body">
       <p className="goals-proposal" data-goal-summary>{alignment.summary}</p>
       {alignment.criteria.length ? grounding ? <div className="goals-result-checks">{alignment.criteria.map(criterion => <GoalResultCheck key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={stale ? undefined : checks.get(criterion.id)} stale={stale} currentCriterion />)}</div>

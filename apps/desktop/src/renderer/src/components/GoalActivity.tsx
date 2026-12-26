@@ -15,8 +15,8 @@ export function GoalActivity({ demand }: { demand: Pick<DemandProjection, 'id' |
   ].sort((left, right) => right.at - left.at)
   if (!timeline.length) return null
   const shown = all ? timeline : timeline.slice(0, RECENT)
-  return <section className="goals-activity" key={demand.id} aria-label="Goal activity">
-    <div className="goals-section-heading"><h2>Activity</h2><span className="goals-caption">{timeline.length}</span></div>
+  return <details className="goals-activity goal-history" key={demand.id} aria-label="Goal activity">
+    <summary className="goals-section-heading">{navigator.language.startsWith('zh') ? '历史记录' : 'Activity history'}<span className="goals-caption">{timeline.length}</span></summary>
     <ol className="goals-activity__timeline">
       {shown.map(entry => <li className="goals-activity__row" key={entry.key} data-goal-activity-kind={entry.decision ? 'decision' : entry.label}>
         <div className="goals-activity__content"><b>{entry.label}</b>{entry.actorId ? <span className="goals-activity__actor"> · {entry.actorId}</span> : null}
@@ -32,5 +32,5 @@ export function GoalActivity({ demand }: { demand: Pick<DemandProjection, 'id' |
       </li>)}
     </ol>
     {timeline.length > RECENT ? <Button type="button" className="goals-activity__more" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Show recent only' : `Show ${timeline.length - RECENT} earlier`}</Button> : null}
-  </section>
+  </details>
 }

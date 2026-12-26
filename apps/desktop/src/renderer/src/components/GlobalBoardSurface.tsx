@@ -212,6 +212,10 @@ export function GlobalBoardSurface() {
       setMoteErrors(current => { const next = { ...current }; delete next[demandId]; return next })
     } catch (error) {
       if (mode === 'grounding') throw error
+      // A lost reply can already have a saved recipient or even a confirmed delivery.
+      if (mode === 'closeout') void useAppStore.getState().refreshDemand(demandId).catch(() => {
+        // The original operation and the failure below stay visible for another explicit check.
+      })
       setMoteErrors(current => ({ ...current, [demandId]: { mode: mode ?? 'open', message: error instanceof Error ? error.message : String(error) } }))
     }
     finally { moteRequests.current.delete(demandId); setMotePending(current => { const next = { ...current }; delete next[demandId]; return next }) }
@@ -229,7 +233,7 @@ export function GlobalBoardSurface() {
   function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action, compact = false, tone?: 'you' | 'attention') {
     if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
         action !== 'handoff' && action !== 'assign') return null
-    return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
+    return <GoalCloseoutHandoff goalId={demand.id} handoff={demand.closeoutHandoff} detail={selectedDemandId === demand.id} pending={Boolean(motePending[demand.id])}
       error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} {...(tone ? { tone } : {})}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
   }

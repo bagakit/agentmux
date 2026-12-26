@@ -72,6 +72,7 @@ export type DemandRecord = {
   closureBasis?: string
   closeoutHandoff?: import('@agentmux/demand/goals').GoalCloseoutHandoff
   grounding?: DemandGrounding
+  acceptedResults?: DemandGrounding[]
 }
 
 export type DemandProjection = DemandRecord & {

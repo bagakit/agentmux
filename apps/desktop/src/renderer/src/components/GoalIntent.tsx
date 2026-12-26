@@ -7,8 +7,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
  * shown in full; Edit switches to the original text editor, which stays open while a draft
  * is unsaved.
  */
-export function GoalIntent({ text, lines, editor, editing, onEditingChange }: { text: string; lines: number; editor: ReactNode; editing: boolean; onEditingChange(editing: boolean): void }) {
-  const [expanded, setExpanded] = useState(false), [overflows, setOverflows] = useState(false)
+export function GoalIntent({ text, lines, editor, editing, onEditingChange, expanded, onExpand }: { expanded: boolean; onExpand(value: boolean): void; text: string; lines: number; editor: ReactNode; editing: boolean; onEditingChange(editing: boolean): void }) {
+  const [overflows, setOverflows] = useState(false)
   const reading = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const node = reading.current
@@ -26,7 +26,7 @@ export function GoalIntent({ text, lines, editor, editing, onEditingChange }: { 
       <AgentMarkdown content={text} className="goals-intent__prose" readOnly />
     </div>
     <div className="goals-intent__actions">
-      {overflows || expanded ? <Button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Show less' : 'Show all'}</Button> : null}
+      {overflows || expanded ? <Button type="button" aria-expanded={expanded} onClick={() => onExpand(!expanded)}>{expanded ? 'Show less' : 'Show all'}</Button> : null}
       <Button type="button" aria-label="Edit goal description" onClick={() => onEditingChange(true)}>Edit</Button>
     </div>
   </div>

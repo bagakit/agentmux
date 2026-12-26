@@ -18,6 +18,8 @@ import { goalNeedsCloseout, type DemandProjection } from '../lib/global-demand-b
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { GoalCommonProperties, GoalProperties } from './GoalProperties'
 import { GoalWorkArea } from './GoalWorkArea'
+import { GoalReviewer } from './GoalCloseoutHandoff'
+import { GoalOutcome } from './GoalOutcome'
 import { GoalIntent } from './GoalIntent'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { goalAgentPresentation, type GoalAgentRole } from '../lib/goal-agent-selection'
@@ -93,7 +95,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   // Promote the original report only when it owns the next action. Keep the same
   // keyed readers mounted across a change of priority (including open review drafts).
   const resultsFirst = Boolean(demand.plan && demand.grounding && (fact.action === 'review-results' || fact.action === 'verify-scope'))
-  const firstSection = resultsFirst ? 'results' : 'plan'
+  const firstSection = resultsFirst ? 'results' : demand.plan?.nodes.length ? 'plan' : 'overview'
   const [readingSection, setReadingSection] = useState<GoalReadingSection>(firstSection)
   const refreshDemand = useAppStore(state => state.refreshDemand)
   async function confirmDelete() {
@@ -129,6 +131,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const revealedEntry = useRef<string | null>(null)
   const [copied, setCopied] = useState<'goal' | 'plan' | null>(null)
   const [copyIssue, setCopyIssue] = useState<string | null>(null)
+  const [fullBrief, setFullBrief] = useState(false)
   const [intentEditing, setIntentEditing] = useState(descriptionDirty)
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current, detail = detailRef.current
@@ -153,6 +156,14 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   function revealSection(section: HTMLElement | null, focus = true) {
     const detail = detailRef.current
     if (!detail || !section) return
+    if (section === activityRef.current) {
+      const history = section.querySelector<HTMLDetailsElement>('.goal-history')
+      if (history) history.open = true
+    }
+    if (section === planRef.current) {
+      const disclosure = section.querySelector<HTMLDetailsElement>('.goal-plan-disclosure')
+      if (disclosure) disclosure.open = true
+    }
     const destination = section.closest<HTMLElement>('[data-goal-reading-section]')?.dataset.goalReadingSection as GoalReadingSection | undefined
     if (destination) setReadingSection(destination)
     if (focus) useAppStore.setState({ goalReadingEntry: null })
@@ -350,7 +361,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   }
   const intentBody = <ComposerTextarea syntax="markdown" aria-label="Goal description" value={description} onValueChange={value => editGoalDraft(demand.id, 'description', value)} onBlur={() => { if (descriptionDirty) void saveGoalDrafts(demand.id, ['description']) }} rows={Math.max(3, Math.min(14, description.split('\n').length + 1))} placeholder="Describe the outcome in your own words…" />
   const recipient = useGoalDiscussionRecipient(demand.id)
-  const intent = (lines: number) => <GoalIntent text={description} lines={lines} editor={intentBody} editing={intentEditing || descriptionDirty} onEditingChange={editing => { setIntentEditing(editing); if (!editing && descriptionDirty) void saveGoalDrafts(demand.id, ['description']) }} />
+  const intent = (lines: number) => <GoalIntent expanded={fullBrief} onExpand={setFullBrief} text={description} lines={lines} editor={intentBody} editing={intentEditing || descriptionDirty} onEditingChange={editing => { setIntentEditing(editing); if (!editing && descriptionDirty) void saveGoalDrafts(demand.id, ['description']) }} />
   const editDrafts = [draft?.title, draft?.description, draft?.tags]
   const draftIssue = editDrafts.find(entry => entry?.issue)?.issue
   const hasEditDraft = editDrafts.some(Boolean)
@@ -396,8 +407,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const parallelReady = currentWork?.kind === 'delegation' ? goalReadyTickets(demand.planState).length : 0
   const currentDelegation = currentWork?.kind === 'delegation'
     ? demand.delegations?.find(attempt => attempt.operationId === currentWork.operationId) : undefined
-  const plan = <div key="plan" ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
-    <GoalPlanGraph demand={demand} projection={projection} reveal={planReveal} currentDelegation={currentDelegation} onOpenGoalWork={currentWork ? () => revealOriginalWork(currentWork) : undefined} onOpenTimelineRecord={revealTimelineRecord}
+  const graph = <GoalPlanGraph demand={demand} projection={projection} reveal={planReveal} currentDelegation={currentDelegation} onOpenGoalWork={currentWork ? () => revealOriginalWork(currentWork) : undefined} onOpenTimelineRecord={revealTimelineRecord}
       resultLink={resultsFirst ? <button type="button" className="goal-review-link" onClick={() => revealGoalReview(false)}>
         <ThemeNavigationForwardIcon size={13} aria-hidden="true" />Goal result · {fact.text}
       </button> : null}
@@ -406,6 +416,11 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         {copied === 'plan' ? <ThemeDoneIcon size={15} aria-hidden="true" /> : <CopyLinkIcon size={15} aria-hidden="true" />}
         <span className="goals-visually-hidden">{copied === 'plan' ? 'Plan link copied' : 'Copy plan link'}</span>
       </button> : null} />
+  const plan = <div key="plan" ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
+    {demand.plan?.nodes.length ? graph : <details className="goal-plan-disclosure">
+      <summary>{navigator.language.startsWith('zh') ? '执行计划与时间线' : 'Execution plan and timeline'}</summary>
+      {graph}
+    </details>}
   </div>
   const definition = <div key="results" ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
     {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
@@ -416,11 +431,19 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     <GoalClosure key={demand.id} goal={demand} />
   </div>
   const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
-  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision' : fact.text
+  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision'
+    : fact.action === 'handoff' && demand.closeoutHandoff ? demand.closeoutHandoff.delivery === 'confirmed'
+      ? navigator.language.startsWith('zh') ? '核验请求已送达' : 'Verification request delivered'
+      : navigator.language.startsWith('zh') ? '需要你核对是否送达' : 'Check whether the request arrived'
+    : fact.text
   const decision = demand.decisionRequests?.at(-1)
   const missingDoneReport = demand.status === 'done' && !demand.grounding
   const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
-  const reviewResults = fact.action === 'review-results'
+  const zh = navigator.language.startsWith('zh')
+  const reportAction = !readReport || resultsFirst || acknowledgementFeedback.failure ? undefined
+    : fact.action === 'review-results' ? zh ? '审阅报告和证据' : 'Review results'
+    : fact.action === 'verify-scope' ? zh ? '核对报告范围' : 'Check coverage'
+    : !demand.alignment ? zh ? '查看以往结果' : 'Read results' : undefined
   const readDefinition = fact.action === 'clarify' || Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">
@@ -504,19 +527,33 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
                 {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : fact.action === 'view-ready' ? 'View ready Tickets' : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
               </Button> : null}
               {fact.action === 'inspect-loop' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealSupervisor(true, teamRef.current?.querySelector<HTMLElement>('.goals-continuation'))}>Review delivery</Button> : null}
-              {readReport && fact.action === 'clarify' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealGoalReview(false)}>Read results</Button> : null}
-              {!resultsFirst && (readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
-                ? <Button type="button" variant="secondary" onClick={() => revealGoalReview(readDefinition)}>{fact.action === 'clarify' ? 'Clarify goal' : fact.action === 'verify-scope' ? 'Check coverage' : reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
+              {!resultsFirst && readDefinition && !reviewFromPlan && !acknowledgementFeedback.failure
+                ? <Button type="button" onClick={() => revealGoalReview(true)}>{fact.action === 'clarify' ? 'Clarify goal' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
               {queue && queue.total > 1 ? <span className="goals-detail__queue" data-goal-queue><span>{GOAL_GROUP_LABELS[queue.stage]} · {queue.index} of {queue.total}</span>{queue.nextId ? <Button type="button" data-goal-queue-next aria-label={`Next goal that ${QUEUE_NAMES[queue.stage]}`} onClick={() => onOpenGoal?.(queue.nextId!)}>Next<ThemeNavigationForwardIcon size={13} /></Button> : null}</span> : null}
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
           {decision && <GoalDecision key={JSON.stringify([demand.id, decision.id])} demand={demand} request={decision} />}
+          <GoalOutcome goal={demand} reportAction={reportAction}
+            onBrief={() => { setFullBrief(true); revealWork(overviewRef.current) }}
+            onReport={() => {
+              const report = currentReport()
+              const details = report?.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
+              if (details) details.open = true
+              revealGoalReview(false)
+            }}
+            onHistory={() => revealWork(activityRef.current)} />
+          {!closeoutAction && demand.closeoutHandoff && !finished && <GoalReviewer handoff={demand.closeoutHandoff} />}
           {chooseSupervisor ? <div className="goal-handoff-options" data-assignment={fact.action === 'assign' || undefined}>
             <Button type="button" variant={fact.action === 'assign' ? 'primary' : 'secondary'} className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</Button>
             {fact.action === 'assign' ? <span className="goals-caption">The selected Supervisor checks existing work and coordinates the remaining tasks.</span> : null}
             {closeoutAction}
           </div> : closeoutAction}
+          {closeoutAction && demand.closeoutHandoff && !finished && !chooseSupervisor ? <details className="goal-owner-change">
+            <summary>{navigator.language.startsWith('zh') ? '另选负责人' : 'Choose another owner'}</summary>
+            <p className="goals-caption">{navigator.language.startsWith('zh') ? '确认后，新负责人会检查原工作。原核验请求与结案权限不会转交。' : 'After confirmation, the new owner checks existing work. The original request and permission to close stay with the reviewer.'}</p>
+            <Button type="button" onClick={() => setInspectorRole('assign-and-request')}>{navigator.language.startsWith('zh') ? '选择负责人' : 'Select owner'}</Button>
+          </details> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
@@ -528,7 +565,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
             <div className="goals-section-heading goals-detail__overview-heading">
               <h2 className="goals-visually-hidden">Goal overview</h2>
-              <span className="goals-detail__eyebrow" aria-hidden="true">Goal brief</span>
+              <span className="goals-detail__eyebrow" aria-hidden="true">{zh ? '目标说明' : 'Goal brief'}</span>
               <Button type="button" className="goals-detail__discussion" disabled={Boolean(motePending)} onClick={onOpenMote}
                 aria-label={`Open discussion for ${demand.title}`} title={recipient.openLabel}>
                 <DiscussionIcon size={14} aria-hidden="true" />

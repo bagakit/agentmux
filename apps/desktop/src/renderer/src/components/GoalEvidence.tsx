@@ -9,6 +9,10 @@ import { useAppStore } from '../store'
 import { documentKey } from '../lib/workbench-tabs'
 
 const OpenIcon = semanticIconComponent('action.open-external')
+export function canOpenGoalEvidence(reference: DemandEvidence) {
+  return typeof reference !== 'string' || /^[a-z][a-z0-9+.-]*:\/\//iu.test(reference) && !/^file:\/\//iu.test(reference)
+}
+
 export function GoalEvidence({ evidence, criterion }: { evidence: readonly DemandEvidence[]; criterion: string }) {
   return <div className="goals-evidence" aria-label={`Reported evidence for ${criterion}`}>
     {evidence.map((reference, index) => <Evidence key={`${index}:${demandEvidenceText(reference)}`} reference={reference} />)}
@@ -23,7 +27,7 @@ function Evidence({ reference }: { reference: DemandEvidence }) {
     const host = state.config?.hosts.find(value => value.id === reference.resource.hostId)
     return `${host?.label || reference.resource.hostId} · ${workspace?.name || reference.resource.workspaceId}`
   })
-  const external = typeof reference === 'string' && /^[a-z][a-z0-9+.-]*:\/\//iu.test(reference) && !/^file:\/\//iu.test(reference)
+  const external = typeof reference === 'string' && canOpenGoalEvidence(reference)
   async function openFile(evidence: DemandFileEvidence) {
     const { resource } = evidence
     function exactWorkspace() {
