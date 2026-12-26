@@ -33,6 +33,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'app.window': 'List, open or focus windows and return to an earlier window.',
 
   'automation.batch': 'Preview selected controls, apply eligible changes and inspect their original receipts.',
+  'automation.naming': 'Preview, apply or undo public names for selected rules.',
 
   'browser.agent-workspace': 'Prepare an Agent execution directory for an existing Browser.',
   'browser.input': 'Check the captured input scene and message digest.',
@@ -153,6 +154,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'space.project-topic': 'Create and manage Project Topics while preserving their original workfaces.',
   'space.sessions': 'Watch Session states in one Space.',
 
+  'storage.authority': 'Compare retained identity and source approval evidence on the original Runtime.',
   'storage.backup': 'Capture, import, list or verify backups and optimize retained native history.',
   'storage.recovery': 'Check recovery coverage without preparing a restore.',
   'storage.restore': 'Preflight and apply a restore, or check its receipt by operation ID.',
