@@ -581,6 +581,9 @@ Both are local reads, including when the original Connection is disabled. Actor 
 {kind:conversation,externalConversationId}. They are display observations, never author or grant
 proof. Read state, freshness and latest reason independently; unavailable may retain a confirmed
 stale name/avatar. No cache result authorizes input, answers, permissions or sharing.
+For actor get only, add `"includeSource":true` to read the first and latest checks and the
+confirmations for each saved field. A null source or an absent field origin means unknown.
+Only an observed event or member list can supply a conversation ID. No message content is returned.
 Use connection metadata refresh --input FILE|- for an explicit native lookup with connectionId,
 expectedConnectionRevision and subject. Clear uses those same fields plus expectedCacheRevision
 from get/list (null means no stored value). It clears only that metadata entry; messages, grants,
