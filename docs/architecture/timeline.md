@@ -25,7 +25,7 @@ Desktop 负责格式、时间窗口、原始记录和选择。[比例适配](../
 
 ## 工作区间与内容
 
-[Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。未打开独立阅读窗的轨道只将当前来源的用户和助手消息交给 Core 做会话投影，工具输出不进入片段摘要计算。紧凑投影保留原问题的 Run、自动触发排除标记和回复的结局。片段和消息标记共享一次 Core 摘要投影。只有已确认作者、内容可展示的消息能补充标记，其他 Agent 的输入只贡献标记和对话摘录。原消息对象、来源和流代次未变时复用结果。点击只把组内的原记录地址交给同一 Context、Runtime 和 Session 的阅读窗，逐条核对采集 ID 与时刻，完整匹配后显示原文。缩放和悬停不新增历史读取。阅读窗打开后以其记录为准，空窗也不混用其他来源。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。未署名的回复快照仅作为候选文字，不申请图片、不进入对话计数或追踪。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
+[Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。未打开独立阅读窗的轨道只将当前来源的用户和助手消息交给 Core 做会话投影，工具输出不进入片段摘要计算。紧凑投影保留原问题的 Run、自动触发排除标记和回复的结局。长消息截断会破坏封装和图片引用。压缩前用 Core 解析完整封装、过滤粘贴路径，只有与普通节选不同时才另存有界阅读提示。Focus、会话恢复列表和原始记录摘要复用 [阅读规则](../../packages/client-ui/src/lib/conversation-recap.ts)，不重复解包引用，不显示标为私有或未确认的采集正文。即使最新发言不能摘录，也会使旧回复失去当前结果资格。目录命名和原文仍走原来源。片段和消息标记共享一次 Core 摘要投影。只有已确认作者、内容可展示的消息能补充标记，其他 Agent 的输入只贡献标记和对话摘录。原消息对象、来源和流代次未变时复用结果。点击只把组内的原记录地址交给同一 Context、Runtime 和 Session 的阅读窗，逐条核对采集 ID 与时刻，完整匹配后显示原文。缩放和悬停不新增历史读取。阅读窗打开后以其记录为准，空窗也不混用其他来源。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。未署名的回复快照仅作为候选文字，不申请图片、不进入对话计数或追踪。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
 
 [片段摘录](../../apps/desktop/src/renderer/src/components/FocusExcerpt.tsx) 只解析有 Markdown 特征的有界消息。片内文字和借用两侧空白的标题按原始摘录对象共用解析结果，标尺宽度变化无需重新解析相同的可见摘录。原文和媒体资格由记录来源决定。
 
@@ -33,7 +33,7 @@ Desktop 负责格式、时间窗口、原始记录和选择。[比例适配](../
 
 [轨道](../../apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx) 在可见历史区间里计算单片或相邻同文片段的标题。借位只用于没有当前工作覆盖、起点已知且由状态切换结束的文字片段。用同一标尺下的相邻边界和观察时钟限制宽度。标题与按钮分开绘制，只有原片段参与命中和键盘定位。跨行连线把经过的标题计入障碍，只跟踪所经过标题的几何变化。
 
-[Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。Goal 复用时间映射和标尺，事件入口由本地的 `timelinePoints` 排布。相邻事件共用入口时优先保留报告的锚点，为胶片留出空间。每项事件的时间不变。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
+[Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。Goal 复用时间映射和标尺，事件入口由本地的 `timelinePoints` 排布。相邻事件共用入口时优先保留报告的锚点，为胶片留出空间。每项事件的时间不变。同一 Goal 的折叠容器在拆分前后保持挂载，缩放后归还焦点前重新核对原行和事件成员。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
 
 ## 标记分组与原文
 
@@ -47,9 +47,11 @@ Desktop 负责格式、时间窗口、原始记录和选择。[比例适配](../
 | `anchorFraction` | 指回分组锚点的原位置。检索定位某一成员时仍取该成员自己的时刻 |
 | `members` | 沿输入顺序打开原记录。重新布局后，组号、屏幕位置和组内序号都不能代替原记录地址 |
 
+已按屏幕位置排好且互不遮挡的入口直接返回，跳过排序和碰撞分段。密集处从左向右记录每个入口最早能放下的中心。只有后续入口都能向左补位时，才考虑合并更早的一对。首次到达这一段最后一个不同的屏幕位置时，没有更晚的入口需要预留，允许从右向左复核一次余量。合并后若剩余锚点已互不遮挡，全部贴回原位。
+
 [Focus 轨道](../../apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx) 由成员计算数量、角色和检视内容。记录组按一条轨道的空间形成，[通信合线](#片段之间的连线)则同时核对两端的片段与距离。读某条消息、沿原信追踪、回看同轮提问各自核对来源，不能用同组或同段推断回复关系。
 
-[消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 沿真实时间布局，作者身份与消息角色分开解析。[头像](../../apps/desktop/src/renderer/src/components/FocusSpeakerAvatar.tsx) 复用原来源可用的身份资料。[相邻发言](../../apps/desktop/src/renderer/src/lib/focus-message-context.ts) 从已排序的可见标记向两侧有限查找，数量组只取组内节选。其他 Agent 的发言经 `focusPeerExcerpt` 单独提取，不进入工作摘要。[片段检视](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 分开提供摘要、对话节选和时间边界。
+[消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 沿真实时间布局，作者身份与消息角色分开解析。[头像](../../apps/desktop/src/renderer/src/components/FocusSpeakerAvatar.tsx) 复用原来源可用的身份资料。[相邻发言](../../apps/desktop/src/renderer/src/lib/focus-message-context.ts) 从已排序的可见标记向两侧有限查找，数量组只取组内节选。其他 Agent 的发言经 `focusPeerExcerpt` 单独提取，不进入工作摘要。没有片段标题时也用原输入或紧凑投影保留的 Run 双向排除已知冲突。[片段检视](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 分开提供摘要、对话节选和时间边界。
 
 [移入保护](../../apps/desktop/src/renderer/src/lib/focus-preview-transit.ts) 在指针离开标记时读取一次浮层边界，向浮层移动期间暂缓关闭和切换。[记录窗](../../apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx) 在同一已读列表上检索、筛选和虚拟化显示。大窗由视口确定尺寸和中心，虚拟列表首次测量即可取得可用空间。只有紧贴消息的预览需要持续追踪标记的位置。`Other agents` 和轨道角标共用 `focusMessageVoice`。选中后沿原记录与原读取端口呈现共同正文。阅读范围见[共同消息的有界阅读](../design/behavior/focus-context.md#共同消息的有界阅读)。
 

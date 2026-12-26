@@ -58,6 +58,8 @@ Build once per snapshot. Accessors run once per item. Start must be finite. End 
 
 Marker `fraction` uses **0 to 1**, and track width uses CSS pixels. Render targets at the returned `fraction`. Draw connectors at `anchorFraction`, the original position of the group's first screen anchor. The `members` array keeps input order. Invalid widths or non-finite positions leave markers ungrouped. Widths below two target sizes produce one group. The exported constants describe target size, height and maximum offset in pixels.
 
+The layout keeps as many independent targets as fit within the offset limit. When a new target collides, only merge an earlier pair if that frees a usable slot for the new target. For example, at 200 px wide, events at 30, 30, 65, 75 and 80 px keep four targets. The two events at 30 px stay separate. The last two share a target.
+
 ### Keep a selected event through zoom
 
 A group describes the space available at one scale. Two events can share a target at one width and separate at another. Recompute the groups when the window or track width changes. Keep the selected record’s identity outside the layout.
