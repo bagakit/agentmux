@@ -1,3 +1,5 @@
+import { checkMediaRequest, checkMediaStatus, type MediaArchiveRequest, type MediaArchiveStatus } from './media-archive.js'
+import { checkChunk, checkPull, type ResourcePull, type ResourceReceipt } from './resource-transfer.js'
 import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type ContextMessagePresentation } from './message-presentation.js'
 import { checkReactionPage, type ContextMessageReactions } from './reactions.js'
 import { contextCapabilitiesForReader, hasContextAuthor } from './capabilities.js'
@@ -63,6 +65,7 @@ type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 type PersonalAddress = { source: ContextSource; message?: { sequence: number; id: string } }
 type PersonalLink = { url: string }
 export type HumanSourceParamsMap = {
+  'context.media-archive': MediaArchiveRequest
   'context.link': PersonalAddress
   'context.resolve-link': PersonalLink
   'context.search': ContextSearch
@@ -82,9 +85,10 @@ export type HumanSourceParamsMap = {
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
   'context.history': { source: ContextSource; recent?: true; bodies?: true; reactions?: true; presentation?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number; presentation?: true; rich?: ContextHistoryFormat; expectedVersion?: string }
-  'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
+  'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview'; transfer?: ResourcePull }
 }
 export type HumanSourceResultMap = {
+  'context.media-archive': MediaArchiveStatus
   'context.link': PersonalLink
   'context.resolve-link': PersonalAddress
   'context.search': ContextSearchResult
@@ -101,11 +105,11 @@ export type HumanSourceResultMap = {
   'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
   'context.history': { source: ContextSource; reactions?: ContextMessageReactions[]; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { presentation?: ContextMessagePresentation; parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; presentation?: ContextMessagePresentation; parts?: ContextMessagePart[] }
-  'context.resource': HumanSourceParamsMap['context.resource'] & { mimeType: string; base64: string }
+  'context.resource': Omit<HumanSourceParamsMap['context.resource'], 'transfer'> & { mimeType: string; base64: string; transfer?: ResourceReceipt }
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
-  'context.link': 'short', 'context.resolve-link': 'short',
+  'context.media-archive': 'short', 'context.link': 'short', 'context.resolve-link': 'short',
   'context.search':'short', 'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
   'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.resource': 'long'
@@ -114,6 +118,7 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
 
 const fields = {
+  'context.media-archive': ['source','update','rescan'],
   'context.link': ['source', 'message'],
   'context.resolve-link': ['url'],
   'context.discover':['adapterId','accountId','after','groupQuery','directQuery'],
@@ -126,7 +131,7 @@ const fields = {
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
   'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'presentation', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
   'context.item': ['source', 'sequence', 'rich', 'presentation', 'expectedVersion'],
-  'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
+  'context.resource': ['source', 'sequence', 'resourceId', 'purpose', 'transfer']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
 
 function checkAddress(row: Record<string, unknown>, code: Code) {
@@ -169,6 +174,9 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
     searchVersion(p.expectedVersion,code)
   }
   switch (method) {
+    case 'context.media-archive':
+      checkMediaRequest(p)
+      break
     case 'context.link':
       checkAddress(p, code)
       break
@@ -215,6 +223,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
         if ('initialHistory' in p && (p.initialHistory !== 'all' || p.createOnly !== true || p.enabled !== true)) invalid(code)
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
+      }
+      if ('transfer' in p) {
+        if ('purpose' in p) invalid(code)
+        checkPull(p.transfer, code)
       }
       if ('purpose' in p && p.purpose !== 'preview') invalid(code)
       if ('rich' in p && method === 'context.history' && !p.bodies) invalid(code)
@@ -356,7 +368,9 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   if (method==='context.search') return parseSearchResult(value,input as ContextSearch) as HumanSourceResultMap[M]
   if (method==='context.query') return parseQueryResult(value,input as ContextQuery) as HumanSourceResultMap[M]
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
-  if (method === 'context.link') {
+  if (method === 'context.media-archive') {
+    checkMediaStatus(value, input as MediaArchiveRequest)
+  } else if (method === 'context.link') {
     const p = rpcRecord(value, fields['context.resolve-link'], protocol)
     if (Boolean(checkLink(p.url, protocol).messageId) !== ('message' in input)) invalid()
   } else if (method === 'context.resolve-link') {
@@ -499,11 +513,15 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       parseContextMessagePresentation(p.presentation, p.parts as ContextMessagePart[] | undefined)
     }
   } else if (method === 'context.resource') {
-    const p = rpcRecord(value, ['source', 'sequence', 'resourceId', 'mimeType', 'base64', 'purpose'], protocol)
+    const p = rpcRecord(value, ['source', 'sequence', 'resourceId', 'mimeType', 'base64', 'purpose', 'transfer'], protocol)
     const request = input as HumanSourceParamsMap['context.resource']
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence ||
         p.purpose !== request.purpose || p.resourceId !== request.resourceId) invalid()
-    checkResource(p.mimeType, p.base64)
+    if (request.transfer) checkChunk(p, request.transfer)
+    else {
+      if ('transfer' in p) invalid()
+      checkResource(p.mimeType, p.base64)
+    }
     if (request.purpose === 'preview' && (p.mimeType !== 'image/png' && p.mimeType !== 'image/jpeg' ||
         (p.base64 as string).length > Math.ceil(256 * 1024 / 3) * 4)) invalid()
   } else {

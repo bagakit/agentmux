@@ -158,9 +158,9 @@ export function checkParts(parts: unknown, event: ContextSignal, format?: Contex
   }
 }
 
-export function checkResource(mime: unknown, data: unknown) {
+export function checkResource(mime: unknown, data: unknown, limit = CONTEXT_RESOURCE_LIMIT) {
   if (typeof mime !== 'string' || !/^(application\/octet-stream|image\/(png|jpeg|webp|gif)|audio\/(mpeg|ogg|wav)|video\/mp4)$/.test(mime) ||
       typeof data !== 'string' || !data.length || data.length % 4 !== 0 ||
-      data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) > CONTEXT_RESOURCE_LIMIT ||
+      data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) > limit ||
       !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) invalid()
 }

@@ -46,6 +46,9 @@ export type UserContextChannel = {
   messageDetails?(source: ContextSource, events: readonly ContextSignal[], assertCurrent: () => Promise<void>, signal: AbortSignal):
     Promise<import('./message-presentation.js').ContextMessageDetail[]>
   resourceKeys?(original: Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>): readonly string[] | undefined
+  /** Pull original bytes in chunks up to CONTEXT_RESOURCE_CHUNK_LIMIT. Release on abort or return.
+   * If the provider needs a temporary file, respect the supplied staging budget. */
+  streamResource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal: AbortSignal, staging?: { maxBytes: number; purpose?: 'media-archive' }): AsyncIterable<Uint8Array>
   resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
   /** Optional local display hint for messages from this exact account. No lookup or cross-account identity. */
