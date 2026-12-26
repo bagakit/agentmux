@@ -32,7 +32,7 @@ export function compressCapturedFrame(bytes: string | Uint8Array, revision: stri
   return frame
 }
 
-export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string, retiringIn?: DatabaseSync): string | Buffer {
+export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string, context?: DatabaseSync | 'offline'): string | Buffer {
   const message = item.kind === 'assistant_message' || item.kind === 'system_message'
   if (item.inputOrigin || (!message && item.kind !== 'tool_call')) return json
   // Older readers rebuild order through json_array(REAL created_at), which
@@ -43,8 +43,10 @@ export function encodeCapturedBody(item: AgentTimelineItem, json: string, revisi
   // Count keys repeated in the new row. For a small append the extra frame
   // index write costs more than keeping the original JSON inline.
   if (bytes > maxFrameBytes) return json
-  if (bytes < 2048) {
-    if (!retiringIn || item.kind !== 'tool_call') return json
+  // Offline batches share the index write across many originals. They still
+  // need a measured gain and an exact round trip through the same decoder.
+  if (bytes < 2048 && context !== 'offline') {
+    if (!context || item.kind !== 'tool_call') return json
     const keys = Buffer.byteLength(item.id) + Buffer.byteLength(item.agentSessionId) + Buffer.byteLength(revision)
     if (bytes + keys < 2048) return json
   }
@@ -53,7 +55,7 @@ export function encodeCapturedBody(item: AgentTimelineItem, json: string, revisi
     const frame = compressCapturedFrame(json, revision)
     if (frame.length - 4 + 512 >= bytes) return json
     // A small replacement must never require a new table in a full legacy database.
-    if (bytes < 2048 && retiringIn && !hasCapturedFrames(retiringIn)) return json
+    if (bytes < 2048 && context && context !== 'offline' && !hasCapturedFrames(context)) return json
     return frame
   } catch (cause) {
     process.emitWarning(`Storing the original captured JSON after compression failed: ${String(cause)}`,

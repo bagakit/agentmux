@@ -6,12 +6,13 @@ import { backgroundWriteReserveBytes, darwinMemoryPressure } from './background-
 import { capturedFrameWriter, decodeCapturedFrame, encodeCapturedBody, hasCapturedFrames, maxFrameBytes } from './captured-body.js'
 import { conversationRevision } from './conversation-stream.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js'
+import type { AgentTimelineItem } from './types.js'
 
 const interval = 1000
 const windowRows = 64
 const expires = 15_000
 type Progress = { after_id: number; through_id: number; checked_at: number }
-type Original = { rowid: number; session_id: string; epoch: string; sequence: number; record_id: string; revision: string; original: Uint8Array }
+export type Original = { rowid: number; session_id: string; epoch: string; sequence: number; record_id: string; revision: string; original: Uint8Array }
 type Candidate = Original & { frame: Buffer; createdAt: number }
 type Batch = { incarnation: string; prior: Progress | undefined; after: number; through: number; candidates: Candidate[] }
 
@@ -60,23 +61,23 @@ function select(db: DatabaseSync, prior?: Progress) {
   return { incarnation, prior, after, through, pageSize, originals }
 }
 
-function encode(version: Original, pageSize: number): Candidate | undefined {
+export function encodeOriginalFrame(version: Original, minimumGain: number,
+  offline?: (original: AgentTimelineItem, item: AgentTimelineItem) => boolean): Candidate | undefined {
   const json = Buffer.from(version.original).toString('utf8')
-  let item: ReturnType<typeof normalizeAgentTimelineItem>
+  let original: AgentTimelineItem, item: AgentTimelineItem
   try {
-    const original = JSON.parse(json)
+    original = JSON.parse(json)
     item = normalizeAgentTimelineItem(original)
-    if (item.kind !== 'tool_call') {
-      if (item.kind !== 'assistant_message' && item.kind !== 'system_message') return
-      // Normalization drops fields unknown to this reader. Never let that
-      // qualify an extended message for the ordinary message encoder.
-      if (Object.keys(original).some(key => !Object.hasOwn(item, key))) return
-    }
+    if (item.kind !== 'tool_call' && item.kind !== 'assistant_message' && item.kind !== 'system_message') return
+    // Normalization drops fields unknown to this reader. Never let that
+    // qualify an extended message or an imported tool during offline work.
+    if ((item.kind !== 'tool_call' || offline) && Object.keys(original).some(key => !Object.hasOwn(item, key))) return
   } catch { return }
   if (item.inputOrigin || item.id !== version.record_id ||
       item.agentSessionId !== version.session_id || conversationRevision(item) !== version.revision) return
-  const frame = encodeCapturedBody(item, json, version.revision)
-  if (typeof frame === 'string' || version.original.byteLength - frame.length < pageSize / 2) return
+  if (offline && !offline(original, item)) return
+  const frame = encodeCapturedBody(item, json, version.revision, offline ? 'offline' : undefined)
+  if (typeof frame === 'string' || version.original.byteLength - frame.length < minimumGain) return
   if (decodeCapturedFrame(frame, version.revision).equals(version.original)) return { ...version, frame, createdAt: item.createdAt }
 }
 
@@ -145,7 +146,7 @@ export class CapturedFrameMaintenance {
       for (const original of originals) {
         await setImmediate(undefined, { ref: false })
         if (!idle()) return
-        const candidate = encode(original, pageSize)
+        const candidate = encodeOriginalFrame(original, pageSize / 2)
         if (candidate) candidates.push(candidate)
       }
       this.batch = { ...cursor, candidates }

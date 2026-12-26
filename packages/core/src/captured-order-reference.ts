@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { crc32 } from 'node:zlib'
 
-export type CapturedOrderMode = 'inline' | 'reference-v1'
+export type CapturedOrderMode = 'inline' | 'reference-v1' | 'checkpoints-v1'
 
 // Bound the original ID bytes a rollback batch may have to materialize.
 // Larger IDs remain valid and are always written in full.

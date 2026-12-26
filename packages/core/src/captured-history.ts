@@ -1,5 +1,7 @@
 import { configureSessionDatabase } from './agent-session-database.js'
-import { capturedBodyBytes, compressCapturedFrame, decodeCapturedFrame, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
+import { capturedBodyBytes, decodeCapturedFrame, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
+import { encodeHeader } from './captured-header-repack.js'
+import { capturedOrderWriteMode } from './captured-order-format.js'
 import { coldUnavailable, isColdFrame, type ColdFrameCache } from './captured-cold-file.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
@@ -111,7 +113,8 @@ export class RetiredProcessHeaders {
 
 // A short live invocation cannot move to a cold segment. Its inline original
 // fits the minimum public read budget, including when stored as a Zstd frame.
-// Keep text summaries for larger originals and frames that could turn cold.
+// Without reader admission, keep text summaries for larger originals and
+// frames that could turn cold. A missing segment must leave a readable header.
 const inlineHeaderBudget = 4096
 
 function headerStorage(item: AgentTimelineItem, body: unknown, inlineFrameBytes?: number): HeaderStorage {
@@ -121,16 +124,6 @@ function headerStorage(item: AgentTimelineItem, body: unknown, inlineFrameBytes?
   if (!small) return 'text'
   if (item.kind === 'tool_call' && item.status === 'streaming' && item.conversation?.invocations?.length) return 'progress'
   return text ? 'compact' : 'text'
-}
-
-function encodeHeader(json: string, revision: string) {
-  const bytes = Buffer.byteLength(json)
-  if (bytes < 512) return json
-  try {
-    const frame = compressCapturedFrame(json, revision)
-    if (frame.length + 128 <= bytes) return frame
-  } catch { /* The original text projection remains available. */ }
-  return json
 }
 
 function headerText(value: unknown, revision: string) {
@@ -172,6 +165,11 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
   db.exec('COMMIT')
 }
 
+function admitsToolHeader(db: DatabaseSync) {
+  try { return capturedOrderWriteMode(db) === 'checkpoints-v1' }
+  catch { return false } // An unavailable ordering projection still permits the text summary.
+}
+
 function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired, change, headerStorage }: CapturedMaintenance, eligible: boolean) {
   const { sequence, revision, item } = version
   db.exec(processHeaderTable)
@@ -179,7 +177,8 @@ function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired, c
     .run(id, stream.epoch, retired.sequence)
   if (eligible) {
     const header = capturedConversationProcessHeader(item)
-    putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header), change && headerStorage === 'compact')
+    const compact = change && (headerStorage === 'compact' || item.kind === 'tool_call' && admitsToolHeader(db))
+    putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header), compact)
   }
 }
 

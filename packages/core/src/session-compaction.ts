@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readCurrentSessionDatabase, sessionDatabaseFile } from './agent-session-database.js'
 import { type DirectoryWriteParent, directoryRenameAt, directoryUnlinkAt, openDirectoryWriteParent, syncDirectoryWriteParent } from './directory-write.js'
 import { AgentMuxError } from './errors.js'
-import { darwinPrivateBytes } from './native-file-clone.js'
+import { darwinPrivateBytes, nativeFileAllocation } from './native-file-clone.js'
 import { verifyCompactedSession } from './session-compaction-check.js'
 import { dataGeneration, recoveryReserve, requireRecoverySpace, stamp } from './storage-snapshot.js'
 import { reclaimSessionPages, sessionReclamationPages } from './session-page-reclamation.js'
@@ -31,7 +31,7 @@ function privateFile(path: string) {
 }
 
 function assertIdle(path: string) {
-  // Called only from the standalone CLI with our own file descriptor open.
+  // Offline on Darwin only, with our own file descriptor open.
   // A SQLite EXCLUSIVE transaction alone cannot detect an idle reader.
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
   const list = koffi.load('/usr/lib/libSystem.B.dylib').func(
@@ -40,6 +40,25 @@ function assertIdle(path: string) {
   const count = list(1, 0, path, 0, buffer, buffer.length)
   if (count <= 0 || count >= buffer.length || count % 4) busy()
   for (let i = 0; i < count; i += 4) if (buffer.readInt32LE(i) !== process.pid) busy()
+}
+
+// Inspect before opening SQLite. Rewriting shared pages would charge the
+// active store a second time while a recovery clone still owns the originals.
+export async function assertPrivateMaintenanceFile(file: string) {
+  const source = privateFile(file)
+  const held = await open(file, constants.O_RDONLY | flags)
+  try {
+    assertIdle(file)
+    noJournals(file)
+    if (stamp(await held.stat({ bigint: true })) !== stamp(source)) busy()
+    // st_blocks can include preallocation. Prefer Darwin's explicit negative
+    // sharing flags. Only use an extent count when sharing remains possible.
+    const allocation = nativeFileAllocation(held)
+    if (allocation?.kind === 'shared' ||
+        (allocation?.kind !== 'private' && darwinPrivateBytes(held) !== source.blocks * 512n))
+      throw new Error('Session maintenance requires a confirmed unshared database.')
+    if (stamp(privateFile(file)) !== stamp(source)) busy()
+  } finally { await held.close() }
 }
 
 function hasJournal(path: string) {

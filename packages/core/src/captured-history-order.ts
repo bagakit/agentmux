@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { capturedOrderWriteMode } from './captured-order-format.js'
+import { checkpointBase, checkpointSpan, deferredRoot, materializeOrder, replayOrder } from './captured-order-checkpoints.js'
+import { capturedOrderWriteMode, sessionOrderFormat } from './captured-order-format.js'
 import { capturedFrameField } from './captured-body.js'
 import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
@@ -124,13 +125,19 @@ function orderOfHead(row: Record<string, unknown>, id: string, first: number): O
   return orderOf({ createdAt, inputOrigin }, first)
 }
 
-function rootAt(db: DatabaseSync, id: string, epoch: string, through: number): CapturedOrderRoot {
+function directoryEntry(db: DatabaseSync, id: string, epoch: string, through: number): CapturedOrderRoot {
   const row = db.prepare(`SELECT root_id FROM captured_order_roots
     WHERE session_id=? AND epoch=? AND through_sequence=?`).get(id, epoch, through)
   const root = row?.root_id
   if (root === null && through === 0) return null
-  if (typeof root !== 'number' || !Number.isSafeInteger(root) || root < 1) throw failure()
+  if (typeof root !== 'number' || !Number.isSafeInteger(root) || root === 0 ||
+      (root < 0 && sessionOrderFormat(db) !== 'checkpoints-v1')) throw failure()
   return root
+}
+
+function rootAt(db: DatabaseSync, id: string, epoch: string, through: number): CapturedOrderRoot {
+  const root = directoryEntry(db, id, epoch, through)
+  return root !== null && root < 0 ? materializeOrder(db, orderWriter(db, id, epoch), id, epoch, through, root) : root
 }
 
 function publishRoot(db: DatabaseSync, id: string, epoch: string, through: number, root: CapturedOrderRoot): void {
@@ -427,6 +434,22 @@ export function capturedOrderUpdate(db: DatabaseSync, { id, stream, version, cha
     if (needsWitness) witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
     if (cut.indexed_through === through) return
     const tree = orderWriter(projection, id, stream.epoch)
+    if (tree.checkpoints && change && !change.previous && firstSequence === through && cut.indexed_through === stream.sequence) {
+      const entry = directoryEntry(projection, id, stream.epoch, stream.sequence)
+      const base = entry !== null && entry < 0 ? checkpointBase(stream.sequence, entry) : stream.sequence
+      if (base > 0) {
+        const added = member(item.id, firstSequence, fact)
+        let next: CapturedOrderRoot
+        if (entry !== null && entry < 0 && through - base === checkpointSpan) {
+          const pending = replayOrder(projection, id, stream.epoch, stream.sequence, entry)
+          pending.changes.push({ member: added })
+          next = tree.insertBatch(pending.base, pending.changes)
+        } else next = deferredRoot(base, added)
+        publishRoot(projection, id, stream.epoch, through, next)
+        advanceCoverage(projection, id, stream.epoch, cut, through)
+        return
+      }
+    }
     const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
     if (change && cut.indexed_through === stream.sequence) {
       const updated = changeMember(tree, root, item.id, firstSequence, fact, change.previous && orderOf(change.previous, firstSequence))
@@ -448,8 +471,10 @@ export function selectCapturedOrder(db: DatabaseSync, id: string, stream: Captur
     const cut = db.prepare(`SELECT baseline,indexed_through FROM captured_order_cuts
       WHERE session_id=? AND epoch=? AND baseline<=? ORDER BY baseline DESC LIMIT 1`).get(id, stream.epoch, through) as IndexCut | undefined
     if (!cut || through > cut.indexed_through) throw failure()
-    const root = rootAt(db, id, stream.epoch, through)
+    const entry = directoryEntry(db, id, stream.epoch, through)
     const tree = new CapturedOrderTree(db, id, stream.epoch)
+    const overlay = entry !== null && entry < 0 ? replayOrder(db, id, stream.epoch, through, entry) : undefined
+    const root = overlay ? tree.preview(overlay.base, overlay.changes) : entry
     const floors = new Map(before.map(([source, position, first]) => [source, [position, first] as const]))
     // Preserve the same pairwise merge tree when a lane is exhausted halfway through pagination.
     const lanes = tree.lanes(root)

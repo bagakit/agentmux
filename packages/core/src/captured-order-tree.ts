@@ -37,6 +37,7 @@ function compareKeys(left: OrderKey, right: OrderKey): number {
 /** An immutable AVL. Publish returned roots in the caller's projection transaction. */
 export class CapturedOrderTree {
   private readonly db: DatabaseSync
+  readonly checkpoints: boolean
   private readonly id: string
   private readonly epoch: string
   private readonly read
@@ -48,7 +49,8 @@ export class CapturedOrderTree {
     this.db = db
     this.id = id
     this.epoch = epoch
-    if (mode === 'reference-v1') this.anchors = new WeakMap()
+    this.checkpoints = mode === 'checkpoints-v1'
+    if (mode !== 'inline') this.anchors = new WeakMap()
     this.read = db.prepare(`SELECT n.lane,n.position,n.first_sequence,${orderRecordId} AS record_id,n.recorded_at,
       n.left_id,n.right_id,n.height,${orderReferenceFields}
       FROM ${orderNodeSource} WHERE n.node_id=? AND n.session_id=? AND n.epoch=?`)
@@ -76,9 +78,27 @@ export class CapturedOrderTree {
   }
 
   insertBatch(root: CapturedOrderRoot, changes: readonly CapturedOrderInsertion[]): CapturedOrderRoot {
+    return this.persist(this.preview(root, changes))
+  }
+
+  preview(root: CapturedOrderRoot, changes: readonly CapturedOrderInsertion[]): Ref {
     let draft: Ref = root
     for (const change of changes) draft = this.insertDraft(draft, change)
-    return this.persist(draft)
+    return draft
+  }
+
+  // Only for offline expansion. Include the Session index, overflow and
+  // page splits, plus the rollback journal and copy-on-write cost. Count
+  // the actual draft path, including ancestors with large legacy keys.
+  planInline(root: CapturedOrderRoot, changes: readonly CapturedOrderInsertion[], page: number) {
+    const draft = this.preview(root, changes)
+    const fixed = Buffer.byteLength(this.id) * 2 + Buffer.byteLength(this.epoch) + page * 6
+    function cost(ref: Ref): number {
+      if (ref === null || typeof ref === 'number') return 0
+      return fixed + Buffer.byteLength(ref.member.lane) + Buffer.byteLength(ref.member.record_id) +
+        cost(ref.left) + cost(ref.right)
+    }
+    return { reserve: BigInt(2 * (cost(draft) + 4 * page)), write: () => this.persist(draft) }
   }
 
   private insertDraft(root: Ref, { member, replace }: CapturedOrderInsertion): Ref {
@@ -130,7 +150,7 @@ export class CapturedOrderTree {
     return remove(root)
   }
 
-  lanes(root: CapturedOrderRoot): string[] {
+  lanes(root: Ref): string[] {
     const lanes: string[] = []
     for (;;) {
       let candidate: string | undefined
@@ -149,7 +169,7 @@ export class CapturedOrderTree {
   }
 
   /** Iterate in descending original order below this lane's exclusive floor. */
-  *tail(root: CapturedOrderRoot, lane: string, before?: Floor): IterableIterator<CapturedOrderMember> {
+  *tail(root: Ref, lane: string, before?: Floor): IterableIterator<CapturedOrderMember> {
     const path: Draft[] = []
     let ref: Ref = root
     while (ref !== null || path.length > 0) {

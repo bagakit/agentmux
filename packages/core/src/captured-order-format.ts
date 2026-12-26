@@ -3,17 +3,20 @@ import { dirname } from 'node:path'
 import { mintObjectId } from './object-id.js'
 import { requireRecoverySpace } from './storage-snapshot.js'
 import { setImmediate } from 'node:timers/promises'
+import { checkpointReserve, expandCheckpointBatch, verifyExpandedRoots } from './captured-order-checkpoints.js'
 import { expandCapturedOrderReferences, maxReferencedOrderIdBytes, type CapturedOrderMode } from './captured-order-reference.js'
 
 // A pre-reference Core checks this header before reading Session records.
 // user_version independently identifies the input restoration contract.
 export const inlineSessionId = 0x414d5353 // AMSS
 const referencedSessionId = 0x414d5352 // AMSR
+const checkpointSessionId = 0x414d5343 // AMSC
 
 export function sessionOrderFormat(db: DatabaseSync): CapturedOrderMode {
   switch (db.prepare('PRAGMA application_id').get()?.application_id) {
     case inlineSessionId: return 'inline'
     case referencedSessionId: return 'reference-v1'
+    case checkpointSessionId: return 'checkpoints-v1'
     default: throw new Error('Not an AgentMux Session database.')
   }
 }
@@ -30,9 +33,11 @@ export function admitOrderProjection(db: DatabaseSync, writer: OrderWriter) {
 
 export function capturedOrderWriteMode(db: DatabaseSync): CapturedOrderMode {
   const writer = admitted.get(db)
-  if (!writer || !db.isTransaction || sessionOrderFormat(db) !== 'reference-v1') return 'inline'
+  if (!writer || !db.isTransaction) return 'inline'
+  const mode = sessionOrderFormat(db)
+  if (mode === 'inline') return mode
   return db.prepare('SELECT 1 FROM identity WHERE incarnation=? AND order_activation=?')
-    .get(writer.incarnation, writer.activation) ? 'reference-v1' : 'inline'
+    .get(writer.incarnation, writer.activation) ? mode : 'inline'
 }
 
 function setActivation(db: DatabaseSync, incarnation: string, activation: string | null) {
@@ -42,7 +47,8 @@ function setActivation(db: DatabaseSync, incarnation: string, activation: string
 }
 
 function publish(db: DatabaseSync, mode: CapturedOrderMode) {
-  db.exec('PRAGMA application_id=' + (mode === 'inline' ? inlineSessionId : referencedSessionId))
+  const tag = mode === 'inline' ? inlineSessionId : mode === 'reference-v1' ? referencedSessionId : checkpointSessionId
+  db.exec('PRAGMA application_id=' + tag)
   if (sessionOrderFormat(db) !== mode) throw new Error('Session order format publication failed.')
 }
 
@@ -50,6 +56,7 @@ function publish(db: DatabaseSync, mode: CapturedOrderMode) {
 // Check only on an explicit downgrade or private recovery cut. Bound each
 // SQLite step, even when references are sparse or the table is all TEXT.
 async function verifyInline(db: DatabaseSync) {
+  await verifyExpandedRoots(db)
   const table = db.prepare("SELECT type FROM sqlite_schema WHERE name='captured_order_tree_nodes'").get()
   if (!table) return
   if (table.type !== 'table') throw new Error('The original captured ordering table is unavailable.')
@@ -87,6 +94,25 @@ function writeBatch<T>(db: DatabaseSync, update: () => T): T {
   }
 }
 
+async function restoreCheckpoints(db: DatabaseSync, directory: string) {
+  const { expandHeaderBatch } = await import('./captured-header-repack.js')
+  let next: ReturnType<typeof expandCheckpointBatch> = { cursor: undefined, budget: checkpointReserve }
+  while (next) {
+    const { cursor, budget }: NonNullable<ReturnType<typeof expandCheckpointBatch>> = next
+    await requireRecoverySpace(directory, budget)
+    next = writeBatch(db, () => expandCheckpointBatch(db, cursor, budget))
+    await setImmediate()
+  }
+  let after = 0
+  for (;;) {
+    await requireRecoverySpace(directory, 16n * 1024n * 1024n)
+    const batch = writeBatch(db, () => expandHeaderBatch(db, after, 32))
+    if (batch.done) break
+    after = batch.throughRowId
+    await setImmediate()
+  }
+}
+
 async function expandAll(db: DatabaseSync, directory: string) {
   const page = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size))
   // Bound the next batch, including overflow pages, journal and COW.
@@ -119,8 +145,10 @@ export async function reconcileOrderFormat(db: DatabaseSync, file: string, incar
   const directory = dirname(file)
   const headerSpace = 512n * 1024n
   db.exec('PRAGMA synchronous=EXTRA')
-  if (target === 'reference-v1') {
-    const current = original === 'reference-v1' ? db.prepare('SELECT order_activation FROM identity').get()?.order_activation : null
+  if (target !== 'inline') {
+    if (original === 'checkpoints-v1' && target !== original)
+      throw new Error('Return the Session database to inline format before admitting an older reader.')
+    const current = original === target ? db.prepare('SELECT order_activation FROM identity').get()?.order_activation : null
     if (current !== null && (typeof current !== 'string' || !current)) throw new Error('Invalid Session order activation.')
     const activation = current ?? mintObjectId()
     if (current === null) {
@@ -138,6 +166,7 @@ export async function reconcileOrderFormat(db: DatabaseSync, file: string, incar
   // start writing references again after a partial downgrade or re-upgrade.
   await requireRecoverySpace(directory, headerSpace)
   writeBatch(db, () => setActivation(db, incarnation, null))
+  if (original === 'checkpoints-v1') await restoreCheckpoints(db, directory)
   const expanded = await expandAll(db, directory)
   await verifyInline(db)
   await requireRecoverySpace(directory, headerSpace)

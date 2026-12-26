@@ -4,6 +4,7 @@ import { compressCapturedFrame, decodeCapturedFrame, maxFrameBytes } from './cap
 import { coldPath, coldUnavailable, isColdFrame, locatorBytes, packFrames, persistSegment, referencesSegment,
   resolveColdBody, segmentLimit, unlinkSegment, warmSegment, type ColdSegmentRef } from './captured-cold-file.js'
 import { conversationRevision } from './conversation-stream.js'
+import { capturedConversationProcessHeader } from './conversation-process-detail.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js'
 import type { AgentTimelineItem } from './types.js'
 
@@ -24,7 +25,7 @@ type Member = {
   sequence: number; record_id: string; revision: string; timeline_revision: number; item_json: Uint8Array
   first_sequence: number; raw_bytes: number; created_at: number
 }
-type Selected = Member & { original: Buffer }
+type Selected = Member & { original: Buffer; summaryRevision: string }
 export type ColdSegment = NonNullable<ReturnType<typeof packFrames>> & {
   members: Selected[]; cut: number; frameBytes: number; registrationBytes: number
 }
@@ -34,16 +35,38 @@ const toolFields = new Set<string>([
   'content', 'contentEligibility', 'eventName', 'toolName', 'toolInput', 'toolOutput', 'conversation'
 ] satisfies (keyof AgentTimelineItem)[])
 
+export function coldSummaryRevision(original: AgentTimelineItem, item: AgentTimelineItem) {
+  if (item.kind !== 'tool_call' || (item.status !== 'complete' && item.status !== 'failed') || item.source === 'user' ||
+      Object.keys(original).some(key => !toolFields.has(key)) ||
+      Object.keys(original.conversation ?? {}).some(key => key !== 'invocations' && key !== 'nativeInvocationScope')) return
+  return conversationRevision(capturedConversationProcessHeader(item))
+}
+
 function eligible(id: string, row: Member) {
   if (isColdFrame(row.item_json)) return
   const body = decodeCapturedFrame(row.item_json, row.revision)
   const original = JSON.parse(body.toString('utf8'))
-  if (Object.keys(original).some(key => !toolFields.has(key)) ||
-      Object.keys(original.conversation ?? {}).some(key => key !== 'invocations' && key !== 'nativeInvocationScope')) return
   const item = normalizeAgentTimelineItem(original)
-  if (item.kind === 'tool_call' && (item.status === 'complete' || item.status === 'failed') && item.source !== 'user' &&
-    item.agentSessionId === id && item.id === row.record_id && item.createdAt === row.created_at &&
-    body.length === row.raw_bytes && conversationRevision(item) === row.revision) return body
+  const summaryRevision = coldSummaryRevision(original, item)
+  if (summaryRevision && item.agentSessionId === id && item.id === row.record_id && item.createdAt === row.created_at &&
+    body.length === row.raw_bytes && conversationRevision(item) === row.revision) return { body, summaryRevision }
+}
+
+// An unavailable segment must not take away the folded event. Require the
+// original version's own readable summary only for a new handover, never for
+// warming or reclaiming an already retained segment.
+export function coldSummaryReader(db: DatabaseSync) {
+  if (!has(db, 'captured_process_headers')) return
+  const read = db.prepare(`SELECT header_json FROM captured_process_headers
+    WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=? AND header_revision=?
+      AND octet_length(header_json) BETWEEN 1 AND ${maxFrameBytes}`)
+  return (sessionId: string, epoch: string, row: Pick<Member, 'sequence' | 'record_id' | 'revision'>, expected: string) => {
+    const value = read.get(sessionId, epoch, row.sequence, row.record_id, row.revision, expected)?.header_json
+    try {
+      const json = value instanceof Uint8Array ? decodeCapturedFrame(value, expected).toString('utf8') : value
+      return typeof json === 'string' && conversationRevision(JSON.parse(json)) === expected
+    } catch { return false }
+  }
 }
 
 function stream(db: DatabaseSync, id: string) {
@@ -73,6 +96,8 @@ export function prepareColdSegment(db: DatabaseSync, sessionId: string, throughS
   const current = stream(db, sessionId)
   if (!current) return done
   const { epoch, cut, incarnation } = current
+  const readable = coldSummaryReader(db)
+  if (!readable) return done
   const window = db.prepare(`SELECT sequence FROM captured_tool_frames WHERE session_id=? AND epoch=?
     AND sequence>? AND sequence<=? ORDER BY sequence LIMIT ?`).all(sessionId, epoch,
     Math.max(cut, afterSequence), Math.min(throughSequence, current.sequence), maxMembers + 1)
@@ -88,9 +113,10 @@ export function prepareColdSegment(db: DatabaseSync, sessionId: string, throughS
     const row = get.get(sessionId, epoch, cursor, maxFrameBytes) as Member | undefined
     if (!row) continue
     rawBytes += row.raw_bytes
-    const original = eligible(sessionId, row)
-    if (!original) continue
-    members.push({ ...row, original })
+    const candidate = eligible(sessionId, row)
+    if (!candidate) continue
+    if (!readable(sessionId, epoch, row, candidate.summaryRevision)) continue
+    members.push({ ...row, original: candidate.body, summaryRevision: candidate.summaryRevision })
     frameBytes += row.item_json.length
   }
   const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size)
@@ -173,6 +199,8 @@ export function publishColdSegment(db: DatabaseSync, segment: ColdSegment) {
 function stage(db: DatabaseSync, segment: ColdSegment, through: number) {
   const { sessionId, epoch, members, cut, sequences, locators } = segment
   const get = readHead(db)
+  const readable = coldSummaryReader(db)
+  if (!readable) coldUnavailable()
   const put = db.prepare(`UPDATE captured_record_versions SET item_json=? WHERE session_id=? AND epoch=? AND sequence=?
     AND record_id=? AND revision=? AND timeline_revision=? AND item_json=?`)
   for (const [i, member] of members.entries()) {
@@ -180,6 +208,7 @@ function stage(db: DatabaseSync, segment: ColdSegment, through: number) {
     const row = get.get(sessionId, epoch, seq, maxFrameBytes)
     if (!row || seq <= cut || seq > through || seq !== sequences[i] || row.first_sequence !== member.first_sequence ||
         row.raw_bytes !== member.raw_bytes || row.created_at !== member.created_at ||
+        !readable(sessionId, epoch, member, member.summaryRevision) ||
         put.run(locators[i]!, sessionId, epoch, seq, member.record_id, member.revision,
           member.timeline_revision, member.item_json).changes !== 1) coldUnavailable()
   }

@@ -3872,13 +3872,29 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   /** Offline local deployment only. Stop direct writers, exclude incompatible
    * readers and wait for confirmation before reopening them. Ordinary Store
    * startup never takes this maintenance path. */
-  async reconcileCapturedOrderFormat({ expectedIncarnation, readers }: AgentMuxCapturedOrderCompatibility) {
+  async reconcileCapturedOrderFormat({ expectedIncarnation, readers, checkpoints = false }: AgentMuxCapturedOrderCompatibility) {
     if (this.orderWriter?.incarnation === expectedIncarnation) this.orderWriter = undefined
     const target = await compatibleOrderMode(readers, async path => {
       const store = new AgentMuxFileAgentSessionStore(path)
-      return { store, activate: async incarnation => { await store.applyOrderFormat(incarnation, 'reference-v1') } }
-    })
+      const mode = checkpoints ? 'checkpoints-v1' : 'reference-v1'
+      return { store, activate: async incarnation => { await store.applyOrderFormat(incarnation, mode) } }
+    }, checkpoints)
     return this.applyOrderFormat(expectedIncarnation, target)
+  }
+
+  /** Explicit offline maintenance on the admitted Store. Keep direct users
+   * quiescent through completion. Cancellation leaves committed batches
+   * readable and retryable. Payload savings do not measure disk release. */
+  async repackCapturedHistory(expectedIncarnation: string, signal?: AbortSignal) {
+    const { repackHistory } = await import('./captured-history-repack.js')
+    await this.tail
+    const release = await this.acquireLock(signal)
+    try {
+      const writer = this.orderWriter
+      if (!writer || writer.incarnation !== expectedIncarnation)
+        throw new Error('Admit the original Session history writer before repacking.')
+      return await repackHistory(this.path, writer, signal)
+    } finally { await release() }
   }
 
   private async applyOrderFormat(expectedIncarnation: string, target: Awaited<ReturnType<typeof compatibleOrderMode>>) {
@@ -4676,8 +4692,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           : table === 'captured_order_roots' ? 'epoch,through_sequence'
           : table === 'captured_order_cuts' ? 'epoch,baseline'
           : table === 'prompt_message_locations' ? 'message_id,run_id,record_id' : 'rowid'
+        // Recovery can open the whole database between any two commits.
+        // Keep each deferred root's prefix and each copy's older ID until
+        // its dependants are gone, before deleting versions and witnesses.
+        const order = table === 'captured_order_roots' ? ' ORDER BY epoch DESC,through_sequence DESC'
+          : table === 'captured_order_tree_nodes' ? ' ORDER BY node_id DESC' : ''
         const deleted = this.db.prepare(`DELETE FROM ${table} WHERE session_id=? AND (${key}) IN
-          (SELECT ${key} FROM ${table} WHERE session_id=? LIMIT 128)`).run(id, id)
+          (SELECT ${key} FROM ${table} WHERE session_id=?${order} LIMIT 128)`).run(id, id)
         if (deleted.changes) { this.dirty = true; return }
       }
       // The preceding committed batches removed all exact version references.
