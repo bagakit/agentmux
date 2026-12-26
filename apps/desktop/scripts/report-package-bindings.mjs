@@ -89,13 +89,21 @@ function observeRoute(target, report) {
 
 // This reader can recommend a check. Only Desktop can see private drafts,
 // pending reopen operations and the latest confirmed placement together.
-function nextAction(outcome, reason, check) {
+function nextAction({ status, outcome, reason, check, runCheck }) {
+  // A secondary route can still be down after the original reader has answered.
+  if (status === 'session') return 'keepOriginalSession'
+  if (status === 'device') return outcome === 'connectionFailure' ? 'reconnectOriginalHost' : 'checkOriginalSpace'
+  if (status === 'recovery') {
+    if (check === 'accessDenied') return 'checkOriginalSpace'
+    if (check === 'creationRetired') return 'inspectOriginalCreation'
+    if (outcome === 'retiredProjection') return 'inspectOriginalHistory'
+    return 'verifyOriginalRun'
+  }
   if (outcome === 'retiredProjection') return 'verifyDetachedView'
-  if (outcome === 'connectionFailure') return 'reconnectOriginalHost'
+  if (runCheck === 'sessionOnly') return 'inspectOriginalCreation'
   if (outcome !== 'unknown') return 'keepOriginalSession'
-  if (check === 'matchedAtRestore' || check === 'lastMatched' || check === 'priorRun') return 'openOriginalSpaceForLiveCheck'
-  if (check === 'accessDenied' || check === 'sourceUnavailable' || check === 'sourceTimeout') return 'checkOriginalSpace'
-  if (check === 'runUnconfirmed' || check === 'otherRun' || check === 'sessionMissing') return 'verifyOriginalRun'
+  if (check === 'matchedAtRestore' || check === 'lastMatched') return 'openOriginalSpaceForLiveCheck'
+  if (check === 'runUnconfirmed') return 'verifyOriginalRun'
   if (check || reason === 'missingExecution') return 'inspectOriginalCreation'
   if (reason === 'localCatalogMiss') return 'inspectOriginalHistory'
   if (reason === 'projectionWithoutConfiguredHost' || reason === 'projectionWithoutCurrentReceipt') return 'checkOriginalSpace'
@@ -223,9 +231,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
       ? sessionRunAtSource({ agentSessionId: id, runId: expected }, current.session) : undefined
     const impact = review.record(rows[index], { mounted: matched, check,
       disconnected: !!link, retired: outcome === 'retiredProjection', run: runCheck })
-    const action = matched ? 'keepOriginalSession'
-      : runCheck === 'otherRun' ? 'verifyOriginalRun' : runCheck === 'sessionOnly'
-      ? 'inspectOriginalCreation' : nextAction(outcome, unknownReason, check)
+    const action = nextAction({ status: impact.status, outcome, reason: unknownReason, check, runCheck })
     report.actions[action] = (report.actions[action] ?? 0) + 1
     if (details) {
       report.regions.push({ tabId, regionId, ...impact, projected: !!projection, outcome, action,
