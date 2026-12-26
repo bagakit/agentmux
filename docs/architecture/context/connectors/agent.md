@@ -12,5 +12,5 @@
 
 [设置读取入口](../../../../apps/desktop/src/renderer/src/lib/connection-settings-port.ts)把调用绑定到选定的 Host、Runtime 和本次 API 来源。[Main](../../../../apps/desktop/src/main/connector-ipc.ts)校验路由并转交原 Host。应用状态和操作回执由 Host 上的连接服务提供，凭据由 [Host 的凭据服务](../../../../apps/host/src/credential-administration.ts)处理。切换读取来源时，即使 Host 与 Runtime 标识相同，也要重新查询。旧回执不能确认新来源的状态。
 
-- 目录先用 `connection.ls` 取得保存的连接，再为当前列表按连接修订读取公开资料。线上名称、头像仅用于展示，本地别名、应用身份和授权各自保留。
-- [工作台](../../../../apps/desktop/src/renderer/src/lib/bot-task-selection.ts)保存原申请定位，另存[手工编辑意图](../../../../apps/desktop/src/renderer/src/lib/manual-connection-intent.ts)。创建与管理申请派发前，先等待工作台用户文档写入定位。未写入时保留输入供原请求重试。单独的刷新回执缺失时保留告警，磁盘持久性仍待确认。恢复管理任务时先用 `connection.inspect` 核对连接、适配器和应用身份，再按原操作查询进度。私密资料和可执行动作每次由原服务按当前身份提供，见[原申请的恢复与进度检查](../../../design/behavior/conversation-channels.md#原申请的恢复与进度检查)。
+- 目录先用 `connection.ls` 取得保存的连接，由列表和详情共用的 [useSavedBots](../../../../apps/desktop/src/renderer/src/components/settings/useSavedBots.ts) 按可见连接和修订读取公开资料。线上名称、头像仅用于展示，本地别名、应用身份和授权各自保留。
+- [工作台](../../../../apps/desktop/src/renderer/src/lib/bot-task-selection.ts)保存原申请定位，另存[手工编辑意图](../../../../apps/desktop/src/renderer/src/lib/manual-connection-intent.ts)。创建与管理申请派发前，先等待工作台用户文档写入定位。未写入时保留输入供原请求重试。单独的刷新回执缺失时保留告警，磁盘持久性仍待确认。[设置恢复](../../../../apps/desktop/src/renderer/src/lib/connection-settings-recovery.ts)为托管选择和首屏共用同一套原任务与编辑优先级。恢复管理任务时先用 `connection.inspect` 核对连接、适配器和应用身份，再按原操作查询进度。私密资料和可执行动作每次由原服务按当前身份提供，见[原申请的恢复与进度检查](../../../design/behavior/conversation-channels.md#原申请的恢复与进度检查)。
