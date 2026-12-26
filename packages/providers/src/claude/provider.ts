@@ -1,4 +1,5 @@
-import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
+import { bashPermissionFields } from '../permission-input.js'
+import type { ProviderHookServices } from '../hook-services.js'
 import { CLAUDE_LAUNCH } from './launch-options.js'
 import { CLAUDE_USAGE_CAPABILITY } from './usage.js'
 import {

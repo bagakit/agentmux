@@ -12,6 +12,10 @@
     "node": ">=24.0.0"
   },
   "exports": {
+    "./permission-input": {
+      "types": "./dist/permission-input.d.ts",
+      "import": "./dist/permission-input.js"
+    },
     "./machine-output": {
       "types": "./dist/machine-output.d.ts",
       "import": "./dist/machine-output.js"

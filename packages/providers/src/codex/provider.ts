@@ -2,7 +2,8 @@ import { isAbsolute } from 'node:path'
 import { CODEX_LAUNCH } from './launch-options.js'
 import { CODEX_USAGE_CAPABILITY } from './usage.js'
 import { codexOptionBoundary, type createCodexLaunchHooks } from './launch-hooks.js'
-import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
+import { bashPermissionFields } from '../permission-input.js'
+import type { ProviderHookServices } from '../hook-services.js'
 
 type CodexToolInvocation = { nativeSessionId: string; nativeToolCallId: string; nativeTurnId?: string;
   nativeTranscriptPath?: string; toolName: string; toolInput: string; ambiguous?: true }

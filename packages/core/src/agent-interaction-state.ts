@@ -1,18 +1,29 @@
+import { permissionCommandParameters } from '@agentmux/providers/permission-input'
 import { dequal } from 'dequal'
 import type { AgentMuxAgentInteractionInput } from "./client-contract.js";
 import type { AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest, AgentMuxPendingInteraction, AgentMuxPermissionRequest } from './types.js'
 
-/** Show the original command directly only if both confirmed fields exactly account for the original input. */
-export function agentPermissionDisplayCommand(request: AgentMuxPermissionRequest): string | undefined {
-  if (request.toolInputShape !== 'command-and-description' || !request.toolInput || !request.toolDescription) return undefined
+// Display projections never replace toolInput on the request or its response target.
+export function agentPermissionDisplayInput(request: AgentMuxPermissionRequest) {
+  if (!request.toolInput || !request.toolDescription || request.evidence.source !== 'native-hook') return undefined
   try {
     const original: unknown = JSON.parse(request.toolInput)
-    if (original && typeof original === 'object' && 'command' in original && typeof original.command === 'string' &&
-        original.command.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(original.command) &&
-        'description' in original && original.description === request.toolDescription && Object.keys(original).length === 2 &&
-        JSON.stringify(original) === request.toolInput) return original.command
-  } catch { /* The exact original input remains readable without the display shape. */ }
+    if (!original || typeof original !== 'object' || !('command' in original) || typeof original.command !== 'string' ||
+        !original.command.trim() || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(original.command) ||
+        !('description' in original) || original.description !== request.toolDescription ||
+        JSON.stringify(original) !== request.toolInput) return undefined
+    if (request.toolInputShape === 'command-and-description') {
+      return Object.keys(original).length === 2 ? { command: original.command, elevated: false, parameters: {} } : undefined
+    }
+    const extra = permissionCommandParameters(request.toolName, original)
+    if (extra) return { command: original.command, ...extra }
+  } catch { /* Keep the original input visible when it cannot be projected losslessly. */ }
   return undefined
+}
+
+/** A command alone may stand in for the input only when no other parameters are present. */
+export function agentPermissionDisplayCommand(request: AgentMuxPermissionRequest): string | undefined {
+  return request.toolInputShape === 'command-and-description' ? agentPermissionDisplayInput(request)?.command : undefined
 }
 
 /** Dispatch observations and optional display text cannot change the original reply target. */
