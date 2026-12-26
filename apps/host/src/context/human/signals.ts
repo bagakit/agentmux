@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
+import { noteArchivedVersion } from './message-versions-index.js'
 import type { Collection } from './sources.js'
 
 // An unreadable legacy record must not block index creation for every source.
@@ -73,7 +74,7 @@ export function revision(event: ContextSignal) {
   return event.updatedAtUs ?? (event.updatedAt ?? event.at) * 1000
 }
 
-function capturedSignal(event: ContextSignal) {
+export function personalSignal(event: ContextSignal) {
   if (!event.automationEvent) return event
   const { automationEvent:_, ...signal } = event
   return signal
@@ -239,7 +240,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   let moveMedia: StatementSync | null | undefined
   for (const original of events) {
     let withheld = !allowsSummaryText(original)
-    const item = capturedSignal(original)
+    const item = personalSignal(original)
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
     let promoted: ContextSignal | undefined
@@ -289,7 +290,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
           if (same && allowsSummaryText(event)) withheld ||= !allowsSummaryText(saved) || restricted(Number(prior.seq))
         }
       }
-      if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
+      if (prior.data !== JSON.stringify(event)) {
+        archive.run(prior.seq!,key,prior.data!)
+        noteArchivedVersion(db,Number(prior.seq))
+      }
       if (allowsSummaryText(saved)) forget.run(prior.seq!)
       // A shared reread can move the same original between tables. Carry
       // only committed private hints, never a pending lookup or a new version.
@@ -470,15 +474,15 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
       if (remaining >= 0 || display.text.length <= 240)
         return { ...personalSignal(display), truncated: false, sequence }
     }
-    return { ...preview(event,withheld ? 'metadata' : read), sequence }
+    return { ...preview(event,withheld ? 'metadata' : read), sequence,
+      ...(personal?.bodies && event.edited && !event.deleted && !event.retained && { edited:true as const }) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }
 
-// Channel-only evidence must not change the strict public history/read shape.
-export function personalSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
 export function withoutLabels<T extends ContextSignal>({mentionLabels:_,nativeType:__,...signal}:T) { return signal }
-export function publicSignal(event:ContextSignal) { return withoutLabels(personalSignal(event)) }
+// Edit evidence is private. Shared reads keep the original public wire shape.
+export function publicSignal({edited:_,...event}:ContextSignal) { return withoutLabels(personalSignal(event)) }
 
 // An empty mentions list records native mentions without a resolved recipient.
 // Only an absent field allows text to pass through a summary grant.

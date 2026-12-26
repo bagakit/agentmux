@@ -229,6 +229,8 @@ export class ContextMux implements UserContextPort {
         const people = request.rich ? this.store.people.read(page.source, page.events, request.rich) : undefined
         return { ...page, events, ...(people?.length && { people }) }
       }
+      case 'context.versions':
+        return this.store.versions(input as UserContextParamsMap['context.versions'], this.project, caller)
       case 'context.item': {
         const request = input as UserContextParamsMap['context.item']
         const item = this.store.item(request)

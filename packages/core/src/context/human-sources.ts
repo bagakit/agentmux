@@ -85,6 +85,7 @@ export type HumanSourceParamsMap = {
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
   'context.history': { source: ContextSource; recent?: true; bodies?: true; reactions?: true; presentation?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number; presentation?: true; rich?: ContextHistoryFormat; expectedVersion?: string }
+  'context.versions': { source: ContextSource; sequence: number; before?: number; limit?: number }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview'; transfer?: ResourcePull }
 }
 export type HumanSourceResultMap = {
@@ -105,6 +106,10 @@ export type HumanSourceResultMap = {
   'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
   'context.history': { source: ContextSource; reactions?: ContextMessageReactions[]; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { presentation?: ContextMessagePresentation; parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; presentation?: ContextMessagePresentation; parts?: ContextMessagePart[] }
+  'context.versions': {
+    source: ContextSource; sequence: number; next: number | null
+    versions: { sequence: number; at: number; updatedAt?: number; text: string; truncated?: true }[]
+  }
   'context.resource': Omit<HumanSourceParamsMap['context.resource'], 'transfer'> & { mimeType: string; base64: string; transfer?: ResourceReceipt }
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
@@ -112,7 +117,7 @@ export const HUMAN_SOURCE_METHODS = {
   'context.media-archive': 'short', 'context.link': 'short', 'context.resolve-link': 'short',
   'context.search':'short', 'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
-  'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.resource': 'long'
+  'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.versions': 'short', 'context.resource': 'long'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
 export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod =>
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
@@ -131,6 +136,7 @@ const fields = {
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
   'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'presentation', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
   'context.item': ['source', 'sequence', 'rich', 'presentation', 'expectedVersion'],
+  'context.versions': ['source', 'sequence', 'before', 'limit'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose', 'transfer']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
 
@@ -235,7 +241,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('reactions' in p && (p.reactions !== true || p.rich !== 'structured' || !p.bodies || !p.recent)) invalid(code)
       if ('bodies' in p && (p.bodies !== true || !p.recent)) invalid(code)
       if (method === 'context.resource') id(p.resourceId, code)
-      if (method === 'context.item' || method === 'context.resource') integer(p.sequence, code, 1)
+      if (method === 'context.item' || method === 'context.resource' || method === 'context.versions') {
+        const sequence = integer(p.sequence, code, 1)
+        if ('before' in p && integer(p.before, code, 1) > sequence) invalid(code)
+      }
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
       if ('topic' in p) {
         if (!('expectedRevision' in p) || 'range' in p || 'restartWindow' in p) invalid(code)
@@ -512,6 +521,26 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if (!request.presentation || request.rich !== 'structured' || event.retained || event.deleted || event.kind === 'document') invalid()
       parseContextMessagePresentation(p.presentation, p.parts as ContextMessagePart[] | undefined)
     }
+  } else if (method === 'context.versions') {
+    const p = rpcRecord(value, ['source', 'sequence', 'versions', 'next'], protocol)
+    const request = input as HumanSourceParamsMap['context.versions']
+    if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence ||
+        !Array.isArray(p.versions) || p.versions.length > (request.limit ?? 10)) invalid()
+    let before = request.before, sentAt: number | undefined
+    for (const row of p.versions) {
+      const version = rpcRecord(row, ['sequence', 'at', 'updatedAt', 'text', 'truncated'], protocol)
+      const sequence = integer(version.sequence, protocol, 1)
+      if (before === undefined ? sequence !== request.sequence : sequence >= before) invalid()
+      before = sequence
+      const at = integer(version.at)
+      if (sentAt !== undefined && sentAt !== at) invalid()
+      sentAt = at
+      if ('updatedAt' in version) integer(version.updatedAt)
+      if (typeof version.text !== 'string' || version.text.length > 16_384 ||
+          'truncated' in version && version.truncated !== true) invalid()
+    }
+    if (!p.versions.length && request.before === undefined ||
+        p.next !== null && (!p.versions.length || p.next !== before || before === 1)) invalid()
   } else if (method === 'context.resource') {
     const p = rpcRecord(value, ['source', 'sequence', 'resourceId', 'mimeType', 'base64', 'purpose', 'transfer'], protocol)
     const request = input as HumanSourceParamsMap['context.resource']

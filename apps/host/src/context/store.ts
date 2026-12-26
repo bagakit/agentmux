@@ -1,3 +1,6 @@
+import { setImmediate as yieldToHost } from 'node:timers/promises'
+import { indexVersions } from './human/message-versions-index.js'
+import { messageVersions } from './human/message-versions.js'
 import { advanceScan, scanPosition, scanReceipt } from './mote/scan.js'
 import { ContextChanges } from './changes.js'
 import { linkPersonal, resolvePersonalLink, unavailableLink } from './human/links.js'
@@ -9,7 +12,7 @@ import { chmodSync, lstatSync, statSync } from 'node:fs'
 import { beginContextSchema, contextIdentity, identityPath, publishIdentity, readIdentity } from './storage-identity.js'
 import { randomUUID } from 'node:crypto'
 import { AgentMuxError, type ContextActionReceipt, type ContextMessagePart, type ContextSignal, type ContextSource,
-  type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
+  type ContextSubscription, type UserContextCaller, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hookFactSchema, restoreHookPreparations } from '../automation-rules.js'
@@ -540,6 +543,27 @@ export class ContextStore {
     const reactions = request.reactions && recent && request.bodies && request.rich === 'structured'
       ? this.extras.readReactions(key, page.events) : undefined
     return { source, ...page, ...(reactions?.length && { reactions }) }
+  }
+  async versions(request: UserContextParamsMap['context.versions'], project: Project, caller: UserContextCaller) {
+    const { source, sequence } = request
+    const read = messageVersions(request,project)
+    let generation: number | undefined
+    for (;;) {
+      caller.signal?.throwIfAborted()
+      const { page, index } = this.transaction(db => {
+        const access = this.sources.access(source,generation)
+        generation = access.generation
+        const current = this.currentSignal(source,sequence)
+        if (access.retention !== 'full' || current.deleted || current.retained || current.kind === 'document')
+          throw new AgentMuxError('Choose a saved message with a readable body on a full source.', 'CONTROL_PERMISSION_DENIED')
+        const index = indexVersions(db)
+        return { index, page:index.ready ? read(db,current,index.through) : undefined }
+      }, 'read')
+      index.commit()
+      if (page) return page
+      await yieldToHost()
+      await caller.assertCurrent()
+    }
   }
   item({ source, sequence, expectedVersion }: UserContextParamsMap['context.item']) {
     return this.readHit(source,sequence,expectedVersion,() => {
