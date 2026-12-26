@@ -611,6 +611,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
         <p>Choose the timing beside a source to change it. {automaticCheckHelp} Open More for the last automatic page count and schedule. Saving full messages does not change the schedule.</p>
+        <p>With automatic checks and full messages, supported sources also import replies to known threads and cache sender photos from new and saved messages. Photos refresh after 15 days.</p>
         <p>The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
