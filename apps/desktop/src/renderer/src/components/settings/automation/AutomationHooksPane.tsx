@@ -4,13 +4,14 @@ import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
 import { sourceKey } from '../../../lib/context-source'
-import { hookEvents } from '../../../lib/mote-automation'
+import { hookEvents, hookLabels, isDocumentEvent, requiresTriage } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 import { GrantTarget } from '../context/ContextConversation'
 import { selectedSubscription } from '../context/ContextHome'
 import { AutomationFlow } from './AutomationFlow'
 import { BatchHooks, type HookReview } from './BatchHooks'
 import { HookPreview } from './HookPreview'
+import { HookIntake, type IntakeDrafts } from './HookIntake'
 import { HookActivity } from './HookActivity'
 import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
 import { ContextSyncStatus } from '../../ContextSyncStatus'
@@ -113,7 +114,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Rules run on new messages or document edits by others. Your messages, message edits and older history are excluded.</p>
+    <p>Rules apply to new activity on each subscription. Your own messages count only for commands you set up.</p>
     {active && !selected && <BatchHooks key={after} home={home} page={page} cursor={after} issue={!!issue}
       startRead={startRead} onReviewed={reviewed => update(previous => ({ ...previous, reviewed }))}
       onSaved={() => refresh(after)} onInspect={(subscriptionId, receiving) => onNavigate(
@@ -126,8 +127,11 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         const { subscriptionId, source, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
         const known = hook.rules?.map(item => item.event) ?? []
-        const document = hook.eventTypes?.includes('document') || known.includes('document')
-        const events = new Set([...(executable ? hook.eventTypes ?? hookEvents : []), ...known])
+        const document = hook.eventTypes?.some(isDocumentEvent) || known.some(isDocumentEvent)
+        const offered = hook.eventTypes ?? (document ? ['document'] as const : hookEvents)
+        const events = new Set([...(executable ? offered : []), ...known])
+        const unsupported = (Object.keys(hookLabels) as (keyof typeof hookLabels)[]).filter(event =>
+          requiresTriage(event) && isDocumentEvent(event) === !!document && !events.has(event))
         const observation = hook.delegatedObservation ?? ''
         const available = !home.archived && !!executable
         const route = JSON.stringify({ target: home.target, subscriptionId })
@@ -150,21 +154,24 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>
             <Button onClick={() => onNavigate('context-access', route)}>Access &amp; Permissions</Button>
           </div>
-          {active && <HookActivity name={home.name} target={home.target} source={source} subscriptionId={subscriptionId} />}
+          {active && <HookActivity name={home.name} target={home.target} source={source} subscriptionId={subscriptionId}
+            saving={save.saving} onFollowUp={followUp => change(hook, { enabled: true, followUp })} />}
           {(available || !!hook.rules?.length) && <section aria-label="Event execution rules">
             <h4>Event execution rules</h4>
-            <p>Set a prompt and destination for each event.</p>
+            <p>Set a prompt and destination for each event.{hook.triageSupported && ' Only you can configure private triage.'}</p>
             {[...events].map(event => {
+              const supported = !!executable && offered.some(item => item === event)
               const draftKey = JSON.stringify([key, subscriptionId, event])
               const rule = hook.rules?.find(item => item.event === event)
               return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
                 target={home.target} active={active} hooks={page.hooks}
                 drafts={drafts} draftKey={draftKey}
-                receiving={hook.context?.receiving} executable={!!executable} available={available && (hook.eventTypes?.includes(event) ?? event !== 'document')} saving={save.saving}
+                hook={hook} executable={supported} available={available && supported} saving={save.saving}
                 writeState={writeTarget?.draftKey === draftKey ? save.state : 'idle'}
-                moteName={home.name} source={source} subscriptionId={subscriptionId}
+                moteName={home.name}
                 onSave={(enabled, input, submittedDraft) => change(hook, { enabled, rule: input }, submittedDraft)} />
             })}
+            {!!unsupported.length && <p className="context-home">Not supported by this source · {unsupported.map(event => hookLabels[event]).join(', ')}</p>}
           </section>}
           <details className="hook-controls">
             <summary>Calendar {enabled ? 'on' : 'off'} · Main management {delegated ? 'on' : 'off'}</summary>
@@ -215,6 +222,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
 export function AutomationHooksPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
+  const [intake] = useState<IntakeDrafts>(() => new Map())
   const [drafts] = useState<HookDrafts>(() => new Map())
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
     intro={<div className="automation-hook-guide"><h3>How hooks work</h3><AutomationFlow label="How source hooks work" steps={[
@@ -224,7 +232,10 @@ export function AutomationHooksPane({ active, onNavigate, navigationRequest }: S
     ]} /></div>}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)
-      return <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />
+      return <>
+        <HookIntake key={home.id} home={home} active={active} drafts={intake} />
+        <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />
+      </>
     }}
   </LocalMotePane>
 }

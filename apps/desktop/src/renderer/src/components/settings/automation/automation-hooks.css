@@ -60,3 +60,15 @@
   color: var(--text);
   font-weight: 650;
 }
+
+.hook-triage { display: grid; gap: var(--sp-3); min-width: 0; max-width: 38rem; }
+.hook-shortcut { display: flex; align-items: start; flex-wrap: wrap; gap: var(--sp-2); }
+.hook-shortcut > div { min-width: 0; flex: 3 1 15rem; }
+.hook-shortcut > label { min-width: 0; flex: 1 1 7rem; }
+.hook-shortcut .context-actions { align-items: start; margin-top: var(--sp-2); }
+.hook-shortcut textarea { min-width: 0; flex: 1 1 10rem; min-height: 3.5rem; }
+.hook-shortcut-key { display: inline-block; max-width: 100%; }
+.hook-shortcut-key + .hook-shortcut-key { margin-inline-start: var(--sp-2); }
+.hook-intake { display: grid; min-width: 0; gap: var(--sp-3); }
+.hook-intake fieldset > p { margin-top: calc(-1 * var(--sp-2)); }
+.hook-intake textarea { min-height: 3.5rem; resize: vertical; }

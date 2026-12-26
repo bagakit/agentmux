@@ -22,7 +22,7 @@ export const schedulesSettingsModule = {
 export const hooksSettingsModule = {
   id: 'automation-hooks', archetype: 'console', ...automation, title: 'Hooks', icon: semanticIconComponent('object.workflow'),
   description: 'Configure event execution rules, Calendar activity records and Main hook management.',
-  keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread 自动化 事件触发 消息触发 来源 订阅 日历 私聊 群聊 提示词',
+  keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread account discovery command reaction @all triage follow-up 自动化 事件触发 消息触发 来源 订阅 日历 私聊 群聊 提示词 账户发现 账号发现 本人命令 表情 全体成员 分诊 跟进',
   savedSummary: () => 'Events by Mote and source',
   Pane: AutomationHooksPane
 } as const satisfies SettingsModule

@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { AutomationHookReceipt, AutomationHookResultMap, ContextSubscription } from '@agentmux/core'
+import type { AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap, ContextSubscription } from '@agentmux/core'
 import { forGrant, readContext } from '../../../lib/context-observation'
 import { api } from '../../../lib/api'
 import { hookLabels, hookStatus } from '../../../lib/mote-automation'
 import { GrantTarget } from '../context/ContextConversation'
 
-type Grant = Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string }
+type FollowUp = NonNullable<AutomationHookParamsMap['automation.hook']['followUp']>
+type Controls = { saving: boolean; onFollowUp(change: FollowUp): Promise<boolean> }
+type Grant = Partial<Controls> & Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string }
 type PageRequest = { before?: number }
 
-function Receipt({ event }: { event: AutomationHookReceipt }) {
+function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: AutomationHookReceipt }) {
   const { execution } = event
   return <li>
     <div className="context-line">
@@ -19,6 +21,16 @@ function Receipt({ event }: { event: AutomationHookReceipt }) {
     {execution && <p>{execution.count} {execution.count === 1 ? 'match' : 'matches'} · Rule v{execution.revision}
       {execution.status === 'accepted' && ' · Completion unconfirmed'}
     </p>}
+    {execution?.following && <p>Following receipt #{execution.following}</p>}
+    {execution?.observingUntil && <div className="context-line">
+      <p>Follow-up until <time>{new Date(execution.observingUntil).toLocaleString()}</time></p>
+      {onFollowUp && <div className="context-actions">
+        <Button disabled={saving} aria-label={'Renew follow-up for receipt ' + event.id}
+          onClick={() => void onFollowUp({ receiptId: event.id, action: 'renew' })}>Renew</Button>
+        <Button disabled={saving} aria-label={'Stop follow-up for receipt ' + event.id}
+          onClick={() => void onFollowUp({ receiptId: event.id, action: 'stop' })}>Stop follow-up</Button>
+      </div>}
+    </div>}
     {execution?.issue && <p role="alert">{execution.issue}</p>}
     <details>
       <summary>Receipt #{event.id}</summary>
@@ -35,7 +47,7 @@ export function HookActivity(grant: Grant) {
   return <ActivityPages key={JSON.stringify([grant.target, grant.subscriptionId])} {...grant} />
 }
 
-function ActivityPages({ target, subscriptionId, source, name }: Grant) {
+function ActivityPages({ target, subscriptionId, source, name, saving, onFollowUp }: Grant) {
   const home = JSON.stringify(target)
   const [request, read] = useState<PageRequest>()
   const [confirmed, show] = useState<{ request: PageRequest; page: AutomationHookResultMap['automation.history'] }>()
@@ -56,6 +68,14 @@ function ActivityPages({ target, subscriptionId, source, name }: Grant) {
     })
   }, [home, subscriptionId, request])
 
+  async function followUp(change: FollowUp) {
+    if (!onFollowUp) return false
+    const saved = await onFollowUp(change)
+    // A write returns the rule inventory. Only a fresh history page confirms the observation.
+    if (saved) read(current => current && { ...current })
+    return saved
+  }
+
   function toggle() {
     show(undefined)
     read(request ? undefined : {})
@@ -75,7 +95,8 @@ function ActivityPages({ target, subscriptionId, source, name }: Grant) {
         {changingPage ? request.before === undefined ? 'Latest receipts unavailable.' : 'Older receipts unavailable.' : 'Activity unconfirmed.'}
         {page && ' Showing the last confirmed page.'} Refresh activity to check again.
       </p>}
-      {page && (page.events.length ? <ul>{page.events.map(event => <Receipt key={event.id} event={event} />)}</ul>
+      {page && (page.events.length ? <ul>{page.events.map(event => <Receipt key={event.id} event={event}
+        saving={saving || state !== 'ready'} {...(onFollowUp && { onFollowUp: followUp })} />)}</ul>
         : <p>{confirmed.request.before !== undefined ? 'No older receipts.' : 'No activity recorded for this subscription.'}</p>)}
       <div className="context-actions">
         {request.before !== undefined && <Button onClick={() => read({})}>Latest receipts</Button>}

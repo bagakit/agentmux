@@ -4,7 +4,7 @@ import { NativeSelect, Textarea } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookResultMap, AutomationHookRule } from '@agentmux/core'
 import { api } from '../../../lib/api'
-import { hookEvents, hookLabels, hookTiming } from '../../../lib/mote-automation'
+import { hookEvents, hookLabels, hookTiming, requiresTriage } from '../../../lib/mote-automation'
 import { levels } from '../context/grantPolicy'
 import { forGrant, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
@@ -161,7 +161,10 @@ function BatchEditor({ home, initial, page, startRead, onReviewed, onSaved, onIn
   const options = new Set<Event>()
   if (event) options.add(event)
   for (const result of checks.values()) if ('hook' in result && result.hook.executable)
-    for (const item of result.hook.eventTypes ?? hookEvents) options.add(item)
+    for (const item of result.hook.eventTypes ?? hookEvents) {
+      // Private triage needs the person's per-source configuration and templates.
+      if (!requiresTriage(item)) options.add(item)
+    }
   const countOnly = destination === 'count' || destination === 'shared'
   const fixedReading = countOnly ? 'Count only' : event === 'document' ? 'Editor and time only' : undefined
   const rows = sources.map(row => {
