@@ -102,7 +102,7 @@ Include rule to run on new arrivals. For example, use
 `{"event":"group","thread":"shared","prompt":"Review the event count","debounceMs":30000,"maxWaitMs":120000,"revision":0}`.
 Use group for group messages, mention for native mentions of the account or direct for
 inbound private messages. A matching mention rule takes precedence over group.
-Choose only an event listed in eventTypes when present. For a Feishu document source,
+Choose only an event listed in eventTypes when present. For a document source,
 use document. It reports the most recent observed edit by someone else. Multiple edits
 between checks can collapse into one. The event supplies no document text or title.
 
@@ -131,6 +131,40 @@ destination and the receiving agentSessionId when known. Use execution.threadId 
 threadId from amux schedule history for an existing Thread. For an Agent, use
 schedule.targetAgentId from amux schedule inspect when present. Accepted confirms input
 only. Keep uncertain inputs on their original operation.
+
+## Private triage
+
+When triageSupported, only the user can add triage on destination {"kind":"mote"}.
+Use followUpMs of 0 to disable follow-up or 60000 through 86400000 for a bounded watch.
+For direct only, excludedSenderIds can name 1–100 native senders to skip. A group
+broadcast has its own switch. A document-mention is a comment reference without its body.
+For command or reaction include 1–20 shortcuts, each with a unique key and a private
+instruction in prompt. Example rule for a verified self mention followed by a command:
+
+`{"event":"command","destination":{"kind":"mote"},"prompt":"Work privately","triage":{"followUpMs":1800000,"shortcuts":[{"key":"!","prompt":"Handle my request"},{"key":"!swarm","prompt":"Compare independent analyses"}]},"debounceMs":0,"maxWaitMs":1000,"revision":0}`
+
+A reaction requires continuous personal collection and a verified new action on a
+stored original. A display snapshot is insufficient. Follow only this matter. The
+user or its current private Main can submit target, subscriptionId, enabled:true and
+followUp:{receiptId,action:"stop"} or "renew" on the latest receipt. The user can
+verify observingUntil and following on the original history. A stopped matter leaves
+the source and all other matters alone. No rule authorizes external replies.
+
+## Account discovery
+
+<!-- amux:generated command:automation.intake -->
+
+Only the original local user can inspect or change discovery. Supply target, adapterId,
+accountId and event ("command" or "direct"). Omit policy to inspect supported, active,
+checkedAt and issue. Check each account separately. Unsupported or late search results
+can miss conversations. Existing subscriptions and manual sources keep their controls.
+
+To opt in, pass policy with enabled, revision (0 for new), prompt, triage with a
+positive followUpMs and mode. Each match on a new conversation temporarily grants
+this Mote full read access. Choose "temporary" for no automatic history, "snapshot"
+to add a personal source and backfill once, or "continuous" to keep collecting after
+backfill. Disabling the policy ends those temporary grants and pending backfills.
+Check the separate personal source controls to stop an existing collection.
 
 ## Inspect the matches
 
