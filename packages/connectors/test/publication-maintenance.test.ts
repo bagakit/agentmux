@@ -294,16 +294,22 @@ it('defers to backup, low space and a busy owner, resumes on the same database a
     await vi.advanceTimersByTimeAsync(40_000)
     expect(changes(db)).toBe(initial)
   } finally { release(); await run }
+  // Ending a backup does not collapse the storage retry interval.
+  await vi.advanceTimersByTimeAsync(49_000)
+  expect(changes(db)).toBe(initial)
   const originalFs = fs.statfsSync(db.location()!)
   const full = vi.spyOn(fs, 'statfsSync').mockReturnValue({ ...originalFs, bavail: Math.ceil(513 * 1024 ** 2 / originalFs.bsize) })
   try {
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(11_000)
     expect(changes(db)).toBe(initial)
     expect(owner.publication!.store.list(boundary)).toEqual(original)
   } finally { full.mockRestore() }
+  // Low space doubles the storage interval even when the volume recovers.
+  await vi.advanceTimersByTimeAsync(109_000)
+  expect(changes(db)).toBe(initial)
   const busy = vi.spyOn(performance, 'eventLoopUtilization').mockReturnValueOnce({ active: 100_000, idle: 20_000, utilization: 5 / 6 })
   try {
-    await vi.advanceTimersByTimeAsync(120_000)
+    await vi.advanceTimersByTimeAsync(11_000)
     expect(changes(db)).toBe(initial)
   } finally { busy.mockRestore() }
   await vi.advanceTimersByTimeAsync(300_000)
@@ -312,4 +318,43 @@ it('defers to backup, low space and a busy owner, resumes on the same database a
   expect(maintainPublicationStorage(db)).toBe('blocked')
   expect(progress(db)).toBe(-1)
   expect(owner.publication!.store.list(boundary)).toEqual(original)
+})
+
+it('resumes between short foreground bursts without opening storage while busy', async () => {
+  fakeSchedule()
+  const owner = await fixture().services(), db = owner.database!
+  db.exec(`WITH RECURSIVE input(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM input WHERE i<128)
+    INSERT INTO connector_publication_operation
+    (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state)
+    SELECT 'history-'||i,'p','r',1,'b',1,'{}','confirmed' FROM input`)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(progress(db)).toBe(32)
+  const probes = vi.spyOn(db, 'location')
+  const activity = vi.spyOn(performance, 'eventLoopUtilization')
+  const busy = { active: 100_000, idle: 0, utilization: 1 }
+  const quiet = { active: 0, idle: 100_000, utilization: 0 }
+  // A foreground burst coincides with the next slice. No DB probe until
+  // the loop recovers, then the original cursor must advance within seconds.
+  activity.mockReturnValue(busy)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(probes).not.toHaveBeenCalled()
+  activity.mockReturnValue(quiet)
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(Number(progress(db))).toBeGreaterThan(32)
+  expect(probes).toHaveBeenCalled()
+})
+
+it('bounds idle checks throughout prolonged activity and resumes after it subsides', async () => {
+  fakeSchedule()
+  const owner = await fixture().services(), db = owner.database!
+  const { ids } = historical(owner.publication!.store, 2)
+  const probes = vi.spyOn(db, 'location')
+  const activity = vi.spyOn(performance, 'eventLoopUtilization')
+    .mockReturnValue({ active: 600_000, idle: 0, utilization: 1 })
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(probes).not.toHaveBeenCalled()
+  expect(activity.mock.calls.length).toBeLessThan(40)
+  activity.mockReturnValue({ active: 0, idle: 60_000, utilization: 0 })
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(shared(db)).toEqual([ids[1]])
 })
