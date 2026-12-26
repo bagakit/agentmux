@@ -18,11 +18,12 @@ afterEach(async () => {
 const wait = (read: () => void | Promise<void>, timeout = 20_000) => vi.waitFor(read, { interval: 40, timeout })
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-async function fixture(configure: (wire: Awaited<ReturnType<typeof feishuStartupReadTransport>>) => void) {
+async function fixture(configure: (wire: Awaited<ReturnType<typeof feishuStartupReadTransport>>) => void, beforeStart?: (adapter: FeishuAdapter) => void) {
   const wire = await feishuStartupReadTransport(); close.push(wire.close); configure(wire)
   const original = await ingressFixture(true, feishuConfig); close.push(original.close)
   const starts = vi.spyOn(original.inner.kernel, 'start')
   const adapter = new FeishuAdapter({ http: wire.http })
+  beforeStart?.(adapter)
   const services = await createConnectionServices({ directory: join(original.root, 'startup-read-host'), adapters: [adapter],
     bindings: { spatial: original.spatial, checkpoint: ref => original.client.conversationCheckpoint(ref) },
     ingress: { core: host => host === 'local' ? original.client : undefined } }); close.push(() => services.close())
@@ -42,6 +43,24 @@ async function fixture(configure: (wire: Awaited<ReturnType<typeof feishuStartup
   }
   return { ...original, wire, adapter, services, current, unchanged }
 }
+
+it('reports a missing adapter before authentication and resumes the same connection after it loads', async () => {
+  const f = await fixture(() => {}, adapter => {
+    vi.spyOn(adapter.transport, 'start').mockRejectedValueOnce(new core.AgentMuxError('private module path', 'CONNECTION_ADAPTER_UNAVAILABLE'))
+  })
+  await wait(async () => expect((await f.current()).observation).toMatchObject({
+    authentication: { state: 'unknown', reason: 'not-tested' },
+    transport: { state: 'unavailable', reason: 'adapter-unavailable' },
+    intake: { state: 'unknown', reason: 'not-started' }
+  }))
+  expect(f.wire.reads).toHaveLength(0)
+  expect(JSON.stringify(await f.current())).not.toContain('private module path')
+  await wait(async () => expect(await f.current()).toMatchObject({ revision: 1, receiver: { state: 'ready' } }))
+  f.wire.message('original-after-adapter-load')
+  await wait(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(f.wire.acknowledgements).toEqual([{ code: 200 }])
+  f.unchanged()
+})
 
 it.each(['token', 'bot'] as const)('original %s startup HTTP stops waiting and the same Host automatically receives a new ingress', async resource => {
   const f = await fixture(wire => { wire.policy[resource].hold = true })
