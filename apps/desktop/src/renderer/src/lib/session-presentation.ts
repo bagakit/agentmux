@@ -531,7 +531,7 @@ export function createFirstPromptSelector(sessionId: string) {
 /** Human-readable status uses the same facts in Focus and a projected coordination context.
  * An Agent is read through its Core observation, so a running Agent whose native activity says idle
  * reads Idle, and a missing or stale activity signal is named instead of the bare process state. */
-export function sessionStatusLabel(session: SessionSnapshot, now = Date.now()): string {
-  if (session.kind !== 'agent') return agentStatusLabel(session)
-  return agentPresentationState(session, observeAgentSession(session, now), false).stateLabel
+export function sessionStatusLabel(session: SessionSnapshot, now = Date.now(), language: 'en' | 'zh' = 'en'): string {
+  if (session.kind !== 'agent') return agentStatusLabel(session, language)
+  return agentPresentationState(session, observeAgentSession(session, now), false, language).stateLabel
 }

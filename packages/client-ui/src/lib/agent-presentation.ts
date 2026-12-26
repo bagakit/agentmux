@@ -26,13 +26,28 @@ export function agentPresentationBucket(session: AgentPresentationFacts, observa
   if (hasCurrentResult && state === 'done' && !session.currentActivity) return 'results'
   return 'idle'
 }
-export function agentStatusLabel(session: Pick<AgentPresentationFacts, 'kind' | 'status' | 'pendingInteraction'>): string {
-  const state = session.status.state
-  return state === 'error' ? 'Failed' : session.pendingInteraction ? 'Request pending'
-    : state === 'blocked' ? 'Blocked' : state === 'waiting' ? 'Needs reply'
-      : state === 'done' ? 'Idle' : state === 'running' ? session.kind === 'agent' ? 'Status unknown' : 'Shell open'
-        : state === 'disconnected' ? 'Disconnected' : state === 'exited' ? session.kind === 'terminal' && session.status.exitReason !== 'user-stopped' ? 'Exited' : 'Stopped'
-          : state === 'starting' ? 'Starting' : 'Working'
+const statusLabels = {
+  en: {
+    error: 'Failed', pending: 'Request pending', blocked: 'Blocked', waiting: 'Needs reply', idle: 'Idle',
+    unknown: 'Status unknown', shell: 'Shell open', disconnected: 'Disconnected', exited: 'Exited', stopped: 'Stopped',
+    starting: 'Starting', working: 'Working', unobserved: 'Run not observed', interrupted: 'Interrupted',
+    stale: 'Activity signal expired', unconfirmed: 'Activity not confirmed', unsupported: 'Activity not reported'
+  },
+  zh: {
+    error: '失败', pending: '请求待处理', blocked: '遇到阻碍', waiting: '需要回复', idle: '空闲',
+    unknown: '状态未知', shell: '终端已打开', disconnected: '连接已断开', exited: '已退出', stopped: '已停止',
+    starting: '正在启动', working: '工作中', unobserved: '未观测到运行状态', interrupted: '已中断',
+    stale: '活动信号已过期', unconfirmed: '活动待确认', unsupported: '未报告活动'
+  }
+}
+export function agentStatusLabel(session: Pick<AgentPresentationFacts, 'kind' | 'status' | 'pendingInteraction'>,
+  language: keyof typeof statusLabels = 'en'): string {
+  const state = session.status.state, label = statusLabels[language]
+  return state === 'error' ? label.error : session.pendingInteraction ? label.pending
+    : state === 'blocked' ? label.blocked : state === 'waiting' ? label.waiting
+      : state === 'done' ? label.idle : state === 'running' ? session.kind === 'agent' ? label.unknown : label.shell
+        : state === 'disconnected' ? label.disconnected : state === 'exited' ? session.kind === 'terminal' && session.status.exitReason !== 'user-stopped' ? label.exited : label.stopped
+          : state === 'starting' ? label.starting : label.working
 }
 /** Explanatory copy only; a historical work signal cannot prove current activity. */
 export function activityObservationPresentation(observation: AgentObservation, observationAvailable = true,
@@ -45,21 +60,22 @@ export function activityObservationPresentation(observation: AgentObservation, o
     : sourceConflict === 'changed'
       ? ['Conversation changed', 'Check the current conversation to track activity']
       : observation.reason === 'activity-stale'
-        ? ['Activity signal expired', 'The last work signal is out of date; current work is unknown']
-        : ['Activity not confirmed', 'No current work signal has been received']
+        ? [statusLabels.en.stale, 'The last work signal is out of date; current work is unknown']
+        : [statusLabels.en.unconfirmed, 'No current work signal has been received']
   return { label, detail: `${explanation} · ${confirmed} · ${observationAvailable
       ? `Run ${observation.process} · Prompt readiness ${observation.readiness}` : `Last observed Run ${observation.process} · Current input availability unconfirmed`}` }
 }
 export function agentPresentationState(session: AgentPresentationFacts, observation: AgentObservation | undefined,
-  hasCurrentResult: boolean): { bucket: AgentPresentationBucket; state: AgentDisplayState; stateLabel: string } {
+  hasCurrentResult: boolean, language: keyof typeof statusLabels = 'en'): { bucket: AgentPresentationBucket; state: AgentDisplayState; stateLabel: string } {
   const bucket = agentPresentationBucket(session, observation, hasCurrentResult), activity = observation?.semantic
-  const stateLabel = session.runUnobserved && bucket === 'idle' ? 'Run not observed'
-    : session.processState === 'interrupted' && bucket === 'idle' ? 'Interrupted'
+  const label = statusLabels[language]
+  const stateLabel = session.runUnobserved && bucket === 'idle' ? label.unobserved
+    : session.processState === 'interrupted' && bucket === 'idle' ? label.interrupted
       : session.processState === 'running' && bucket === 'idle' && activity === 'unknown'
-        ? activityObservationPresentation(observation!)?.label ?? 'Activity not confirmed'
-        : session.processState === 'running' && bucket === 'idle' && activity === 'unsupported' ? 'Activity not reported'
-          : session.processState === 'running' && bucket === 'idle' && activity === 'idle' ? 'Idle'
-            : bucket === 'working' && activity === 'active' ? 'Working' : agentStatusLabel(session)
+        ? observation.reason === 'activity-stale' ? label.stale : label.unconfirmed
+        : session.processState === 'running' && bucket === 'idle' && activity === 'unsupported' ? label.unsupported
+          : session.processState === 'running' && bucket === 'idle' && activity === 'idle' ? label.idle
+            : bucket === 'working' && activity === 'active' ? label.working : agentStatusLabel(session, language)
   const state = bucket === 'working' && activity === 'active' ? 'working'
     : session.status.state === 'working' && activity !== 'active' || bucket === 'idle' && activity === 'idle' && session.currentActivity ? 'running' : session.status.state
   return { bucket, state, stateLabel }
