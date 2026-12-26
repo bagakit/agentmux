@@ -9,8 +9,8 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 
-// Fresh Send may bind an independent conversation queue. A parked message keeps its original condition
-// until Core settles the request, including when a second card opens or capabilities change.
+// Only explicit Send can select an independent conversation queue. A capability refresh
+// or opening a second card never changes the delivery authority of parked messages.
 const initial = useAppStore.getState(), sid = 'pending-send-session', runId = 'pending-send-run'
 const idle: Extract<SessionSnapshot, { kind: 'agent' }> = { id: sid, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
   workspacePath: _hygiene_fixturePath('private'), label: 'Original', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, promptSubmissionPredecessor: null,
@@ -231,11 +231,6 @@ it('new native queue capability never drains old after-request messages in the b
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
   const original = queue()[0]!
   expect(original.directInputBinding).toBeUndefined()
-  const observed = await Promise.allSettled([useAppStore.getState().sendQueuedAgentSteer(sid, original.operationId)])
-  // The existing item already owns its after-request condition. Selecting it again
-  // must keep that condition even when the original provider now reports a native queue.
-  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
-  expect(observed).toEqual([{ status: 'fulfilled', value: 'unconfirmed' }])
   expect(queue()).toEqual([original])
   expect(useAppStore.getState().sessions[0]).toMatchObject({ pendingInteraction: { id: 'first-request' }, control: idle.control })
 
@@ -244,6 +239,81 @@ it('new native queue capability never drains old after-request messages in the b
   await vi.waitFor(() => expect(queue()).toEqual([]))
   expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
   expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 3)).toEqual([idle.control, original.text, original.operationId])
+})
+
+it('a parked send cannot block fresh managed input and keeps its own wake', async () => {
+  useAppStore.getState().send(sid, 'original', undefined, 'manual')
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  const [original] = queue()
+  useAppStore.setState({ sessions: [managedQueue()] })
+  vi.mocked(api.sessions.submitPrompt).mockImplementationOnce(async (_control, _body, id, binding) =>
+    promptCarrierUnknown(sid, binding.expectedRun.runId, id))
+  useAppStore.getState().send(sid, 'independent', undefined, 'manual')
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls.map(call => call[1])).toEqual(['independent'])
+  expect(queue()[0]).toEqual(original)
+  clearInteraction()
+  await vi.waitFor(() => expect(vi.mocked(api.sessions.submitPrompt).mock.calls.map(call => call[1])).toEqual(['independent', 'original']))
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[1]![2]).toBe(original!.operationId)
+})
+
+it.each(queues)('only explicit Send can move a parked message into the $name queue, keeping the original identity', async ({ build }) => {
+  useAppStore.setState({ sessions: [{ ...pending(), inputEpoch: 'original-epoch' }] })
+  for (const text of ['first parked', 'second parked']) {
+    useAppStore.getState().send(sid, text, undefined, 'manual')
+    await useAppStore.getState().flushAgentSteerQueue(sid)
+  }
+  const [first, second] = queue()
+  expect(second).toMatchObject({ text: 'second parked', promptCondition: null, inputEpoch: 'original-epoch' })
+  const session = { ...build(), inputEpoch: 'later-epoch' }
+  useAppStore.setState({ sessions: [session] })
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  vi.mocked(api.sessions.submitPrompt).mockImplementation(async (_control, _text, submissionId, binding) =>
+    promptCarrierUnknown(sid, binding.expectedRun.runId, submissionId))
+  await useAppStore.getState().sendQueuedAgentSteer(sid, second!.operationId)
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 4)).toEqual([idle.control, second!.text, second!.operationId,
+    { expectedRun: idle.control.run, inputEpoch: 'original-epoch', admissionIntent: { kind: 'session-conversation' } }])
+  expect(queue()[0]).toEqual(first)
+  expect(queue()[1]?.inputReceipt?.status).toBe('unknown')
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ pendingInteraction: session.pendingInteraction })
+})
+
+it('public Send can select a restored unsent message without renewing its epoch or replaying the queue', async () => {
+  const pendingId = 'original-restored'
+  const session = { ...managedQueue(), inputEpoch: 'after-restore' }
+  useAppStore.setState({ sessions: [session], agentSteerQueues: { [sid]: [{
+    operationId: pendingId, inputEpoch: 'original', text: 'preserved', status: 'queued', promptCondition: null,
+    runId, origin: 'manual', execution: 'immediate', awaitingExplicitSend: true,
+  }] } })
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  vi.mocked(api.sessions.submitPrompt).mockImplementationOnce(async (_control, _text, id, binding) =>
+    promptCarrierUnknown(sid, binding.expectedRun.runId, id))
+  const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'selected-restored',
+    operation: 'message.pending.send', agentSessionId: sid, pendingId })
+  expect(result).toMatchObject({ operation: 'message.pending.send', pendingId, disposition: 'unconfirmed' })
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]?.slice(0, 4)).toEqual([session.control, 'preserved', pendingId,
+    { expectedRun: session.control.run, inputEpoch: 'original', admissionIntent: { kind: 'session-conversation' } }])
+  await useAppStore.getState().flushAgentSteerQueue(sid)
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(queue()[0]?.inputReceipt?.status).toBe('unknown')
+})
+
+it.each(queues)('keeps terminal commands on their original route when selecting a parked message in the $name queue', async ({ build }) => {
+  for (const text of ['/compact', '!pwd']) {
+    useAppStore.getState().send(sid, text, undefined, 'manual')
+    await useAppStore.getState().flushAgentSteerQueue(sid)
+  }
+  useAppStore.setState({ sessions: [build()] })
+  const parked = queue()
+  expect(parked.map(item => item.text)).toEqual(['/compact', '!pwd'])
+  for (const item of parked) await useAppStore.getState().sendQueuedAgentSteer(sid, item.operationId)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  expect(queue().map(item => item.directInputBinding)).toEqual([undefined, undefined])
 })
 
 it('keeps commands, other Runs and unmanaged input out of a managed interaction queue', () => {
