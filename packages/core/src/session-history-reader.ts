@@ -10,10 +10,11 @@ import type { AgentInputMoteSource } from './mote/input-source.js'
 import type { CapturedUserPage } from './captured-history-contract.js'
 
 export * from './session-history-read-codec.js'
+export type { AgentTurnTiming, AgentResponseTiming } from './turn-timing.js'
 import { validateSessionHistoryReadInput, isSessionHistoryQuery, type AgentSessionContextReference, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type AgentSessionHistoryReadEntry } from './session-history-read-codec.js'
 
 export type AgentSessionHistoryReader = Pick<AgentMuxClient, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage' | 'sessionHistoryResource'>
-export type NativeUsagePage = AgentSessionHistoryPage & { earlierResponses?: AgentModelUsage['responses'] }
+export type NativeUsagePage = AgentSessionHistoryPage & { earlierResponses?: AgentModelUsage['responses']; turnTiming?: import('./turn-timing.js').AgentTurnTiming }
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>> & Partial<Pick<AgentMuxClient, 'readAgentSessionHistory'>>
 /** Host-local owner port, never a wire parameter or caller-supplied source fact. */
 export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
@@ -54,8 +55,11 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
   validateSessionHistoryReadInput(input)
   options.signal?.throwIfAborted()
   // A directly supplied SDK owner can observe usage without processing delivery receipts.
-  if (input.kind === 'model-usage' && !options.resolveSource && !options.readPinnedNativeHistory && client.readAgentSessionHistory) {
+  if ((input.kind === 'model-usage' || input.kind === 'turn-timing') && !options.resolveSource && !options.readPinnedNativeHistory && client.readAgentSessionHistory) {
     return await client.readAgentSessionHistory(input, options.signal ? { signal: options.signal } : {})
+  }
+  if (input.kind === 'turn-timing' && !options.readPinnedNativeHistory) {
+    return fail('A pinned native timing reader is required.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
   }
   if (input.source === 'captured' && !options.readCapturedHistory) {
     if (client.readAgentSessionHistory) return await client.readAgentSessionHistory(input, options.signal ? { signal: options.signal } : {})
@@ -81,13 +85,30 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     }
     const handle = descriptor.history?.nativeHandle
     let page: NativeUsagePage
-    if (input.kind === 'model-usage' && options.readPinnedNativeHistory) {
+    if ((input.kind === 'model-usage' || input.kind === 'turn-timing') && options.readPinnedNativeHistory) {
       if (handle?.kind !== 'provider') return fail('The original native usage source is unconfirmed.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
       page = await options.readPinnedNativeHistory(input.agentSessionId, query, { providerId: handle.providerId, nativeSessionId: handle.sessionId })
     } else page = await client.sessionHistoryPage(input.agentSessionId, query)
     if (page.agentSessionId !== input.agentSessionId || !handle ||
       page.source.providerId !== descriptor.history?.providerId || page.source.nativeSessionId !== handle.sessionId) {
       return fail('Native history belongs to another Session source.', 'CONTROL_PROTOCOL_ERROR')
+    }
+    if (input.kind === 'turn-timing') {
+      options.signal?.throwIfAborted()
+      if (!page.turnTiming) return fail('No response timing observations from the original Provider.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
+      const budgetBytes = input.maxBytes ?? 64 * 1024
+      const { responses } = page.turnTiming
+      // Reserve the same envelope allowance as usage; keep a contiguous recent tail.
+      let remaining = budgetBytes - 2048, start = responses.length
+      while (start && (remaining -= Buffer.byteLength(JSON.stringify(responses[start - 1])) + 1) >= 0) start--
+      const turnTiming = { truncated: start > 0 || page.turnTiming.truncated, responses: responses.slice(start) }
+      const result: AgentSessionHistoryReadPage = {
+        hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId, source: 'native',
+        nativeSource: page.source, kind: input.kind, availability: 'available', revision: digest(JSON.stringify(turnTiming)),
+        order: 'chronological-page', items: [], nextCursor: null, budgetBytes, turnTiming
+      }
+      if (Buffer.byteLength(JSON.stringify(result)) > budgetBytes - 1024) return fail('Response timing exceeds the requested budget.', 'AGENT_SESSION_HISTORY_BUDGET')
+      return result
     }
     if (input.kind === 'model-usage') {
       options.signal?.throwIfAborted()

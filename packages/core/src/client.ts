@@ -266,6 +266,7 @@ import { type AgentMuxContinuityControlInput, type AgentMuxContinuityControlResu
 import type { AgentMuxContinuityLaunchInput, AgentMuxContinuityMessageInput } from './agent-session-recovery/continuity-contract.js'
 import { normalizePromptInputIntent } from './prompt-submission-record.js'
 import { earlierUsageResponses } from './model-usage-history.js'
+import { parseTurnTiming } from './turn-timing.js'
 import { decodeTimings } from './decode-timing.js'
 import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from './hook-server.js'
 import { AgentManagedHookInstaller, type AgentHostExecutorHookTarget, type AgentHostExecutorHookResult, type AgentManagedHookInspection, type AgentManagedHookPlan } from './managed-hook-installer.js'
@@ -3949,7 +3950,7 @@ export class AgentMuxClient {
       const page = await readAgentSessionHistory(this, descriptor ? { ...input, hostId: descriptor.hostId } : input,
         { ...options, resolveSource: id => this.historyDescriptor(id, options.signal),
           readPinnedNativeHistory: (id, query, source) =>
-            this.readSessionHistoryPage(id, query, source, input.kind === 'model-usage' ? 'model-usage' : 'history'),
+            this.readSessionHistoryPage(id, query, source, input.kind === 'model-usage' || input.kind === 'turn-timing' ? input.kind : 'history'),
           readMoteInputSource: key => this.moteInputs.readPromptSource(key, options.signal),
           readCapturedHistory: (id, query) => this.store.readCapturedHistory(id, query, options.signal),
           readCapturedUserMessages: async (id, query) => {
@@ -4969,11 +4970,11 @@ export class AgentMuxClient {
     agentSessionId: string,
     options: AgentSessionHistoryPageOptions,
     signal: AbortSignal,
-    purpose: 'read' | 'observe',
+    purpose: 'read' | 'observe' | 'turn-timing',
     source?: AgentSessionHistorySource,
     conversationRead?: ConversationNativeRead
   ): Promise<NativeHistoryBinding> {
-    if ((purpose === 'read' || source) && !options.refreshNativeSource && !options.nativeSource) {
+    if ((purpose !== 'observe' || source) && !options.refreshNativeSource && !options.nativeSource) {
       const active = this.activeNativeHistoryBinding(agentSessionId, source)
       if (active) {
         const executorOptions = await this.sessionExecutorOptions(active.session, options, agentSessionId)
@@ -4993,9 +4994,10 @@ export class AgentMuxClient {
     const executorInvocation = scopedRead?.held?.currentMetadata()?.executorInvocation
     const executorOptions = await this.sessionExecutorOptions(executorInvocation === undefined ? session : { ...session, executorInvocation }, options, agentSessionId)
     const provider = this.providers.get(session.providerId)
-    if (purpose === 'read' ? !provider.readSessionHistoryPage : !provider.observeSessionHistory) {
+    if (purpose === 'observe' ? !provider.observeSessionHistory :
+        purpose === 'turn-timing' ? !provider.readTurnTiming : !provider.readSessionHistoryPage) {
       throw new AgentMuxError('This Provider does not support this native history operation. Explicit reading remains available when supported.',
-        purpose === 'read' ? 'AGENT_SESSION_HISTORY_UNSUPPORTED' : 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED')
+        purpose !== 'observe' ? 'AGENT_SESSION_HISTORY_UNSUPPORTED' : 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED')
     }
     const retained = options.nativeSource === 'previous' ? session.previousNativeHandle : session.nativeHandle
     if (options.nativeSource === 'previous' && !retained) throw new AgentMuxError('This Session has no previous confirmed native source.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
@@ -5336,7 +5338,7 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | 'model-usage' | { cursor: string; messageIds: readonly string[] } = 'history',
+    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | 'model-usage' | 'turn-timing' | { cursor: string; messageIds: readonly string[] } = 'history',
     conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<NativeUsagePage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
@@ -5368,12 +5370,10 @@ export class AgentMuxClient {
     try {
       options.signal?.throwIfAborted()
       controller.signal.throwIfAborted()
-      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource, conversationRead))
+      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal,
+        purpose === 'turn-timing' ? purpose : 'read', originalSource, conversationRead))
       const { session, provider, handle } = binding
       options = { ...options, ...binding.executorOptions }
-      if (!provider.readSessionHistoryPage) {
-        throw new AgentMuxError('This Provider does not expose native conversation history.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
-      }
       const source = { providerId: session.providerId, nativeSessionId: handle.sessionId }
       const metadata = await read(binding.readMetadata())
       const contentSigningSecret = metadata?.hookToken
@@ -5387,6 +5387,18 @@ export class AgentMuxClient {
         args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
         ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor })
+      }
+      if (purpose === 'turn-timing') {
+        if (!provider.readTurnTiming) throw new AgentMuxError('This Provider does not report native response timings.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
+        using clocks = decodeTimings()
+        const timing = await read(provider.readTurnTiming(context, clocks.response))
+        controller.signal.throwIfAborted()
+        await read(binding.assertCurrent())
+        return { agentSessionId, sourceHostId: binding.sourceHostId, source, items: [], nextCursor: null,
+          turnTiming: parseTurnTiming(timing, limit) }
+      }
+      if (!provider.readSessionHistoryPage) {
+        throw new AgentMuxError('This Provider does not expose native conversation history.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
       }
       const page: AgentProviderSessionHistoryPage = typeof purpose === 'object'
         ? { source, items: await read(provider.readNativeMessageCandidates!({ ...context, ...purpose })), nextCursor: null }

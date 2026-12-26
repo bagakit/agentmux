@@ -204,7 +204,7 @@ import { AGENTMUX_CONTROL_SCHEMA_VERSION, agentMuxMessageTargetCandidates, agent
   type AgentMuxControlCaller, type AgentMuxDemand } from './control.js'
 import { parseAgentMuxControlRequest, parseAgentMuxControlReceipt } from './control-codec.js'
 import { AgentMuxError } from './errors.js'
-import { readAgentSessionHistory, validateSessionHistoryReadInput, isSessionHistoryQuery } from './session-history-reader.js'
+import { readAgentSessionHistory, parseAgentSessionHistoryReadPage, validateSessionHistoryReadInput, isSessionHistoryQuery } from './session-history-reader.js'
 import { parseSessionHistoryResourceParams, parseSessionHistoryResourceResult } from './session-history-resource.js'
 import { classifySelfViewFailure } from './agent-self-context.js'
 import { resolveAgentSessionId } from './agent-session-id.js'
@@ -4310,16 +4310,19 @@ export class AgentMuxRpcService {
       if (owners.length !== 1) throw new AgentMuxError('The exact history Host owner is unavailable or ambiguous.', 'RUNTIME_UNAVAILABLE')
       const client = owners[0]!.client
       context.signal?.throwIfAborted()
+      const local = { ...input, hostId: 'local' }
       if (client.forwardRpc) {
         // Page at the original semantic Host; do not transport a complete SDK timeline first.
         // The caller was authenticated here. Borrow the same original Host transport authority
         // used by inspect; a managed capability must not cross semantic Runtime owners.
         const { caller: _localCaller, ...readContext } = context
-        const page = await client.forwardRpc('agent.history', { ...input, hostId: 'local' }, readContext)
+        const page = await client.forwardRpc('agent.history', local, readContext)
+        if (input.kind === 'turn-timing') parseAgentSessionHistoryReadPage(page, local)
         return { ...page, hostId: input.hostId } as AgentMuxRpcResult<M>
       }
-      if (isSessionHistoryQuery(input) || input.kind === 'follow-ups' || input.kind === 'model-usage') {
-        const page = await client.readAgentSessionHistory({ ...input, hostId: 'local' }, context.signal ? { signal: context.signal } : {})
+      if (isSessionHistoryQuery(input) || input.kind === 'follow-ups' || input.kind === 'model-usage' || input.kind === 'turn-timing') {
+        const page = await client.readAgentSessionHistory(local, context.signal ? { signal: context.signal } : {})
+        if (input.kind === 'turn-timing') parseAgentSessionHistoryReadPage(page, local)
         return { ...page, hostId: input.hostId } as AgentMuxRpcResult<M>
       }
       return await readAgentSessionHistory(client, input, context.signal ? { signal: context.signal } : {}) as AgentMuxRpcResult<M>

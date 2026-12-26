@@ -297,6 +297,9 @@ export type AgentProvider = {
   /** Supplemental original user records behind a frozen page, without moving the reading cursor. */
   readNativeMessageCandidates?(context: AgentProviderSessionHistoryContext & { cursor: string; messageIds: readonly string[] }): Promise<AgentSessionHistoryItem[]>
   readNativeInputCandidates?(context: AgentProviderSessionHistoryContext & { clientCorrelation: string }): Promise<AgentSessionHistoryItem[]>
+  /** Optional observation of the pinned native source, without evaluating input or publishing history. */
+  readTurnTiming?(context: AgentProviderSessionHistoryContext, timing: (key: string) =>
+    { generationMs: number; engineMs?: number } | undefined): Promise<import('./turn-timing.js').AgentTurnTiming>
   readSessionHistoryPage?(context: AgentProviderSessionHistoryContext): Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?(context: ProviderConversationChangesContext): Promise<ProviderConversationChangesPage>
   readSessionHistoryRecord?(context: AgentProviderSessionHistoryRecordContext): Promise<AgentSessionHistoryItem>
@@ -390,6 +393,7 @@ export type AgentProviderDefinition = {
   recoveryFiles?: AgentProvider['recoveryFiles']
   readNativeMessageCandidates?: AgentProvider['readNativeMessageCandidates']
   readNativeInputCandidates?: AgentProvider['readNativeInputCandidates']
+  readTurnTiming?: AgentProvider['readTurnTiming']
   readSessionHistoryPage?: (context: AgentProviderSessionHistoryContext) => Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?: AgentProvider['readConversationChanges']
   readSessionHistoryRecord?: (context: AgentProviderSessionHistoryRecordContext) => Promise<AgentSessionHistoryItem>
@@ -651,6 +655,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     } } : {}),
     ...(definition.readNativeMessageCandidates ? { readNativeMessageCandidates: definition.readNativeMessageCandidates } : {}),
     ...(definition.readNativeInputCandidates ? { readNativeInputCandidates: definition.readNativeInputCandidates } : {}),
+    ...(definition.readTurnTiming ? { readTurnTiming: definition.readTurnTiming } : {}),
     ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
       return projectFollowUpPage(await definition.readSessionHistoryPage!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
     } } : {}),

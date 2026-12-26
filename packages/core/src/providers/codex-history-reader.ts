@@ -15,6 +15,7 @@ const history = createCodexSavedHistory<NativeText, AgentProviderSessionHistoryC
   normalizeSessionHistoryMetrics, isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextHead, nativeTextEndsWith, nativeTextStartsWith,
   codexQuestionRequest, codexQuestionAnswers, SESSION_HISTORY_MAX_PAGE_BYTES, NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES
 })
+export const readCodexTurnTiming: NonNullable<AgentProvider['readTurnTiming']> = history.readCodexTurnTiming
 export const readCodexSavedSessionHistoryPage: NonNullable<AgentProvider['readSessionHistoryPage']> = history.readCodexSavedSessionHistoryPage
 export const readCodexSavedSessionHistoryRecord: NonNullable<AgentProvider['readSessionHistoryRecord']> = history.readCodexSavedSessionHistoryRecord
 export const readCodexSavedConversationChanges: NonNullable<AgentProvider['readConversationChanges']> = history.readCodexSavedConversationChanges
