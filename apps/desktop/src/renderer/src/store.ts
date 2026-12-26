@@ -46,6 +46,7 @@ import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, s
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
+import { openMountedSpaceReader } from './lib/mounted-space-reader'
 import { createSourceBindingLifecycle, createSourceReaders } from './lib/source-binding-lifecycle'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
@@ -1850,7 +1851,7 @@ export type AppState = GitReadingActions & {
   focusSourceDirectoryReadings: FocusSourceDirectoryReadings
   mountedSpaceObservations: Record<string, MountedSpaceObservation>
   mountedSpaceSessions: Record<string, MountedSessionObservation>
-  trackSpaceMountReader(target: SpaceMountRecord, signal: AbortSignal): void
+  trackSpaceMountReader(target: SpaceMountRecord, signal: AbortSignal): (() => void) | undefined
   observeSpaceMountSessions(target: SpaceMountRecord, update: MountedSessionUpdate): void
   mountSpace(target: SpaceMountRecord, reveal?: boolean): void
   hideOriginalProject(folder: OriginalFolderSpace): Promise<void>
@@ -1861,7 +1862,7 @@ export type AppState = GitReadingActions & {
   retainSpaceMountAgentOpen(key: string, update: (current: MountedAgentOpenInput | undefined) => MountedAgentOpenInput | undefined): void
   retainSourceCoordinatorInput(key: string, update: (current: SourceCoordinatorInput | undefined) => SourceCoordinatorInput | undefined): void
   editSpaceMountView(key: string, view: SpaceMountView): void
-  observeSpaceMount(target: SpaceMountRecord, observation: { accessDenied?: boolean; snapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }, position?: SourceAgentLocation['position']): void
+  observeSpaceMount(target: SpaceMountRecord | SpaceMountRecord[], observation: { accessDenied?: boolean; snapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }, position?: SourceAgentLocation['position']): void
   /** Default CLI navigation suppresses automatic caret until explicit human/keyboard navigation. */
   /** Ephemeral explicit Mote navigation; never persisted or an execution authority. */
   moteDiscussionEntry: { workspaceId: string; topicId: string; token: string; memberReference?: WorkbenchProjectionSelection; eventId?: string } | null
@@ -8702,7 +8703,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   }
   let bindings: ReturnType<typeof createSourceBindingLifecycle> | undefined
-  const sourceReaders = createSourceReaders(() => bindings)
+  const sourceReaders = createSourceReaders(() => bindings,
+    (target, signal, views) => openMountedSpaceReader(target, signal, getState(), views),
+    target => {
+      const state = getState(), current = state.mountedSpaceObservations[spaceMountKey(target.reference)]
+      if (current?.snapshot?.scope.space && !current.reading && !current.error && !current.accessDenied)
+        store.setState(projectSource(state, target, current.snapshot))
+    })
+  function projectSource(state: AppState, target: SpaceMountRecord, snapshot: SpaceSnapshot, position?: SourceAgentLocation['position']) {
+    const reconciled = reconcileOriginalSourceProjection(state, target, snapshot, position)
+    return confirmedOriginalRawLocations(state, target).length
+      ? { mountedSpaceInputs: reconciled.mountedSpaceInputs ?? state.mountedSpaceInputs } : reconciled
+  }
   return persist<AppState, [], [], PersistedAppState>((set, get) => ({
   restoredWorkbench: null,
   mountedSpaceInputs: {},
@@ -8863,15 +8875,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { ...current, view }
     }) }))
   },
-  observeSpaceMount(target, observation, position) {
+  observeSpaceMount(input, observation, position) {
+    const views = Array.isArray(input) ? input : [input], target = views[0]
+    if (!target) return
     const key = spaceMountKey(target.reference)
-    if (observation.snapshot && !acceptsMountedSnapshot(target, observation.snapshot)) throw new Error('The Space observation belongs to another original source. Existing work is retained.')
+    if (observation.snapshot && views.some(view => view.hostId !== target.hostId || !acceptsMountedSnapshot(view, observation.snapshot!))) throw new Error('The Space observation belongs to another original source. Existing work is retained.')
     set(state => {
       const before = state.mountedSpaceObservations[key], snapshot = observation.snapshot
       if (snapshot && before?.snapshot?.source.ownerInstanceId === snapshot.source.ownerInstanceId && snapshot.revision < before.snapshot.revision) return state
-      const ordinaryLocalOccurrence = confirmedOriginalRawLocations(state, target).length > 0
-      const reconciled = snapshot?.scope.space ? reconcileOriginalSourceProjection(state, target, snapshot, position) : {}
-      const projection = ordinaryLocalOccurrence ? { mountedSpaceInputs: reconciled.mountedSpaceInputs ?? state.mountedSpaceInputs } : reconciled
+      // One Space receipt may feed several distinct visible Zone projections.
+      // A departed subscriber cannot keep projecting the Zone it opened first.
+      let projection: Partial<AppState> = {}
+      if (snapshot?.scope.space) {
+        projection = projectSource(state, target, snapshot, position)
+        for (const view of views.slice(1)) Object.assign(projection, projectSource({ ...state, ...projection }, view, snapshot))
+      }
       const readings = state.focusSourceDirectoryReadings
       const retained = snapshot && snapshot !== before?.snapshot ? retainFocusSourceReadings(readings, snapshot, state.mountedSpaceSessions[key]) : readings
       return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation, ...(snapshot ? { recovery: undefined } : {}),
@@ -9603,7 +9621,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
     runtimeSubscriptionCount += 4
     bindings?.dispose()
-    const lifecycle = createSourceBindingLifecycle(get, publishRuntimeObservation, sourceReaders.active)
+    const lifecycle = createSourceBindingLifecycle(get, publishRuntimeObservation, sourceReaders)
     bindings = lifecycle
     const disposeRuntimeSubscriptions = (): void => {
       if (!observing) return

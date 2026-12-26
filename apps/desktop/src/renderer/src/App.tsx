@@ -1,4 +1,3 @@
-import { SpaceSourceReaders } from './components/SpaceSourceReaders'
 import { afterCapturePaint, publishCapturePage } from './lib/capture-presentation'
 import { workbenchDocuments, subscribeWorkbenchWindows, workbenchDocumentIdentity, isWorkbenchSurfaceDetached, useWorkbenchSurfaceDocument, useWorkbenchDocumentVisibility, workbenchSurfaceDocument } from './lib/workbench-window-registry'
 import { useWorkbenchWindows, WorkbenchWindowNotices, focusWorkbenchWindow } from './lib/workbench-windows'
@@ -124,7 +123,7 @@ function useStableWorkbenchViewTargets(current: WorkbenchViewTargets): Workbench
   return next
 }
 
-export function App() { return <SpaceSourceReaders><AppBody /><BrowserPageContextMenuHost /></SpaceSourceReaders> }
+export function App() { return <><AppBody /><BrowserPageContextMenuHost /></> }
 
 function AppBody() {
   useEffect(() => observeTakeoverActions(), [])

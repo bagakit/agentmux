@@ -12,7 +12,7 @@ import { SurfaceState } from './SurfaceState'
 import { ordinaryMemberObservation } from '../lib/ordinary-space-member'
 import { projectedLaunchFailure } from '../lib/source-launcher-request'
 import { MountedExecutionRelation } from './MountedExecutionRelation'
-import { SpaceSourceReaders, useSpaceSourceReader } from './SpaceSourceReaders'
+import { useSpaceSourceReader } from '../lib/use-space-mount-reader'
 import { MountedCreationRecovery } from './MountedCreationRecovery'
 import { OriginalSourceMemberMetadata } from './OriginalSourceMemberMetadata'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
@@ -29,10 +29,7 @@ type MemberViewportProps = {
 }
 
 /** An ordinary private Region keeps its layout; only its exact foreign IO source differs. */
-export function OrdinarySpaceMemberViewport(props: MemberViewportProps) {
-  return <SpaceSourceReaders><Viewport {...props} /></SpaceSourceReaders>
-}
-function Viewport({ tabId, groupId, regionId, sessionId, visible, active, interactiveResize = false, children }: MemberViewportProps) {
+export function OrdinarySpaceMemberViewport({ tabId, groupId, regionId, sessionId, visible, active, interactiveResize = false, children }: MemberViewportProps) {
   const sourceProjection = isOriginalSourceSession(sessionId)
   const scope = useMemo(() => ({ sessionIds: !sourceProjection && sessionId ? [sessionId] : [],
     navigation: false, liveSessionDisplay: false }), [sessionId, sourceProjection])

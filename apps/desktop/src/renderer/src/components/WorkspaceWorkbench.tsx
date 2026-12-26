@@ -76,7 +76,7 @@ import { useWorkbenchRetainedRegionId, useWorkbenchBrowserPresentation, focusedP
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
 import { SessionPane } from './SessionPane'
 import { OrdinarySpaceMemberViewport } from './OrdinarySpaceMemberViewport'
-import { SpaceSourceReaders, useSpaceSourceReader } from './SpaceSourceReaders'
+import { useSpaceSourceReader } from '../lib/use-space-mount-reader'
 import { originalSourceEntryForSelection, originalSourceEntryByKey, isOriginalSourceWorkspaceProjection } from '../lib/original-space-navigation'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { mountedRegionKey, mountedSpaceRegions } from '../lib/space-mount-view'
@@ -2367,5 +2367,5 @@ export function WorkspaceWorkbench({
     </DndContext>
     </WorkbenchProjectionContext.Provider>
   )
-  return <SpaceSourceReaders>{workbench}</SpaceSourceReaders>
+  return workbench
 }

@@ -93,8 +93,8 @@ export function useFocusSourceLocations(host: HostConfig, sessionIds: readonly s
         setRefresh(value => value + 1)
       }
       const { signal } = controller
-      observeSpaceSource(signal, (publish: (event: SpaceMountEvent) => void) =>
-        api.spaceMounts.watch({ hostId: host.id, reference: { runtimeId, spaceId } }, publish, signal),
+      observeSpaceSource(signal, (publish: (event: SpaceMountEvent) => void, attempt) =>
+        api.spaceMounts.watch({ hostId: host.id, reference: { runtimeId, spaceId } }, publish, attempt),
         (initial, renewed) => { if (renewed) changed(initial) }, event => changed(event.snapshot),
         reason => publish({ host, issue: { message: reason instanceof Error ? reason.message : String(reason) } }))
     }

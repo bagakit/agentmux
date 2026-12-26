@@ -1,3 +1,4 @@
+import { initialSourceRetryMs, sourceOpeningMs, sourceReadCode, transientSourceRead } from './source-read-policy'
 import { sameSessionAuthority } from '@agentmux/core/space-sessions'
 import type { SpaceSnapshot } from '@agentmux/core'
 import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
@@ -12,7 +13,7 @@ import { acceptsMountedSnapshot, mountedSpaceRegions, mountedSpaceTarget, type M
 type Saved = { membersDenied: boolean; target: SpaceMountRecord; before: MountedSpaceObservation | undefined; tabs: Set<AppState['tabs'][string]>; regions: Map<string, { tabId: string; sessionId: string; runId?: string; creationOperationId?: string }> }
 type Checks = NonNullable<MountedSpaceObservation['recovery']>
 function permissionDenied(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
+  return sourceReadCode(error) === 'CONTROL_PERMISSION_DENIED'
 }
 function targetAt(state: AppState, key: string) {
   try { return mountedSpaceTarget(state.mountedSpaceInputs, key) } catch { return undefined }
@@ -102,8 +103,8 @@ async function readSaved({ target, regions, before, membersDenied }: Saved, sign
   // Route publication may follow Workbench hydration. Only a failed opening
   // can consume this second chance. Both attempts share the original deadline.
   const snapshot = await read().catch(async cause => {
-    if (signal.aborted || !needed() || !['MESH_LINK_UNAVAILABLE', 'CONTROL_UNAVAILABLE', 'RUNTIME_OWNER_CHANGED'].includes(cause?.code)) throw cause
-    await new Promise(resolve => setTimeout(resolve, 1000))
+    if (signal.aborted || !needed() || !transientSourceRead(sourceReadCode(cause))) throw cause
+    await new Promise(resolve => setTimeout(resolve, initialSourceRetryMs))
     if (signal.aborted || !needed()) throw cause
     return read()
   })
@@ -160,7 +161,7 @@ export async function readSavedMeshSource(key: string, source: Saved, get: () =>
   }
   if (!needed()) return { phase: 'superseded', retry: true }
   if (source.before?.accessDenied) return { phase: 'denied', retry: false }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)])
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(sourceOpeningMs)])
   let denied = false
   const result = await readSaved(source, deadline, needed).catch(error => {
     denied = permissionDenied(error)

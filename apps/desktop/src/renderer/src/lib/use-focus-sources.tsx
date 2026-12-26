@@ -20,7 +20,7 @@ import { mainRegionReference, workbenchSelectionCatalog } from './desktop-focus-
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
 import type { MountedSessionObservation } from './space-mount-sessions'
-import { useSpaceSourceReader } from '../components/SpaceSourceReaders'
+import { useSpaceSourceReader } from './use-space-mount-reader'
 import { agentContextForSession, agentContextForRecordFacts, sameLaneFacts, type FocusContext } from './focus-context'
 import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'

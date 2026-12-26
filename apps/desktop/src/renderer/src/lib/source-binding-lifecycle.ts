@@ -8,40 +8,71 @@ import { createRetiredSourceReview } from './retired-source-projections'
 import { readSavedMeshSource, savedMeshSources, type DeferredMeshSource } from './restore-mesh-sources'
 
 type Publish = (update: Partial<Pick<AppState, 'mountedSpaceObservations' | 'mountedSpaceSessions'>>) => void
-type Custody = Pick<ReturnType<typeof createSourceBindingLifecycle>, 'readerStarted' | 'readerReleased'>
+type Custody = { readerStarted(key: string): void; readerReleased(target: SpaceMountRecord): void }
+type Foreground = { refresh(): void; status: MountedRead['foreground'] }
+type Lease = { controller: AbortController; consumers: Map<AbortSignal, SpaceMountRecord>; reader: Foreground }
 
-/** Hooks may mount before hydration and overlap across windows. Keep ownership
- * with their actual subscriptions, independent of any cached Session facts. */
-export function createSourceReaders(owner: () => Custody | undefined) {
-  const readers = new Map<string, Set<AbortSignal>>()
+/** The same registry shares live reads across views and arbitrates background
+ * checks, even when a view mounts before hydration. Only exact routes share IO. */
+export function createSourceReaders(owner: () => Custody | undefined,
+  open: (target: SpaceMountRecord, signal: AbortSignal, views: () => SpaceMountRecord[]) => Foreground,
+  project?: (target: SpaceMountRecord) => void) {
+  const sources = new Map<string, Map<string, Lease>>()
   return {
-    active: (key: string) => readers.has(key),
+    active: (key: string) => sources.has(key),
+    status: (key: string, hostId: string) => sources.get(key)?.get(hostId)?.reader.status,
     track(target: SpaceMountRecord, signal: AbortSignal) {
       if (signal.aborted) return
-      const key = spaceMountKey(target.reference)
-      const current = readers.get(key)
-      const group = current?.size ? current : new Set<AbortSignal>()
-      if (group.has(signal)) return
-      group.add(signal)
-      readers.set(key, group)
-      owner()?.readerStarted(key)
+      const key = spaceMountKey(target.reference), host = target.hostId
+      const routes = sources.get(key) ?? new Map<string, Lease>()
+      // A different route must invalidate a queued old reply synchronously.
+      for (const [id, old] of routes) if (id !== host && !old.consumers.size) {
+        routes.delete(id)
+        old.controller.abort()
+      }
+      let lease = routes.get(host)
+      if (lease?.consumers.has(signal)) return lease.reader.refresh
+      const joined = lease?.reader.status?.space.phase === 'observed' &&
+        ![...lease.consumers.values()].some(view => view.zoneId === target.zoneId && view.workspaceId === target.workspaceId)
+      if (!lease) {
+        sources.set(key, routes)
+        owner()?.readerStarted(key)
+        const controller = new AbortController()
+        const consumers = new Map([[signal, target]])
+        const views = () => {
+          const unique = new Map<string, SpaceMountRecord>()
+          for (const view of consumers.values()) unique.set(JSON.stringify([view.zoneId, view.workspaceId]), view)
+          return [...unique.values()]
+        }
+        lease = { controller, consumers, reader: open(target, controller.signal, views) }
+        routes.set(host, lease)
+      }
+      const { consumers, controller, reader } = lease
+      consumers.set(signal, target)
       signal.addEventListener('abort', () => {
-        group.delete(signal)
-        if (group.size) return
-        // A React effect replacement in the same turn keeps foreground custody.
+        consumers.delete(signal)
+        if (consumers.size) return
+        // A React effect replacement can keep the same live subscription,
+        // including its denial or retry delay. A different route cannot.
         queueMicrotask(() => {
-          if (readers.get(key) !== group) return
-          readers.delete(key)
+          if (consumers.size || routes.get(host) !== lease) return
+          routes.delete(host)
+          controller.abort()
+          if (routes.size || sources.get(key) !== routes) return
+          sources.delete(key)
           owner()?.readerReleased(target)
         })
       }, { once: true })
+      if (joined) project?.(target)
+      return reader.refresh
     }
   }
 }
 
 /** Workbench lifetime only. The queue owns read opportunities, never a
  * Session, a replacement route or a second copy of the observed facts. */
-export function createSourceBindingLifecycle(get: () => AppState, publish: Publish, active = (_key: string) => false) {
+export function createSourceBindingLifecycle(get: () => AppState, publish: Publish, foreground?: ReturnType<typeof createSourceReaders>) {
+  const active = (key: string) => foreground?.active(key)
   let local: ReturnType<typeof createRetiredSourceReview> | undefined
   let started = false, disposed = false, running = false, requested = false
   const released = new Map<string, DeferredMeshSource>()
@@ -141,8 +172,12 @@ export function createSourceBindingLifecycle(get: () => AppState, publish: Publi
     },
     diagnostics(): MountedRead[] {
       const tabs = get().tabs
-      return [...tracked.values()].flatMap(({ tabIds, phase, attempts }) =>
-        tabIds.filter(id => tabs[id]).map(tabId => ({ tabId, phase, attempts })))
+      return [...tracked].flatMap(([key, { hostId, tabIds, phase, attempts }]) => {
+        const status = foreground?.status(key, hostId)
+        return tabIds.filter(id => tabs[id]).map(tabId => ({
+          tabId, phase, attempts, ...(status && { foreground: structuredClone(status) })
+        }))
+      })
     },
     readerReady(key: string) { if (!disposed) local?.readerReady(key) },
     dispose() {

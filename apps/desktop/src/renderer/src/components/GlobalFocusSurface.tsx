@@ -11,7 +11,6 @@ import { useFocusSources } from '../lib/use-focus-sources'
 import { useSourceWorkbenchClose } from '../hooks/useSourceWorkbenchClose'
 import { SourceCloseFeedback } from './AgentOperationFeedback'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
-import { SpaceSourceReaders } from './SpaceSourceReaders'
 import { FocusScanActions } from './FocusScanActions'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -927,7 +926,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <Button type="button" onClick={dismissMoteChoices}>Dismiss location choices</Button>
       </div> : null}
   </> : undefined
-  return <SpaceSourceReaders><FocusListActivityContext.Provider value={listActivity}>
+  return <FocusListActivityContext.Provider value={listActivity}>
     <FocusListActivitySource activity={listActivity} subjects={activitySubjects} enabled={visible && documentActive} />
     <section className={`global-board-surface global-focus-surface ${showWorkspace && !mapExpanded ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view={mapMode ? undefined : 'list'} data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!addressingVisible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
     <FocusToolbar actions={<div className="focus-map-tools" hidden={!mapMode}>
@@ -1078,5 +1077,5 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       if (useAppStore.getState().mainSurface === 'agents') searchRef.current?.focus()
     }} onSessionChange={focusExecutionSession} /> : null}
   {sourceClose.dialog}
-  </section></FocusListActivityContext.Provider></SpaceSourceReaders>
+  </section></FocusListActivityContext.Provider>
 }

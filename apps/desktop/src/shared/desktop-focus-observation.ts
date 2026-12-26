@@ -36,7 +36,14 @@ const desktopSelectionSchema = z.object({ surface: z.enum(['space', 'focus', 'go
 // Older installers treat desktop as auxiliary and retain their strict projection schema.
 const mountedRunMatch = z.object({ tabId: id, regionId: id }).strict()
 const mountedCheck = mountedRunMatch.extend({ check: z.enum(['matchedAtRestore', 'lastMatched', 'sessionMissing', 'otherRun', 'priorRun', 'accessDenied', 'noRun', 'creationUnknown', 'creationOpened', 'creationRetired', 'runUnconfirmed', 'sourceUnavailable', 'sourceTimeout']) })
+const mountedReadChannel = z.object({
+  phase: z.enum(['opening', 'observed', 'failed', 'retrying', 'denied']),
+  attempts: z.number().int().nonnegative(),
+  lastFailure: z.object({ stage: z.enum(['opening', 'stream']), code: z.string().regex(/^[A-Z][A-Z0-9_]{0,95}$/) }).strict().optional()
+}).strict()
+export type MountedReadChannel = z.infer<typeof mountedReadChannel>
 const mountedRead = z.object({
+  foreground: z.object({ space: mountedReadChannel, sessions: mountedReadChannel }).strict().optional(),
   tabId: id, attempts: z.number().int().nonnegative(),
   phase: z.enum(['foreground', 'released', 'reading', 'observed', 'denied', 'timeout', 'unavailable', 'superseded'])
 }).strict()
