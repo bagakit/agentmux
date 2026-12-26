@@ -537,6 +537,15 @@ it.each([
   expect(timing.value).toBe('background')
   expect(dom.container.querySelector('[aria-label="First collection"] [aria-checked=true]')?.textContent).toBe('All available')
   if (mode !== 'background') await change(timing, mode)
+  const help = dom.container.querySelector('.source-policy__timing small')!.textContent
+  if (mode === 'background') {
+    expect(help).toContain('more often in active chats where supported')
+    expect(help).toContain('Rate limits')
+    expect(help).toContain('withdrawn between checks')
+  } else {
+    expect(help).not.toContain('once a minute')
+    expect(help).not.toContain('withdrawn between checks')
+  }
   if (recent) await dom.click('[data-option=recent]')
   if (mode === 'off') expect(dom.container.querySelector('[aria-label="First collection"]')).toBeNull()
   await click('Save source')
@@ -1170,7 +1179,7 @@ it('keeps on-demand collection available while capabilities load, fail and recov
   expect(policy()).not.toContain('background')
   await click('Retry connectors')
   expect(dom.container.textContent).toContain('Use Collect now or the CLI')
-  expect(scope()).toContain('Share saved history by date only.')
+  expect(scope()).toContain('Motes can read saved history only for dates you share.')
   expect(scope()).toContain('No live sync or Hook runs.')
   expect(policy()).not.toContain('background')
   await change(dom.container.querySelector('.context-policy select')!, 'off')

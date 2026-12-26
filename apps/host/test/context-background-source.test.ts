@@ -117,6 +117,10 @@ else process.exit(1)
     const history = await owner.call('context.history', { source: background }, person)
     expect(history.events).toMatchObject([{ id: 'om_history', text: '', retained: 'metadata' }])
   })
+  const metadata = (await owner.call('context.sources', { source: background, includeCheckStatus: true }, person)).sources[0]!
+  expect(metadata.checkStatus!.nextAt! - metadata.checkStatus!.lastSuccessAt!).toBe(5000)
+  const firstRead = fetch.mock.calls.find(([url]) => new URL(url).pathname.endsWith('/messages'))
+  expect(new URL(firstRead![0]).searchParams.get('sort_type')).toBe('ByCreateTimeDesc')
   expect((await owner.call('context.history', { source: origin }, person)).events).toEqual([])
   expect((await owner.call('context.sources', { source: origin }, person)).sources).toEqual([original])
   const dispatch = vi.fn(async () => ({ conversationId: 'thread', agentSessionId: 'worker', messageId: 'received' }))
@@ -193,7 +197,7 @@ if (args[0] === 'whoami') {
   await vi.advanceTimersByTimeAsync(1000)
   await vi.waitFor(async () => expect(await saved()).toMatchObject({ continuous: true, more: true, issue: null }), { timeout: 8000 })
   const first = reads()[0]
-  expect(first.container_id).toBe(origin.channelId)
+  expect(first).toMatchObject({ container_id: origin.channelId, sort_type: 'ByCreateTimeDesc' })
   expect(Number(first.end_time) - Number(first.start_time)).toBe(7 * 86400)
   writeFileSync(account, 'ou_changed')
   f.reopen()
@@ -210,7 +214,11 @@ if (args[0] === 'whoami') {
   expect(recent).not.toHaveProperty('page_token')
   expect(reads()[2]).toEqual({ ...first, page_token: 'second' })
   const through = (await saved()).collectedAt
-  await vi.advanceTimersByTimeAsync(60_000)
+  const automatic = (await f.host.owner.call('context.sources', { source: origin, includeCheckStatus: true }, person)).sources[0]!
+  const wait = automatic.checkStatus!.nextAt! - Date.now()
+  expect(wait).toBeGreaterThan(0)
+  expect(wait).toBeLessThanOrEqual(15_000)
+  await vi.advanceTimersByTimeAsync(wait)
   await vi.waitFor(async () => expect((await saved()).collectedAt).not.toBe(through), { timeout: 8000 })
   expect(reads()[3]).toMatchObject({ container_id: origin.channelId, start_time: String(Number(first.end_time) - 1) })
   expect(reads()[3]).not.toHaveProperty('page_token')

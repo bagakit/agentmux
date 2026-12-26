@@ -784,3 +784,18 @@ it('delivers one native CLI owner command through the private Host and rechecks 
   expect(requests().filter(call=>call.args[2]===messages)).toHaveLength(2)
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it('takes the latest CLI page first and finds a later withdrawal in the same incremental request',async()=>{
+  const scheduled={automation:false,preferLatest:true} as const
+  page([row])
+  const first=await channel.collect(source,channel.openWindow!(source,null),current,undefined,scheduled)
+  expect(first.events[0]).toMatchObject({text:'你好'})
+  vi.mocked(Date.now).mockReturnValue(Date.now()+15_000)
+  page([{...row,deleted:true,update_time:String(Date.now()-1000)}])
+  const next=await createFeishuCliContextChannel().collect(source,first.cursor,current,undefined,scheduled)
+  expect(next.events).toMatchObject([{id:row.message_id,deleted:true,text:''}])
+  expect(requests().map(r=>r.args[2])).toEqual([info,messages,info,messages])
+  expect(requests()[1]?.params.sort_type).toBe('ByCreateTimeDesc')
+  expect(requests()[3]?.params).toMatchObject({sort_type:'ByCreateTimeDesc',start_time:String(eventSecond)})
+  expect(fetch).not.toHaveBeenCalled()
+})

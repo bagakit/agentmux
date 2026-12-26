@@ -81,11 +81,13 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
       await act(async () => container.querySelector<HTMLButtonElement>('.hi-context-reader .hi-search-summary button')!.click())
       await until(() => body().includes('Automatic item'))
     } finally { releaseHumanLink(reading) }
-    channel.save('Subsequent item', Date.now() + 5000)
+    const sent = Date.now() + 1500
+    channel.save('Subsequent item', sent)
     const historyCalls = () => bridge.invoke.mock.calls.filter(([, method]) => method === 'context.history')
     const before = historyCalls().length
-    await tick(60_000)
+    await tick(5_000)
     await until(() => body().includes('Subsequent item'))
+    expect(Date.now()-sent).toBeLessThan(10_000)
     expect(body()).toContain('First item')
     expect(body()).toContain('Automatic item')
     expect(historyCalls()).toHaveLength(before + 1)
@@ -103,8 +105,9 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
       send(name, value)
     })
     try {
-      channel.save('Saved while disconnected', Date.now() + 5_000)
-      await tick(60_000)
+      channel.withdraw(sent)
+      channel.save('Saved while disconnected', Date.now() + 1_500)
+      await tick(5_000)
       await until(() => missed && channel.reads() === 4)
       let check = await status()
       for (let i = 0; i < 100 && (check?.startedAt !== undefined || (check?.lastSuccessAt ?? 0) <= previous!); i++) {
@@ -125,6 +128,8 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
       await act(async () => openHumanLink(direct))
       await until(() => body().includes('Saved while disconnected') &&
         !!container.querySelector('.hi-preview')?.textContent?.includes('Saved while disconnected'))
+      expect(body()).not.toContain('Subsequent item')
+      expect(body()).toContain('Deleted message')
     } finally { releaseHumanLink(direct) }
     expect(historyCalls()).toHaveLength(prior + 1)
     await rpc.call('context.source', { ...policy, continuous: false, expectedRevision: direct.item.revision })

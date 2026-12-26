@@ -622,3 +622,18 @@ it.each([feishu,slack])('loads older available messages on $adapterId then only 
   expect(start(3)).toBe(syncSecond-1)
   expect(transport).toHaveBeenCalledTimes(4)
 })
+
+it('bounds scheduled review on native newest-first history without blocking new Slack events',async()=>{
+  const scheduled={automation:false,preferLatest:true} as const
+  const channel=createSlackContextChannel(directory)
+  const rows=Array.from({length:14},(_,i)=>message(String(syncSecond-i-4)+'.000000'))
+  slackPage(rows)
+  const first=await channel.collect(slack,null,current,undefined,scheduled)
+  vi.mocked(Date.now).mockReturnValue(Date.now()+15_000)
+  const fresh=message(String(syncSecond+3)+'.000000')
+  slackPage([fresh,...rows.slice(0,10)])
+  const next=await channel.collect(slack,first.cursor,current,undefined,scheduled)
+  expect(next.events.at(-1)?.at).toBe((syncSecond+3)*1000)
+  expect(Number(url(3).searchParams.get('oldest'))).toBe(syncSecond-13)
+  expect(transport).toHaveBeenCalledTimes(4)
+})

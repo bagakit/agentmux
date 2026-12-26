@@ -244,3 +244,71 @@ it('rejects a non-adjacent native token cycle across adapter restarts without re
   }
   await expect(collect(cursor)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })
 })
+
+it('prioritizes the latest scheduled messages, pins order to each native token and rechecks withdrawals',async()=>{
+  const scheduled = {automation:false,preferLatest:true} as const
+  const q = (index:number) => Object.fromEntries(new URL(String(transport.mock.calls[index]?.[0])).searchParams)
+  const recent = message()
+  const older = {...recent,create_time:String(Date.now()-9000),message_id:'om_previous'}
+  // A single busy second can span many pages, even behind a short first page.
+  const tail = Array.from({ length: 18 }, (_, i) => ({ ...older, message_id: 'om_tail_' + i }))
+  for (const data of [{items:[recent,older],has_more:true,page_token:'back'}, {items:tail,has_more:false},
+    {items:[{...recent,deleted:true}],has_more:false}, {items:[],has_more:false}])
+    transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok(data))
+  const page = await channel.collect(source,channel.openWindow!(source,null),current,undefined,scheduled)
+  expect(q(1).sort_type).toBe('ByCreateTimeDesc')
+  expect(page.events.map(e=>e.id)).toEqual([older.message_id,recent.message_id])
+  vi.mocked(Date.now).mockReturnValue(Date.now()+5000)
+  // A manual continuation after a restart must retain the provider's ordering.
+  const complete = await createFeishuContextChannel().collect(source,page.cursor,current)
+  expect(q(3)).toEqual({...q(1),page_token:'back'})
+  const recall = await channel.collect(source,complete.cursor,current,undefined,scheduled)
+  expect(complete.events).toHaveLength(18)
+  expect(q(5)).toMatchObject({sort_type:'ByCreateTimeDesc',start_time:String(syncSecond-8)})
+  expect(recall.events).toMatchObject([{id:recent.message_id,deleted:true,text:''}])
+  vi.mocked(Date.now).mockReturnValue(Date.now()+5000)
+  await channel.collect(source,recall.cursor,current)
+  expect(q(7)).toMatchObject({sort_type:'ByCreateTimeAsc',start_time:String(syncSecond+4)})
+  expect(transport).toHaveBeenCalledTimes(8)
+})
+
+it('never switches a legacy token or expands a fixed date or millisecond watch floor', async()=>{
+  const scheduled = {automation:false,preferLatest:true} as const
+  const row=message()
+  const at=Number(row.create_time)
+  const inside={...row,create_time:String(at+400),message_id:'om_inside'}
+  for(const items of [[],[],[inside,row],[inside,row]])
+    transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({items,has_more:false}))
+  const read=(cursor:string)=>channel.collect(source,cursor,current,undefined,scheduled)
+  const legacy=JSON.stringify({accountId:source.accountId,channelId:source.channelId,start:syncSecond-30,end:syncSecond,page:'old'})
+  await read(legacy)
+  await read(channel.openWindow!(source,null,{from:at-1000,to:at+1000}))
+  const q=(n:number)=>new URL(String(transport.mock.calls[n]?.[0])).searchParams
+  expect(q(1).get('sort_type')).toBe('ByCreateTimeAsc')
+  expect(q(3).get('sort_type')).toBe('ByCreateTimeAsc')
+  const from=at+300
+  const first=await read(channel.openLiveWindow!(source,from))
+  expect(first.events.map(e=>e.id)).toEqual(['om_inside'])
+  vi.mocked(Date.now).mockReturnValue(Date.now()+5000)
+  const second=await read(first.cursor)
+  expect(second.events.map(e=>e.id)).toEqual(['om_inside'])
+})
+
+it.each([
+  { ages: [200, 80, 8], lookback: 120 },
+  { ages: Array.from({length: 15}, (_, i) => i + 2), lookback: 11 },
+  { ages: Array(11).fill(12), lookback: 1 },
+  { ages: [500], lookback: 1 }
+])('bounds scheduled overlap by age and whole seconds while retaining the offline gap ($lookback)', async ({ ages, lookback }) => {
+  const items = ages.map((age, i) => ({ ...message('text', undefined, i), create_time: String((syncSecond - age) * 1000) }))
+  for (const rows of [items, []])
+    transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ items: rows, has_more: false }))
+  const read = (cursor: string | null) => channel.collect(source, cursor, current, undefined, { automation: false, preferLatest: true })
+  const page = await read(null)
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 600_000)
+  await read(page.cursor)
+  const query = new URL(String(transport.mock.calls[3]?.[0])).searchParams
+  expect(query.get('start_time')).toBe(String(syncSecond - lookback))
+  expect(query.get('end_time')).toBe(String(syncSecond + 600))
+  expect(transport).toHaveBeenCalledTimes(4)
+})

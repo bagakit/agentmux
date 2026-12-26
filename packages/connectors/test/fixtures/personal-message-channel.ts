@@ -26,28 +26,39 @@ else if (path === '/open-apis/im/v1/messages') {
   fs.appendFileSync('reads', JSON.stringify(p) + '\\n')
   const items = JSON.parse(fs.readFileSync('items', 'utf8')).filter(row =>
     row.chat_id === p.container_id && row.create_time >= 1000 * p.start_time && row.create_time < 1000 * p.end_time)
-  out({items, has_more: false})
+  out({items: p.sort_type === 'ByCreateTimeDesc' ? items.reverse() : items, has_more: false})
 } else process.exit(1)
 `, { mode: 0o700 })
-  const events: [string, number][] = []
+  const events: {text:string;at:number;deleted?:true}[] = []
+  const persist = () => writeFileSync(join(directory, 'items'), JSON.stringify(events.map(({text,at,deleted}) => ({
+    chat_id: source.channelId, message_id: 'om_' + at, create_time: String(at), sender: { id: 'ou_peer' }, msg_type: 'text',
+    body: { content: JSON.stringify({ text }) }, ...(deleted && {deleted})
+  }))))
   const windows = () => readFileSync(join(directory, 'reads'), 'utf8').split('\n').filter(Boolean)
-    .map(line => JSON.parse(line) as { start_time: string; end_time: string; container_id: string })
+    .map(line => JSON.parse(line) as { start_time: string; end_time: string; container_id: string; sort_type:string })
   return {
     source,
     reads: () => windows().length,
     save(text: string, at: number) {
-      events.push([text, at])
-      writeFileSync(join(directory, 'items'), JSON.stringify(events.map(([text, at]) => ({
-        chat_id: source.channelId, message_id: 'om_' + at, create_time: String(at), sender: { id: 'ou_peer' }, msg_type: 'text',
-        body: { content: JSON.stringify({ text }) }
-      }))))
+      events.push({text,at})
+      persist()
+    },
+    withdraw(at:number) {
+      events.find(event=>event.at===at)!.deleted=true
+      persist()
     },
     expectIncremental() {
       const reads = windows()
       expect(reads.length).toBeGreaterThan(1)
       for (const [index, current] of reads.entries()) {
         expect(current.container_id).toBe(source.channelId)
-        if (index) expect(current.start_time).toBe(String(Number(reads[index - 1]!.end_time) - 1))
+        expect(current.sort_type).toBe(index ? 'ByCreateTimeDesc' : 'ByCreateTimeAsc')
+        if (index) {
+          const priorEnd=Number(reads[index-1]!.end_time)
+          expect(Number(current.start_time)).toBeGreaterThanOrEqual(priorEnd-120)
+          expect(Number(current.start_time)).toBeLessThanOrEqual(priorEnd-1)
+          expect(Number(current.end_time)).toBeGreaterThan(priorEnd)
+        }
       }
       expect(fetch).not.toHaveBeenCalled()
     }
