@@ -3,7 +3,7 @@ import type { FocusDescribeSpeaker } from './conversation-sender-details'
 import type { FocusTimeFormatters } from './focus-timeline-ruler'
 import type { FocusMessageMarker } from './focus-message-markers'
 import { focusRecordTitle } from './focus-record-summary'
-import { focusPeerExcerpt, type FocusClipCue } from './focus-work-clips'
+import { focusClipInput, focusPeerExcerpt, type FocusClipCue } from './focus-work-clips'
 
 export type FocusMessageLine = {
   speaker: NonNullable<ConversationRecord['speaker']>
@@ -24,12 +24,14 @@ export function focusMessageContext(groups: readonly FocusMessageMarker[], index
   cues: ReadonlyMap<string, FocusClipCue> | undefined, describe: FocusDescribeSpeaker, time: FocusTimeFormatters) {
   const group = groups[index]!
   const anchor = group.records[0]!
-  const run = cues?.get(anchor.id)?.runId
+  // Incoming peer messages can have a Run without qualifying as clip captions.
+  const run = cues?.get(anchor.id)?.runId ?? focusClipInput(anchor).runId
   const lines: FocusMessageLine[] = []
   const append = (item: ConversationRecord, when: FocusMessageLine['when']) => {
     if (!item.speaker || item.recordedAt === undefined || !sameFocusTrack(anchor, item)) return
     const cue = cues?.get(item.id)
-    if (run && cue?.runId && run !== cue.runId) return
+    const otherRun = cue?.runId ?? focusClipInput(item).runId
+    if (run && otherRun && run !== otherRun) return
     const text = cue?.text ?? focusPeerExcerpt(item)
     if (!text) return
     const identity = describe(item.speaker)

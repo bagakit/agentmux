@@ -14,19 +14,39 @@ export function launcherRecapExcerpt(recap: LauncherRecap): string {
   return source.length > RECAP_EXCERPT_LENGTH ? `${source.slice(0, RECAP_EXCERPT_LENGTH - 1).trimEnd()}…` : source
 }
 
-function excerpt(text: string | undefined): Pick<LauncherRecap, 'text' | 'displayText' | 'reading'> | null {
+// Compaction can split a message envelope. Use its bounded reading hint
+// once, leaving the original text and speaker evidence untouched.
+export function conversationReadingBody(text: string, original?: AgentConversationRecord['original']) {
+  if (original?.kind === 'captured' && 'displayReading' in original.item && typeof original.item.displayReading === 'string')
+    return original.item.displayReading
+  return parseAgentMuxMessagePrefix(text)?.body ?? text
+}
+
+function excerpt(text: string | undefined, original?: AgentConversationRecord['original']): Pick<LauncherRecap, 'text' | 'displayText' | 'reading'> | null {
   const value = text?.replace(/\s+/gu, ' ').trim()
   if (!value) return null
   const clamp = (body: string) => body.length > RECAP_EXCERPT_LENGTH ? `${body.slice(0, RECAP_EXCERPT_LENGTH - 1).trimEnd()}…` : body
   // Interpret complete reading wrappers before flattening; declarations prove no author.
-  const parsedBody = parseAgentMuxMessagePrefix(text!)?.body.trim()
+  const parsedBody = conversationReadingBody(text!, original).trim()
   const reading = parsedBody || text!.trim()
   const body = reading.replace(/\s+/gu, ' ').trim()
   return { text: clamp(value), ...(body && body !== value ? { displayText: clamp(body) } : {}),
     reading: { text: reading, truncated: false } }
 }
 
-type RecapRecord = Pick<AgentConversationRecord, 'role' | 'kind' | 'content'>
+type RecapRecord = Pick<AgentConversationRecord, 'role' | 'kind' | 'content'> & Partial<Pick<AgentConversationRecord, 'original'>>
+
+export function canSummarizeCapturedItem(item: Pick<AgentTimelineItem, 'contentEligibility'>) {
+  return item.contentEligibility !== 'private' && item.contentEligibility !== 'unconfirmed'
+}
+
+function isSpeech(record: RecapRecord) {
+  return record.role === 'message' || record.role === 'observation'
+}
+
+function canSummarize(record: RecapRecord) {
+  return record.original?.kind !== 'captured' || canSummarizeCapturedItem(record.original.item)
+}
 
 // The sender of an input can be another Agent. Direction belongs to the record.
 function recapSource(record: RecapRecord) {
@@ -37,21 +57,21 @@ function recapSource(record: RecapRecord) {
 /** Resume prefers a reply. Focus follows the conversation across turn boundaries. */
 export function launcherTimelineRecap(records: readonly RecapRecord[]): LauncherRecap | null {
   let sawReply = false
-  let prompt: string | undefined
+  let prompt: RecapRecord | undefined
   for (let index = records.length - 1; index >= 0; index--) {
     const record = records[index]!
-    if (record.role !== 'message' && record.role !== 'observation') continue
+    if (!isSpeech(record) || !canSummarize(record)) continue
     const source = recapSource(record)
     if (source !== 'Last prompt') {
       sawReply = true
-      const text = excerpt(record.content)
+      const text = excerpt(record.content, record.original)
       if (text) return { ...text, source, origin: 'timeline' }
     } else if (!sawReply && prompt === undefined && /\S/u.test(record.content ?? '')) {
-      prompt = record.content
+      prompt = record
     }
   }
   // An observed but blank reply still takes precedence over a prompt.
-  const text = sawReply ? null : excerpt(prompt)
+  const text = sawReply ? null : excerpt(prompt?.content, prompt?.original)
   return text ? { ...text, source: 'Last prompt', origin: 'timeline' } : null
 }
 
@@ -67,19 +87,23 @@ type FocusRecord = Pick<AgentConversationRecord, 'role' | 'kind' | 'content' | '
 
 /** A recent excerpt may still be useful after a tool runs, but is no longer a current result. */
 export function focusConversationReading(records: readonly FocusRecord[], latestId?: string) {
+  let newest: FocusRecord | undefined
   let latest: FocusRecord | undefined
   let recap: LauncherRecap | null = null
   for (let index = records.length - 1; index >= 0; index--) {
     const record = records[index]!
-    if (record.role !== 'message' && record.role !== 'observation') continue
+    if (!isSpeech(record)) continue
+    // A later message supersedes a result even if its text is withheld.
+    newest ??= record
+    if (!canSummarize(record)) continue
     latest ??= record
-    const text = excerpt(record.content)
+    const text = excerpt(record.content, record.original)
     if (!text) continue
     recap = { ...text, source: recapSource(record), origin: 'timeline' }
     break
   }
   const source = latest && recapSource(latest)
-  const currentResult = Boolean(latest && source !== 'Last prompt' && (latestId === undefined || latest.rawId === latestId) &&
+  const currentResult = Boolean(latest && latest === newest && source !== 'Last prompt' && (latestId === undefined || latest.rawId === latestId) &&
     latest.original.kind === 'captured' && latest.original.item.status === 'complete' &&
     (!latest.original.item.turnOutcome || latest.original.item.turnOutcome.status === 'completed') && latest.content.trim())
   return { latest, source, recap, currentResult }

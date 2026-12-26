@@ -8,6 +8,7 @@ import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/d
 import { workspaceProjectId } from './workspace-projects'
 import { launcherNativeLocatorKey } from './launcher-native-discovery'
 import { originalSessionBindingKey, withoutOriginalSessionCheck } from './original-session-binding'
+import { timelineSummaryItems } from './captured-timeline-presentation'
 import { recoveryPresentation } from './session-presentation'
 
 export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
@@ -181,7 +182,8 @@ export function launcherResumeRows(input: {
     const session = recoveryPresentation(input.sessions, candidate.hostId, candidate.agentSessionId)
     const presentationId = session?.id ?? candidate.agentSessionId
     const { ownsDisplay, timeline } = launcherDisplayFacts(candidate, session, input.timelines[presentationId])
-    const records = timeline ? projectConversationRecords({ agentSessionId: timeline.agentSessionId, timeline }) : []
+    const records = timeline ? projectConversationRecords({ agentSessionId: timeline.agentSessionId,
+      timeline: { ...timeline, items: timelineSummaryItems(timeline)! } }) : []
     const continuity = session?.status.continuity
     const retired = candidate.retained?.state === 'retired'
     const stateLabel = retired ? 'Saved · Closed' : continuity === 'unavailable' ? 'Resume unavailable'

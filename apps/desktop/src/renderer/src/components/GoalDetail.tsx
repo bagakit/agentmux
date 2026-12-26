@@ -82,6 +82,11 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const teamRegionId = useId()
   const overviewRef = useRef<HTMLElement>(null)
   const planRef = useRef<HTMLDivElement>(null)
+  const planDisclosure = useRef<HTMLDetailsElement>(null)
+  const hasTickets = Boolean(demand.plan?.nodes.length)
+  // Mount the graph once. Its initial layout must see an expanded plan,
+  // and a refresh without tickets must not close an active reading.
+  const [planExpanded, setPlanExpanded] = useState(hasTickets)
   const planningControls = useRef<HTMLDivElement>(null)
   const resultsRef = useRef<HTMLDivElement>(null)
   const executionRef = useRef<HTMLElement>(null)
@@ -165,10 +170,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
       const history = section.querySelector<HTMLDetailsElement>('.goal-history')
       if (history) history.open = true
     }
-    if (section === planRef.current) {
-      const disclosure = section.querySelector<HTMLDetailsElement>('.goal-plan-disclosure')
-      if (disclosure) disclosure.open = true
-    }
+    if (section === planRef.current && planDisclosure.current) planDisclosure.current.open = true
     const destination = section.closest<HTMLElement>('[data-goal-reading-section]')?.dataset.goalReadingSection as GoalReadingSection | undefined
     if (destination) setReadingSection(destination)
     if (focus) useAppStore.setState({ goalReadingEntry: null })
@@ -422,10 +424,11 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         <span className="goals-visually-hidden">{copied === 'plan' ? goalText('Plan link copied', '已复制计划链接') : goalText('Copy plan link', '复制计划链接')}</span>
       </button> : null} />
   const plan = <div key="plan" ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
-    {demand.plan?.nodes.length ? graph : <details className="goal-plan-disclosure">
-      <summary>{zh ? '执行计划与时间线' : 'Execution plan and timeline'}</summary>
+    <details ref={planDisclosure} className="goal-plan-disclosure" open={hasTickets || planExpanded}
+      onToggle={event => setPlanExpanded(event.currentTarget.open)}>
+      <summary hidden={hasTickets}>{zh ? '执行计划与时间线' : 'Execution plan and timeline'}</summary>
       {graph}
-    </details>}
+    </details>
   </div>
   const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
   const next = acknowledgementFeedback.failure ? goalText('Acknowledgement unconfirmed', '尚未收到确认回执') : fact.action === 'answer' ? goalText('Needs your decision', '等待你决定')

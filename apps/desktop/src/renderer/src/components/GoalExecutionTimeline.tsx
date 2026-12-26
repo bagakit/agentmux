@@ -784,7 +784,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   }
 
   function toolbar(zoomable: boolean) {
-    return <div className="goal-execution-time__tools" role="group" aria-label={goalText('Timeline view', '时间线视图')}>
+    return <div key="tools" className="goal-execution-time__tools" role="group" aria-label={goalText('Timeline view', '时间线视图')}>
       {zoomable ? <>
         <TimelineScaleControl value={compression} onChange={changeCompression} language={goalLanguage()} />
         <TimelineKeyframeSettings language={goalLanguage()} />
@@ -819,10 +819,16 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const key = timelineRowKey(row)
     const originalRow = timeline.current?.dataset.goalTimeRowKey === key ? timeline.current
       : timeline.current?.querySelector<HTMLElement>(`[data-goal-time-row-key="${CSS.escape(key)}"]`)
-    const point = originalRow?.querySelector<HTMLElement>(`[data-goal-time-event-id="${CSS.escape(event.id)}"]`)
-    const group = !trigger.isConnected && !point && originalRow ? [...originalRow.querySelectorAll<HTMLButtonElement>('[data-goal-time-group]')]
-      .find(button => (JSON.parse(button.dataset.goalTimeGroup!) as string[]).includes(event.id)) : undefined
-    const focus = trigger.isConnected ? trigger : point ?? group ?? originalRow?.querySelector<HTMLElement>('[data-goal-time-open]') ?? originalRow ?? timeline.current
+    function offersEvent(button: HTMLButtonElement) {
+      const members = button.dataset.goalTimeGroup
+      return members ? (JSON.parse(members) as string[]).includes(event.id) : button.dataset.goalTimeEventId === event.id
+    }
+    // A report menu can keep its button while zoom moves a receipt out of it.
+    // Prefer the actual opener when the menu and report shortcut both apply.
+    const point = originalRow?.contains(trigger) && offersEvent(trigger) ? trigger
+      : originalRow?.querySelector<HTMLButtonElement>(`[data-goal-time-event-id="${CSS.escape(event.id)}"]`)
+    const group = !point && originalRow ? [...originalRow.querySelectorAll<HTMLButtonElement>('[data-goal-time-group]')].find(offersEvent) : undefined
+    const focus = point ?? group ?? originalRow?.querySelector<HTMLElement>('[data-goal-time-open]') ?? originalRow ?? timeline.current
     const history = focus?.closest<HTMLDetailsElement>('.goal-execution-time__history')
     if (history) history.open = true
     focus?.focus()

@@ -41,7 +41,10 @@ export function focusVisitFacts(segment: FocusVisit, time: FocusTimeFormatters):
 /** Co-occurrence in this interval is the only relationship asserted. */
 export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
   const lines: NonNullable<FocusTimelineEventFacts['lines']> = []
-  for (const cue of [clip.query, clip.reply]) {
+  // Two different speakers need no expansion. Preserve recorded order even
+  // when the interval opens with a reply, or both times are identical.
+  const leads = clip.query && clip.reply && clip.dialogue.length === 2 ? clip.dialogue : [clip.query, clip.reply]
+  for (const cue of leads) {
     if (!cue || !isSpokenCue(cue)) continue
     lines.push({ source: cue.source, text: cue.text, at: time.clock(cue.at), count: clip.counts[cue.source] })
   }

@@ -444,7 +444,12 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
   const listView = dense && view === 'list'
   const [enlarged, setEnlarged] = useState(false)
   const overview = useMemo(() => dense && !listView ? goalDependencyLayout(columns, enlarged) : null, [dense, listView, columns, enlarged])
-  const [showTimeline, setShowTimeline] = useState(false)
+  // Only an initially dense plan starts collapsed. A revision that adds
+  // branches must not discard an already visible reader or its zoom.
+  const [showTimeline, setShowTimeline] = useState(!dense)
+  useLayoutEffect(() => {
+    if (!dense) setShowTimeline(true)
+  }, [dense])
   const measured = useEdges(canvas, projection, dense)
   const edges = overview?.edges ?? measured.edges
   function nodeButton(id: string) {

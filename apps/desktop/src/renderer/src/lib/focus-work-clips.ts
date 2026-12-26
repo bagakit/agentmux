@@ -1,11 +1,10 @@
 import { storedTimelineFrame, type Keyframe } from './timeline-keyframes'
-import { splitPastedImageReferences } from '@agentmux/core/pasted-images'
+import { conversationReadingBody } from '@agentmux/client-ui/conversation-recap'
 import type { TimelineFrame } from './timeline-film'
-import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord } from '@agentmux/core/conversation'
 import { capturedTimelineExcerpt } from '@agentmux/core/timeline'
 import { looksLikeMarkdown, markdownCaption } from '@agentmux/client-ui/agent-markdown'
-import { capturedClipHints } from './captured-timeline-presentation'
+import { capturedClipHints, focusClipText } from './captured-timeline-presentation'
 import type { FocusTimelineMail } from './focus-timeline-mail'
 import type { FocusWorkInterval } from './focus-work-history'
 
@@ -31,12 +30,6 @@ export function focusExcerptLabel(text: string) {
 
 export type FocusFrameSource = (record: AgentConversationRecord) => readonly TimelineFrame[]
 
-/** Use the same bounded text for a clip and for a name derived from its prompt. */
-export function focusClipText(body: string) {
-  if (!body.includes('/.agentmux/pasted/')) return body
-  return splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
-}
-
 export function hasHiddenParts({ contentParts, input, original, records }: AgentConversationRecord) {
   const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
     part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
@@ -49,8 +42,8 @@ export function hasHiddenParts({ contentParts, input, original, records }: Agent
 }
 
 /** The caller must establish reading eligibility before extracting text. */
-export function focusBodyExcerpt(content: string) {
-  const body = parseAgentMuxMessagePrefix(content)?.body ?? content
+export function focusBodyExcerpt(source: string | AgentConversationRecord) {
+  const body = typeof source === 'string' ? conversationReadingBody(source) : conversationReadingBody(source.content, source.original)
   return capturedTimelineExcerpt(focusClipText(body))?.trim()
 }
 
@@ -67,7 +60,7 @@ export function focusPeerExcerpt(record: AgentConversationRecord) {
   if ((original.kind === 'native' && original.item.conversation?.adoptedInput?.trigger) ||
       record.records?.some(({ original: source }) => source.kind === 'captured' &&
         (source.item.a2aNotificationId || capturedClipHints(source.item)?.displaySkipClip))) return
-  return focusBodyExcerpt(record.content)
+  return focusBodyExcerpt(record)
 }
 
 export function focusClipInput({ original, input }: AgentConversationRecord) {
@@ -108,7 +101,7 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     // is presentation only and never supplies missing author or Run evidence.
     // Preserve block boundaries in the bounded source until Markdown has
     // been read. Only mounted captions need the actual parser.
-    const excerpt = focusBodyExcerpt(record.content)
+    const excerpt = focusBodyExcerpt(record)
     const normalized = excerpt?.replace(/\s+/gu, ' ')
     const text = excerpt?.includes('\n') && looksLikeMarkdown(excerpt) ? excerpt : normalized
     if (text || image) cues.push({ recordId: record.id, at, runId, source: query ? 'Query' : reply ? 'Reply' : 'Observation',

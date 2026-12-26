@@ -49,5 +49,5 @@ export function focusRecordSummary(record: ConversationRecord, notices?: FocusNo
 export function focusReaderExcerpt(record: ConversationRecord, notices?: FocusNotices) {
   const summary = focusRecordSummary(record, notices)
   if (summary || record.role === 'observation' || record.original.kind === 'deferred' || hasHiddenParts(record)) return summary
-  return focusBodyExcerpt(record.content)
+  return focusBodyExcerpt(record)
 }

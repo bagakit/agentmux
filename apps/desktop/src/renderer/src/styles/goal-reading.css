@@ -321,6 +321,7 @@ div.goal-decision__receipt > p { font-size: var(--fs-meta); }
 .goals-document :is(.goal-handoff, .goal-outcome, .goal-owner-change, .goal-separate-check, .goal-history, .goal-plan-disclosure) summary:focus-visible {
   outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm);
 }
+.goals-document .goal-plan-disclosure > summary[hidden] { display: none; }
 .goal-plan-disclosure[open] > summary, .goal-history[open] > summary { margin-bottom: var(--sp-3); }
 .goals-document .goal-handoff details p { user-select: text; color: var(--text-2); }
 .goal-separate-check[open] > .goal-verification { margin-block-start: var(--sp-2); }

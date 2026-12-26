@@ -28,13 +28,19 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
     return [{ fraction: first / width, anchorFraction, members }]
   }
 
+  let separated = true
   const positioned: { fraction: number; index: number; raw: number; center: number }[] = []
   for (const { fraction } of markers) {
     if (!Number.isFinite(fraction)) return unplaced()
     const raw = Math.max(0, Math.min(width, fraction * width))
     const center = Math.max(half, Math.min(width - half, raw))
+    if (positioned.length && center - positioned[positioned.length - 1]!.center < TIMELINE_MARKER_SIZE) separated = false
     positioned.push({ fraction, index: positioned.length, raw, center })
   }
+  // Most zoom frames already arrive in screen order with enough space.
+  // They need neither a sort nor a collision scan.
+  if (separated) return positioned.map(({ center, fraction, index }) =>
+    ({ fraction: center / width, anchorFraction: fraction, members: [markers[index]!.member] }))
   positioned.sort((a, b) => a.center - b.center || a.index - b.index)
   const output: TimelineMarkerGroup<T>[] = []
   // Adjacent merges leave contiguous screen ranges. Route only merged
@@ -66,6 +72,7 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
     }
     // Removing a start extends its left neighbour without touching pending records.
     const starts: number[] = [], centers: number[] = [], closest: number[] = []
+    const lastCenter = positioned[end - 1]!.center
     const anchor = (index: number) => positioned[starts[index]!]!
     const gap = (index: number) => anchor(index).center - anchor(index - 1).center
     for (let next = from; next < end; next++) {
@@ -75,10 +82,11 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
         const left = Math.max(half, mark.raw - TIMELINE_MARKER_MAX_OFFSET)
         const right = Math.min(width - half, mark.raw + TIMELINE_MARKER_MAX_OFFSET)
         const center = Math.max(left, index ? centers[index - 1]! + TIMELINE_MARKER_SIZE : left)
-        // Store the right index of each prefix's closest pair. On a tie
-        // the newest pair wins. Only the suffix after a merge is rebuilt.
+        // Merging earlier helps only if each subsequent anchor can use
+        // its predecessor's slot. Otherwise start a new choice here.
+        // Prefer the nearest feasible pair, breaking ties toward the newest.
         let remove = index
-        if (index > 1) {
+        if (index > 1 && left <= centers[index - 1]!) {
           const previous = closest[index - 1]!
           if (gap(previous) < gap(index)) remove = previous
         }
@@ -87,12 +95,25 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
           closest[index] = remove
           continue
         }
+        // At the end there are no future slots to protect. Walk the
+        // remaining slack backwards once, including at the clipped edge.
+        if (mark.center === lastCenter && positioned[next - 1]!.center !== lastCenter) {
+          for (let i = index, limit = right; i > 1; i--, limit -= TIMELINE_MARKER_SIZE) {
+            if (limit < half || anchor(i).raw - TIMELINE_MARKER_MAX_OFFSET > limit) break
+            if (gap(i - 1) < gap(remove)) remove = i - 1
+          }
+        }
         if (remove === starts.length - 1) starts.pop()
         else {
           starts.splice(remove, 1)
           centers.length = remove
         }
       }
+    }
+    // A merge can leave all remaining anchors clear, even at an edge.
+    if (starts.every((_, i) => !i || gap(i) >= TIMELINE_MARKER_SIZE)) {
+      for (let i = 0; i < starts.length; i++) append(starts[i]!, starts[i + 1] ?? end, anchor(i).center)
+      continue
     }
     // Centre the feasible local arrangement near its actual event anchors.
     const shifts = starts.map((start, index) => positioned[start]!.center - centers[index]!).sort((a, b) => a - b)

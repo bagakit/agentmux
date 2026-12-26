@@ -1,5 +1,7 @@
 import { admitAgentTimelineAppendPreview, admitAgentTimelineEvent, capturedTimelineExcerpt as excerpt, retainAgentTimelineWindows,
   type AgentTimelineAppendPreview } from '@agentmux/core/timeline'
+import { splitPastedImageReferences } from '@agentmux/core/pasted-images'
+import { canSummarizeCapturedItem, conversationReadingBody } from '@agentmux/client-ui/conversation-recap'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { directoryPromptText } from '@agentmux/core/session-directory'
@@ -8,7 +10,7 @@ import type { AgentTimelineItem, DesktopAgentTimelineSnapshot as AgentTimelineSn
 
 type CapturedEvent = Extract<RuntimeEvent['event'], { type: 'agent-timeline' }>
 type DisplayItem = AgentTimelineItem & {
-  displayExcerpt?: string; displayPrompt?: string; savedInput?: true
+  displayExcerpt?: string; displayReading?: string; displayPrompt?: string; savedInput?: true
   displayRunId?: string; displayHasImage?: true; displaySkipClip?: true
 }
 
@@ -38,12 +40,25 @@ export function originalTimelineTimes({ control, taskHistoryRunId }: Extract<Ses
   return projectAgentTimelineTimes(target, timeline, undefined, now)
 }
 
+/** Use the same bounded text for a clip and for a name derived from its prompt. */
+export function focusClipText(body: string) {
+  const prefix = body.slice(0, 16384)
+  if (!prefix.includes('/.agentmux/pasted/')) return body
+  return splitPastedImageReferences(prefix).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
+}
+
 function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
   const { id, agentSessionId, kind, status, source, createdAt, updatedAt, activityState, turnOutcome,
     authorHuman, authorAgentSessionId, authorExternal, contentEligibility, publicContent, a2aNotificationId, inputOrigin } = item
   const title = kind === 'tool_call' ? stepTitle(item.title, item.toolName, item.toolInput, root) : excerpt(item.title)!
-  const displayExcerpt = kind === 'assistant_message' || kind === 'user_message' || a2aNotificationId ? excerpt(item.content) : undefined
+  const displayExcerpt = canSummarizeCapturedItem(item) && (kind === 'assistant_message' || kind === 'user_message' || a2aNotificationId)
+    ? excerpt(item.content) : undefined
   const displayPrompt = kind === 'user_message' ? excerpt(directoryPromptText(item) ?? undefined) : undefined
+  // Only a truncated record loses the end of a wrapper or a pasted path.
+  // Keep the ordinary excerpt intact for consumers that need the source.
+  const body = displayExcerpt && item.content && displayExcerpt !== item.content && !a2aNotificationId
+    ? focusClipText(conversationReadingBody(item.content)) : undefined
+  const displayReading = body !== item.content ? excerpt(body) : undefined
   return { id, agentSessionId, kind, status, source, createdAt, updatedAt, title,
     ...(activityState ? { activityState } : {}),
     ...(turnOutcome ? { turnOutcome } : {}),
@@ -56,6 +71,7 @@ function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
     ...(inputOrigin ? { savedInput: true } : {}),
     ...(kind === 'user_message' ? capturedClipHints(item) : {}),
     ...(displayExcerpt ? { displayExcerpt } : {}),
+    ...(displayReading !== undefined && displayReading !== displayExcerpt ? { displayReading } : {}),
     ...(displayPrompt ? { displayPrompt } : {}) }
 }
 
@@ -65,8 +81,10 @@ export function compactCapturedTimeline<T extends CapturedTimelinePresentation>(
 
 /** Text here is a compact display projection. Never use it for Copy, History or input. */
 export function timelineSummaryItems(timeline: CapturedTimelinePresentation | undefined): AgentTimelineItem[] | undefined {
-  if (timeline?.bodyAvailable !== false) return timeline?.items
-  return timeline.items.map(item => item.displayExcerpt === undefined ? item : { ...item, content: item.displayExcerpt })
+  if (!timeline) return
+  const items = timeline.items.every(canSummarizeCapturedItem) ? timeline.items : timeline.items.filter(canSummarizeCapturedItem)
+  if (timeline.bodyAvailable !== false) return items
+  return items.map(item => item.displayExcerpt === undefined ? item : { ...item, content: item.displayExcerpt })
 }
 
 export function applyCapturedTimelineAppendPreview(snapshot: CapturedTimelinePresentation, event: AgentTimelineAppendPreview,
@@ -86,7 +104,7 @@ export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePres
   const prior = items[index]
   if (mutation.type === 'update') {
     if (!prior || prior.updatedAt > mutation.updatedAt) return { snapshot, inputsChanged: false, gap: true }
-    const { displayExcerpt, displayPrompt, publicContent, savedInput, ...fields } = prior
+    const { displayExcerpt, displayReading, displayPrompt, publicContent, savedInput, ...fields } = prior
     const content = savedInput ? undefined : mutation.content
     const presentation = compactItem({ ...fields, title: mutation.title ?? fields.title,
       updatedAt: mutation.updatedAt, status: mutation.status ?? fields.status,
@@ -94,7 +112,8 @@ export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePres
       ...(mutation.toolName !== undefined ? { toolName: mutation.toolName } : {}),
       ...(mutation.toolInput !== undefined ? { toolInput: mutation.toolInput } : {}) }, root)
     items[index] = content === undefined ? { ...presentation, ...(savedInput ? { savedInput } : {}),
-      ...(displayExcerpt !== undefined ? { displayExcerpt } : {}), ...(displayPrompt !== undefined ? { displayPrompt } : {}) } : presentation
+      ...(displayExcerpt !== undefined ? { displayExcerpt } : {}), ...(displayReading !== undefined ? { displayReading } : {}),
+      ...(displayPrompt !== undefined ? { displayPrompt } : {}) } : presentation
   } else {
     if (prior && prior.updatedAt > mutation.item.updatedAt) return { snapshot, inputsChanged: false, gap: true }
     const original = prior && mutation.type === 'upsert' ? { ...mutation.item, createdAt: prior.createdAt } : mutation.item
