@@ -7,7 +7,8 @@ import { expect, it, vi } from 'vitest'
 import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { readCapturedProcessHistory } from '../src/captured-history.js'
-import { CapturedOrderTree, capturedOrderTreeSchema } from '../src/captured-order-tree.js'
+import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderMember } from '../src/captured-order-tree.js'
+import { capturedOrderReference, expandCapturedOrderReferences, type CapturedOrderMode } from '../src/captured-order-reference.js'
 import { conversationRevision } from '../src/conversation-stream.js'
 import { AgentMuxStorageRecovery, type RecoveryManifest } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
@@ -90,16 +91,17 @@ function orderStorage(path: string) {
   } finally { db.close() }
 }
 
-it.for(['forward', 'backfill'])('shares a rotated subtree only when every historical fact matches (%s)', (mode, { onTestFinished }) => {
+it.for(['forward', 'backfill', 'reference-backfill'])('shares a rotated subtree only when every historical fact matches (%s)', (mode, { onTestFinished }) => {
   const db = new DatabaseSync(':memory:')
   onTestFinished(() => db.close())
   db.exec("CREATE TABLE captured_streams(session_id TEXT PRIMARY KEY); INSERT INTO captured_streams VALUES ('session')")
   db.exec(capturedOrderTreeSchema)
-  const tree = new CapturedOrderTree(db, 'session', 'epoch')
-  const backfill = mode === 'backfill', lane = backfill ? 'journal' : ''
+  const reference = mode === 'reference-backfill'
+  const tree = new CapturedOrderTree(db, 'session', 'epoch', reference ? 'reference-v1' : 'inline')
+  const backfill = mode !== 'forward', lane = backfill ? 'journal' : ''
   const members = [1, 2, 3, 4, 5].map(first => {
     const position = backfill ? 6 - first : first
-    return { lane, position, first_sequence: first, record_id: String(position), recorded_at: position }
+    return { lane, position, first_sequence: first, record_id: String(position).repeat(reference ? 80 : 1), recorded_at: position }
   })
   const original = members.slice(0, 3)
   // Inserting in reverse order writes the left child last. A rebuild would
@@ -121,10 +123,239 @@ it.for(['forward', 'backfill'])('shares a rotated subtree only when every histor
 
   // The fourth root no longer refers to this parent. Corruption of the
   // candidate must not prevent a healthy branch from that fourth root.
-  expect(db.prepare('UPDATE captured_order_tree_nodes SET position=9223372036854775807 WHERE node_id=?')
-    .run(initial).changes).toBe(1)
+  const damage = reference
+    ? "UPDATE captured_order_tree_nodes SET record_id=CAST(record_id||'x' AS BLOB) WHERE node_id=? AND typeof(record_id)='blob'"
+    : 'UPDATE captured_order_tree_nodes SET position=9223372036854775807 WHERE node_id=?'
+  expect(db.prepare(damage).run(initial).changes).toBe(1)
   const branch = tree.insert(later, members[4]!)
   expect([...tree.tail(branch, lane)]).toEqual(ordered)
+})
+
+function orderDatabase(path = ':memory:') {
+  const db = new DatabaseSync(path)
+  db.exec(`CREATE TABLE captured_streams(session_id TEXT PRIMARY KEY);
+    INSERT INTO captured_streams VALUES ('session'), ('other');
+    CREATE TABLE captured_order_roots(through_sequence INTEGER PRIMARY KEY, root_id INTEGER);
+    ${capturedOrderTreeSchema}`)
+  return db
+}
+
+function longMember(first: number): CapturedOrderMember {
+  return { lane: '', position: first, first_sequence: first, record_id: 'tool_' + String(first).padStart(159, 'x'), recorded_at: first }
+}
+
+it('mixes inline and one-hop IDs across moves and restores every original cut in bounded batches', ({ onTestFinished }) => {
+  const db = orderDatabase()
+  onTestFinished(() => db.close())
+  const nodes = () => db.prepare('SELECT * FROM captured_order_tree_nodes ORDER BY node_id').all()
+  const members = new Map<number, CapturedOrderMember>()
+  const cuts: { root: number; expected: CapturedOrderMember[] }[] = []
+  function append(item: CapturedOrderMember, mode?: CapturedOrderMode, move = false) {
+    const tree = new CapturedOrderTree(db, 'session', 'epoch', mode)
+    const root = tree.insert(cuts.at(-1)?.root ?? null, item, move ? members.get(item.first_sequence) : undefined)
+    members.set(item.first_sequence, item)
+    cuts.push({ root, expected: [...members.values()].sort((a, b) =>
+      a.lane.localeCompare(b.lane) || b.position - a.position || b.first_sequence - a.first_sequence) })
+  }
+  const verify = () => {
+    const reader = new CapturedOrderTree(db, 'session', 'epoch')
+    for (const { root, expected } of cuts)
+      expect(reader.lanes(root).flatMap(lane => [...reader.tail(root, lane)])).toEqual(expected)
+  }
+  append({ ...longMember(1), record_id: '1:12:abcd' })
+  for (let i = 2; i <= 8; i++) append(longMember(i))
+  const original = nodes()
+  expect(original.every(row => typeof row.record_id === 'string')).toBe(true)
+  for (let i = 9; i <= 24; i++) append(longMember(i), 'reference-v1')
+  append({ ...longMember(6), recorded_at: null }, 'reference-v1')
+  append({ ...longMember(8), lane: 'journal', position: 3 }, 'reference-v1', true)
+  const mixed = nodes()
+  expect(mixed.slice(0, original.length)).toEqual(original)
+  expect(mixed.some(row => row.record_id instanceof Uint8Array)).toBe(true)
+  append(longMember(25))
+  expect(nodes().slice(mixed.length).every(row => typeof row.record_id === 'string')).toBe(true)
+  verify()
+
+  expect(() => expandCapturedOrderReferences(db, null, 1)).toThrow(/transaction/)
+  const before = nodes()
+  db.exec('BEGIN IMMEDIATE')
+  const first = expandCapturedOrderReferences(db, null, before.length - mixed.length)
+  expect(first).toEqual({ throughNodeId: before[mixed.length]!.node_id, expanded: 0, done: false })
+  db.exec('COMMIT')
+  const second = mixed.filter(row => row.record_id instanceof Uint8Array).at(-2)!
+  for (const [when, action] of [['BEFORE', 'SELECT RAISE(IGNORE)'],
+    ['AFTER', "UPDATE captured_order_tree_nodes SET record_id='wrong' WHERE node_id=OLD.node_id"]]) {
+    db.exec(`CREATE TRIGGER hold_reference ${when} UPDATE ON captured_order_tree_nodes
+      WHEN OLD.node_id=${second.node_id} AND typeof(OLD.record_id)='blob' BEGIN ${action}; END; BEGIN IMMEDIATE`)
+    expect(() => expandCapturedOrderReferences(db, first.throughNodeId, mixed.length)).toThrow(/unconfirmed/)
+    db.exec('ROLLBACK; DROP TRIGGER hold_reference')
+    expect(nodes()).toEqual(before)
+  }
+  verify()
+  let cursor = first.throughNodeId!, expanded = 0
+  for (;;) {
+    db.exec('BEGIN IMMEDIATE')
+    const batch = expandCapturedOrderReferences(db, cursor, 9)
+    db.exec('COMMIT')
+    expect(cursor - batch.throughNodeId!).toBeLessThanOrEqual(9)
+    expanded += batch.expanded
+    if (batch.done) break
+    expect(batch.throughNodeId).toBeLessThan(cursor)
+    cursor = batch.throughNodeId!
+  }
+  expect(expanded).toBe(before.filter(row => row.record_id instanceof Uint8Array).length)
+  expect(nodes()).toEqual(before.map(row => ({ ...row, record_id: members.get(Number(row.first_sequence))!.record_id })))
+  verify()
+})
+
+it('refuses mismatched, malformed, chained or missing IDs on read and expansion', ({ onTestFinished }) => {
+  const db = orderDatabase()
+  onTestFinished(() => db.close())
+  const tree = new CapturedOrderTree(db, 'session', 'epoch', 'reference-v1')
+  let root: number | null = null
+  for (let i = 1; i <= 24; i++) root = tree.insert(root, longMember(i))
+  const copy = db.prepare(`SELECT node_id, CAST(substr(record_id,3) AS INTEGER) AS target
+    FROM captured_order_tree_nodes WHERE typeof(record_id)='blob' ORDER BY node_id DESC LIMIT 1`).get()!
+  const id = Number(copy.node_id), target = Number(copy.target)
+  const read = () => [...new CapturedOrderTree(db, 'session', 'epoch').tail(id, '')]
+  const original = read()
+  const faults = [
+    ...["session_id='other'", "epoch='other'", 'first_sequence=first_sequence+1', "lane='other'",
+      'position=position+1', 'recorded_at=NULL', "record_id='other'", "record_id=x'3132'"]
+      .map(field => `UPDATE captured_order_tree_nodes SET ${field} WHERE node_id=${target}`),
+    `DELETE FROM captured_order_tree_nodes WHERE node_id=${target}`,
+    `UPDATE captured_order_tree_nodes SET record_id=x'' WHERE node_id=${id}`,
+    `UPDATE captured_order_tree_nodes SET record_id=CAST(record_id||'0' AS BLOB) WHERE node_id=${id}`,
+    `UPDATE captured_order_tree_nodes SET record_id=CAST('1:0'||substr(record_id,3) AS BLOB) WHERE node_id=${id}`
+  ]
+  for (const fault of faults) {
+    db.exec('BEGIN IMMEDIATE; ' + fault)
+    expect(read, fault).toThrow(/reference/)
+    expect(() => expandCapturedOrderReferences(db, id + 1, 1), fault).toThrow(/reference/)
+    db.exec('ROLLBACK')
+  }
+  // Even an exact original in a newer branch cannot be the source of a copy.
+  db.exec('BEGIN IMMEDIATE')
+  const anchor = db.prepare('SELECT record_id FROM captured_order_tree_nodes WHERE node_id=?').get(target)!
+  const clone = db.prepare(`INSERT INTO captured_order_tree_nodes SELECT NULL,session_id,epoch,lane,position,
+    first_sequence,record_id,recorded_at,left_id,right_id,height FROM captured_order_tree_nodes WHERE node_id=?`).run(target)
+  db.prepare('UPDATE captured_order_tree_nodes SET record_id=? WHERE node_id=?')
+    .run(capturedOrderReference(Number(clone.lastInsertRowid), String(anchor.record_id)), id)
+  expect(read).toThrow(/reference/)
+  db.exec('ROLLBACK')
+  expect(read()).toEqual(original)
+})
+
+it('keeps member references private when a reader changes an item for a new batch', ({ onTestFinished }) => {
+  const db = orderDatabase()
+  onTestFinished(() => db.close())
+  const tree = new CapturedOrderTree(db, 'session', 'epoch', 'reference-v1')
+  const items = [1, 2, 3].map(longMember)
+  const initial = tree.rebuild(items)
+  const member = [...tree.tail(initial, '')][1]!
+  member.recorded_at = null
+  const edited = tree.insertBatch(initial, [{ member }, { member: longMember(4) }])
+  expect([...tree.tail(edited, '')]).toEqual([longMember(4), items[2], member, items[0]])
+  expect([...tree.tail(initial, '')]).toEqual([...items].reverse())
+})
+
+it('checks newer references before an earlier batch could conceal a chain', ({ onTestFinished }) => {
+  const db = orderDatabase()
+  onTestFinished(() => db.close())
+  const member = longMember(1)
+  const insert = db.prepare(`INSERT INTO captured_order_tree_nodes (session_id,epoch,lane,position,first_sequence,record_id,height)
+    VALUES ('session','epoch','',1,1,?,1)`)
+  const source = Number(insert.run(member.record_id).lastInsertRowid)
+  const copy = Number(insert.run(capturedOrderReference(source, member.record_id)).lastInsertRowid)
+  insert.run(capturedOrderReference(copy, member.record_id))
+  db.exec('BEGIN IMMEDIATE')
+  expect(() => expandCapturedOrderReferences(db, null, 1)).toThrow(/reference/)
+  db.exec('ROLLBACK')
+  db.exec('BEGIN IMMEDIATE')
+  expect(expandCapturedOrderReferences(db, source, 1)).toEqual({ throughNodeId: source, expanded: 0, done: true })
+  db.exec('ROLLBACK')
+})
+
+it('keeps oversized UTF-8 IDs and IDs shorter than their reference inline', ({ onTestFinished }) => {
+  const db = orderDatabase()
+  onTestFinished(() => db.close())
+  const tree = new CapturedOrderTree(db, 'session', 'epoch', 'reference-v1')
+  const prefix = '中'.repeat(1365)
+  const items = Array.from({ length: 16 }, (_, i) => longMember(i + 1))
+  items[1]!.record_id = prefix + 'a'
+  items[3]!.record_id = prefix + 'bc'
+  items[5]!.record_id = 'tiny'
+  const root = items.reduce<number | null>((ref, item) => tree.insert(ref, item), null)
+  const byRecord = db.prepare(`SELECT count(*) copies, sum(typeof(record_id)='blob') refs
+    FROM captured_order_tree_nodes WHERE first_sequence=?`)
+  expect(byRecord.get(2)?.refs).toBeGreaterThan(0)
+  for (const first of [4, 6]) {
+    expect(byRecord.get(first)?.copies).toBeGreaterThan(1)
+    expect(byRecord.get(first)?.refs).toBe(0)
+  }
+  expect([...tree.tail(root, '')]).toEqual([...items].reverse())
+})
+
+it('reduces repeated order IDs without rewriting old roots or charging replay', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const items = Array.from({ length: 128 }, (_, i) => longMember(i + 1))
+  async function measure(mode: CapturedOrderMode) {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-id-')))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'history.sqlite'), db = orderDatabase(path)
+    probe.target(path)
+    let write, replay, initialBytes, retainedBytes, types
+    try {
+      initialBytes = await retainedFileBytes(dir)
+      const publish = db.prepare('INSERT INTO captured_order_roots VALUES (?,?)')
+      let root: number | null = null
+      probe.reset()
+      for (const item of items) {
+        db.exec('BEGIN IMMEDIATE')
+        root = new CapturedOrderTree(db, 'session', 'epoch', mode).insert(root, item)
+        publish.run(item.first_sequence, root)
+        db.exec('COMMIT')
+      }
+      write = probe.stats()
+      retainedBytes = await retainedFileBytes(dir)
+      probe.reset()
+      expect(new CapturedOrderTree(db, 'session', 'epoch', mode).insert(root, items.at(-1)!)).toBe(root)
+      replay = probe.stats()
+      types = db.prepare("SELECT sum(typeof(record_id)='text') AS full FROM captured_order_tree_nodes").get()!
+    } finally { db.close() }
+    expect(await retainedFileBytes(dir)).toBe(retainedBytes)
+    const { nodes, recordIdBytes, treeBytes } = orderStorage(path)
+    const reopened = new DatabaseSync(path, { readOnly: true })
+    try {
+      probe.reset()
+      const roots = reopened.prepare('SELECT through_sequence,root_id FROM captured_order_roots ORDER BY through_sequence').all()
+      expect(roots.length).toBe(items.length)
+      const reader = new CapturedOrderTree(reopened, 'session', 'epoch')
+      for (const [i, row] of roots.entries()) {
+        expect(row.through_sequence).toBe(i + 1)
+        expect([...reader.tail(Number(row.root_id), '')]).toEqual(items.slice(0, i + 1).reverse())
+      }
+      const read = probe.stats()
+      expect(write.failures + read.failures).toBe(0)
+      expect(write.writeBytes).toBeGreaterThan(0)
+      expect(read.readBytes).toBeGreaterThan(0)
+      expect(replay).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+      return { nodes, full: Number(types.full), recordIdBytes, treeBytes, initialBytes, retainedBytes,
+        writeBytes: write.writeBytes, appendReadBytes: write.readBytes, replayWriteBytes: replay.writeBytes,
+        historyReadBytes: read.readBytes, syncs: write.syncs }
+    } finally { reopened.close() }
+  }
+  const inline = await measure('inline'), compact = await measure('reference-v1')
+  Object.assign(task.meta, { inline, compact })
+  expect(inline.full).toBe(inline.nodes)
+  expect(compact.nodes).toBe(inline.nodes)
+  expect(compact.full).toBe(items.length)
+  expect(compact.recordIdBytes).toBeLessThan(inline.recordIdBytes / 3)
+  expect(compact.treeBytes).toBeLessThan(inline.treeBytes * 0.65)
+  expect(compact.retainedBytes).toBeLessThan(inline.retainedBytes)
+  expect(compact.writeBytes).toBeLessThanOrEqual(inline.writeBytes)
+  expect(compact.syncs).toBe(inline.syncs)
 })
 
 it('keeps the original commit but withholds the new root when a sibling disappeared', async ({ onTestFinished }) => {
