@@ -1025,8 +1025,8 @@ it.each(['connection', 'backoff'] as const)('retains the original wait after a f
 it.each(['metadata', 'resumed', 'status', 'preclaim', 'stop'] as const)('rechecks the original wait after one failed first target read (%s)', async fault => {
   const h = await fixture(), id = 'first-read', saved = await h.save(id)
   const current = fault === 'resumed' ? (await h.resumeFacts()).run : saved.intent.key.expectedRun
-  const owner = h.client as unknown as { currentStoredAgentSession(id: string): Promise<AgentMuxStoredAgentSession> }
-  const reader = vi.spyOn(owner, 'currentStoredAgentSession')
+  // Inject at the durable read shared by initial selection and the subsequent independent recheck.
+  const reader = vi.spyOn(h.store, 'readMetadata')
   const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
   if (fault === 'metadata' || fault === 'resumed') reader.mockRejectedValueOnce(new Error('Current target observation unavailable'))
   else {
@@ -1055,8 +1055,8 @@ it.each(['metadata', 'resumed', 'status', 'preclaim', 'stop'] as const)('recheck
 it('does not grant an unverified successor after the first target read fails', async () => {
   const h = await fixture(), id = 'unverified-first-read', saved = await h.save(id)
   await h.resumeFacts(({ nativeBinding: _, ...next }) => next)
-  const owner = h.client as unknown as { currentStoredAgentSession(id: string): Promise<AgentMuxStoredAgentSession> }
-  const reader = vi.spyOn(owner, 'currentStoredAgentSession').mockRejectedValueOnce(new Error('Current target observation unavailable'))
+  // Inject at the durable read shared by initial selection and the subsequent independent recheck.
+  const reader = vi.spyOn(h.store, 'readMetadata').mockRejectedValueOnce(new Error('Current target observation unavailable'))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     await h.wake()

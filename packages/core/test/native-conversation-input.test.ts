@@ -234,8 +234,11 @@ async function unavailableInput(h: Awaited<ReturnType<typeof owner>>, submission
 
 it('freezes exact native input key and correlation in the original durable claim before dispatch; receipt-only retries never send', async () => {
   const h = await owner()
+  const metadata = vi.spyOn(h.store, 'readMetadata')
   await h.client.submitAgentPrompt(input('first-native'))
   await expect.poll(async () => (await h.client.inspectAgentInput({ key: key('first-native') }))?.status).toBe('admitted')
+  const beforeSend = metadata.mock.invocationCallOrder.filter(order => order < h.send.mock.invocationCallOrder[0]!).length
+  expect(beforeSend).toBeLessThanOrEqual(8)
   const first = await h.client.inspectAgentInput({ key: key('first-native') })
   expect(first).toMatchObject({ key: key('first-native'), status: 'admitted', admission: { admission: { transport: 'native', native: { outcome: 'admitted', turnId: 'original-native-turn' } } } })
   await h.client.submitAgentPrompt(input('first-native')); expect(h.send).toHaveBeenCalledTimes(1)
