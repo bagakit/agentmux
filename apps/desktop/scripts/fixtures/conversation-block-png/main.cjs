@@ -183,6 +183,10 @@ app.whenReady().then(async () => {
         assert.equal(writes[before], await run(`pngScene.source("${subject}")`), subject+' copies only the original fence contents')
       }
       const findButton = `[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Copy PNG')`
+      // sendInputEvent can return while the previous template is still ready.
+      // Bind readiness to the requested choice, independently of the pixel assertions.
+      const ready = `!!(${findButton}) && !(${findButton}).disabled`
+      const templateReady = id => `${ready} && document.querySelector("dialog input:checked")?.value === ${JSON.stringify(id)}`
       const readings = {table:'Complete',code:'printTheme',diagram:null,wide:'最后一列',long:'final_line_75'}
       for (subject of [...Object.keys(readings),'table']) {
         directPng = undefined
@@ -331,18 +335,17 @@ app.whenReady().then(async () => {
           await wait(`!document.querySelector('dialog [aria-label="Undo"]').disabled`,'shared editor must commit the mark')
           await capture('preview-annotate')
           await run(`(${button('Done')}).click()`)
-          const ready = `!!(${findButton}) && !(${findButton}).disabled`
-          await wait(ready, 'Done returns to preview')
+          await wait(templateReady('aurora'), 'Done returns to preview')
           const marked = await run('document.querySelector("dialog img").src')
           await click('dialog input[value="bloom"]')
-          await wait(ready, 'Second template ready')
+          await wait(templateReady('bloom'), 'Second template ready')
           assert.ok(await run('document.querySelector("dialog img").src!=='+JSON.stringify('data:image/png;base64,'+bytes.toString('base64'))), 'Temporary template changes the displayed PNG')
           await key('Escape',27)
           await wait('document.querySelector("dialog").innerText.includes("Aurora") && document.querySelector("dialog").innerText.includes("Keep editing")', 'Protect annotations on other templates')
           await key('Escape',27)
           await wait('!document.querySelector("dialog").innerText.includes("Keep editing")','Escape keeps annotations')
           await click('dialog input[value="aurora"]')
-          await wait(ready, 'First template ready again')
+          await wait(templateReady('aurora'), 'First template ready again')
           await capture('preview-restored')
           assert.equal(await run('document.querySelector("dialog img").src===('+JSON.stringify(marked)+')'),true,'Restore the original annotation geometry')
           await run(`(${findButton}).click()`)
@@ -357,9 +360,9 @@ app.whenReady().then(async () => {
           await wait('document.querySelector("dialog").innerText.includes("Diagram source unavailable")','Temporary render failure offers retry')
           assert.ok(await run('document.querySelector("dialog input:checked").value==="aurora" && document.querySelector("dialog img").src==='+JSON.stringify(copied.dataUrl)), 'Failed switch keeps the last usable preview')
           await run(`[...document.querySelectorAll('dialog button')].find(b=>b.textContent.trim()==='Retry preview').click()`)
-          await wait(`!(${findButton}).disabled && document.querySelector("dialog input:checked").value==="bloom"`, 'Retry the exact temporary choice')
+          await wait(templateReady('bloom'), 'Retry the exact temporary choice')
           await run(`document.querySelector('dialog input[value="orbit"]').click();document.querySelector('dialog input[value="paper"]').click()`)
-          await wait(`!(${findButton}).disabled && document.querySelector("dialog input:checked").value==="paper"`, 'Last selection wins')
+          await wait(templateReady('paper'), 'Last selection wins')
           await capture('preview-diagram')
         }
         await click('dialog [aria-label="Close preview"]')
@@ -446,12 +449,11 @@ app.whenReady().then(async () => {
                   await click('dialog .image-annotation-editor__cancel')
                   await wait(`!!(${annotate})`, 'Cancel returns to preview')
                   assert.ok(await run('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth && document.querySelector(".png-export").scrollWidth<=document.querySelector(".png-export").clientWidth'), 'All actions fit narrow preview')
-                  const ready = `!!(${findButton}) && !(${findButton}).disabled`
                   await run('document.querySelector("dialog input:checked").focus()')
                   await key('ArrowLeft',37)
                   await wait('document.querySelector("dialog input:checked").value==="bloom"','Keyboard selects the adjacent template')
                   await click('dialog input[value="orbit"]')
-                  await wait(ready, 'Temporary selection ready')
+                  await wait(templateReady('orbit'), 'Temporary selection ready')
                   assert.ok(await run('document.querySelector("dialog img").src===('+JSON.stringify('data:image/png;base64,'+styles.orbit.toString('base64'))+')'), 'Temporary template changes the displayed PNG')
                   await capture('preview-orbit-narrow')
                   await run(`(${findButton}).click()`)
@@ -467,7 +469,7 @@ app.whenReady().then(async () => {
                   win.setContentSize(1080,760)
                   await openActions()
                   await click('[role=menuitem]',3)
-                  await wait(ready, 'Reopen after temporary selection')
+                  await wait(templateReady('blueprint'), 'Reopen after temporary selection')
                   assert.ok(await run('document.querySelector("dialog input:checked").value==="blueprint"'),'Reopen starts with saved preference')
                   await capture('preview-blueprint')
                 }
