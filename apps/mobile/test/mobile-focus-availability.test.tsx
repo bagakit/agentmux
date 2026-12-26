@@ -155,7 +155,12 @@ it('retries the same original source locally and recovers confirmed Focus rows w
   expect(f.submit).not.toHaveBeenCalled(); expect(f.ensure).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
 })
 
-it.each([false, true])('opens connection details from offline Focus and resumes on the same surface (retained = %s)', async retained => {
+it.each([
+  { width: 320, retained: false, direct: true },
+  { width: 390, retained: true, direct: true },
+  { width: 1024, retained: true, direct: false },
+])('opens connection details from offline Focus and resumes on the same surface (width = $width, retained = $retained)', async ({ width, retained, direct }) => {
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width)
   const f = source(), platform = createBrowserPlatform()
   const connect = vi.fn(async () => {})
   f.client.connect = connect
@@ -170,11 +175,14 @@ it.each([false, true])('opens connection details from offline Focus and resumes 
   expect(panel.textContent).toContain(retained ? '原目录 Agent' : '恢复后自动更新目录')
   expect(panel.querySelector('[aria-label="重新读取 Focus"], [aria-label="刷新空间目录"]')).toBeNull()
   f.rpc.mockClear()
-  const details = button(panel, '连接详情')
-  await click(details)
-  await settled(() => expect(document.querySelector('.mobile-connection-state')?.textContent).toContain('正在自动重连'))
-  await click(button(document.body, '关闭面板'))
-  await settled(() => expect(document.activeElement === details).toBe(true))
+  // A wide header with retained rows offers recovery only through its directory notice.
+  if (direct) {
+    const details = button(panel, '连接详情')
+    await click(details)
+    await settled(() => expect(document.querySelector('.mobile-connection-state')?.textContent).toContain('正在自动重连'))
+    await click(button(document.body, '关闭面板'))
+    await settled(() => expect(document.activeElement === details).toBe(true))
+  } else expect(panel.querySelector('[aria-label="连接详情"]')).toBeNull()
   const notice = panel.querySelector<HTMLButtonElement>('.mobile-directory-notice')!
   await click(notice)
   const dialog = document.querySelector<HTMLElement>('.mobile-directory-issues')!
