@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { ConversationImageReference } from '../lib/conversation-image-references.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { useClientUiPlatform } from '../platform.js'
@@ -70,36 +70,78 @@ function savedSize(bytes: number) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MiB'
 }
 
+type FilePreview = { format: string; content: ReactNode }
+
+function AttachmentReader({ name, preview, onPreview, busy, save, feedback }: {
+  name: string; preview: FilePreview | null; onPreview(button: HTMLButtonElement): void
+  busy: boolean; save: ReactNode; feedback: ReactNode
+}) {
+  const platform = useClientUiPlatform()
+  const trigger = useRef<HTMLButtonElement>(null)
+  return <Dialog.Root open={!!preview} onOpenChange={next => {
+    if (next !== !!preview && trigger.current) onPreview(trigger.current)
+  }}>
+    <Dialog.Trigger asChild>
+      <button ref={trigger} type="button" disabled={busy} aria-label={'Preview ' + name}>Preview</button>
+    </Dialog.Trigger>
+    <Dialog.Portal container={platform.overlayContainer() as HTMLElement}>
+      <Dialog.Overlay className="md-conversation-image__overlay" />
+      <Dialog.Content className="md-conversation-image__lightbox conversation-file-reader" aria-describedby={undefined}
+        onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}>
+        <header className="conversation-attachment__row">
+          <ConversationFileVisual name={name} />
+          <div>
+            <Dialog.Title><bdi>{name}</bdi></Dialog.Title>
+            <small>{preview?.format}</small>
+          </div>
+          {save}
+          <Dialog.Close aria-label="Close preview"><SemanticIcon name="action.close" size={16} aria-hidden="true" /></Dialog.Close>
+        </header>
+        {feedback}
+        {preview?.content}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
 /** The host decides which bytes may be viewed or saved. A file name is a
  * label, never a filesystem path or a capability to acquire a thumbnail. */
-export function ConversationAttachment({ id, name, label, kind, className = '', preview, images,
+export function ConversationAttachment({ id, name, label, kind, className = '', preview, images, filePreview,
   previewRef, thumbnail = false, busy, error, saving = false, savedBytes, saveError, onPreview, onSave, onCancelSave, onError }: {
   id: string; name: string; label?: ReactNode; kind: 'file' | 'image' | 'audio' | 'video'
   className?: string; preview?: Blob | undefined; images?: ConversationAttachmentGallery | undefined
   previewRef?: Ref<HTMLSpanElement> | undefined; thumbnail?: boolean
+  /** Omit for download only. Null offers an explicit read. Clearing the result closes the reader. */
+  filePreview?: FilePreview | null | undefined
   busy: false | 'thumbnail' | 'original'; error?: ReactNode
   saving?: boolean; savedBytes?: number | undefined; saveError?: ReactNode; onCancelSave?: (() => void) | undefined
   onPreview(button: HTMLButtonElement): void; onSave(button: HTMLButtonElement): void; onError(): void
 }) {
   const commonFailure = typeof error === 'string' && !!error && error === saveError
+  const save = saving && onCancelSave
+        ? <button type="button" aria-label={'Cancel saving ' + name} onClick={onCancelSave}>Cancel</button>
+        : <button type="button" disabled={saving} aria-label={'Save ' + name} title={'Save ' + name}
+          onClick={event => onSave(event.currentTarget)}>
+          <SemanticIcon name="action.download" size={14} aria-hidden="true" />Save
+        </button>
+  const feedback = <>
+    {saving && <small role="status">Saving…{savedBytes !== undefined && ' ' + savedSize(savedBytes)}</small>}
+    {!saving && savedBytes !== undefined && <small role="status">Saved · {savedSize(savedBytes)}</small>}
+    {!commonFailure && saveError && <small role="alert">Could not save. {saveError}</small>}
+  </>
   return <span ref={previewRef} className={'conversation-attachment ' + className} data-kind={kind} data-thumbnail={thumbnail || undefined}>
     <span className="conversation-attachment__row">
       <ConversationFileVisual name={name} />
       <bdi title={name}>{label ?? name}</bdi>
       {kind !== 'file' && <button type="button" disabled={busy === 'original'} aria-expanded={!!preview}
         onClick={event => onPreview(event.currentTarget)}>{preview ? 'Hide ' : 'View '}{kind}</button>}
-      {saving && onCancelSave
-        ? <button type="button" aria-label={'Cancel saving ' + name} onClick={onCancelSave}>Cancel</button>
-        : <button type="button" disabled={saving} aria-label={'Save ' + name} title={'Save ' + name}
-          onClick={event => onSave(event.currentTarget)}>
-          <SemanticIcon name="action.download" size={14} aria-hidden="true" />Save
-        </button>}
+      {kind === 'file' && filePreview !== undefined && <AttachmentReader name={name} preview={filePreview}
+        onPreview={onPreview} busy={!!busy} save={save} feedback={feedback} />}
+      {save}
     </span>
     {busy && <small role="status">{busy === 'thumbnail' ? 'Loading preview…' : 'Loading original…'}</small>}
     {error && <small role="alert">{commonFailure ? 'Could not preview or save.' : 'Preview unavailable.'} {error}</small>}
-    {saving && <small role="status">Saving…{savedBytes !== undefined && ' ' + savedSize(savedBytes)}</small>}
-    {!saving && savedBytes !== undefined && <small role="status">Saved · {savedSize(savedBytes)}</small>}
-    {!commonFailure && saveError && <small role="alert">Could not save. {saveError}</small>}
+    {filePreview ? null : feedback}
     {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} thumbnail={thumbnail} onError={onError} />}
   </span>
 }

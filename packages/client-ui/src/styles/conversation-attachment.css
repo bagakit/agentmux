@@ -47,3 +47,43 @@
 .conversation-attachment[data-thumbnail] .conversation-file-visual { display: none; }
 .conversation-attachment[data-thumbnail] .conversation-attachment__row { color: var(--text-2); font-size: 11px; }
 .conversation-attachment[data-thumbnail] .conversation-attachment__row > bdi { font-weight: 400; }
+
+.conversation-file-reader {
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.conversation-file-reader > header {
+  flex: none;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+.conversation-file-reader > header > div { flex: 1 1 6rem; min-width: 0; }
+.conversation-file-reader > header h2 {
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-file-reader small { font-size: var(--fs-meta); color: var(--text-2); overflow-wrap: anywhere; }
+.conversation-file-reader > :is(small, p) { margin: var(--sp-2) var(--sp-4); }
+.conversation-file-reader [role="alert"] { color: var(--red-text); }
+.conversation-file-reader > pre {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-5);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  tab-size: 4;
+  user-select: text;
+}
+.conversation-file-reader > pre:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }

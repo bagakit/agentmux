@@ -58,7 +58,11 @@ export function preparePdfReader(signal?: AbortSignal) {
 }
 
 /** Owns the reader, never the File or its original byte source. Hidden readers release their worker. */
-export function PdfReader({ source, name, visible = true }: { source: RandomAccessSource; name: string; visible?: boolean }) {
+export function PdfReader({ source, name, visible = true, passive = false }: {
+  source: RandomAccessSource; name: string; visible?: boolean
+  /** Untrusted attachments can display pages and search text, without PDF links, forms or annotations. */
+  passive?: boolean
+}) {
   const container = useRef<HTMLDivElement>(null), pages = useRef<HTMLDivElement>(null)
   const viewer = useRef<PDFViewer | null>(null)
   const password = useRef<((value: string) => void) | null>(null)
@@ -118,6 +122,7 @@ export function PdfReader({ source, name, visible = true }: { source: RandomAcce
       const eventBus = new components.EventBus()
       const failedPages = new Set<number>()
       const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: 2, externalLinkRel: 'noopener noreferrer' })
+      if (passive) linkService.externalLinkEnabled = false
       const findController = new components.PDFFindController({ eventBus, linkService })
       let query = '', caseSensitive = false
       const updateSearch = (facts: Partial<Omit<SearchReading, 'owner'>>) => {
@@ -136,7 +141,7 @@ export function PdfReader({ source, name, visible = true }: { source: RandomAcce
       outlineNavigation.current = { owner: source, go: dest => linkService.goToDestination(dest) }
       const options = {
         container: viewport, viewer: pageContainer, eventBus, linkService, findController,
-        textLayerMode: 1, annotationMode: 1, removePageBorders: true,
+        textLayerMode: 1, annotationMode: passive ? 0 : 1, enableAutoLinking: !passive, removePageBorders: true,
         maxCanvasPixels: 16 * 1024 * 1024, maxCanvasDim: 8192, capCanvasAreaFactor: 200,
         // Supported by the runtime; it releases PDFViewer's own observer and scroll listeners.
         abortSignal: lifetime.signal
@@ -205,6 +210,11 @@ export function PdfReader({ source, name, visible = true }: { source: RandomAcce
       })
       loading.onPassword = (unlock: (value: string) => void, reason: number) => {
         if (disposed) return
+        if (passive) {
+          update({ phase: 'error', message: 'This PDF needs a password. Save the original to open it separately.' })
+          release()
+          return
+        }
         password.current = unlock
         update({ phase: 'password', message: reason === 2 ? 'The password was incorrect. Try again.' : 'Enter the password to read this PDF.' })
       }
@@ -227,7 +237,7 @@ export function PdfReader({ source, name, visible = true }: { source: RandomAcce
       release()
     })
     return release
-  }, [source, visible])
+  }, [source, visible, passive])
 
   const scale = (value: number | Exclude<ScaleMode, 'custom'>) => {
     const reader = viewer.current

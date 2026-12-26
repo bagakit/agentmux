@@ -7,6 +7,7 @@ import { api } from '../../lib/api'
 import { useWorkbenchWindowDocument } from '../../lib/workbench-document'
 import { sourceKey } from '../../lib/context-source'
 import type { Message } from './inboxPages'
+import { filePreviewKind, originalBytes, readDocument } from './MessageFiles'
 import { createImagePreviews } from './imagePreviews'
 
 type Part = Extract<ContextMessagePart, { resourceId: string }>
@@ -86,10 +87,7 @@ function verifyMedia(file: Resource, kind: Part['kind']) {
 }
 
 function blob(file: Resource, type: string) {
-  const decoded = atob(file.base64)
-  const bytes = new Uint8Array(decoded.length)
-  for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i)
-  return new Blob([bytes], { type })
+  return new Blob([originalBytes(file)], { type })
 }
 
 // Web readers without the desktop save bridge keep bounded inline downloads.
@@ -218,7 +216,7 @@ export function MessageResource({ source, sequence, part, index, children }: {
   source: ContextSource; sequence: number; part: Part; index: number; children: ReactNode
 }) {
   const scope = useContext(Media)
-  const [view, preview] = useState<{ bytes?: Blob; thumbnail?: boolean; loading?: 'thumbnail' | 'original'; error?: string }>({})
+  const [view, preview] = useState<{ bytes?: Blob; file?: ReturnType<typeof readDocument>; thumbnail?: boolean; loading?: 'thumbnail' | 'original'; error?: string }>({})
   const document = useWorkbenchWindowDocument() ?? undefined
   const [save, setSave] = useState<{ busy?: boolean; error?: string; controller?: AbortController; bytes?: number }>({})
   const [manual, takeOver] = useState(false)
@@ -226,12 +224,13 @@ export function MessageResource({ source, sequence, part, index, children }: {
   const input = { source, sequence, resourceId: part.resourceId }
   const id = identity(input)
   const name = messageAttachmentName(part)
+  const kind = part.kind === 'file' ? filePreviewKind(name) ?? 'file' : part.kind
   const reader = scope?.reader
   const previewRevision = scope?.previewRevision
   const auto = scope?.autoImages && part.kind === 'image' && !manual
   useLayoutEffect(() => reader?.onWithdraw(id, reason => {
     takeOver(true)
-    preview(current => current.loading || current.bytes ? { error: reason } : {})
+    preview(current => current.loading || current.bytes || current.file ? { error: reason } : {})
   }), [reader, id])
   useLayoutEffect(() => {
     const node = target.current
@@ -284,24 +283,29 @@ export function MessageResource({ source, sequence, part, index, children }: {
         download(data, name === part.kind ? name + '.' + (media.get(data.mimeType) ?? 'bin') : name)
         setSave({})
       } else if (button.isConnected) {
-        verifyMedia(data, part.kind)
-        preview({ bytes: blob(data, data.mimeType), thumbnail: false })
+        if (kind === 'text' || kind === 'pdf') preview({ file: readDocument(data, kind, name) })
+        else {
+          verifyMedia(data, kind)
+          preview({ bytes: blob(data, data.mimeType), thumbnail: false })
+        }
       }
     } catch (cause) {
-      if (!button.isConnected) return
+      if (!target.current?.isConnected) return
       const error = presentError(cause) || 'Could not read the attachment.'
       if (action === 'save') setSave({ error })
       else preview({ error })
     }
   }
   const image = part.kind === 'image' ? scope?.gallery(id, index, input, name) : undefined
-  return <ConversationAttachment className="hi-resource" id={image?.path ?? id} name={name} label={children} kind={part.kind}
+  return <ConversationAttachment className="hi-resource" id={image?.path ?? id} name={name} label={children}
+    kind={kind === 'text' || kind === 'pdf' ? 'file' : kind}
+    filePreview={kind === 'text' || kind === 'pdf' ? view.file ?? null : undefined}
     savedBytes={save.bytes} onCancelSave={save.controller && (() => save.controller?.abort())}
     busy={view.loading ?? false} preview={view.bytes} error={save.controller ? undefined : view.error} saving={!!save.busy} saveError={save.error}
     images={image?.images} previewRef={target} thumbnail={!!view.thumbnail}
     onPreview={button => {
       takeOver(true)
-      if (view.bytes) preview({})
+      if (view.bytes || view.file) preview({})
       else void open(button, 'preview')
     }}
     onSave={button => void open(button, 'save')}
