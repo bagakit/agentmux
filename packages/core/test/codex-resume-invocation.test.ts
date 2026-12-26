@@ -73,8 +73,9 @@ it('keeps literal prompt data after native positional arguments out of the optio
   }
 })
 
-it('applies explicit permissions only to the forwarded native options', () => {
-  const route = ['as-ops', '--mode=best-effort', '--']
+it.each([
+  { route: [] }, { route: ['as-ops', '--mode=best-effort', '--'] }, { route: ['as-ops', '--mode', 'best-effort', '--'] }
+])('applies explicit permissions only to native options after $route', ({ route }) => {
   const options = ['--model', '--yolo', '--no-alt-screen']
   const footer = ['--', '--sandbox=danger-full-access']
   const args = [...route, '--yolo', ...options, '-anever', ...footer]
@@ -84,6 +85,9 @@ it('applies explicit permissions only to the forwarded native options', () => {
   expect(withUnrestrictedLaunchArgs('codex', args)).toEqual([
     ...route, ...options, '--sandbox', 'danger-full-access', '--ask-for-approval', 'never', ...footer
   ])
+  const full = [...route, '--sandbox', 'danger-full-access', '--ask-for-approval', 'never']
+  expect(withUnrestrictedLaunchArgs('codex', [...full, '--yolo'])).toEqual(full)
+  expect(withUnrestrictedLaunchArgs('codex', full)).toEqual(full)
   expect(codexNativeReadArgs(args)).toEqual([...route, ...options,
     '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio', ...footer])
 })
