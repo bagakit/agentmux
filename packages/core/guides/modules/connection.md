@@ -43,8 +43,11 @@ When the original input offers an explicit private reply, use
 `amux connection reply --source MID --operation-id ID --text TEXT --wait-ms 3000`.
 The optional wait (1–30000 ms) observes the original private deliveries. Without it the command
 returns immediately after admission. Once every delivery ID has a confirmed receipt, no further
-check is needed. For incomplete evidence inspect the same operation. A timeout never warrants
-a new send. If a CLI explicitly rejects the wait option before submission, omit that option
+check is needed. On a lost local Unix connection the managed client can rejoin the same
+private operation once with the original caller, MID and text. The Host verifies the caller
+again. This does not repeat a platform send. For incomplete evidence inspect the same
+operation once. If unavailable, preserve the original text and ID and report uncertainty.
+A timeout never warrants a new send. If a CLI explicitly rejects the wait option before submission, omit that option
 and keep the original MID, operation ID and text. Shared mentions return immediately because publication depends on the final answer.
 Add `--mention-back` to explicitly mention the requester. In a shared group,
 use `amux connection reply --source MID --operation-id ID --mention-back`
