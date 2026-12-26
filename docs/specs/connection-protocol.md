@@ -56,6 +56,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ### 保存个人来源
 
+内部可选的 `UserContextChannel.activityScope(accountId)` 只计算已知账号的原生范围，无法确定时省略。已启用接收器产生的会话提示只有范围和会话标识。两者都匹配才可提前安排原自动检查，仍受原账号、保留设置、到期和平台限速约束。提示不经公共 RPC 输入，不传递个人消息或凭据，不改变任何采集游标。
+
 `source` 由 `adapterId, accountId, channelId` 共同定位。名称、头像和识别本人用的 `selfSenderId` 不参与授权或合并。连接器标识及[文档来源](../architecture/context/connectors/human.md#飞书文档)沿各自协议。`on-demand` 允许本人手动采集和分享指定日期的本机存档，禁止实时订阅、Hook 和代发。仅在同时支持 `history` 和 `scheduled-history` 时，本人还可开启定时检查。读端在 `context.connectors` 或带 `includeCapabilities:true` 的 `context.sources` 中用 `acceptCapabilities` 明确接收新增能力。原本支持后台历史读取的连接器保留原能力。
 
 `context.source` 必传 `source`、`enabled` 和 `retention`。省略 `displayName` 沿用原名称。启用时可用 `continuous` 开关后台检查，省略时新来源按需、已有来源保留原设置。停用关闭后台检查，保留本机历史。`metadata` 约束[同源后续写入](../architecture/context/human.md#存档身份与留存)。

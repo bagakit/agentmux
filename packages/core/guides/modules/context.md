@@ -357,6 +357,18 @@ of recent messages for edits and withdrawals. A message withdrawn between
 checks may never be seen. Existing page tokens and manual date windows
 keep their original ordering and bounds.
 
+When the original Host restarts, due sources resume from the saved cursor.
+An interrupted check leaves the last committed position intact. A rate limit
+can delay both manual and scheduled progress. Use `context sources` with
+`{"includeCheckStatus":true}` as the local user to check the last automatic
+success, current attempt, next due time and any issue.
+
+An existing enabled receiver can wake a matching automatic source sooner.
+For Lark CLI this requires a verified group event for the same brand,
+application and chat. For Slack the workspace and channel must match.
+The personal account still fetches the messages. Private chats, unmatched
+accounts and missing notifications continue to rely on scheduled checks.
+
 With full retention, supported connectors also import
 replies to known threads and cache author photos for current and saved
 messages. Photos are eligible for refresh after 15 days. Background
