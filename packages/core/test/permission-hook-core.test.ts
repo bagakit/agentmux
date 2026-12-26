@@ -9,7 +9,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
-import { agentInteractionActiveRequest, agentInteractionRequestsMatch, agentInteractionResponseUnavailableReason, agentPermissionDisplayCommand } from '../src/agent-interaction-state.js'
+import { agentInteractionActiveRequest, agentInteractionRequestsMatch, agentInteractionResponseUnavailableReason, agentPermissionDisplayCommand, agentPermissionDisplayInput } from '../src/agent-interaction-state.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { normalizeAgentInteractionRequest } from '../src/agent-session-codec.js'
 import { agentInteractionRequestDigest } from '../src/external-author.js'
@@ -39,10 +39,10 @@ async function fixture() {
     const pending = h.client.agentSession('recipient').pendingInteraction
     return [pending?.request, ...(pending?.additionalRequests ?? [])].find(request => request?.id === id)
   }
-  const open = async (id: string, description?: string) => {
+  const open = async (id: string, description?: string, extra?: Record<string, unknown>) => {
     const pending = fetch(binding.endpoint.url, { method: 'POST', headers: { authorization: `Bearer ${binding.endpoint.token}` },
       body: JSON.stringify({ receiptId: id, eventName: 'PermissionRequest', decision: true,
-        payload: { hook_event_name: 'PermissionRequest', session_id: 'native-original', turn_id: 'turn-original', tool_name: 'Bash', tool_input: { command: 'private command', description } } }) })
+        payload: { hook_event_name: 'PermissionRequest', session_id: 'native-original', turn_id: 'turn-original', tool_name: 'Bash', tool_input: { command: 'private command', description, ...extra } } }) })
     await expect.poll(() => read(id)?.kind === 'permission' && read(id)?.evidence.hookReceiptId === id).toBe(true)
     const bindings = Reflect.get(server, 'bindings') as Map<string, { tail: Promise<void> }>
     await bindings.get(binding.endpoint.token)!.tail
@@ -71,6 +71,34 @@ it.each(['claude', 'codex'] as const)('%s reads a permission description only fr
   expect(fields('PreToolUse', first)).not.toHaveProperty('permissionDescription')
   expect(fields('PermissionRequest', { ...first, tool_name: 'mcp__example__run' })).not.toHaveProperty('permissionDescription')
   expect(fields('PermissionRequest', { ...first, description: 'Previous reason', tool_input: { command: 'printf probe' } })).not.toHaveProperty('permissionDescription')
+})
+
+it('shows requested access and every other argument without changing the stored input or the native reply', async () => {
+  const h = await fixture()
+  const parameters = { cwd: 'project', environment: { mode: 'preview' }, flags: ['check'], quiet: false }
+  const description = 'Inspect the result'
+  const { pending } = await h.open('elevated', description, { sandbox_permissions: 'require_escalated', ...parameters })
+  try {
+    const request = (await h.store.readMetadata('recipient'))!.pendingInteraction!.request
+    if (request.kind !== 'permission') throw new Error('Expected the original permission request')
+    const digest = agentInteractionRequestDigest(request)
+    expect(agentPermissionDisplayInput(request)).toEqual({ command: 'private command', elevated: true, parameters })
+    expect(agentPermissionDisplayCommand(request)).toBeUndefined()
+    expect(agentInteractionRequestDigest(request)).toBe(digest)
+    expect(request.toolInput).toBe(JSON.stringify({ command: 'private command', description, sandbox_permissions: 'require_escalated', ...parameters }))
+    const unknown = { command: 'inspect', description, sandbox_permissions: 'other' }
+    expect(agentPermissionDisplayInput({ ...request, toolInput: JSON.stringify(unknown) })).toEqual({
+      command: 'inspect', elevated: false, parameters: { sandbox_permissions: 'other' }
+    })
+    for (const patch of [
+      { toolName: 'other' }, { toolDescription: 'Different request' },
+      { toolInput: JSON.stringify({ ...unknown, command: 'hidden\u202ecommand' }) },
+      { toolInput: '{"command":"first","command":"second","description":"Inspect the result"}' }
+    ]) expect(agentPermissionDisplayInput({ ...request, ...patch })).toBeUndefined()
+    await h.client.respondAgentInteraction(withInteractionOperation(h.client, h.input('elevated')))
+    expect(await (await pending).json()).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } })
+    expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await h.close() }
 })
 
 it('keeps same-turn permission descriptions with their own stored requests and out of reply identity', async () => {
