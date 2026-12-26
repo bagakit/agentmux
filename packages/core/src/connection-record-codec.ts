@@ -74,12 +74,16 @@ export function parseConnectionRecord(value: unknown): ConnectionRecord {
       ...(support.queryReactions === undefined ? {} : { queryReactions: parseQueryReactionSupport(support.queryReactions) }) } } : {}),
     ...(initial ? { initialSetup: { state: initial.state as NonNullable<ConnectionRecord['initialSetup']>['state'] } } : {}) }
 }
-export function parseConnectionReceiverObservation(value: unknown): ConnectionReceiverObservation {
-  const p = object(value, ['ref', 'state', 'reason', 'nextAttemptAt'])
+export function parseConnectionReceiverLifecycle(value: unknown): Omit<ConnectionReceiverObservation, 'ref'> {
+  const p = object(value, ['state', 'reason', 'nextAttemptAt'])
   if (!['starting', 'ready', 'recovering', 'ended'].includes(p.state as string) ||
       p.reason !== undefined && !['native-rejected', 'native-unavailable', 'sdk-ended', 'check-failed'].includes(p.reason as string) ||
       p.nextAttemptAt !== undefined && (!Number.isSafeInteger(p.nextAttemptAt) || (p.nextAttemptAt as number) < 0)) fail()
-  return { ref: identity(p.ref), state: p.state as ConnectionReceiverObservation['state'],
+  return { state: p.state as ConnectionReceiverObservation['state'],
     ...(p.reason === undefined ? {} : { reason: p.reason as NonNullable<ConnectionReceiverObservation['reason']> }),
     ...(p.nextAttemptAt === undefined ? {} : { nextAttemptAt: p.nextAttemptAt as number }) }
+}
+export function parseConnectionReceiverObservation(value: unknown): ConnectionReceiverObservation {
+  const { ref, ...lifecycle } = object(value, ['ref', 'state', 'reason', 'nextAttemptAt'])
+  return { ref: identity(ref), ...parseConnectionReceiverLifecycle(lifecycle) }
 }

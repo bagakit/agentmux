@@ -76,9 +76,14 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
     const value = (await owner.connections.inspect({ connectionId: ref.connectionId })).connection
     if (!value || !isDeepStrictEqual(value.config.application, ref.application)) report.issues.push('connection-unavailable')
     else {
+      const receiver = value.receiver
       report.connection = { enabled: value.config.enabled, revision: value.revision,
         authentication: value.observation.authentication, transport: value.observation.transport,
-        intake: value.observation.intake, delivery: value.observation.delivery }
+        intake: value.observation.intake, delivery: value.observation.delivery,
+        ...(receiver ? { receiver: { state: receiver.state,
+          ...(receiver.reason === undefined ? {} : { reason: receiver.reason }),
+          ...(receiver.nextAttemptAt === undefined ? {} : { nextAttemptAt: receiver.nextAttemptAt }) } } : {}) }
+      if (value.observation.transport.state === 'unavailable' || receiver?.state === 'ended') report.issues.push('receiver-unavailable')
       try {
         const policy = await owner.connections.service.get({ adapterId: value.config.adapterId })
         report.adapterService = { enabled: policy.enabled, revision: policy.revision }

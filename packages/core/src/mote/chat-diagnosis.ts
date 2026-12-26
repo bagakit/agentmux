@@ -6,8 +6,8 @@ import { agentPromptInputId } from '../agent-prompt-condition.js'
 import { connectionDiagnosisIntakeCodes, connectionDiagnosisSourceCodes, type ConnectionDiagnosisIntake } from '../connection-diagnosis-contract.js'
 import { parseConnectionDiagnosisWaiting } from '../connection-diagnosis-codec.js'
 import { readAgentPromptPreparationWait, type AgentPromptPreparationWaitReason } from '../prompt-preparation.js'
-import { parseConnectionObservation } from '../connection-record-codec.js'
-import { sameConnectionApplication, type ConnectionObservation } from '../connections-contract.js'
+import { parseConnectionObservation, parseConnectionReceiverLifecycle } from '../connection-record-codec.js'
+import { sameConnectionApplication, type ConnectionObservation, type ConnectionReceiverObservation } from '../connections-contract.js'
 import type { ConnectionIngressMessage } from '../ingress-contract.js'
 import { parseConnectionActor } from '../room-binding-codec.js'
 import { AgentMuxError } from '../errors.js'
@@ -108,7 +108,7 @@ export function moteChatPreparationReason(receipt: AgentInputSubmissionReceipt):
   return observed && observed.agentSessionId === receipt.key.agentSessionId && observed.runId === receipt.key.expectedRun.runId &&
     observed.operationId === agentPromptInputId(receipt.key) ? observed.reason : null
 }
-export const moteChatDiagnosisIssues = ['configuration-unavailable', 'target-changed', 'service-unavailable', 'connection-unavailable', 'intake-unavailable', 'group-intake-unavailable'] as const
+export const moteChatDiagnosisIssues = ['configuration-unavailable', 'target-changed', 'service-unavailable', 'connection-unavailable', 'receiver-unavailable', 'intake-unavailable', 'group-intake-unavailable'] as const
 /** One generation's publication window, never a causal reply to an individual intake. */
 export type MoteChatDiagnosisPublication = {
   generationKey: string
@@ -135,7 +135,10 @@ export type MoteChatDiagnosis = {
   readiness: { state: 'ready' | 'unavailable' | 'not-configured'; code: MoteChatDiagnosisCode | null }
   service: { enabled: boolean; revision: number } | null
   adapterService: { enabled: boolean; revision: number } | null
-  connection: ({ enabled: boolean; revision: number } & ConnectionObservation) | null
+  connection: ({ enabled: boolean; revision: number
+    /** Only the current receiver's public lifecycle. Its recovery reference stays with the connection owner. */
+    receiver?: Pick<ConnectionReceiverObservation, 'state' | 'reason' | 'nextAttemptAt'>
+  } & ConnectionObservation) | null
   incoming: { rows: MoteChatDiagnosisIntake[]; more: boolean } | null
   /** Management-only window on the selected bot's original intake, independent of Mote group ownership. */
   unroutedGroupMessages?: { count: number; more: boolean }
@@ -208,10 +211,12 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
   if (readiness.state !== 'unavailable' && readiness.code !== null) fail()
   const service = (value: unknown) => { const s = fields(value, ['enabled', 'revision']); return { enabled: bool(s.enabled), revision: count(s.revision, 0) } }
   const connection = nullable(p.connection, value => {
-    const c = fields(value, ['enabled', 'revision', 'authentication', 'transport', 'intake', 'delivery'])
-    let observation: ConnectionObservation
-    try { observation = parseConnectionObservation({ authentication: c.authentication, transport: c.transport, intake: c.intake, delivery: c.delivery }) } catch { return fail() }
-    return { enabled: bool(c.enabled), revision: count(c.revision, 1), ...observation }
+    const c = rpcRecord(value, ['enabled', 'revision', 'authentication', 'transport', 'intake', 'delivery', 'receiver'], 'CONTROL_PROTOCOL_ERROR')
+    try {
+      return { enabled: bool(c.enabled), revision: count(c.revision, 1),
+        ...parseConnectionObservation({ authentication: c.authentication, transport: c.transport, intake: c.intake, delivery: c.delivery }),
+        ...(c.receiver === undefined ? {} : { receiver: parseConnectionReceiverLifecycle(c.receiver) }) }
+    } catch { return fail() }
   })
   const incoming = nullable(p.incoming, value => {
     const page = fields(value, ['rows', 'more'])
