@@ -69,6 +69,27 @@ app.whenReady().then(async () => {
       await read('window.channelSettingsProof.theme("dark")')
       await until('innerWidth===1380')
       await capture('platform-dark-wide')
+      await click(pane() + ' [data-connection="feishu-complete"] .connector-record__open')
+      await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata summary') + ')')
+      await click(pane() + ' .channel-metadata summary')
+      await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata__retry') + ')')
+      await capture('member-denied-wide')
+      win.setContentSize(520, 980)
+      await read('window.channelSettingsProof.theme("light")')
+      await until('innerWidth===520')
+      await read('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata') + ').scrollIntoView({block:"end"})')
+      await capture('member-denied-narrow')
+      const recheck = await read('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata__actions button') + ').getBoundingClientRect().toJSON()')
+      await click(action('Recheck'))
+      await until('document.querySelector(' + JSON.stringify(pane() + ' .channel-metadata') + ')?.innerText.includes("沈安")')
+      await capture('member-recovered-narrow')
+      const target = await read(`(() => {
+        const button = document.elementFromPoint(${recheck.x + recheck.width / 2}, ${recheck.y + recheck.height / 2})?.closest('button')
+        return { member: button?.closest('li')?.innerText, action: button?.innerText }
+      })()`)
+      assert.match(target.member ?? '', /ou_example_member_8ac541/, 'A second click must not hit another person')
+      assert.equal(target.action, 'Refresh', 'A second click must not clear the recovered profile')
+      result.recheckTarget = target
       result.facts = await read('window.channelSettingsProof.facts()')
       assert.equal(result.facts.calls.some(call => call.method === 'forbidden-write'), false)
       result.passed = true

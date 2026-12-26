@@ -117,7 +117,7 @@ it('failed and foreign native observations retain confirmed identity without blo
   response = profileResponse('Wrong person', 'foreign-user')
   await submit(f, 'foreign-lookup')
   await vi.waitFor(() => expect(profileRequests(f)).toHaveLength(3))
-  await vi.waitFor(() => expect(f.host().readChannelActor(feishuConfig.connectionId, actor).reason).toBe('source-unconfirmed'))
+  await vi.waitFor(() => expect(f.host().readChannelActor(feishuConfig.connectionId, actor).reason).toBe('identity-mismatch'))
   expect(f.host().readChannelActor(feishuConfig.connectionId, actor).profile?.name).toBe('Native human')
   response = profileResponse('Recovered human')
   await submit(f, 'recovered')

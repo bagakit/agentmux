@@ -81,6 +81,8 @@ beforeEach(async context => {
   })
   vi.spyOn(api.connections, 'onMetadataChanged').mockImplementation((...args) => bridge.api.connections.onMetadataChanged(...args))
   await f.submit('ui-profile')
+  // Profile lookup and input delivery run independently after durable ACK.
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce(), { timeout: 5000 })
   await vi.waitFor(async () => expect((await f.get()).entry.observation.profile?.name).toBe('Original native person'))
   await desktopConversationReadBridge(f, cleanup, () => [...f.coreClients(), { hostId: 'other-host', client: f.client }])
   vi.spyOn(api.sessions, 'inputMailbox').mockImplementation(async (reference, input = {}) => {
@@ -285,7 +287,7 @@ it('connector speech from the native SDK uses the original profile through the m
   expect(originalEvent?.author).toEqual(external.author)
   expect(originalRecord!.querySelector('.log-turn__body')).not.toBeNull()
   expect(originalRecord!.dataset.messageBubble).toBe('true')
-  expect(originalRecord!.querySelector('.conversation-channel-origin')?.textContent).toMatch(/Feishu|open\.feishu\.cn/u)
+  expect(originalRecord!.querySelector('.conversation-channel-origin [role="img"]')?.getAttribute('aria-label')).toMatch(/Feishu|open\.feishu\.cn/u)
   expect(originalRecord!.textContent).not.toContain('来源未核对')
   await vi.waitFor(() => { expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__who')?.textContent).toBe('Original native person'); expect(dom.container.querySelector('[data-group-name]')?.textContent).toBe('Original native group') })
   expect(originalRecord!.querySelector('.conversation-person__face img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
@@ -340,7 +342,8 @@ it('connector speech from an unverified native record keeps its text and origina
   expect(card.querySelector('.conversation-person')?.textContent).toContain('Original native person')
   expect(card.querySelector('.conversation-channel-avatar')?.textContent).toBe('O')
   expect(card.querySelector('img')).toBeNull()
-  expect(card.querySelector('.conversation-channel-origin')?.textContent).toBe('open.feishu.cn来源未核对')
+  expect(card.querySelector('.conversation-channel-origin [role="img"]')?.getAttribute('aria-label')).toBe('open.feishu.cn')
+  expect(card.querySelector('.conversation-channel-origin')?.textContent).toBe('来源未核对')
   expect(card.querySelector('.log-turn__body')?.textContent?.trim()).toBe(body)
   expect(card.querySelector('button.conversation-person')).toBeNull()
   expect(describe).not.toHaveBeenCalled()
@@ -459,6 +462,10 @@ it('Terminal Mailbox reads its visible original authors and the Desktop history 
   const persisted = (await f.client.sessionTimeline(session.id)).items.find(item => item.id === record.id)!
   expect(persisted.authorExternal).toEqual(originalCaptured.authorExternal); expect(persisted.content).toBe(record.content)
   await dom.render(frame(false))
+  // Hiding the last reader releases its watch. Witness publication independently.
+  let ready = false
+  cleanup.push(api.connections.onMetadataChanged(() => {}, state => { ready = state === 'ready' }, await api.connections.hostingTarget()))
+  await vi.waitFor(() => expect(ready).toBe(true))
   const hidden = actorReads().length, changed = metadataChanges
   await f.sdk.call('connection.metadata.refresh', { connectionId: f.config.connectionId, expectedConnectionRevision: 1, subject: actorSubject })
   await vi.waitFor(() => expect(metadataChanges).toBeGreaterThan(changed))
@@ -868,3 +875,26 @@ it('a second native Gateway adapter supplies the same original Inputs person, co
   expect(exactReads.filter(call => call.input.subject.kind === 'conversation').length).toBeLessThanOrEqual(2)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 30_000)
+
+it('Settings explains a confirmed directory denial without automatic retries and rechecks the same ID after a scope change', async () => {
+  const connectionId = f.config.connectionId
+  const connection = (await f.sdk.call('connection.inspect', { connectionId })).connection!
+  const input = { connectionId, expectedConnectionRevision: connection.revision, subject: actorSubject }
+  await f.sdk.call('connection.metadata.clear', { ...input, expectedCacheRevision: (await f.get()).entry.cacheRevision })
+  const request = f.transport.request.getMockImplementation()!
+  f.transport.request.mockImplementation(async options => options.url?.includes('/contact/v3/users/')
+    ? { code: 41050, msg: 'Native error with private information' } : request(options))
+  await f.sdk.call('connection.metadata.refresh', input)
+  await dom.render(<ChannelMetadataPanel connection={connection} active />)
+  const panel = dom.container.querySelector('details')!
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')) })
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Outside this bot’s directory access'))
+  expect(dom.container.textContent).not.toContain('Native error')
+  const checks = () => calls.filter(call => call.method === 'connection.metadata.refresh').map(call => call.input)
+  expect(checks()).toEqual([])
+  f.transport.request.mockImplementation(request)
+  await click('Recheck')
+  await vi.waitFor(() => expect(dom.container.querySelector('.connector-entity__name')?.textContent).toBe('Original native person'))
+  expect(dom.container.textContent).not.toContain('directory access')
+  expect(checks()).toEqual([input])
+})

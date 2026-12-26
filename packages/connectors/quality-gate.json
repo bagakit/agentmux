@@ -45,7 +45,8 @@
     "slack-context-reactions": "packages/connectors/test/slack-context-reactions.test.ts",
     "recorded-image-publication-consumer": "packages/connectors/test/recorded-image-publication-consumer.test.ts",
     "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts",
-    "mote-reply-wait": "packages/connectors/test/mote-reply-wait.integration.test.ts"
+    "mote-reply-wait": "packages/connectors/test/mote-reply-wait.integration.test.ts",
+    "channel-metadata-lookup": "packages/connectors/test/channel-metadata-consumer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -78,7 +79,8 @@
       "slack-context-reactions",
       "bot-identity-read",
       "independent-identity-sources",
-      "mote-reply-wait"
+      "mote-reply-wait",
+      "channel-metadata-lookup"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -88,13 +90,14 @@
       "publication-decision-growth",
       "publication-media-storage",
       "publication-media-recovery",
-      "recorded-image-publication-consumer"
+      "recorded-image-publication-consumer",
+      "channel-metadata-lookup"
     ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "09e8d16464a13f6ba06270845cdb2c67f901bf49194d1f9869df1d6095ca0ae2",
+  "revision": "d4ff754894d2748ef48f4c509f84621fc079bc03699861390b8a1c0f97a2670f",
   "benchmarks": {
     "independent-identity-sources": {
       "config": "packages/connectors/test/vitest.connection-api.config.mts",

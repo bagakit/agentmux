@@ -704,7 +704,8 @@
     "bot-identity-read": "packages/connectors/test/connection-profile-public-consumer.test.ts",
     "channel-query-cost": "packages/core/test/channel-query-cost.test.ts",
     "response-timing-wire": "packages/core/test/turn-timing-cli.test.ts",
-    "creator-main-intake": "packages/connectors/test/mote-creator-main.integration.test.ts"
+    "creator-main-intake": "packages/connectors/test/mote-creator-main.integration.test.ts",
+    "channel-profile-retry": "packages/core/test/channel-profile.test.ts"
   },
   "coverage": {
     "performance": [
@@ -845,7 +846,8 @@
       "bot-identity-read",
       "channel-query-cost",
       "response-timing-wire",
-      "creator-main-intake"
+      "creator-main-intake",
+      "channel-profile-retry"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -1050,5 +1052,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "f265f953d0bef018d962ce6dc99652d9ebe4a86b0ec9ca67292f1bf528855b7c"
+  "revision": "75384155b5147d2a3d94b2b5827c5ef77b6034832918eb39d17ba0c8de5ee11e"
 }

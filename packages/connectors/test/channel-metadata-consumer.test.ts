@@ -89,16 +89,94 @@ it('native group rename refreshes only its original display cache and notifies; 
 
 it('compiled command and module discovery describe local reads, exact refresh/clear and preserved healthy input', async () => {
   const f = await fixture(), outputs: string[] = []
-  for (const args of [['--help'], ['connection', 'metadata', '--help'], ['connection', 'metadata', 'clear', '--help'], ['connection', '--skill']]) {
+  for (const args of [['--help'], ['--help', '--full', 'connection', 'metadata'], ['--help', '--full', 'connection', 'metadata', 'clear'], ['connection', '--skill']]) {
     const result = await runCompiledObjectCli(args, objectCliEnvironment(f.root))
     expect(result.code, result.stderr).toBe(0); outputs.push(result.stdout)
   }
   expect(outputs[0]).toContain('connection')
   expect(outputs[1]).toContain('connection metadata get --input FILE|-')
   expect(outputs[1]).toContain('no network request')
-  expect(outputs[2]).toContain('expectedConnectionRevision and expectedCacheRevision')
+  expect(outputs[2]).toContain('expectedConnectionRevision')
+  expect(outputs[2]).toContain('expectedCacheRevision')
   expect(outputs[2]).toContain('unknown-effect resources')
   expect(outputs[3]).toContain('No cache result authorizes input, answers, permissions or sharing')
   expect(outputs[3]).toContain('query failure does not stop authenticated intake')
   expect(f.requests()).toHaveLength(0)
 })
+
+it('scopes native failures to the requested person and preserves the last confirmed profile through public reads', async () => {
+  const f = await fixture(), request = f.transport.request.getMockImplementation()!
+  const input = { connectionId: f.config.connectionId, expectedConnectionRevision: 1, subject: actorSubject }
+  const confirmed = await f.sdk.call('connection.metadata.refresh', input)
+  const denied = { code: 41050, msg: 'private-platform-message' }
+  const reject = (status: number) => { throw Object.assign(Error('private-response'), { response: { status, data: denied } }) }
+  for (const [response, reason] of [
+    [() => reject(400), 'access-denied'], [() => denied, 'access-denied'],
+    [() => reject(429), 'rate-limited'], [() => reject(500), 'source-unconfirmed'],
+    [() => { throw Object.assign(Error('private-response'), { code: 'ETIMEDOUT' }) }, 'timed-out'],
+    [() => ({ code: 0, data: { user: { open_id: 'other', name: 'Foreign person' } } }), 'identity-mismatch'],
+    [() => ({ code: 0, data: { user: { open_id: actor.userId } } }), 'not-visible']
+  ] as const) {
+    f.transport.request.mockImplementation(async options => options.url?.includes('/contact/v3/users/') ? response() : request(options))
+    const refreshed = await f.sdk.call('connection.metadata.refresh', input)
+    expect(refreshed.entry.observation).toMatchObject({ state: 'unavailable', reason, freshness: 'stale', profile: confirmed.entry.observation.profile })
+    expect((await f.get()).entry).toEqual(refreshed.entry)
+    expect(JSON.stringify(refreshed)).not.toMatch(/private-|Foreign person/)
+  }
+}, 20_000)
+
+it('shares one native read across acknowledged input and Settings, defers repeated denial and lets a manual check recover', async () => {
+  const f = await fixture(), request = f.transport.request.getMockImplementation()!
+  const input = { connectionId: f.config.connectionId, expectedConnectionRevision: 1, subject: actorSubject }
+  const gate = Promise.withResolvers<void>()
+  const contacts = () => f.requests().filter(([q]) => q.url?.includes('/contact/v3/users/')).length
+  f.transport.request.mockImplementation(async options => {
+    if (!options.url?.includes('/contact/v3/users/')) return request(options)
+    await gate.promise
+    throw Object.assign(Error('private'), { response: { status: 400, data: { code: 41050 } } })
+  })
+  await f.submit('denied')
+  await vi.waitFor(() => expect(contacts()).toBe(1))
+  const readers = f.services.connections.metadata!
+  const cancel = new AbortController()
+  const cancelled = readers.refresh(input, { actor: { kind: 'user', id: 'fixture' }, signal: cancel.signal })
+  const joined = readers.refresh(input)
+  await f.submit('overlap')
+  cancel.abort()
+  try { await expect(cancelled).rejects.toThrow() } finally { gate.resolve() }
+  const result = await joined
+  expect(result.entry.observation).toMatchObject({ state: 'unavailable', reason: 'access-denied', profile: null })
+  expect(contacts()).toBe(1)
+  expect(f.changes.filter(change => change.subject.kind === 'actor')).toHaveLength(1)
+  await f.submit('during-cooldown')
+  expect(f.transport.ack()).toEqual([{ code: 200 }, { code: 200 }, { code: 200 }])
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalled())
+  expect((await f.cli(['get', '--input', '-'], { connectionId: f.config.connectionId, subject: actorSubject })).entry).toEqual(result.entry)
+  expect(contacts()).toBe(1)
+  f.transport.request.mockImplementation(request)
+  const recovered = await f.sdk.call('connection.metadata.refresh', input)
+  expect(recovered.entry.observation).toMatchObject({ state: 'observed', profile: { name: 'Original native person' } })
+  expect(contacts()).toBe(2)
+}, 20_000)
+
+it('rejects the old revision and fences its native write when the same bot is reconfigured mid-lookup', async () => {
+  const f = await fixture(), request = f.transport.request.getMockImplementation()!
+  const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
+  const connectionId = f.config.connectionId
+  f.transport.request.mockImplementation(async options => {
+    if (!options.url?.includes('/contact/v3/users/')) return request(options)
+    started.resolve()
+    await gate.promise
+    return { code: 0, data: { user: { open_id: actor.userId, name: 'Obsolete response' } } }
+  })
+  const old = f.services.connections.metadata!.refresh({ connectionId, expectedConnectionRevision: 1, subject: actorSubject })
+  await started.promise
+  try {
+    await f.sdk.call('connection.configure', { operationId: 'rename-pending', expectedRevision: 1, connection: { ...f.config, label: 'Changed' } })
+  } finally { gate.resolve() }
+  await expect(old).rejects.toMatchObject({ code: 'CONNECTION_REVISION_CONFLICT' })
+  expect((await f.get()).entry.cacheRevision).toBeNull()
+  f.transport.request.mockImplementation(request)
+  const fresh = await f.sdk.call('connection.metadata.refresh', { connectionId, expectedConnectionRevision: 2, subject: actorSubject })
+  expect(fresh.entry.observation.profile?.name).toBe('Original native person')
+}, 20_000)
