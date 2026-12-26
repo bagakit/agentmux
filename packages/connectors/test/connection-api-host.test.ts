@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxError } from '@agentmux/core'
 import { ConnectionHost } from '../src/connection-host.js'
 import { ConnectionApiHost } from '../src/connection-api.js'
 import type { ConnectionApiAdapter } from '../src/connection-api-adapter.js'
@@ -99,19 +100,114 @@ it('isolates discovery failures per binding and source without weakening actor c
   const mainCandidates = vi.fn(() => ({ spaceIds: [], incomplete: false }))
   const broken = { ...binding, bindingId: 'broken', connectionId: 'unreadable' }
   const read = f.connections.readConfiguration.bind(f.connections)
-  vi.spyOn(f.connections, 'readConfiguration').mockImplementation(id => {
+  const lookup = vi.spyOn(f.connections, 'readConfiguration').mockImplementation(id => {
     if (id === broken.connectionId) throw Error('one unavailable configuration')
     return read(id)
   })
   const api = new ConnectionApiHost(f.connections, {
-    sources: [() => [broken.bindingId, binding.bindingId]],
-    current: id => id === broken.bindingId ? broken : binding,
+    sources: [() => [broken.bindingId, 'also-broken', binding.bindingId]],
+    current: id => id === binding.bindingId ? binding : { ...broken, bindingId: id },
     main: { mainCandidates, withMainBot: async () => { throw Error('no Main') } }
   })
   expect(await api.identities(input, actor)).toMatchObject({ identities: [{ bindingId: binding.bindingId }], bindingsUnconfirmed: true })
+  expect(lookup.mock.calls.map(([id]) => id)).toEqual([broken.connectionId, binding.connectionId])
   expect(mainCandidates).toHaveBeenCalledTimes(1)
   mainCandidates.mockImplementationOnce(() => { throw Error('index unavailable') })
   expect(await api.identities(input, actor)).toMatchObject({ identities: [{ bindingId: binding.bindingId }], mainUnconfirmed: true })
   await expect(api.identities(input, { ...actor, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
   expect(f.resolve).not.toHaveBeenCalled()
+})
+
+it.for([1, 64])('reads one configuration for %i independently owned bindings per discovery', async (bindingCount, { task }) => {
+  const f = await fixture(), ids = Array.from({ length: bindingCount }, (_, i) => 'room-' + i)
+  const current = vi.fn((bindingId: string): RoomBinding => ({ ...binding, bindingId, externalConversationId: bindingId }))
+  const api = new ConnectionApiHost(f.connections, { sources: [() => ids, () => [...ids].reverse()], current })
+  const original = f.connections.readConfiguration(binding.connectionId)!.config
+  const lookup = vi.spyOn(f.connections, 'readConfiguration')
+  const result = await api.identities({ agentSessionId: 'self' }, actor)
+  expect(result.identities.map(identity => identity.bindingId)).toEqual(ids)
+  expect(current).toHaveBeenCalledTimes(bindingCount)
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(binding.connectionId)
+  Object.assign(task.meta, { benchmark: { ['bindings-' + bindingCount]: { bindingCount,
+    currentReads: current.mock.calls.length, configReads: lookup.mock.calls.length, identityCount: result.identities.length } } })
+  await f.connections.configure({ operationId: 'rename', expectedRevision: 1, connection: { ...original, label: 'Renamed' } })
+  lookup.mockClear()
+  const next = await api.identities({ agentSessionId: 'self' }, actor)
+  expect(next.identities.map(i => [i.connectionRevision, i.label])).toEqual(ids.map(() => [2, 'Renamed']))
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(f.resolve).not.toHaveBeenCalled()
+})
+
+it('checks distinct Main roles concurrently under their own locks and returns original candidate order', async ({ task }) => {
+  let release!: () => void
+  const f = await fixture(), hold = new Promise<void>(resolve => { release = resolve })
+  const spaceIds = ['slow', 'ready', 'ready', 'unavailable', 'empty', 'later'], starts: string[] = [], reads: string[] = []
+  let active = 0, peakReaders = 0
+  const api = new ConnectionApiHost(f.connections, { sources: [], current: () => null, main: {
+    mainCandidates: () => ({ spaceIds, incomplete: false }),
+    withMainBot: async (space, context, work) => {
+      starts.push(space)
+      peakReaders = Math.max(peakReaders, ++active)
+      let locked = true
+      try {
+        if (space === 'slow') await hold
+        await Promise.resolve()
+        if (space === 'unavailable') throw Error('one role unavailable')
+        return work(() => {
+          if (!locked || context.session?.agentSessionId !== 'self') throw Error('role read outside original scope')
+          reads.push(space)
+          if (space === 'empty') return null
+          return { ...request.identity, bindingId: 'main-' + space, moteSpaceId: space, label: space,
+            application: binding.application, executionHostId: 'local', agentSessionId: 'self', adapterId: 'native-chat', api: f.adapter.description }
+        })
+      } finally { locked = false; active-- }
+    }
+  } })
+  const work = api.identities({ agentSessionId: 'self' }, actor)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const beforeRelease = [...reads]
+  release()
+  const result = await work
+  expect(beforeRelease).toEqual(['ready', 'empty', 'later'])
+  expect(starts).toEqual([...new Set(spaceIds)])
+  expect(peakReaders).toBe(2)
+  expect(result.identities.map(i => i.moteSpaceId)).toEqual(['slow', 'ready', 'later'])
+  expect(result.mainUnconfirmed).toBe(true)
+  Object.assign(task.meta, { benchmark: { 'main-candidates': { candidateCount: spaceIds.length,
+    uniqueTargets: new Set(spaceIds).size, roleReads: starts.length, peakReaders, identityCount: result.identities.length } } })
+})
+
+it.each(['denied', 'cancelled'])('stops queued Main reads and rejects late role results when %s', async mode => {
+  let release!: () => void
+  const f = await fixture(), hold = new Promise<void>(resolve => { release = resolve }), controller = new AbortController()
+  const started: string[] = [], reads = vi.fn(() => null)
+  const problem = mode === 'denied' ? new AgentMuxError('authority revoked', 'CONTROL_PERMISSION_DENIED') : new DOMException('cancelled', 'AbortError')
+  const api = new ConnectionApiHost(f.connections, { sources: [], current: () => null, main: {
+    mainCandidates: () => ({ spaceIds: ['blocked', 'stop', 'never'], incomplete: false }),
+    withMainBot: async (space, _, work) => {
+      started.push(space)
+      if (space === 'stop') {
+        if (mode === 'denied') throw problem
+        controller.abort(problem)
+      }
+      await hold
+      return work(reads)
+    }
+  } })
+  const result = api.identities({ agentSessionId: 'self' }, { ...actor, signal: controller.signal })
+  const settled = result.then(() => 'unexpected success', error => error)
+  try {
+    expect(await Promise.race([settled, new Promise(resolve => setImmediate(() => resolve('still waiting')))])).toBe(problem)
+  } finally { release(); await settled }
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(started).toEqual(['blocked', 'stop'])
+  expect(reads).not.toHaveBeenCalled()
+})
+
+it('rechecks the caller before returning even after independent Main observations', async () => {
+  const f = await fixture(), problem = new AgentMuxError('revoked', 'CONTROL_PERMISSION_DENIED')
+  const assertCurrent = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(problem)
+  const api = new ConnectionApiHost(f.connections, { sources: [() => [binding.bindingId]], current: () => binding,
+    main: { mainCandidates: () => ({ spaceIds: ['other'], incomplete: true }), withMainBot: async (_, __, work) => work(() => null) } })
+  await expect(api.identities({ agentSessionId: 'self' }, { ...actor, assertCurrent })).rejects.toBe(problem)
 })
