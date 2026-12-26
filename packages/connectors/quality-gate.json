@@ -100,7 +100,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ca60b89fbfbd0fc4e13ef6fc46b7b5d933e2bae1061d17dee49299ee58d78b7f",
+  "revision": "0f4ce08ab3f8682b7631a3b815bd0d856dea73af16ab93cf795f2c599edd83c6",
   "benchmarks": {
     "independent-identity-sources": {
       "config": "packages/connectors/test/vitest.connection-api.config.mts",
@@ -152,7 +152,7 @@
     "main-reply-isolation": {
       "config": "packages/connectors/test/vitest.mote-creator-main.config.mts",
       "scenario": "Receive a signed creator message on an existing primary Main with a configured fallback, through Host target resolution, Core planning and one kernel input.",
-      "invariant": "Never refresh launch candidates or load the whole graph. Bound reads before first submission and recheck the original role, audience and Runtime.",
+      "invariant": "Never refresh launch candidates or load the whole graph. Bound Session and document reads before submission and durable metadata reads through kernel input. Recheck the original role, audience, Runtime and dispatch target.",
       "adversary": "Remove launch preferences on a cold route, replace the role before admission, or start concurrent inputs with a missing first choice.",
       "samples": {
         "active-main": [
@@ -161,6 +161,7 @@
           "point",
           "file",
           "session",
+          "metadataReads",
           "inputs"
         ]
       }

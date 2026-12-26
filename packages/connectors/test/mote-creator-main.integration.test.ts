@@ -29,6 +29,7 @@ async function setLaunchPreference(directory: string, choice: 'none' | 'with-fal
 it('bounds creator intake through first Core submission for an active Main', async ({ task }) => {
   const f = await fixture()
   await setLaunchPreference(f.topic.physicalDirectoryPath!, 'with-fallback')
+  const metadata = vi.spyOn(f.store, 'readMetadata')
   const probes = {
     graph: vi.spyOn(f.spatial, 'read'),
     point: vi.spyOn(f.spatial, 'readSpaceZone'),
@@ -42,15 +43,17 @@ it('bounds creator intake through first Core submission for an active Main', asy
   const start = f.submission.mock.invocationCallOrder[0]!
   const counts = Object.fromEntries(Object.entries(probes).map(([key, spy]) =>
     [key, spy.mock.invocationCallOrder.filter(index => index < start).length]))
-  expect(counts.session).toBeLessThanOrEqual(3)
+  expect(counts.session).toBe(2)
   expect(counts.graph).toBe(0)
-  expect(counts.file).toBeLessThanOrEqual(4)
-  expect(counts.point).toBeLessThanOrEqual(9)
+  expect(counts.file).toBeLessThanOrEqual(2)
+  expect(counts.point).toBeLessThanOrEqual(7)
   expect(counts.executors).toBe(0)
   expect(record.input?.agentSessionId).toBe('original-main')
   expect(f.submission).toHaveBeenCalledOnce()
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
-  Object.assign(task.meta, { benchmark: { 'active-main': { ...counts, inputs: f.inner.kernel.input.mock.calls.length } } })
+  const metadataReads = metadata.mock.invocationCallOrder.filter(index => index < f.inner.kernel.input.mock.invocationCallOrder[0]!).length
+  expect(metadataReads).toBeLessThanOrEqual(9)
+  Object.assign(task.meta, { benchmark: { 'active-main': { ...counts, metadataReads, inputs: f.inner.kernel.input.mock.calls.length } } })
 })
 
 it('delivers the authenticated creator to the original logical Main once and keeps Main internal', async () => {
