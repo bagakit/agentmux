@@ -14,6 +14,7 @@ import { createPublicationConversationPort, PublicationHost, type ConnectionAdap
 import { rpcOwnerFixture } from '../../../core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../core/test/helpers/object-cli-rpc.js'
 import { createConnectionServices } from '../../src/connection-services.js'
+import { createHostMoteChat } from '@agentmux/host/mote-chat'
 import { ScratchTopics, createMoteChatResources, readMoteResourceConfiguration } from '@agentmux/host/mote-resources'
 import { createMoteChatAgents as createHostMoteChatAgents } from '@agentmux/host/mote-chat-agents'
 import { createHostMoteMembership } from '@agentmux/host/mote-membership'
@@ -186,7 +187,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
   let executionEndpoint: { transport: 'unix'; path: string } | undefined
   let hostingOwnerInstanceId = execution === 'remote' ? 'fixture-hosting-owner' : 'fixture-instance'
   let hosting = original, hostingRuntime: AgentMuxHostedRuntimeService | undefined
-  const mainFiles = mainMode ? new FileReadOwner({ catalog: async () => { const state = await spatial.read(); return state ? spatialCatalog(state.graph) : null },
+  const mainFiles = mainMode ? new FileReadOwner({ exactZone: (zoneId, spaceId) => spatial.readSpaceZone(zoneId, spaceId), catalog: async () => { const state = await spatial.read(); return state ? spatialCatalog(state.graph) : null },
     workspace: id => id === workspace.id ? workspace : undefined, files: new OrdinaryWorkspaceFiles(), topicForDirectory: (resource, path) => topics.readForDirectory(resource, path) }) : undefined
   const main = mainFiles ? createHostMoteMainReader({ configurationPath, spatial, files: mainFiles }) : undefined
   const dialogue = main ? createHostMoteDialogue({ main, spatial, store: new MoteDialogueStore(join(original.root, 'dialogue.sqlite')), clientForHost: () => executionReader ?? client }) : undefined
@@ -280,7 +281,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
       ? { runtimeId: 'fixture-hosting-runtime', ownerInstanceId: hostingOwnerInstanceId } : { runtimeId: 'fixture-original-core', ownerInstanceId: hostingOwnerInstanceId } } as core.AgentMuxHeadlessRuntime
     if (mainMode) {
       connectionOwner = createHostConnectionOwner({ directory: join(original.root, 'connectors'), adapters: [adapter], spatial, moteConfigurationPath: configurationPath, moteMain: () => main, clients: otherClients,
-        moteChat: { agents, assertTarget: desktopAgents.assertTarget, assertReady: desktopAgents.assertReady, member: createHostMoteMembership(spatial) } })
+        moteChat: { agents, assertTarget: createHostMoteChat({ configurationPath, spatial, runtime: () => headless }).assertTarget, assertReady: desktopAgents.assertReady, member: createHostMoteMembership(spatial) } })
       await connectionOwner.start(headless)
       services = await connectionOwner.services()
     } else services = await createConnectionServices({ directory: join(original.root, 'connectors'), adapters: [adapter],
@@ -345,7 +346,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     const parts = typeof text === 'string' ? [text] : text
     await appendFile(source.transcriptPath, nativeProvider === 'grok' ? [grokChunk(source.sessionId, parts.join('\n'), id), grokDone(source.sessionId, id)].map(row => JSON.stringify(row)).join('\n') + '\n' : JSON.stringify({ sessionId: source.sessionId, uuid: id, type: 'assistant', message: { role: 'assistant', content: parts.map(part => ({ type: 'text', text: part })) } }) + '\n')
   }
-  return { ...original, otherClients, shareMain, setExecutionReplyRoute(enabled: boolean) { executionReplyRoute = enabled }, coldExecutionOwnerObservation() {
+  return { ...original, mainFiles, otherClients, shareMain, setExecutionReplyRoute(enabled: boolean) { executionReplyRoute = enabled }, coldExecutionOwnerObservation() {
       if (!executionReader) throw Error('No original remote execution reader')
       let ready = false
       const originalOwner = executionReader.runtimeOwnerIdentity.bind(executionReader), originalRead = executionReader.readAgentSession.bind(executionReader)

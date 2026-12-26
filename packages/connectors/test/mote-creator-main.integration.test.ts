@@ -14,6 +14,34 @@ import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.
 
 const fixture = (bound = true) => journey(4, 60_000, 'headless', false, 'grok', undefined, bound ? 'bound' : 'unbound')
 
+it('bounds creator intake through first Core submission for an active Main', async ({ task }) => {
+  const f = await fixture()
+  const location = join(f.topic.physicalDirectoryPath!, 'MOTE.md')
+  const document = (await readFile(location, 'utf8')).split('\n')
+  const settings = JSON.parse(document[1]!)
+  settings.defaults.fallbackExecutorIds = ['alternate']
+  document[1] = JSON.stringify(settings)
+  await writeFile(location, document.join('\n'))
+  const probes = {
+    graph: vi.spyOn(f.spatial, 'read'),
+    point: vi.spyOn(f.spatial, 'readSpaceZone'),
+    file: vi.spyOn(f.mainFiles!, 'read'),
+    session: vi.spyOn(f.client, 'readAgentSession'),
+    executors: vi.spyOn(f.client, 'listHostExecutors')
+  }
+  expect(await f.wire.post(f.message('creator-cost'))).toBe(202)
+  const record = await f.claimed('creator-cost')
+  await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
+  const start = f.submission.mock.invocationCallOrder[0]!
+  const counts = Object.fromEntries(Object.entries(probes).map(([key, spy]) =>
+    [key, spy.mock.invocationCallOrder.filter(index => index < start).length]))
+  expect(counts.executors).toBe(0)
+  expect(record.input?.agentSessionId).toBe('original-main')
+  expect(f.submission).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+  Object.assign(task.meta, { benchmark: { 'active-main': { ...counts, inputs: f.inner.kernel.input.mock.calls.length } } })
+})
+
 it('delivers the authenticated creator to the original logical Main once and keeps Main internal', async () => {
   const f = await fixture()
   expect(f.start).toHaveBeenCalledOnce()
