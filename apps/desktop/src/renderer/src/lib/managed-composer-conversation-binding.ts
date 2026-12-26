@@ -13,7 +13,7 @@ export function managedComposerConversationBinding(session: Pick<Extract<Session
   if (capability?.managedRuns !== true || hasImages && capability.images !== true || command || !frontend ||
       frontend.run.runId !== session.control.run.runId || handle?.kind !== 'provider' || handle.providerId !== session.providerId) return
   const { initialization } = frontend
-  if (frontend.state !== 'starting' && !(frontend.backendState === 'running' && (text || hasImages))) return
+  if (frontend.state !== 'starting' && !(frontend.backendState === 'running' && (body === undefined || text || hasImages))) return
   if (initialization) {
     if (initialization.phase !== 'ready' || initialization.native.state !== 'confirmed' || initialization.native.sessionId !== handle.sessionId) return
   } else {

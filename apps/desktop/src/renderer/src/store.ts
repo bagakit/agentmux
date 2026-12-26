@@ -1225,7 +1225,7 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
   // A Derive task is a new conversation message, never a reply to a pending native question.
   if (options?.taskDelivery) return { expectedRun: { ...session.control.run },
     ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
-  if (session.pendingInteraction) return interactionNativeComposerBinding(session)
+  if (session.pendingInteraction) return interactionNativeComposerBinding(session, text, Boolean(options?.inputImages?.length))
   if (session.structuredPromptInput) return { expectedRun: { ...session.control.run },
     ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
   return managedComposerConversationBinding(session, text, Boolean(options?.inputImages?.length)) ??

@@ -1,13 +1,16 @@
 import type { AgentPromptInputBinding } from '@agentmux/core'
 import type { SessionSnapshot } from '../../../shared/contracts'
+import { managedComposerConversationBinding } from './managed-composer-conversation-binding'
 
 /** A fresh conversation message may use the supported interaction queue. Core verifies the carrier. */
 export function interactionNativeComposerBinding(session: Pick<Extract<SessionSnapshot, { kind: 'agent' }>,
-  'control' | 'providerId' | 'nativeHandle' | 'capabilities' | 'pendingInteraction' | 'processState' | 'inputEpoch'>): Extract<AgentPromptInputBinding, { admissionIntent: unknown }> | undefined {
+  'pendingInteraction' | 'processState'> & Parameters<typeof managedComposerConversationBinding>[0],
+  body?: string, hasImages = false): Extract<AgentPromptInputBinding, { admissionIntent: unknown }> | undefined {
+  if (!session.pendingInteraction || session.processState !== 'running') return
+  const queue = session.capabilities.nativeConversationInput?.interactionQueue
+  if (queue === 'managed') return managedComposerConversationBinding(session, body, hasImages)
   const handle = session.nativeHandle
-  if (!session.pendingInteraction || session.processState !== 'running' ||
-      session.capabilities.nativeConversationInput?.interactionQueue !== true ||
-      handle?.kind !== 'provider' || handle.providerId !== session.providerId) return
+  if (queue !== true || handle?.kind !== 'provider' || handle.providerId !== session.providerId) return
   return { expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }),
     admissionIntent: { kind: 'session-conversation' } }
 }
