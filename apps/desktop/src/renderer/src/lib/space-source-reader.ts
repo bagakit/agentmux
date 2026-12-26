@@ -36,7 +36,7 @@ export function observeSpaceSource<E extends Observation, T>(
         if (dispose && !renewed && ['CONTROL_UNAVAILABLE', 'CONTROL_TIMEOUT', 'SPACE_OBSERVATION_GAP', 'SPACE_SESSION_SOURCE_UNAVAILABLE'].includes(code)) {
           release()
           connect(true)
-        } else reject(message)
+        } else reject(Object.assign(new Error(message), { code }))
         return
       }
       try { update(event as Exclude<E, Lost>, current) } catch (error) { reject(error) }

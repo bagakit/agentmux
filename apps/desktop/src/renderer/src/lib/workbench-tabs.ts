@@ -42,6 +42,7 @@ export type SourceProjectionReference = {
 export type SourceRegionProjectionReference = SourceProjectionReference & {
   regionId: string
   agentSessionId?: string
+  creationOperationId?: string
   runId?: string
 }
 

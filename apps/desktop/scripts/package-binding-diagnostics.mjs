@@ -76,7 +76,7 @@ export function bindingReview(workbench) {
     const id = key(row), saved = checks.get(id)?.check
     const source = receipts?.get(row.tabId)?.source
     if (!source?.ownerInstanceId || !Number.isSafeInteger(source.revision) || source.revision < 0) {
-      const failed = saved === 'accessDenied' || saved === 'sourceTimeout' || saved === 'sourceUnavailable'
+      const failed = saved === 'creationUnknown' || saved === 'accessDenied' || saved === 'sourceTimeout' || saved === 'sourceUnavailable'
       return failed && receipts && !receipts.has(row.tabId) ? { check: saved } : {}
     }
     if (matches.get(id) && !checks.has(id)) return { receipt: 'mountedRun', mounted: true }

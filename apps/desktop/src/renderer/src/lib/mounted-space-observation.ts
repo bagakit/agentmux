@@ -22,10 +22,10 @@ export function observeSourceTabProjections(input: SourceObservation) {
     const source = tab.source
     if (!source || tab.id !== originalSourceTabProjectionId(source, source.tabId) || tab.workspaceId !== originalSourceWorkspaceId(source)) continue
     const key = spaceMountKey(source.reference), observed = input.mountedSpaceObservations?.[key], snapshot = observed?.snapshot
-    if (!snapshot && observed?.recovery) {
+    if (observed?.accessDenied || !snapshot && observed?.recovery) {
       for (const surface of Object.values(tab.regions)) {
         const ref = originalSourceProjectionAt(tab, tab.workspaceId, tab.id, surface.regionId)
-        const check = ref && observed.recovery.get(ref.regionId)
+        const check = ref && (observed.accessDenied ? 'accessDenied' : observed.recovery?.get(ref.regionId))
         if (check === 'accessDenied' || check === 'sourceTimeout' || check === 'sourceUnavailable')
           mountedChecks.push({ tabId: tab.id, regionId: surface.regionId, check })
       }
@@ -47,13 +47,22 @@ export function observeSourceTabProjections(input: SourceObservation) {
       const projectedKind = surface.kind === 'launcher' ? surface.sourceUnavailable?.kind ?? surface.kind : surface.kind
       if (!original || original.tab.zoneId !== source.zoneId || original.tab.workspaceId !== source.workspaceId ||
           original.tab.regionIds.length !== surfaces.length || !original.tab.regionIds.includes(reference.regionId) || projectedKind !== original.region.kind ||
-          (original.region.agentSessionId ?? undefined) !== reference.agentSessionId ||
-          (original.region.runId ?? undefined) !== reference.runId) break
+          (original.region.agentSessionId ?? undefined) !== reference.agentSessionId) break
+      const recovery = observed?.recovery?.get(reference.regionId)
+      const settled = !reference.runId && !!original.region.runId && !!reference.creationOperationId &&
+        reference.creationOperationId === original.region.creationOperationId && recovery === 'creationOpened'
+      if (!settled && (original.region.runId ?? undefined) !== reference.runId) {
+        if (!reference.runId && (recovery === 'creationUnknown' || recovery === 'accessDenied'))
+          mountedChecks.push({ tabId: tab.id, regionId: surface.regionId, check: recovery })
+        break
+      }
       if (observed?.error === undefined && surface.kind === 'agent' && surface.phase === 'attached' && reference.agentSessionId &&
           surface.sessionId === originalSourceSessionId(source, source.tabId, reference.regionId, reference.agentSessionId)) {
         const position = { tabId: tab.id, regionId: surface.regionId }
-        const check = mountedRunEvidence(snapshot, input.mountedSpaceSessions?.[key], original) ??
-          observed?.recovery?.get(reference.regionId) ?? (!original.region.runId ? 'noRun' : undefined)
+        const member = mountedRunEvidence(snapshot, input.mountedSpaceSessions?.[key], original)
+        // A descriptor left by a released subscription predates its handoff.
+        const check = settled ? recovery : member && member !== 'lastMatched' ? member :
+          recovery ?? member ?? (!original.region.runId ? 'noRun' : undefined)
         if (check === 'matched') matches.push(position)
         else if (check) checks.push({ ...position, check })
       }

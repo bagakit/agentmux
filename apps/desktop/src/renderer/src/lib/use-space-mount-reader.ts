@@ -33,21 +33,24 @@ export function useMountedSpaceReader(target: SpaceMountRecord | undefined, acti
     const fail = (kind: 'space' | 'sessions', error: unknown) => {
       if (controller.signal.aborted) return
       const message = error instanceof Error ? error.message : String(error)
+      const accessDenied = !!error && typeof error === 'object' && 'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
+      if (kind === 'space') observe(target, { reading: false, error: message, accessDenied })
+      else observeSessions(target, { error: message, accessDenied })
+      if (accessDenied) return
       failed.add(kind)
-      if (kind === 'space') observe(target, { reading: false, error: message })
-      else observeSessions(target, { error: message })
       // A ready event can precede the old opening's rejection. Consume that
       // opportunity once; the next attempt starts with a fresh generation.
       if (generation > (kind === 'space' ? spaceGeneration : sessionsGeneration)) reopen()
     }
-    observe(target, { reading: true })
+    state.trackSpaceMountReader(target, controller.signal)
+    observe(target, { reading: true, accessDenied: false })
     observeSessions(target, { begin: true })
     const { signal } = controller
     const source = { hostId: target.hostId, reference: target.reference }
     const snapshot = (snapshot: Extract<SpaceMountEvent, { type: 'snapshot' }>['snapshot']) => {
       failed.delete('space')
       spaceGeneration = generation
-      observe(target, { snapshot, reading: false, error: undefined })
+      observe(target, { snapshot, reading: false, error: undefined, accessDenied: false })
     }
     observeSpaceSource(signal, (publish: (event: SpaceMountEvent) => void) => api.spaceMounts.watch(source, publish, signal),
       snapshot, event => snapshot(event.snapshot), error => fail('space', error))

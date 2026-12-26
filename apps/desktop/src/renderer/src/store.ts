@@ -46,7 +46,7 @@ import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, s
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
-import { createSourceBindingLifecycle } from './lib/source-binding-lifecycle'
+import { createSourceBindingLifecycle, createSourceReaders } from './lib/source-binding-lifecycle'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
@@ -1850,6 +1850,7 @@ export type AppState = GitReadingActions & {
   focusSourceDirectoryReadings: FocusSourceDirectoryReadings
   mountedSpaceObservations: Record<string, MountedSpaceObservation>
   mountedSpaceSessions: Record<string, MountedSessionObservation>
+  trackSpaceMountReader(target: SpaceMountRecord, signal: AbortSignal): void
   observeSpaceMountSessions(target: SpaceMountRecord, update: MountedSessionUpdate): void
   mountSpace(target: SpaceMountRecord, reveal?: boolean): void
   hideOriginalProject(folder: OriginalFolderSpace): Promise<void>
@@ -1860,7 +1861,7 @@ export type AppState = GitReadingActions & {
   retainSpaceMountAgentOpen(key: string, update: (current: MountedAgentOpenInput | undefined) => MountedAgentOpenInput | undefined): void
   retainSourceCoordinatorInput(key: string, update: (current: SourceCoordinatorInput | undefined) => SourceCoordinatorInput | undefined): void
   editSpaceMountView(key: string, view: SpaceMountView): void
-  observeSpaceMount(target: SpaceMountRecord, observation: { snapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }, position?: SourceAgentLocation['position']): void
+  observeSpaceMount(target: SpaceMountRecord, observation: { accessDenied?: boolean; snapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }, position?: SourceAgentLocation['position']): void
   /** Default CLI navigation suppresses automatic caret until explicit human/keyboard navigation. */
   /** Ephemeral explicit Mote navigation; never persisted or an execution authority. */
   moteDiscussionEntry: { workspaceId: string; topicId: string; token: string; memberReference?: WorkbenchProjectionSelection; eventId?: string } | null
@@ -8701,15 +8702,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   }
   let bindings: ReturnType<typeof createSourceBindingLifecycle> | undefined
+  const sourceReaders = createSourceReaders(() => bindings)
   return persist<AppState, [], [], PersistedAppState>((set, get) => ({
   restoredWorkbench: null,
   mountedSpaceInputs: {},
   focusSourceDirectoryReadings: new Map(),
   mountedSpaceObservations: {},
   mountedSpaceSessions: {},
+  trackSpaceMountReader: sourceReaders.track,
   observeSpaceMountSessions(target, update) {
     const key = spaceMountKey(target.reference)
-    if (update.begin) bindings?.readerStarted(key)
     publishRuntimeObservation(state => { const before = state.mountedSpaceSessions[key], next = observeMountedSessions(target, before, update)
       return before === next ? state : { mountedSpaceSessions: { ...state.mountedSpaceSessions, [key]: next } }
     })
@@ -8863,7 +8865,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   observeSpaceMount(target, observation, position) {
     const key = spaceMountKey(target.reference)
-    if (observation.reading) bindings?.readerStarted(key)
     if (observation.snapshot && !acceptsMountedSnapshot(target, observation.snapshot)) throw new Error('The Space observation belongs to another original source. Existing work is retained.')
     set(state => {
       const before = state.mountedSpaceObservations[key], snapshot = observation.snapshot
@@ -9602,7 +9603,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
     runtimeSubscriptionCount += 4
     bindings?.dispose()
-    const lifecycle = createSourceBindingLifecycle(get, publishRuntimeObservation)
+    const lifecycle = createSourceBindingLifecycle(get, publishRuntimeObservation, sourceReaders.active)
     bindings = lifecycle
     const disposeRuntimeSubscriptions = (): void => {
       if (!observing) return
@@ -10770,6 +10771,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const presentation = readDesktopPresentation(selection, state.tabs)
       const sessions = sessionPresentationById(state.sessions)
       const { sourceTabProjections, mountedRunMatches, mountedChecks } = observeSourceTabProjections(state)
+      const mountedReads = bindings?.diagnostics()
       const observation: DesktopWorkbenchObservation = {
         loading: state.loading, startupProgress: state.startupProgress, startupAgentAvailability: state.startupAgentAvailability,
         activeWorkspaceId: state.activeWorkspaceId, mainSurface: state.mainSurface,
@@ -10782,7 +10784,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             aligned: !!coreSpatialPersistence?.ready && !coreSpatialPersistence.pendingChanges &&
               sameSpatialValue(captureSpatialWorkbench(coreSpatialPersistence), coreSpatialPersistence.current!.graph),
             ...(coreSpatialPersistence ? coreSpatialPersistence.saveObservation : {}) } },
-        desktop: { selection, ...presentation, ...(mountedChecks.length ? { mountedChecks } : {}), ...(mountedRunMatches.length ? { mountedRunMatches } : {}),
+        desktop: { selection, ...presentation, ...(mountedReads?.length ? { mountedReads } : {}), ...(mountedChecks.length ? { mountedChecks } : {}), ...(mountedRunMatches.length ? { mountedRunMatches } : {}),
           focus: { executionSessionId: state.agentFocus.execution.sessionId, pmoSessionId: state.agentFocus.pmo.sessionId, agent: readFocusAgentPresentation(state.focusAgentReveal) } },
         mountedSpace: observeMountedSpaceWindow(state),
         sourceTabProjections,

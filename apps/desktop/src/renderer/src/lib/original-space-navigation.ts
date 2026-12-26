@@ -103,7 +103,9 @@ function projectedSourceTab(target: SpaceMountRecord, snapshot: Pick<SpaceSnapsh
     const region = snapshot.scope.regions.find(candidate => candidate.tabId === tabId && candidate.regionId === originalRegionId)
     if (!region) continue
     const regionId = originalSourceRegionProjectionId(target, originalRegionId), source = { ...sourceAddress(target, tabId), regionId: originalRegionId,
-      ...(region.agentSessionId ? { agentSessionId: region.agentSessionId } : {}), ...(region.runId ? { runId: region.runId } : {}) }
+      ...(region.agentSessionId ? { agentSessionId: region.agentSessionId } : {}),
+      ...(region.kind === 'agent' && !region.runId && region.creationOperationId ? { creationOperationId: region.creationOperationId } : {}),
+      ...(region.runId ? { runId: region.runId } : {}) }
     const base = { regionId, workspaceId, source }
     if (region.kind === 'agent' && region.agentSessionId) regions[regionId] = { ...base, kind: 'agent', phase: 'attached',
       sessionId: originalSourceSessionId(target, tabId, originalRegionId, region.agentSessionId) }
@@ -456,7 +458,18 @@ function sourceObservation(state: OriginalSpaceSelectionState, key: string): Spa
   const observation = state.mountedSpaceObservations?.[key]
   return observation?.snapshot?.scope.space === null ? observation.lastPresentSnapshot ?? observation.snapshot : observation?.snapshot
 }
-const unconfirmedSourceMember: OrdinarySpaceMember = Object.freeze({ kind: 'unconfirmed', issue: 'The original Source member occurrence is not confirmed. Its Region and unsent input are retained; no local Session was selected.' })
+const unconfirmedSourceMember = Object.freeze({ kind: 'unconfirmed', issue: 'The original Source member occurrence is not confirmed. Its Region and unsent input are retained; no local Session was selected.' })
+// A locator can still be read while its saved execution is unconfirmed.
+// Do not let an old snapshot cache entry grant a different projection a target.
+const readOnlyMembers = new WeakMap<SpaceMountRecord, OrdinarySpaceMember>()
+function readOnlySource(target: SpaceMountRecord): OrdinarySpaceMember {
+  let result = readOnlyMembers.get(target)
+  if (!result) {
+    result = { ...unconfirmedSourceMember, readSource: target }
+    readOnlyMembers.set(target, result)
+  }
+  return result
+}
 const sourceGraphCache = new WeakMap<AgentMuxSpatialGraph, Map<string, OriginalSourceSnapshot | undefined>>()
 function sourceGraphSnapshot(target: SpaceMountRecord, graph: AgentMuxSpatialGraph): OriginalSourceSnapshot | undefined {
   const key = JSON.stringify([target.reference.runtimeId, target.reference.spaceId, target.zoneId, target.workspaceId])
@@ -485,7 +498,7 @@ export function originalSourceMember(state: OriginalSpaceSelectionState, referen
   const observed = sourceObservation(state, key)
   if (observed && !acceptsMountedSnapshot(entry.target, observed)) return unconfirmedSourceMember
   const snapshot = observed ?? (graph ? sourceGraphSnapshot(entry.target, graph) : undefined)
-  if (!snapshot?.scope.space) return unconfirmedSourceMember
+  if (!snapshot?.scope.space) return readOnlySource(entry.target)
   let cache = sourceMemberCache.get(snapshot)
   if (!cache) {
     const spaceId = snapshot.reference.spaceId
@@ -494,10 +507,14 @@ export function originalSourceMember(state: OriginalSpaceSelectionState, referen
     sourceMemberCache.set(snapshot, cache)
   }
   const cacheKey = JSON.stringify([entry.target.hostId, tab.workspaceId, reference.sessionId])
-  const prior = cache.members.get(cacheKey)
-  if (prior) return prior
   const presentation = cache.regions.get(mountedRegionKey(snapshot.reference, tabId, regionId))
   const region = presentation?.region, execution = region?.execution, creationOperationId = region?.creationOperationId
+  // A completed creation can explain a historical position, but only a
+  // newly reconciled foreground projection can address its first Run.
+  if (!region || source.runId !== (region.runId ?? undefined) ||
+      (!source.runId && source.creationOperationId !== (creationOperationId ?? undefined))) return readOnlySource(entry.target)
+  const prior = cache.members.get(cacheKey)
+  if (prior) return prior
   const runtimeId = spaceSessionExecutionRuntime(snapshot.reference.runtimeId, execution)
   // A Source-local execution can use the original Run-fenced member protocol without
   // a creation pin. A foreign executor still needs its actual Source admission.

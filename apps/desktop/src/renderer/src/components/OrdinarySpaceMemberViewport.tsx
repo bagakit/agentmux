@@ -39,7 +39,8 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
   const occurrence = useObservedAppStore(sourceProjection ? 'sourceMember' : 'spaceMember', visible, scope,
     () => ordinaryAgentSpaceMember({ tabId, regionId, sessionId }))
   const foreign = occurrence.kind === 'foreign'
-  const refreshSource = useSpaceSourceReader(occurrence.kind === 'foreign' ? occurrence.source : undefined, visible)
+  const reader = occurrence.kind === 'foreign' ? occurrence.source : occurrence.kind === 'unconfirmed' ? occurrence.readSource : undefined
+  const refreshSource = useSpaceSourceReader(reader, visible)
   const sourceGroup = useAppStoreWhen(foreign && sourceProjection, state => {
     if (!foreign || !sourceProjection) return
     const tab = state.tabs[tabId]

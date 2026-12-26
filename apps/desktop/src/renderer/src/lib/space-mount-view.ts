@@ -7,7 +7,7 @@ import { createWorkspaceLayout, createWorkbenchViewLayout, splitWorkbenchRegion,
 
 /** Only this client's reference, composition and unsent input; the source owns membership. */
 export type MountedSpaceInput = { kind?: 'space-member-input'; hiddenFromProjectRail?: true; target: SpaceMountRecord; resource?: FolderSpaceResource | undefined; view?: SpaceMountView; drafts: Record<string, string>; launchers?: unknown; memberInputs?: unknown }
-export type MountedSpaceObservation = { recovery?: Map<string, MountedRecovery> | undefined; snapshot?: SpaceSnapshot; lastPresentSnapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }
+export type MountedSpaceObservation = { accessDenied?: boolean; recovery?: Map<string, MountedRecovery> | undefined; snapshot?: SpaceSnapshot; lastPresentSnapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }
 export type MountedSpaceRegistrationInput = { kind: 'folder-registration'; hostId: string; registration: FolderSpaceRegistration; submitted: boolean; confirmed?: boolean; issue?: string }
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !value.includes('\0')

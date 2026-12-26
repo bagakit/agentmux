@@ -6,8 +6,8 @@ import { mountedRegionKey, type MountedSpaceRegion } from './space-mount-view'
 /** An ended reader can leave a useful descriptor, never a current diagnostic. */
 type ReaderLifetime = { isCurrent?: () => boolean }
 export type MountedSessionFact = ReaderLifetime & { member: SpaceSessionMember; state: SpaceSessionState; cut?: SpaceSessionsOpening; occurrences?: SpaceSessionOccurrence[] }
-export type MountedSessionObservation = { opening?: SpaceSessionsOpening; members: Record<string, MountedSessionFact>; lastConfirmed: Record<string, MountedSessionFact>; reading: boolean; error?: string | undefined }
-export type MountedSessionUpdate = ReaderLifetime & { begin?: boolean; opening?: SpaceSessionsOpening; observation?: SpaceSessionsObservation; error?: string }
+export type MountedSessionObservation = { accessDenied?: boolean; opening?: SpaceSessionsOpening; members: Record<string, MountedSessionFact>; lastConfirmed: Record<string, MountedSessionFact>; reading: boolean; error?: string | undefined }
+export type MountedSessionUpdate = ReaderLifetime & { accessDenied?: boolean; begin?: boolean; opening?: SpaceSessionsOpening; observation?: SpaceSessionsObservation; error?: string }
 export type MountedRegionSessionFact = { current: MountedSessionFact | undefined; last: MountedSessionFact | undefined; stale: boolean; occurrence?: SpaceSessionOccurrence }
 /** Last confirmed metadata remains a descriptor, never current Native readiness. */
 export function confirmedMountedSessionState(current?: MountedSessionFact, last?: MountedSessionFact, stale = false): Extract<SpaceSessionState, { status: 'observed' }> | undefined {
@@ -18,8 +18,8 @@ const empty = (): MountedSessionObservation => ({ members: {}, lastConfirmed: {}
 /** A display projection of original Core receipts, never an Agent lifecycle reducer. */
 export function observeMountedSessions(target: SpaceMountRecord, previous: MountedSessionObservation | undefined, update: MountedSessionUpdate): MountedSessionObservation {
   const before = previous ?? empty()
-  if (update.begin) return { ...before, members: {}, reading: true }
-  if (update.error !== undefined) return { ...before, reading: false, error: update.error }
+  if (update.begin) return { ...before, members: {}, reading: true, accessDenied: false }
+  if (update.error !== undefined) return { ...before, reading: false, error: update.error, accessDenied: !!update.accessDenied }
   const event = update.observation, opening = event ?? update.opening
   if (!opening || event?.type === 'runtime') return before // No PTY/output/history or unrelated Runtime payload is stored.
   if (opening.reference.runtimeId !== target.reference.runtimeId || opening.reference.spaceId !== target.reference.spaceId || opening.source.runtimeId !== target.reference.runtimeId) throw Error('Session metadata belongs to another original Space source. Existing members are kept.')
