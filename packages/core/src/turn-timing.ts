@@ -11,6 +11,9 @@ export type AgentResponseTiming = {
   toolCalls: number
   /** Exact same native tool and input seen earlier in this turn. No claim of redundancy or authority. */
   repeatedToolCalls?: number
+  /** Observed scheduled retries between usage receipts. Timeouts are a subset. */
+  responseRetries?: number
+  requestTimeoutRetries?: number
   /** Only the first response can carry the native turn's first-token time. */
   firstTokenMs?: number
   engineMs?: number
@@ -42,25 +45,28 @@ const times = ['firstTokenMs', 'engineMs', 'generationMs', 'localResumeMs', 'pre
   'firstOutputWaitMs', 'connectMs', 'outputWindowMs', 'streamMs', 'toolWallMs', 'toolDispatchMs', 'toolHandlerMs'] as const
 const details = ['repeatedToolCalls', 'reasoningObservedMs', 'reasoningReceiveWaitMs', 'messageReceiveWaitMs'] as const
 const fields = ['turnStartedAt', 'ordinal', 'reportedAt', 'outputTokens', 'toolCalls', 'repeatedToolCalls', ...times]
+const retries = ['responseRetries', 'requestTimeoutRetries'] as const
+const retryFields = [...fields, ...retries]
 const basicFields = fields.filter(key => !details.some(field => field === key))
 
 /** A pre-extension reader has a strict allowlist. Keep its wire shape and byte budget. */
-export function basicResponseTiming(response: AgentResponseTiming): AgentResponseTiming {
+export function selectResponseTiming(response: AgentResponseTiming, detailed: boolean): AgentResponseTiming {
   const basic = { ...response }
-  for (const field of details) delete basic[field]
+  for (const field of retries) delete basic[field]
+  if (!detailed) for (const field of details) delete basic[field]
   return basic
 }
 const valid = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER
 const count = (n: unknown): n is number => valid(n) && Number.isSafeInteger(n)
 
 /** Whitelist at both the Provider and wire boundaries. No raw identifiers or log fields. */
-export function parseTurnTiming(value: unknown, limit: number, detailed = true): AgentTurnTiming {
+export function parseTurnTiming(value: unknown, limit: number, detailed: boolean | 'retries' = 'retries'): AgentTurnTiming {
   const bad = (): never => { throw new AgentMuxError('Invalid response timing observation.', 'CONTROL_PROTOCOL_ERROR') }
   const report = rpcRecord(value, ['truncated', 'responses'], 'CONTROL_PROTOCOL_ERROR')
   if (typeof report.truncated !== 'boolean' || !Array.isArray(report.responses) || report.responses.length > limit) return bad()
   let previous: AgentResponseTiming | undefined
   const responses = report.responses.map(entry => {
-    const r = rpcRecord(entry, detailed ? fields : basicFields, 'CONTROL_PROTOCOL_ERROR')
+    const r = rpcRecord(entry, detailed === 'retries' ? retryFields : detailed ? fields : basicFields, 'CONTROL_PROTOCOL_ERROR')
     if (!count(r.turnStartedAt) || !count(r.ordinal) || !r.ordinal || !count(r.reportedAt) || r.reportedAt < r.turnStartedAt ||
         !count(r.outputTokens) || !count(r.toolCalls) || times.some(k => r[k] !== undefined && !valid(r[k]))) return bad()
     const item = r as AgentResponseTiming
@@ -71,6 +77,9 @@ export function parseTurnTiming(value: unknown, limit: number, detailed = true):
         item.reasoningObservedMs !== undefined && item.reasoningObservedMs > item.reportedAt - item.turnStartedAt ||
         item.reasoningReceiveWaitMs !== undefined && (item.reasoningObservedMs === undefined || item.reasoningReceiveWaitMs > item.reasoningObservedMs + 1) ||
         item.messageReceiveWaitMs !== undefined && item.messageReceiveWaitMs > item.reportedAt - item.turnStartedAt + 1 ||
+        item.responseRetries !== undefined && (!count(item.responseRetries) || !item.responseRetries) ||
+        item.requestTimeoutRetries !== undefined && (!count(item.requestTimeoutRetries) || !item.requestTimeoutRetries ||
+          !item.responseRetries || item.requestTimeoutRetries > item.responseRetries) ||
         item.repeatedToolCalls !== undefined && (!item.toolCalls || !count(item.repeatedToolCalls) || item.repeatedToolCalls > item.toolCalls ||
           item.ordinal === 1 && item.repeatedToolCalls === item.toolCalls) ||
         (!item.toolCalls && (item.toolWallMs !== undefined || item.toolDispatchMs !== undefined || item.toolHandlerMs !== undefined)) ||

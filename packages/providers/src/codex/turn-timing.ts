@@ -153,7 +153,7 @@ function project(turn: Turn, thread: string, events: CodexResponseEvent[], clock
   let after: number | undefined = turn.from
   const ttft = turn.markers.at(-1)?.firstTokenMs
   let ordinal = 0
-  let previousReceipt = turn.from
+  let previousReceipt = turn.from, cursor = 0
   const invoked = new Set<string>()
   let comparable = true
   let pending: Marker[] = []
@@ -174,12 +174,23 @@ function project(turn: Turn, thread: string, events: CodexResponseEvent[], clock
       pending = []
       continue
     }
+    // Count observations in disjoint receipt windows, including retries
+    // concurrent with tools. A retry cannot manufacture a response or clock.
+    let responseRetries = 0, requestTimeoutRetries = 0
+    while (cursor < events.length && events[cursor]!.at <= row.at) {
+      const event = events[cursor++]!
+      if (event.kind !== 'retry' || event.at <= previousReceipt) continue
+      responseRetries++
+      if (event.timedOut) requestTimeoutRetries++
+    }
     const key = codexTimingKey(thread, turn.turnId, row.response)
     const { start, ...local } = beforeOutput(events, pairs, pending[0], after)
     const last = pending.at(-1)
     const finish = last?.item ? pairs.get(last.item)?.done?.at : undefined
     output.push({ turnStartedAt: turn.from, ordinal, reportedAt: row.at,
       outputTokens: row.tokens!, toolCalls: linked.length, ...local, ...tool,
+      ...(responseRetries && { responseRetries }),
+      ...(requestTimeoutRetries && { requestTimeoutRetries }),
       ...(comparable && linked.length > 0 && { repeatedToolCalls }),
       ...(ordinal === 1 && ttft !== undefined && ttft <= row.at - turn.from && { firstTokenMs: ttft }),
       ...(start !== undefined && last && { outputWindowMs: last.at - start }),

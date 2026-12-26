@@ -2,6 +2,7 @@ import { closeSync, lstatSync, openSync, readSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 
 export type CodexResponseEvent = { at: number } & (
+  | { kind: 'retry'; timedOut: boolean }
   | { kind: 'prepare'; resumedMs?: number }
   | { kind: 'connect' | 'connected' }
   | { kind: 'first' | 'done'; itemId: string; itemType?: 'reasoning' | 'message'; receiveWaitMs?: number }
@@ -15,6 +16,7 @@ const session = 'codex_core::session'
 const websocket = 'codex_api::endpoint::responses_websocket'
 const stream = 'codex_core::stream_events_utils'
 const tool = 'codex_core::tools::parallel'
+const retry = 'codex_core::responses_retry'
 
 function duration(value: string | undefined) {
   return value && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
@@ -37,6 +39,16 @@ function parse(target: string, body: string, thread: string, turn: string, at: n
   }
   if (fields.get('thread_id') !== thread || fields.get('conversation.id') !== thread ||
       fields.get('thread.id') !== thread || fields.get('turn.id') !== turn || fields.get('turn_id') !== turn) return
+  if (target === retry) {
+    // Only count a retry actually scheduled by the original sampling request.
+    // Neither a transport warning nor the advertised delay is elapsed time.
+    const request = /:run_sampling_request\{[^{}]*\}:handle_response_stream_error\{request=([\w.-]+)\}$/u.exec(span)?.[1]
+    const entry = /^retrying response stream turn_id=([\w.:-]+) request=([\w.-]+) retries=(\d+) max_retries=(\d+) delay=\d+(?:\.\d+)?(?:ms|s) error_kind="(stream|request_timeout)"$/u.exec(message)
+    if (entry && entry[1] === turn && entry[2] === request && Number(entry[3]) > 0 &&
+        Number(entry[3]) <= Number(entry[4]) && Number.isSafeInteger(Number(entry[4])))
+      return { at, kind: 'retry', timedOut: entry[5] === 'request_timeout' }
+    return
+  }
   if (target === session && message.startsWith('step_preparation_us ')) {
     const us = duration(fields.get('resumed_us'))
     return { at, kind: 'prepare', ...(us !== undefined && { resumedMs: us / 1000 }) }
@@ -87,7 +99,7 @@ function readable(path: string) {
 
 // Count *all* rows in the index range before filtering targets. A WHERE on a
 // sparse target would make LIMIT ineffective as a bound on the underlying walk.
-const relevant = `target IN ('${session}', '${websocket}', '${stream}', '${tool}')`
+const relevant = `target IN ('${session}', '${websocket}', '${stream}', '${tool}', '${retry}')`
 const query = `SELECT ts, ts_nanos, CASE WHEN ${relevant} THEN target END AS source,
   CASE WHEN ${relevant} AND octet_length(feedback_log_body) <= 4096 THEN feedback_log_body END AS body
   FROM logs INDEXED BY idx_logs_thread_id_ts WHERE thread_id=? AND ts BETWEEN ? AND ?
@@ -128,6 +140,7 @@ export function readCodexResponseEvents(path: string, threadId: string, windows:
             !Number.isInteger(row.ts_nanos) || row.ts_nanos < 0 || row.ts_nanos >= 1e9) continue
         const at = row.ts * 1000 + Math.floor(row.ts_nanos / 1e6)
         if (!Number.isSafeInteger(at) || at < from || at > to) continue
+        if (row.source === retry && typeof row.body !== 'string') { result.truncated = true; continue }
         if (typeof row.body !== 'string') { truncated = result.truncated = true; break }
         const event = parse(row.source, row.body, threadId, turnId, at)
         if (event) events.push(event)

@@ -40,7 +40,7 @@ export type AgentSessionHistoryReadInput = AgentSessionContextReference & {
   /** Explicit query view of the original source; text keeps original records, user-message projects inputs. */
   kind?: 'user-message' | 'text' | 'follow-ups' | 'model-usage' | 'turn-timing'
   /** Opt in to additional response counters and clocks on strict readers. */
-  timingDetails?: true
+  timingDetails?: true | 'retries'
   /** Pin a user-message query to one retained original Provider source. */
   nativeSource?: AgentSessionHistorySource
   /** Literal text, not a regular expression. Case-insensitive by default unless caseSensitive is true. Defaults to kind=user-message. */
@@ -89,7 +89,7 @@ export function validateSessionHistoryReadInput(input: AgentSessionHistoryReadIn
     !['captured', 'native'].includes(input.source) ||
     !Number.isSafeInteger(input.limit ?? 30) || (input.limit ?? 30) < 1 || (input.limit ?? 30) > 100 ||
     !Number.isSafeInteger(historyReadBudget(input)) || historyReadBudget(input) < 4096 || historyReadBudget(input) > (isSessionHistoryQuery(input) ? 16 * 1024 * 1024 : 128 * 1024) ||
-    (input.timingDetails !== undefined && (input.timingDetails !== true || input.kind !== 'turn-timing')) ||
+    (input.timingDetails !== undefined && (input.timingDetails !== true && input.timingDetails !== 'retries' || input.kind !== 'turn-timing')) ||
     (input.kind !== undefined && !['user-message', 'text', 'follow-ups', 'model-usage', 'turn-timing'].includes(input.kind)) ||
     ((input.kind === 'follow-ups' || input.kind === 'model-usage' || input.kind === 'turn-timing') && (input.source !== 'native' || input.cursor !== undefined || input.query !== undefined || input.caseSensitive !== undefined)) ||
     (input.query !== undefined && (typeof input.query !== 'string' || input.query.includes('\0') || byteLength(input.query) > 4096)) ||
@@ -134,7 +134,7 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
     if (input.source !== 'native' || page.kind !== input.kind || page.nextCursor !== null || page.items.length ||
         page.followUpReply !== undefined || page.modelUsage !== undefined || page.availability !== 'available' ||
         page.order !== 'chronological-page') return bad()
-    parseTurnTiming(page.turnTiming, input.limit ?? 30, input.timingDetails === true)
+    parseTurnTiming(page.turnTiming, input.limit ?? 30, input.timingDetails ?? false)
     return page as AgentSessionHistoryReadPage
   }
   if (page.turnTiming !== undefined) return bad()
