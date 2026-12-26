@@ -6749,8 +6749,11 @@ export class AgentMuxRpcService {
   private async selectedExecutorForCurrentMain(main: import('./mote/dialogue.js').MoteMainSnapshot, defaults: import('./mote/preferences.js').MoteQuickDefaults,
     session: Awaited<ReturnType<AgentMuxRpcCoreClient['client']['readAgentSession']>>): Promise<string | undefined> {
     if (!defaults.executorId) return undefined
+    // Availability qualifies a new launch, not input to an existing Session.
+    // An unchanged first choice needs no environment refresh or inventory probe.
+    if (session?.executorId === defaults.executorId) return session.executorId
     const creationKey = session?.creation?.createOperationId
-    if (session && creationKey && session.executorId !== defaults.executorId && moteExecutorPriority(defaults).includes(session.executorId)) {
+    if (session && creationKey && moteExecutorPriority(defaults).includes(session.executorId)) {
       const original = (await this.spatial.readMoteMainSetup(creationKey)).record
       if (original?.moteMain && original.agentSessionId === session.agentSessionId && sameMotePreferencesTarget(main.target, original.moteMain.target) &&
         isDeepStrictEqual(moteExecutorPriority(defaults), moteExecutorPriority(original.moteMain.baseline.defaults))) return session.executorId
