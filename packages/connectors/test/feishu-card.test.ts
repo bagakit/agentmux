@@ -3,6 +3,7 @@ import { feishuQuestionCard } from '../src/adapters/feishu/question-card.js'
 import { feishuReplyCard } from '../src/adapters/feishu/reply-card.js'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
 import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
+import { projectFeishuCard } from '../src/human/feishu-card.js'
 import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
@@ -303,6 +304,64 @@ it('keeps adjacent markdown runs inline, resolves nested addresses once and dist
   ]}}]}})
   expect(styled).toEqual([text('A & B\n'),mention('@Sam'),text(' / '),mention('@all'),{kind:'link',text:'Brief',href:url},
     {kind:'link',text:'Other',href:url+'/other'},text('Forbidden')])
+})
+
+it('unwraps complete card paragraphs across styled text, mentions and links on both archived channels', () => {
+  const runs = [
+    {tag:'text',property:{textStyle:{attributes:['bold']},i18nContent:{zh_cn:'<p>请 ',en_us:'Other'}}},
+    {tag:'at',user_id:'@_user_1'}, {tag:'text',text:' 看 '}, {tag:'link',property:{content:'R&amp;D',url:{url}}},
+    {tag:'text',text:'。</p><p></p><p>附图'}, {tag:'img',img_key:'img_saved'}, {tag:'text',text:'</p>'}
+  ]
+  const card = {body:{elements:[{tag:'markdown',property:{i18nElements:{zh_cn:runs,en_us:[{tag:'img',img_key:'img_other'}]}}}]}}
+  const {event,styled} = read(card)
+  const link = {kind:'link',text:'R&D',href:url}
+  const tail = [link,text('。\n\n附图'),{kind:'image',resourceId:'img_saved'}]
+  expect(styled).toEqual([{...text('请 '),style:{marks:['bold']}},mention('@Taylor'),text(' 看 '),...tail])
+  expect(event.resources).toEqual(['img_saved'])
+  for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
+    const saved = JSON.parse(JSON.stringify(event))
+    expect(channel.messageParts!(saved,'structured')).toEqual(styled)
+    expect(channel.messageParts!(saved,false)).toEqual([text('请 @Taylor 看 '),...tail])
+    expect(channel.resourceKeys!(saved)).toEqual(['img_saved'])
+    expect(saved).toEqual(event)
+  }
+})
+
+it('preserves literal code inside split card paragraphs, including code boundaries in other runs', () => {
+  const run = (content:string) => ({tag:'text',content})
+  const literal = '<p>示例</p>'
+  const runs = [run('<p>一'),{tag:'code_span',content:literal},{...run(literal),style:['inline_code']},
+    run('</p><p>二`'),run(literal),run('`</p>')]
+  const {styled} = read({elements:[{tag:'lark_md',elements:runs},plain(literal)]})
+  const code = {...text(literal),style:{marks:['code']}}
+  expect(styled).toEqual([text('一'),code,code,text('\n二`'+literal+'`\n'+literal)])
+})
+
+it('leaves incomplete card paragraphs or text outside their wrappers intact', () => {
+  const run = (content:string) => ({tag:'text',content})
+  const pair = [run('<p>甲'),{tag:'at_all'},run('乙</p>')]
+  for (const runs of [[...pair,run('尾注')],[run('举例'),...pair],[...pair,run('<p>未闭合')],
+    [run('<p dir="rtl">甲'),...pair.slice(1)], [run('<p>甲'),{tag:'code_span',content:'乙</p>'}]]) {
+    const {styled} = read({elements:[{tag:'markdown',elements:runs}]})
+    expect(styled?.map(part => 'text' in part && part.text).join('')).toBe(
+      runs.map(node => 'content' in node ? node.content : '@all').join(''))
+  }
+})
+
+it('reads split card paragraphs in linear work and skips their text during resource discovery', () => {
+  for (const count of [1,256]) {
+    let reads = 0, result = ''
+    const run = (value:string) => ({tag:'text',get content() { reads++; return value }})
+    const lines = Array.from({length:count},(_,i) => String(i))
+    const elements = lines.flatMap(line => [run('<p>'+line),{tag:'at_all'},run('</p>')])
+    const card = {elements:[{tag:'markdown',elements}]}
+    expect([...feishuResources('card',card)]).toEqual([])
+    expect(reads).toBe(0)
+    projectFeishuCard(card,{rich:'structured',labels:new Map(),text(value) { result += value },
+      separate() {}, link() {}, code() {}, markdown() {}, media() { return false }, table() {}})
+    expect(result).toBe(lines.map(line => line+'@all').join('\n'))
+    expect(reads).toBeLessThanOrEqual(count * 4)
+  }
 })
 
 it('keeps literal code lines and protects inline code from mention or URL conversion', () => {

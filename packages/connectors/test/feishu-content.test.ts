@@ -373,7 +373,7 @@ it('converts complete native paragraphs before Markdown parsing and preserves co
 it('keeps literal, ambiguous, escaped or attributed tags inert in messages and code', () => {
   const literal = '<p>example</p><p>body</p>'
   for (const value of ['Use <p> as a tag', '<p>open', '<p>one</p> body <p>two</p>',
-    '<p onclick="ignored">one</p><p>two</p>', '<p>one<p>two</p>', '&lt;p&gt;one&lt;/p&gt;', '<p>example</p>']) {
+    '<p onclick="ignored">one</p><p>two</p>', '<p>one<p>two</p>', '&lt;p&gt;one&lt;/p&gt;', 'Show <p>example</p>']) {
     const post = {content:[[{tag:'text',text:value}]]}
     expect(feishuMessageParts({...event,text:JSON.stringify(post)},'structured')).toEqual([{kind:'text',text:value}])
   }
@@ -424,5 +424,54 @@ it('leaves the entire post row literal when paragraph evidence is incomplete or 
     [run(wrapped),{tag:'at',user_name:'Maya',text:'@Maya'}]]) {
     const parts = feishuMessageParts({...event,text:JSON.stringify({content:[runs]})}, 'structured')!
     expect(parts.map(part => 'text' in part && part.text).join('')).toBe(runs.map(item => item.text).join(''))
+  }
+})
+
+it('reads post paragraphs across blank lines and native row breaks without joining adjacent examples', () => {
+  const run = (text: string) => ({tag:'text',text})
+  const read = (content: unknown[]) => feishuMessageParts({...event,text:JSON.stringify({content})},'structured')!
+  const first = run('<p>开场</p>'), last = run('<p>收尾</p>')
+  expect(read([[first],[],[run('  ')],[last]])).toEqual([{kind:'text',text:'开场\n\n  \n收尾'}])
+  expect(read([[run('<p>开场')],[],[run('继续</p>')],[last]])).toEqual([{kind:'text',text:'开场\n\n继续\n收尾'}])
+  expect(read([[first],[run('标签示例')],[last]])).toEqual([{kind:'text',text:'<p>开场</p>\n标签示例\n<p>收尾</p>'}])
+  expect(read([[run('<p>未结束')],[last]])).toEqual([{kind:'text',text:'<p>未结束\n<p>收尾</p>'}])
+  const blank = Array.from({length:512},()=>[run('')])
+  expect(read([[first],...blank,[last]])).toEqual([{kind:'text',text:'开场'+'\n'.repeat(513)+'收尾'}])
+})
+
+it('accepts one native post paragraph supported by a real inline object, but not a plain example or inline code', () => {
+  const run = (text:string,style?:string) => ({tag:'text',text,...(style && {style:[style]})})
+  const read = (...runs:unknown[]) => feishuMessageParts({...event,text:JSON.stringify({content:[runs]})},'structured')!
+  const open=run('<p>请 '), end=run(' 核对</p>')
+  const link={tag:'a',href:'https://example.org',text:'附件'}
+  expect(read(open,link,end)).toEqual([{kind:'text',text:'请 '},{kind:'link',text:'附件',href:link.href},{kind:'text',text:' 核对'}])
+  expect(read(open,run('重点','bold'),end)).toEqual([{kind:'text',text:'请 '},{kind:'text',text:'重点',style:{marks:['bold']}},{kind:'text',text:' 核对'}])
+  expect(read(open,run('范例','inline_code'),end)).toEqual([
+    {kind:'text',text:open.text},{kind:'text',text:'范例',style:{marks:['code']}},{kind:'text',text:end.text}])
+  expect(read(open,run('范例'),end)).toEqual([{kind:'text',text:'<p>请 范例 核对</p>'}])
+  expect(read(open,{tag:'at',user_name:'林'},run(' 看看'))[0]).toEqual({kind:'text',text:open.text})
+})
+
+it('uses only a resolved native mention placeholder as evidence for a single post paragraph', () => {
+  const read = (text: string) => feishuMessageParts({...event,mentionLabels:[{key:'@_user_1',name:'林'}],
+    text:JSON.stringify({content:[[{tag:'text',text}],[{tag:'img',image_key:'img_1'}]]})},'structured')
+  expect(read('<p>请 @_user_1 核对</p>')).toEqual([
+    {kind:'text',text:'请 '},{kind:'text',text:'@林',style:{role:'mention'}},{kind:'text',text:' 核对\n'},{kind:'image',resourceId:'img_1'}])
+  for (const literal of ['<p>请 @_user_2 核对</p>','<p>`@_user_1`</p>','<p>https://example.org/@_user_1</p>'])
+    expect(read(literal)).toEqual([{kind:'text',text:literal+'\n'},{kind:'image',resourceId:'img_1'}])
+})
+
+it('renders a complete single-paragraph post on its own while preserving literal messages, examples and source text', () => {
+  for (const original of ['<p>一句话</p>', '<p>example</p>']) {
+    const text = {tag:'text',text:original}
+    for (const body of [{content:[[text]]},{content_v2:[[text]]},{post:{zh_cn:{text:original}}}]) {
+      const saved = {...event,text:JSON.stringify(body)}
+      for (const mode of [false, true, 'styled', 'structured'] as const)
+        expect(feishuMessageParts(saved,mode)).toEqual([{kind:'text',text:original.slice(3,-4)}])
+      expect(saved.text).toBe(JSON.stringify(body))
+    }
+    expect(feishuMessageParts({...event,kind:'text',text:original},'structured')).toBeUndefined()
+    expect(feishuMessageParts({...event,text:JSON.stringify({content:[[{...text,style:['inline_code']}]]})},'structured'))
+      .toEqual([{kind:'text',text:original,style:{marks:['code']}}])
   }
 })

@@ -288,3 +288,44 @@ it('reprojects archived topic paragraphs on both transports without changing raw
     expect(channel.messageParts!(row('text',{text:'<p>literal</p><p>example</p>'}), 'structured')).toBeUndefined()
   }
 })
+
+const taggedMention = {tag:'at',user_id:'@_user_1'}
+const projectedMention = {kind:'text',text:'@林',style:{role:'mention'}}
+const savedImage = {tag:'img',image_key:'img_one'}
+
+it.each([
+  {
+    name:'post paragraphs separated by an empty row',
+    msg_type:'post',
+    data:{content:[[{tag:'text',text:'<p>前文</p>'}],[],[{tag:'text',text:'<p>后文</p>'}],[savedImage]]},
+    expected:[{kind:'text',text:'前文\n\n后文\n'}]
+  },
+  {
+    name:'one post paragraph around a native mention',
+    msg_type:'post',
+    data:{content:[[{tag:'text',text:'<p>请 '},taggedMention,{tag:'text',text:' 核对</p>'}],[savedImage]]},
+    expected:[{kind:'text',text:'请 '},projectedMention,{kind:'text',text:' 核对\n'}]
+  },
+  {
+    name:'a card markdown paragraph across native mention and bold runs',
+    msg_type:'interactive',
+    data:{elements:[{tag:'markdown',property:{elements:[
+      {tag:'text',text:'<p>请 '},taggedMention,{tag:'text',text:' 核对',style:['bold']},{tag:'text',text:'</p>'}
+    ]}},{tag:'img',img_key:'img_one'}]},
+    expected:[{kind:'text',text:'请 '},projectedMention,{kind:'text',text:' 核对',style:{marks:['bold']}},{kind:'text',text:'\n'}]
+  }
+])('reprojects archived $name on both transports without rewriting the archive', ({msg_type,data,expected}) => {
+  const content = JSON.stringify(data)
+  const mentions = [{key:'@_user_1',id:'ou_writer',name:'林'}]
+  const saved = JSON.stringify(decode({...base,msg_type,mentions,body:{content}})[0]!)
+  for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
+    const event = parseContextSignal(JSON.parse(saved))
+    expect(event.text).toBe(content)
+    expect(event.mentions).toEqual(['ou_writer'])
+    expect(event.resources).toEqual(['img_one'])
+    expect(channel.messageParts!(event,'structured')).toEqual([...expected,{kind:'image',resourceId:'img_one'}])
+    expect(channel.resourceKeys!(event)).toEqual(['img_one'])
+    expect(feishuResourceType(event,'img_one')).toBe('image')
+    expect(JSON.stringify(event)).toBe(saved)
+  }
+})
