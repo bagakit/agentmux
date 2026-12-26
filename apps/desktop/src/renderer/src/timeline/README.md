@@ -97,14 +97,19 @@ Only render intervals intersecting the view. When the helper returns `undefined`
 For a run of 3–16 visible, ordered, non-overlapping clips, update the parent’s grid once per zoom. Each gap and clip occupy consecutive columns. Anchor each absolutely positioned child to exactly one column. Keep the parent positioned and use a left-to-right time axis.
 
 ```ts
+const row = timelineRowBounds(visible, view)
 const columns = row?.gridColumns?.(visible, clip => clip.start, clip => clip.end)
 const style = columns ? { ...row?.style, display: 'grid', gridTemplateColumns: columns } : row?.style
-const position = (index: number) => columns
-  ? { gridColumn: `${index * 2 + 2} / span 1`, left: '0%', width: '100%' }
+const position = (index: number, atLiveEdge: boolean) => columns
+  ? { gridColumn: `${atLiveEdge ? (index - visible.length) * 2 : index * 2 + 2} / span 1`, left: '0%', width: '100%' }
   : row?.place(visible[index].start, visible[index].end)
 ```
 
-Use the same source times for the row and the visible clips. The limit bounds accumulated grid rounding. A linear row, overlap, reversed order or out-of-bounds endpoint uses individual placement. Keep all clip controls in source order, including instantaneous events.
+Use the original timestamps of the visible clips. For short histories, keep the same row bounds across pans while the full row fits within overscan. If a distant clip pushes it outside those bounds, compute the box from visible clips alone.
+
+At the live edge, the last clip starts at grid line `-2`. Counting from the end keeps each surviving button’s column stable as older clips enter or leave on the left. Count from the start when browsing history so a change at the right edge leaves earlier buttons in place.
+
+The limit bounds accumulated grid rounding. A linear row, overlap, reversed order or out-of-bounds endpoint uses individual placement. Keep all clip controls in source order, including instantaneous events.
 
 ## React
 
