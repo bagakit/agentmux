@@ -296,7 +296,11 @@ Only the local user can enable automatic checks. Request
 `{"acceptCapabilities":["scheduled-history"]}` with connectors. When the
 connector reports both `history` and `scheduled-history`, set `continuous`
 to true on the original source for incremental checks about once a minute
-while its Host runs. Share dated local archives only. Automatic checks do
+while its Host runs. With full retention, supported connectors also import
+replies to known threads and cache author photos for current and saved
+messages. Photos are eligible for refresh after 15 days. Background
+thread pages are separate from manual imports and regular page counts.
+Share dated local archives only. Automatic checks do
 not enable live subscriptions, hooks or sending.
 
 For OpenAPI, in Human Context choose Add source and connect a personal account

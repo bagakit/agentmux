@@ -70,7 +70,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - **常规与日期。** 省略日期和话题沿原进度。支持 `range` 时可指定时段另行补查，不能覆盖待续页或未完成的补查。只在失败且有续页时用 `restartWindow:true` 重读原窗口，不传日期。`context.source` 配合准确的 `cancelRange` 可结束未完成的补查，保留已有内容和日常游标。
 - **页回执。** 先查 `issue`，再查 `more`。`page.received` 为通过校验的记录数，`page.written` 包括新增、更新、撤回和原位补齐。两者均可为零。复用在途检查、进度变化、失败、配额不足或旧 Host 可能缺少 `page`，不得推算计数。列表不保存本页计数。`collectedAt` 只表示最近成功提交页的时间。
 - **覆盖。** 补查待续、有后续页或出错时 `coverage` 为 `partial`。有 `range` 且为 `partial` 表示补查仍未完，已完成的补查也可能保留 `range`。`unknown` 只表示覆盖未证实。`savedSpan` 取本机当前记录的最早和最晚创建时刻（`earliestAt, latestAt`，两端均含，可相等），允许缺口。空来源为 null，缺字段表示未观测。跨度不计入修订或授权。
-- **平台话题。** 连接器声明 `topic-history` 并实现 `collectTopic` 时，来源可带 `canCollectTopic:true`。此时如已启用全文留存，传 `source`、必需的 `expectedRevision` 与 `topic.anchor`（同源未撤回且有 `threadId` 的当前消息序号）。不传日期或 `restartWindow`。只看 `topicPage` 的 `anchor, received, written, more`，按原话题继续，或在 `topic` 内传 `restart:true` 重开。顶层状态仍描述常规或日期检查。[话题进度](../architecture/context/human.md#采集进度与恢复)单独保存。
+- **平台话题。** 连接器声明 `topic-history` 并实现 `collectTopic` 时，来源可带 `canCollectTopic:true`。此时如已启用全文留存，传 `source`、必需的 `expectedRevision` 与 `topic.anchor`（同源未撤回且有 `threadId` 的当前消息序号）。不传日期或 `restartWindow`。只看 `topicPage` 的 `anchor, received, written, more`，按原话题继续，或在 `topic` 内传 `restart:true` 重开。顶层状态仍描述常规或日期检查。[话题进度](../architecture/context/human.md#采集进度与恢复)单独保存。启用自动检查并保留全文时，Host 可通过同一连接器为已存话题补采回复，使用独立的后台游标。检查回执的页计数不包括后台补采。
 
 ### 查阅单一来源
 
