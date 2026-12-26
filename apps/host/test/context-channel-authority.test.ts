@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
@@ -657,4 +658,125 @@ it('retains the original page when a connector cannot construct the independent 
   await vi.advanceTimersByTimeAsync(62_000)
   expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual([null, 'consume', 'consume'])
   expect((await f.host.owner.call('context.history', { source }, person)).events).toMatchObject([{ id: note.id }])
+})
+
+it.each(['personal', 'shared'] as const)('expires a stalled %s page without letting it publish or block another check', async mode => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const f = fixture(false, undefined, undefined, [adapter])
+  const { owner } = f.host
+  if (mode === 'shared') await f.grant()
+  else await owner.call('context.source', { ...settings, continuous: true }, person)
+  let release!: () => void
+  adapter.collect.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve })
+    return { cursor: 'stale', more: false, events: [{ ...note, id: 'stale' }] }
+  })
+  const first = mode === 'shared' ? f.sync() : owner.call('context.collect', { source }, person)
+  const failure = vi.fn()
+  void first.catch(failure)
+  await vi.advanceTimersByTimeAsync(59_999)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect(failure).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(failure).toHaveBeenCalledWith(expect.objectContaining({ code:'CONTROL_TIMEOUT' }))
+  expect(adapter.collect.mock.calls[0]![3]?.aborted).toBe(true)
+  if (mode === 'shared') await f.sync()
+  else await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect.mock.calls.map(call => call[1])).toEqual([null,null])
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+  const page = mode === 'shared' ? await owner.call('context.events', ref, person)
+    : await owner.call('context.history', { source }, person)
+  expect(page.events.map(row => row.id)).toEqual([note.id])
+})
+
+it('cancels a joined check independently from its page owner and coalesces the other readers', async () => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const { host: {owner} } = fixture(false, undefined, undefined, [adapter])
+  await owner.call('context.source', settings, person)
+  let release!: () => void
+  adapter.collect.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve })
+    return { cursor:'first', more:false, events:[note] }
+  })
+  const first = owner.call('context.collect', {source}, person)
+  await vi.advanceTimersByTimeAsync(0)
+  const cancel = new AbortController()
+  const failure = vi.fn()
+  void owner.call('context.collect', {source}, { ...person, signal:cancel.signal }).catch(failure)
+  const readers = Array.from({length:18}, () => owner.call('context.collect',{source},person))
+  await vi.advanceTimersByTimeAsync(0)
+  cancel.abort(new Error('Reader closed'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(failure).toHaveBeenCalledWith(cancel.signal.reason)
+  expect(adapter.collect.mock.calls[0]![3]?.aborted).toBe(false)
+  release()
+  await Promise.all([first,...readers])
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect((await owner.call('context.history',{source},person)).events.map(row => row.id)).toEqual([note.id])
+})
+
+it('leaves room for another ready account without scanning the rest of the due queue', async () => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const { host: {owner} } = fixture(false, undefined, undefined, [adapter])
+  const account = vi.spyOn(adapter,'account')
+  const other = { ...source, accountId:'other' }
+  adapter.collect.mockImplementation(async actual => {
+    if (actual.accountId === source.accountId) return new Promise<never>(() => {})
+    return { cursor:'ok', more:false, events:[note] }
+  })
+  for (let i = 0; i < 4; i++)
+    await owner.call('context.source', { ...settings, continuous:true, source:{ ...source, channelId:'slow-' + i } }, person)
+  await owner.call('context.source', { ...settings, continuous:true, source:other }, person)
+  for (let i = 0; i < 64; i++)
+    await owner.call('context.source', { ...settings, continuous:true, source:{ ...source, channelId:'tail-' + i } }, person)
+  const parse = JSON.parse
+  let inspected = 0
+  vi.spyOn(JSON,'parse').mockImplementation((value:string) => {
+    if (value.includes('tail-')) inspected++
+    return parse(value)
+  })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect).toHaveBeenCalledTimes(4)
+  expect((await owner.call('context.history',{source:other},person)).events.map(row => row.id)).toEqual([note.id])
+  expect(inspected).toBeLessThanOrEqual(3)
+  expect(account).not.toHaveBeenCalled()
+})
+
+it('retains and defers an unreadable due entry without losing the next healthy check', async () => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const { host: {owner}, path } = fixture(false, undefined, undefined, [adapter])
+  await owner.call('context.source', { ...settings, continuous:true }, person)
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`INSERT INTO channels(source) VALUES ('broken');
+      INSERT INTO personal_sources(source,enabled,retention) VALUES ('broken',1,'full');
+      INSERT INTO personal_checks VALUES ('broken',-1)`)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.collect).toHaveBeenCalledOnce()
+    expect(db.prepare("SELECT due FROM personal_checks WHERE source='broken'").get()?.due).toBeGreaterThan(Date.now())
+    expect((await owner.call('context.history',{source},person)).events.map(row => row.id)).toEqual([note.id])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(adapter.collect).toHaveBeenCalledTimes(2)
+  } finally { db.close() }
+})
+
+it('keeps a manual provider retry deadline across reopen without delaying a sibling automatic check', async () => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const f = fixture(false, undefined, undefined, [adapter])
+  const sibling = { ...source, channelId:'sibling' }
+  for (const item of [source,sibling]) await f.host.owner.call('context.source',{...settings,continuous:true,source:item},person)
+  adapter.collect.mockRejectedValueOnce(Object.assign(Error('limited'),{ retryAt:Date.now() + 90_000 }))
+  const failed = await f.host.owner.call('context.collect',{source},person)
+  expect(failed.issue).toBeTruthy()
+  f.reopen()
+  await vi.advanceTimersByTimeAsync(89_999)
+  expect(adapter.collect.mock.calls.map(call => call[0].channelId)).toEqual([source.channelId,sibling.channelId,sibling.channelId])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(adapter.collect.mock.calls.at(-1)?.slice(0,2)).toEqual([source,null])
 })
