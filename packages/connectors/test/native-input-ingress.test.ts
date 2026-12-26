@@ -161,6 +161,16 @@ it('reconciles only the original native consumer after a lost ACK without waking
   expect(pending()).toBe(1)
   expect((await inspect()).admission?.admission?.acknowledged).toBe(false)
   expect(new DurableIngressHost(f.options).received(f.input.connectionId).ingressIds).not.toContain(ingressId)
+  // A redelivery after settlement is observation-only, including after the
+  // original control record is no longer readable from the execution owner.
+  probe.mockClear()
+  await recover()
+  expect(probe).toHaveBeenCalledOnce()
+  probe.mockResolvedValue(null)
+  const missing = await recover()
+  expect(missing.inputReceipt).toBeNull()
+  expect(missing.rejoinSource).toBeUndefined()
+  expect(pending()).toBe(1)
   expect(wake).not.toHaveBeenCalled()
   expect(continuity).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
