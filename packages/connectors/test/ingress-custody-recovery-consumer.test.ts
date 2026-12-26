@@ -173,6 +173,90 @@ it('surfaces revoked authority during receiver recovery while retaining the wait
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it('rechecks the original revoked wait up to fifteen minutes apart without waking Core or hiding a refusal on duplicate delivery', async () => {
+  const { f, ingressId, ref, submit } = await waitingClaim()
+  await f.bindings.grant({ ...f.grant, operationId: 'revoke-before-wake', expectedRevision: 1, state: 'revoked' }, context)
+  const wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting'), inspect = vi.spyOn(f.client, 'inspectAgentInput')
+  const grant = vi.spyOn(f.bindings, 'effectiveGrant')
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const refused = { code: 'INGRESS_ACTOR_NOT_AUTHORIZED' }
+  await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject(refused)
+  expect(wake).toHaveBeenCalledOnce()
+  expect(grant.mock.invocationCallOrder[0]!).toBeGreaterThan(wake.mock.invocationCallOrder[0]!)
+  const duplicate = await f.receive()
+  grant.mockClear()
+  await expect(f.ingress.dispatch(duplicate.ingress.ingressId)).rejects.toMatchObject(refused)
+  expect(grant).not.toHaveBeenCalled()
+  for (const seconds of [5, 10, 20, 40, 80, 160, 320, 640, 900, 900]) {
+    now += seconds * 1000 - 1
+    expect(f.ingress.received(config.connectionId)).toMatchObject({ ingressIds: [], deferred: true })
+    now++
+    expect(f.ingress.received(config.connectionId).ingressIds).toEqual([ingressId])
+    inspect.mockClear(); grant.mockClear()
+    await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject(refused)
+    expect(inspect).toHaveBeenCalledExactlyOnceWith({ kind: 'message-control', originalControlOperationId: submit.mock.calls[0]![0].envelope.operationId })
+    expect(grant).toHaveBeenCalledOnce()
+    expect(wake).toHaveBeenCalledOnce()
+  }
+  expect((await f.ingress.inspect({ ingressId })).inputReceipt).toMatchObject({ ref, status: 'waiting' })
+  await f.client.stopAgentInputWaiting({ ref, cancelOperationId: 'stop-refused-original' })
+  expect((await f.ingress.dispatch(ingressId)).inputReceipt).toMatchObject({ ref, status: 'stopped' })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each(['INGRESS_BINDING_UNAVAILABLE', 'INGRESS_AUTHORITY_REVISED'])('checks the same original after %s and resumes when its authority is confirmed', async code => {
+  const { f, ingressId, ref, submit } = await waitingClaim()
+  const wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const grant = f.bindings.effectiveGrant(f.input.bindingId, 1, f.actor)!
+  const unavailable = code === 'INGRESS_BINDING_UNAVAILABLE'
+    ? vi.spyOn(f.bindings, 'readCurrent').mockReturnValue(null)
+    : vi.spyOn(f.bindings, 'effectiveGrant').mockReturnValue({ ...grant, source: { ...grant.source, revision: 2 } })
+  const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject({ code })
+  clock.mockReturnValue(now + 5000)
+  await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject({ code })
+  expect(wake).toHaveBeenCalledOnce()
+  unavailable.mockRestore()
+  clock.mockReturnValue(now + 15000)
+  f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  await f.ingress.dispatch(ingressId)
+  expect(wake.mock.calls[1]![0]).toEqual({ ref, scope: 'wake-only' })
+  await vi.waitFor(async () => expect((await f.ingress.inspect({ ingressId })).inputReceipt).toMatchObject({ ref, status: 'terminal-confirmed' }))
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+})
+
+it('does not transfer a refused wake across an observation gap or to a manual replacement generation', async () => {
+  const { f, ingressId, ref, submit } = await waitingClaim()
+  const inspect = vi.spyOn(f.client, 'inspectAgentInput'), wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const unavailable = vi.spyOn(f.bindings, 'readCurrent').mockReturnValue(null)
+  const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const refused = { code: 'INGRESS_BINDING_UNAVAILABLE' }
+  await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject(refused)
+  inspect.mockResolvedValueOnce(null)
+  expect(await f.ingress.dispatch(ingressId)).toMatchObject({ observation: 'observed', inputReceipt: null })
+  clock.mockReturnValue(now + 5000)
+  inspect.mockRejectedValueOnce(Error('Receipt observation unavailable'))
+  expect((await f.ingress.dispatch(ingressId)).observation).toBe('unavailable')
+  clock.mockReturnValue(now + 15000)
+  await expect(f.ingress.dispatch(ingressId)).rejects.toMatchObject(refused)
+  expect(wake).toHaveBeenCalledOnce()
+  unavailable.mockRestore()
+  await f.client.stopAgentInputWaiting({ ref, cancelOperationId: 'stop-for-manual-replacement' })
+  const replacement = await f.client.rejoinAgentInputWaiting({ ref }, submit.mock.calls[0]![1])
+  expect(replacement.ref.waitGeneration).toBe(ref.waitGeneration + 1)
+  expect((await f.ingress.dispatch(ingressId)).inputReceipt).toMatchObject({ ref: replacement.ref, status: 'waiting' })
+  clock.mockReturnValue(now + 19999)
+  expect(f.ingress.received(config.connectionId)).toMatchObject({ ingressIds: [], deferred: true })
+  clock.mockReturnValue(now + 20000)
+  expect(f.ingress.received(config.connectionId).ingressIds).toEqual([ingressId])
+  expect(wake).toHaveBeenCalledTimes(2)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
 it.each(['stop', 'replacement'] as const)('does not restart the recipient after a concurrent %s during Run observation', async change => {
   const { f, ingressId, ref, submit } = await waitingClaim()
   f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), state: { type: 'exited', code: 0, signal: null } }))
