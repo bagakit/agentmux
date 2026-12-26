@@ -830,3 +830,29 @@ it('discards retirement evidence when a layout save overlaps the final owner che
   expect((await store.read())!.graph.tabs.map(item => item.tabId)).toContain('second');
   expect(useAppStore.getState().tabs[tab.id]).toBeDefined();
 });
+
+it('revisits a held mirror on original membership removal and requires exact retirement before release', async () => {
+  const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+  await store.commit({ expectedRevision: 0, graph });
+  const tab = mirror('held'), { reference } = tab.source, key = spaceMountKey(reference);
+  const target = { reference, hostId: 'local', zoneId: 'selected', workspaceId: 'folder' };
+  const owner = { availability: 'connected' as const, runtimeId: reference.runtimeId, ownerInstanceId: 'first',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
+  const opening = { reference, source: owner, revision: 1 };
+  vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner });
+  const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => ({ reference, issue: null,
+    source: { agentSessionId: reference.agentSessionId, hostId: 'local', state: 'retired', retiredAt: 42,
+      history: { providerId: 'codex', executorId: 'codex', workspacePath: project.path, createdAt: 1,
+        creation: { createOperationId: 'held', initialPrompt: 'confirmed', createdRun: { runId: 'run-held' } } } } }));
+  useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: {} },
+    mountedSpaceInputs: { [key]: { target, drafts: {} } }, mountedSpaceObservations: {}, mountedSpaceSessions: {} });
+  const state = useAppStore.getState;
+  const member = { runtimeId: owner.runtimeId, hostId: 'local', agentSessionId: 'held' };
+  state().observeSpaceMountSessions(target, { observation: { ...opening, type: 'member', member, state: { status: 'pending' } } });
+  disposers.push(await state().initialize());
+  expect(state().tabs[tab.id]).toBeDefined();
+  expect(read).not.toHaveBeenCalled();
+  state().observeSpaceMountSessions(target, { observation: { ...opening, type: 'removed', member } });
+  await vi.waitFor(() => expect(state().tabs[tab.id]).toBeUndefined());
+  expect(read).toHaveBeenCalledTimes(2);
+})

@@ -113,3 +113,21 @@ describe('binding diagnostics', () => {
     } finally { output.mockRestore() }
   })
 })
+
+it('separates placed recovery, route failure and a current source from detached history without changing handoff', () => {
+  const position = { tabId, regionId }
+  const sample = (check?: string, mounted = false, attached = true) => ({
+    tabs: [projected, ordinary], layouts: { a: { groups: [{ tabOrder: attached ? [tabId] : [] }] } },
+    sourceTabProjections: check === 'sourceTimeout' ? [] : [receipt],
+    desktop: { mountedChecks: check ? [{ ...position, check }] : [], mountedRunMatches: mounted ? [position] : [] }
+  })
+  const read = (...args: Parameters<typeof sample>) => bindingDiagnostics(sample(...args))!.review
+  expect(read('sourceTimeout')).toMatchObject({ affected: 1, detached: 1, counts: { device: 1 } })
+  expect(read('otherRun')).toMatchObject({ affected: 1, counts: { recovery: 1 } })
+  expect(read('creationRetired', false, false)).toMatchObject({ detached: 2, affected: 0, counts: { history: 1 } })
+  expect(read('lastMatched')).toMatchObject({ pending: 1, affected: 0, counts: { session: 0 } })
+  expect(read('matchedAtRestore')).toMatchObject({ pending: 1, counts: { session: 0 } })
+  expect(read(undefined, true)).toMatchObject({ pending: 0, affected: 0, counts: { session: 1 } })
+  expect(read('otherRun', true)).toMatchObject({ counts: { session: 0 } })
+  expect(unconfirmedRunRegions(sample(undefined, true))).toEqual([regionId, local.regionId])
+})

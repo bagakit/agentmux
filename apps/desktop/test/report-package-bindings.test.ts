@@ -129,7 +129,7 @@ describe('binding diagnostics follow-up', () => {
     expect(report.unknownReasons).toEqual({ localCatalogMiss: 0, missingExecution: 0, other: 0,
       projectionWithoutCurrentReceipt: 3, projectionWithoutConfiguredHost: mixed ? 1 : 0 })
     expect(report).toHaveProperty('regions', tabs.map((tab, index) => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId,
-      projected: true, outcome: 'unknown', action: 'checkOriginalSpace', cleanup: 'keep', unknownReason: index < 3 ? 'projectionWithoutCurrentReceipt' : 'projectionWithoutConfiguredHost' })))
+      projected: true, status: 'checking', outcome: 'unknown', action: 'checkOriginalSpace', cleanup: 'keep', unknownReason: index < 3 ? 'projectionWithoutCurrentReceipt' : 'projectionWithoutConfiguredHost' })))
     expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts ls', 'space state'])
   })
 
@@ -288,6 +288,9 @@ describe('binding diagnostics follow-up', () => {
     expect(report).not.toHaveProperty('regions.0.sourceReceipt')
     expect(report).toHaveProperty('regions.1.sourceReceipt', 'position')
     expect(report).toHaveProperty('regions.2.sourceReceipt', 'mountedRun')
+    expect(report).toHaveProperty('regions.2.status', 'session')
+    expect(report).toHaveProperty('regions.2.action', 'keepOriginalSession')
+    expect(report.review.counts).toMatchObject({ device: 2, session: 1 })
     expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts inspect --host=remote', 'settings hosts ls', 'space state'])
   })
 

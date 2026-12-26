@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { toggleNotificationCenter, toggleNotificationDetails } from './helpers/notification-center'
 import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -35,7 +36,7 @@ afterEach(async () => {
 })
 
 function emptySnapshot(): RuntimeSnapshot {
-  return { sessions: [], timelines: {}, recoveryCandidates: [] }
+  return { sessions: [], recoveryCandidates: [] }
 }
 
 /** 一条指向 store 里不存在的 Agent 的事件——`projectRuntimeEvent` 唯一的 `sessionMembershipGap` 生产条件。 */
@@ -71,6 +72,7 @@ async function mountApp(): Promise<HTMLElement> {
   // 自检：启动没走完的话下面每一条「告示不在」都会恒真地通过。
   expect(useAppStore.getState().loading, 'App 仍停在启动屏，后面的告示断言全部不可观测').toBe(false)
   expect(element.querySelector('main.main-shell'), '主壳没挂出来').not.toBeNull()
+  await toggleNotificationCenter(element, 'open')
   return element
 }
 
@@ -84,7 +86,7 @@ describe('窗口把两块服务窗真的挂了出来', () => {
   it('initialize 读到的归属警告与 shell 环境警告，各自在主壳里亮成一块告示', async () => {
     vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
     vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
-  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
+    vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
     vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({
       ...emptySnapshot(),
       runtimeOwnershipWarnings: ['local'],
@@ -102,6 +104,7 @@ describe('窗口把两块服务窗真的挂了出来', () => {
       'Local shell environment is incomplete',
       'Runtime launch record is unavailable'
     ])
+    for (const row of element.querySelectorAll('.notification-item')) await toggleNotificationDetails(row)
     expect(
       element.querySelector('footer.window-status-bar')?.textContent,
       'Runtime 归属告示没挂在窗口上——组件自己是对的，只是没人渲染它'
@@ -115,7 +118,7 @@ describe('窗口把两块服务窗真的挂了出来', () => {
   it('没有警告时主壳里一块告示都没有（证上一条不是恒真）', async () => {
     vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
     vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
-  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
+    vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
     vi.spyOn(api.sessions, 'snapshot').mockResolvedValue(emptySnapshot())
 
     const element = await mountApp()
@@ -128,11 +131,11 @@ describe('成员重同步这条路也能点亮归属告示', () => {
   it('启动时干净、随后重同步读到警告，窗口上就亮起来', async () => {
     vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
     vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
-  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
+    vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
     const snapshot = vi.spyOn(api.sessions, 'snapshot')
       // 启动这一次干净：于是下面亮起来的那块**只能**来自 resync 的写入，不可能是 initialize 那句留下的。
       .mockResolvedValueOnce(emptySnapshot())
-      .mockResolvedValue({ ...emptySnapshot(), runtimeOwnershipWarnings: ['studio'], environmentWarning: 'Recovered shell snapshot warning' })
+      .mockResolvedValue({ ...emptySnapshot(), runtimeOwnershipWarnings: ['local', 'studio'], environmentWarning: 'Recovered shell snapshot warning' })
 
     const element = await mountApp()
     expect(serviceWindowSteps(element), '启动快照没有警告，却已经亮了告示').toEqual([])
@@ -151,11 +154,12 @@ describe('成员重同步这条路也能点亮归属告示', () => {
     expect(
       useAppStore.getState().runtimeOwnershipWarnings,
       '重同步读到了归属警告却没写进 store（只有 initialize 那侧写了）'
-    ).toEqual(['studio'])
+    ).toEqual(['local'])
     expect(serviceWindowSteps(element)).toEqual(['Local shell environment is incomplete', 'Runtime launch record is unavailable'])
+    for (const row of element.querySelectorAll('.notification-item')) await toggleNotificationDetails(row)
     expect(
       element.querySelector('footer.window-status-bar')?.textContent,
       '重同步点亮的告示没有出现在窗口上'
-    ).toContain('Connected to the compatible Runtime on studio')
+    ).toContain('Connected to the compatible Runtime on local')
   })
 })

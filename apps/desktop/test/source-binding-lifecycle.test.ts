@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { createSourceNoticeSelector, sourceBindingNotices } from '../src/renderer/src/lib/source-binding-notices'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useAppStore } from '../src/renderer/src/store'
 import { createSourceBindingLifecycle } from '../src/renderer/src/lib/source-binding-lifecycle'
@@ -86,4 +88,51 @@ it('does not let volume or shutdown fan out reads beyond two active original Spa
   await start
   expect(f.read).toHaveBeenCalledTimes(2)
   expect(f.publish).not.toHaveBeenCalled()
+})
+
+it('groups only placed failed views by device, separates denied access and withdraws each resolved notice', async () => {
+  const a = saved('one'), b = saved('two'), hidden = saved('hidden'), c = saved('third', 'alternate')
+  const f = fixture([a, b, hidden, c])
+  const open = vi.fn()
+  const placed = [a, b, c].map(({ tab }) => tab.id)
+  const get = () => ({ ...f.get(), activateTab: open,
+    layouts: { [a.tab.workspaceId]: createWorkspaceLayout('group', placed) } })
+  f.read.mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Object.assign(Error('denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await f.owner.start()
+  const notices = sourceBindingNotices(get(), get)
+  expect(notices).toHaveLength(2)
+  expect(notices.find(n => n.category === 'connections')?.notice.notice.step).toContain('2 tabs')
+  const denied = notices.find(n => n.category === 'agents')!
+  expect(denied.notice.notice.step).toContain('denied')
+  denied.action!.run()
+  expect(open).toHaveBeenCalledWith(a.tab.workspaceId, 'group', c.tab.id)
+  f.owner.readerStarted(a.key)
+  f.publish({ mountedSpaceObservations: { ...f.get().mountedSpaceObservations, [a.key]: { reading: true } } })
+  expect(sourceBindingNotices(get(), get).map(n => n.id)).toEqual([denied.id])
+  placed.pop()
+  denied.action!.run()
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(sourceBindingNotices(get(), get)).toEqual([])
+  f.owner.dispose()
+})
+
+it('keeps the inbox stable across unrelated publications and never scans detached history', async () => {
+  const f = fixture(), { tab } = f.entries[0]!
+  f.read.mockRejectedValue(Error('offline'))
+  await f.owner.start()
+  const state = f.get()
+  state.layouts = { [tab.workspaceId]: createWorkspaceLayout('display', [tab.id]) }
+  let reads = 0
+  state.tabs = new Proxy(state.tabs, {
+    ownKeys() { throw Error('enumerated unrelated historical views') },
+    get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver) }
+  })
+  const select = createSourceNoticeSelector(f.get)
+  const first = select(state)
+  expect(first).toHaveLength(1)
+  const initial = reads
+  for (let i = 0; i < 4096; i++) if (select(state) !== first) throw Error('inbox changed without new evidence')
+  expect(reads).toEqual(initial)
+  expect(select({ ...state, mountedSpaceSessions: {} })).toBe(first)
+  f.owner.dispose()
 })

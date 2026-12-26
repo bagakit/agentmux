@@ -29,7 +29,8 @@ api.providers.list = async () => []
 api.demands.list = async () => []
 api.scratch.listTopics = async () => []
 api.sessions.snapshot = () => request('snapshot')
-api.sessions.stop = control => request('stop', control)
+api.sessions.stop = (control, operationId) => request('stop', control, operationId)
+api.workbenchClose.call = (method, input) => request('workbench-close', method, input)
 api.sessions.refresh = control => request('refresh', control)
 api.sessions.onEvent = createRendererSessionEvents(listener => window.closedAgentTabsIO.onEvent(event => { if (event.kind !== 'spatial') listener(event) }))
 api.spatial.read = () => request('spatial-read')
@@ -80,7 +81,14 @@ function facts() {
 }
 window.closedAgentTabsProof = { ready: true, facts,
   stop: id => useAppStore.getState().stopSession(id),
-  close: (id, keepAgentSessions = false) => useAppStore.getState().closeTab(workspace.id, 'original-group', id, { keepAgentSessions }),
+  execute: message => useAppStore.getState().executeWorkbenchClose(message),
+  close: async (tabId, keepAgentSessions = false) => {
+    const state = useAppStore.getState(), groupId = 'original-group'
+    const approved = await state.prepareWorkbenchClose({ target: { kind: 'tab-occurrence', displayWorkspaceId: workspace.id, groupId, tabId }, keepAgentSessions })
+    const confirmed = await state.closeTab(workspace.id, groupId, tabId, { keepAgentSessions, approved })
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+    return { confirmed, operation }
+  },
   reopen: id => useAppStore.getState().selectSession(id),
   flush: async () => { await prepareRendererUpdate('quit'); await request('flush') }
 }

@@ -1,5 +1,6 @@
 import { browserSourceBuild } from '../../../packages/browser/scripts/source-build.mjs'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -13,7 +14,7 @@ const privateRoot = await mkdtemp(join(tmpdir(), 'amux-closed-agent-tabs-'))
 const require = createRequire(join(desktop, 'package.json')), { build } = browserSourceBuild(createRequire(require.resolve('vite/package.json'))('esbuild'))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex'), inputs = new Map(), transformations = [], logs = []
 const receipt = { schema: 'agentmux.closed-agent-tabs.restart.v1', passed: false, phases: [],
-  boundary: 'Current production Store, WorkspaceWorkbench, Renderer spatial persistence and Core file spatial owner. Real distinct Main/Renderer PIDs and original userData/spatial.json across restart; private typed Session/Run facts, controlled stop transport and isolated PTY/editor paint. Public CLI reads the same spatial owner. No physical PTY survival, native vendor, visual-quality or user-installation claim.' }
+  boundary: 'Current production Main close owner (preview client durability remains unconfirmed until independently verified by cold read), Store, WorkspaceWorkbench, Renderer spatial persistence and Core file spatial owner. Real distinct Main/Renderer PIDs and original userData/spatial.json across restart; private typed Session/Run facts, controlled stop transport and isolated PTY/editor paint. Public CLI reads the same spatial owner. No physical PTY survival, native vendor, visual-quality or user-installation claim.' }
 await mkdir(evidence, { recursive: true })
 try {
   const observe = { name: 'closed-agent-tabs-original-source-binding', setup(builder) {
@@ -36,11 +37,23 @@ try {
   for (const file of [new URL(import.meta.url).pathname, join(root, 'packages/core/bin/amux'), ...['entry.mjs', 'main.cjs', 'preload.cjs'].map(name => join(fixture, name)),
     ...['spatial-state', 'spatial-graph', 'public-rpc-server', 'public-rpc-service', 'agentmux-cli-commands'].flatMap(name => ['src/' + name + '.ts', 'dist/' + name + '.js'].map(name => join(root, 'packages/core', name)))]) inputs.set(file, hash(await readFile(file)))
   const out = join(privateRoot, 'out'); await mkdir(out)
+  const native = await build({
+    stdin: { contents: "export { createDesktopWorkbenchCloseOwner } from './src/main/workbench-close-owner'; export { sessionStopReceipt } from './test/helpers/session-stop-receipt'", resolveDir: desktop },
+    outfile: join(out, 'close.mjs'), bundle: true, platform: 'node', format: 'esm', metafile: true,
+    plugins: [{ name: 'original-core', setup(builder) {
+      builder.onResolve({ filter: /^@agentmux\/core(\/|$)/ }, async args => {
+        const path = fileURLToPath(import.meta.resolve(args.path))
+        inputs.set(path, hash(await readFile(path)))
+        return { path, external: true }
+      })
+    } }]
+  })
+  for (const file of Object.keys(native.metafile.inputs).filter(name => name !== '<stdin>')) inputs.set(resolve(file), hash(await readFile(file)))
   const compiled = await build({ entryPoints: [join(fixture, 'entry.mjs')], outfile: join(out, 'app.js'), bundle: true, platform: 'browser', format: 'esm', target: 'es2022', jsx: 'automatic', metafile: true, plugins: [observe], logLevel: 'silent',
-    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
+    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.jpg': 'file', '.avif': 'file', '.png': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
   for (const name of ['store.ts', 'desktop-spatial-state.ts', 'session-state.ts', 'session-events.ts', 'WorkspaceWorkbench.tsx', 'StableWorkbenchView.tsx']) assert.ok([...inputs.keys()].some(file => file.endsWith('/' + name)), 'Original production consumer loaded: ' + name)
   receipt.inputs = Object.fromEntries([...inputs].map(([file, sha]) => [relative(root, file), sha])); receipt.transformations = transformations
-  receipt.compiled = { renderer: hash(await readFile(join(out, 'app.js'))), css: hash(await readFile(join(out, 'app.css'))) }; receipt.moduleCount = Object.keys(compiled.metafile.inputs).length
+  receipt.compiled = { closeOwner: hash(await readFile(join(out, 'close.mjs'))), renderer: hash(await readFile(join(out, 'app.js'))), css: hash(await readFile(join(out, 'app.css'))) }; receipt.moduleCount = Object.keys(compiled.metafile.inputs).length
   const html = join(out, 'index.html'); await writeFile(html, '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script type="module" src="./app.js"></script></html>')
   const env = { ...process.env, AGENTMUX_DESKTOP_USER_DATA: join(privateRoot, 'user-data'), AGENTMUX_STATE_DIRECTORY: join(privateRoot, 'state'), AGENTMUX_RUNTIME_DIRECTORY: join(privateRoot, 'runtime'), AGENTMUX_MESSAGE_QUEUE_PATH: join(privateRoot, 'messages.ndjson') }; delete env.ELECTRON_RUN_AS_NODE
   for (const phase of ['first', 'second']) {

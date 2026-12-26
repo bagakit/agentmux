@@ -61,9 +61,23 @@ app.whenReady().then(async () => {
       result.graphBeforeRenderer = await spatial.readForLayout()
       assert.deepEqual(result.graphBeforeRenderer, expected.graph, 'Second Main reads first process durable graph without seeding')
     }
-    ipcMain.handle('closed-agent-tabs:request', async (_event, operation, ...args) => {
+    const { createDesktopWorkbenchCloseOwner, sessionStopReceipt } = await import(pathToFileURL(path.join(path.dirname(html), 'close.mjs')).href)
+    const actor = { kind: 'user', id: 'private-closure' }
+    const owner = createDesktopWorkbenchCloseOwner({
+      store: { path: path.join(privateRoot, 'workbench.json') },
+      authority: () => ({ ownerId: actor.id, endpoint: 'private-electron', documentGeneration: phase }),
+      bridge: { execute: message => read(`window.closedAgentTabsProof.execute(${JSON.stringify(message)})`) },
+      runtime: { callOriginalCore: async (hostId, method, input) => {
+        assert.equal(method, 'agent.stop')
+        assert.equal(input.target.agentSessionId, 'race')
+        const control = { kind: 'agent', hostId, agentSessionId: input.target.agentSessionId, run: input.expectedRun }
+        return { receipt: await handle(null, 'stop', control, input.operationId) }
+      } }
+    })
+    async function handle(_event, operation, ...args) {
       result.calls.push({ operation, args })
       switch (operation) {
+        case 'workbench-close': return owner.call(args[0], args[1], { actor, originalContext: { transport: 'unix', principal: actor } })
         case 'setup': return { phase, workspacePath: path.join(privateRoot, 'workspace'), otherWorkspacePath: path.join(privateRoot, 'other-workspace') }
         case 'initialize-runtime':
           try { runtime = JSON.parse(await fs.readFile(runtimeFile, 'utf8')) }
@@ -83,11 +97,12 @@ app.whenReady().then(async () => {
           win.webContents.send('closed-agent-tabs:event', { type: 'core', hostId: 'local', event: { type: 'run-removed', agentSessionId: session.id, run: control.run, evidence: { source: 'run-process', observedAt: Date.now() } } })
           await until('run-removed projected before stop response', async () => !(await facts()).sessions.some(one => one.id === session.id))
           result.calls.push({ operation: 'stop-return-after-run-removed', id: session.id })
-          return
+          return sessionStopReceipt(control, args[1])
         }
         default: throw new Error('Unsupported private boundary: ' + operation)
       }
-    })
+    }
+    ipcMain.handle('closed-agent-tabs:request', handle)
     win = new BrowserWindow({ width: 1200, height: 850, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false } })
     result.rendererPid = win.webContents.getOSProcessId()
     unsubscribe = spatial.subscribe(state => { if (!win.isDestroyed()) win.webContents.send('closed-agent-tabs:event', { kind: 'spatial', state }) })
@@ -106,8 +121,18 @@ app.whenReady().then(async () => {
       await delay(150); assert.deepEqual((await facts()).tabs, before.tabs)
       await read('window.closedAgentTabsProof.stop("retire")')
       await read('window.closedAgentTabsProof.stop("mixed-retire")')
-      assert.equal(await read('window.closedAgentTabsProof.close("race-tab")'), true)
-      assert.equal(await read('window.closedAgentTabsProof.close("retained-tab", true)'), true)
+      for (const [id, keep] of [['race-tab', false], ['retained-tab', true]]) {
+        const { confirmed, operation } = await read(`window.closedAgentTabsProof.close("${id}", ${keep})`)
+        // Preview storage cannot certify a client write. The second process checks the bytes independently.
+        assert.equal(confirmed, false)
+        assert.equal(operation.outcome, 'unknown')
+        assert.equal(operation.diskDurability, 'confirmed')
+        assert.equal(operation.clientProjection.applied, true)
+        assert.deepEqual(operation.clientProjection.removedRegions, [id + '-region'])
+        assert.equal(operation.clientProjection.save.diskDurability, 'unconfirmed')
+        assert.equal(operation.spatialContribution.save.diskDurability, 'confirmed')
+        assert.deepEqual(operation.resources.map(child => child.outcome), keep ? [] : ['acknowledged'])
+      }
       await read('window.closedAgentTabsProof.flush()')
       result.saved = await facts(); closed(result.saved)
       const beforeNavigation = result.saved
