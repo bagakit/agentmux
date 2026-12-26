@@ -19,6 +19,10 @@ export const externalActionIntentDigest = (input: ExternalActionInput): string =
 const encode = JSON.stringify
 const same = isDeepStrictEqual
 const digest = (value: unknown) => createHash('sha256').update(encode(value)).digest('hex')
+// Redeliveries can have distinct event IDs but share one original operation.
+// Unary + removes the TEXT column affinity so the JSON expression index can seek it.
+const originalActionEvent = `JOIN connection_ingress_event event ON event.rowid=(SELECT rowid FROM connection_ingress_event
+  WHERE record_json IS NOT NULL AND json_extract(record_json,'$.input.operationId')=+work.operation_id ORDER BY intake_sequence LIMIT 1)`
 const failure = (code: string): never => { throw new AgentMuxError('The original remote interaction target or authority is unavailable. Inspect its original operation; local responses remain available.', code) }
 
 /** Finite references and intent links of the original ingress owner. No responder, queue or question state. */
@@ -43,12 +47,16 @@ export class ConversationActions implements PublicationPermissionsPort {
   /** Derived unresolved work only. A candidate grants no authority and proves no execution outcome. */
   recoveryCandidates(connectionId: string, after: number, limit: number): Array<{ ingressId: string; sequence: number }> {
     this.initialize()
-    // Unary + removes the TEXT column affinity so the JSON expression index can seek this operation.
     return this.options.connections.database.prepare(`SELECT event.ingress_id,event.intake_sequence FROM connection_ingress_action_intent work INDEXED BY connection_ingress_action_recovery
-      JOIN connection_ingress_event event ON event.rowid=(SELECT rowid FROM connection_ingress_event
-        WHERE record_json IS NOT NULL AND json_extract(record_json,'$.input.operationId')=+work.operation_id ORDER BY intake_sequence LIMIT 1)
+      ${originalActionEvent}
       WHERE work.recovery_pending=1 AND json_extract(work.intent_json,'$.externalAction.connectionId')=? AND event.intake_sequence>?
       ORDER BY event.intake_sequence LIMIT ?`).all(connectionId, after, limit).map(row => ({ ingressId: String(row.ingress_id), sequence: Number(row.intake_sequence) }))
+  }
+  recoveryIngressId(operationId: string): string | null {
+    this.initialize()
+    const row = this.options.connections.database.prepare(`SELECT event.ingress_id FROM connection_ingress_action_intent work
+      ${originalActionEvent} WHERE work.operation_id=? AND work.recovery_pending=1`).get(operationId)
+    return row ? String(row.ingress_id) : null
   }
   executionObserved(operationId: string): void {
     this.initialize()

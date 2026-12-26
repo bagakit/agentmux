@@ -966,6 +966,28 @@ export class DurableIngressHost implements ConnectionIngressPort {
     return next
   }
   private async dispatchAction(original: ConnectionIngressAction): Promise<ConnectionIngressInspection> {
+    const result = await this.advanceAction(original)
+    const record = result.ingress
+    if (record?.kind !== 'action' || !record.input) return result
+    // One timer per unresolved operation even if the platform redelivers the
+    // answer as another event. A completed operation cannot acquire a timer.
+    let ingressId: string | null
+    try { ingressId = this.permissions.recoveryIngressId(record.input.operationId) }
+    catch { return result } // Failure to read the work index does not erase a receipt.
+    if (!ingressId) return result
+    // Current authorization governs execution, not reconciliation of a retained
+    // claim. An exact saved receipt ends automatic work even if delivery is unknown.
+    if (result.interactionReceipt || result.questionReceipt) {
+      try {
+        this.permissions.executionObserved(record.input.operationId)
+        this.recoveryDelay.delete(ingressId)
+        return result
+      } catch { /* Keep the receipt visible if the derived work index is unavailable. */ }
+    }
+    if (this.inputRecoveryDue(ingressId)) this.backOff(ingressId, this.recoveryDelay.get(ingressId), this.recoveryDelay, result.observation === 'observed')
+    return result
+  }
+  private async advanceAction(original: ConnectionIngressAction): Promise<ConnectionIngressInspection> {
     let claimed: ReturnType<ConversationActions['claim']> | undefined
     let client: DurableIngressCore | undefined
     this.transaction(() => {
@@ -995,22 +1017,20 @@ export class DurableIngressHost implements ConnectionIngressPort {
         // operation is observation-only and is never automatically resubmitted.
         try {
           const observed = await this.inspectAction(record, client)
-          if (observed.started) { this.permissions.executionObserved(input.operationId); return observed.inspection }
-        } catch { return await this.inspect({ ingressId: original.ingressId }) }
+          if (observed.started) return observed.inspection
+        } catch { return this.unavailableAction(record) }
       }
       const assertCurrent = async (intent: import('./conversation-actions.js').ExternalActionInput) => {
-            const authority = await this.authority({ operationId: input.operationId })
-            if (authority.authority !== 'current' || externalActionIntentDigest(intent) !== record.input!.intentDigest || !isDeepStrictEqual(intent.externalAction, record.input!.author)) fail('INGRESS_AUTHORITY_REVISED')
+        const authority = await this.authority({ operationId: input.operationId })
+        if (authority.authority !== 'current' || externalActionIntentDigest(intent) !== record.input!.intentDigest || !isDeepStrictEqual(intent.externalAction, record.input!.author)) fail('INGRESS_AUTHORITY_REVISED')
       }
       try {
         if ('expectedRequest' in input) await client?.respondAgentInteraction?.(input, { externalAction: { identity: record.input!.author, assertCurrent } })
         else await client?.replySessionQuestion?.(input, { externalQuestion: { identity: record.input!.author, assertCurrent } })
       } catch { /* A Core response may be saved or written. Only inspect this exact operation. */ }
       try {
-        const observed = await this.inspectAction(record, client)
-        if (observed.started) this.permissions.executionObserved(input.operationId)
-        return observed.inspection
-      } catch { /* Keep this original recovery candidate while its execution observation is unavailable. */ }
+        return (await this.inspectAction(record, client)).inspection
+      } catch { return this.unavailableAction(record) }
     }
     return await this.inspect({ ingressId: original.ingressId })
   }
@@ -1044,7 +1064,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
         const client = this.options.core(ingress.input.hostId, ingress.input.author.authoritySource?.executionRuntimeId)
         if (!client) throw Error('Original action execution owner is unavailable.')
         return (await this.inspectAction(ingress, client)).inspection
-      } catch { return { ingress, inputReceipt: null, ...(ingress.input.responseKind === 'question' ? { questionReceipt: null } : { interactionReceipt: null }), observation: 'unavailable' } }
+      } catch { return this.unavailableAction(ingress) }
     }
 
     try {
@@ -1082,14 +1102,19 @@ export class DurableIngressHost implements ConnectionIngressPort {
       return result
     } catch { return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...(source ? { rejoinSource: source } : {}) } }
   }
+  private unavailableAction(ingress: ConnectionIngressAction): ConnectionIngressInspection {
+    return { ingress, inputReceipt: null, ...(ingress.input?.responseKind === 'question' ? { questionReceipt: null } : { interactionReceipt: null }), observation: 'unavailable' }
+  }
   private async inspectAction(ingress: ConnectionIngressAction, client: DurableIngressCore): Promise<{ started: boolean; inspection: ConnectionIngressInspection }> {
     const input = ingress.input!
     if (input.responseKind === 'question') {
       if (!client.inspectAgentPromptSubmission) throw Error('Original question observation is unavailable.')
       const key = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
       const original = await client.inspectAgentPromptSubmission(key)
-      if (original && !isDeepStrictEqual(original.admission?.intent?.message?.questionReply?.externalAction, input.author)) throw Error('Foreign original question receipt.')
       const question = original?.admission?.intent?.message?.questionReply, admission = original?.admission
+      if (original !== null && (original.agentSessionId !== key.agentSessionId || original.run.runId !== key.expectedRun.runId ||
+        (admission?.submissionId ?? admission?.operationId) !== key.submissionId || !isDeepStrictEqual(question?.externalAction, input.author)))
+        throw Error('Foreign original question receipt.')
       const questionReceipt = question && admission ? { agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, operationId: input.operationId,
         source: question.source, recordId: question.recordId, questionIds: question.questionIds,
         outcome: admission.transport === 'native' ? admission.native.outcome === 'admitted' ? 'submitted' as const : admission.native.outcome === 'not-applied' ? 'not-applied' as const : 'unknown' as const : 'saved' as const } : null
@@ -1394,7 +1419,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       }
       for (const row of this.permissions.recoveryCandidates(connectionId, Number(after?.sequence ?? 0), limit + 1)) {
         candidates.set(row.ingressId, row.sequence)
-        input.add(row.ingressId)
+        if (this.inputRecoveryDue(row.ingressId)) input.add(row.ingressId)
       }
       const page = [...candidates].sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id)
       const ingressIds = page.filter(id => input.has(id))
