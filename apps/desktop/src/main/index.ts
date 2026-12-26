@@ -13,6 +13,7 @@ import { RendererUpdates } from './renderer-updates.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
+import { openNativeMeshSpaceConnection } from './mesh-space-connections.js'
 import { app, BrowserWindow, crashReporter, dialog, Menu, nativeTheme, shell, webContents, webFrameMain } from 'electron'
 import { resolveTheme } from '@agentmux/client-ui/theme'
 import { AgentMuxFileAgentSessionStore, defaultAgentMuxControlSocketPath, prepareProcessEnvironmentFromLoginShell, loginShellEnvironmentWarning } from '@agentmux/core'
@@ -146,10 +147,12 @@ function startPrimaryInstance(): void {
   const scratchTopics = new ScratchTopics()
   const configStore = new ConfigStore()
   const sessionStore = new AgentMuxFileAgentSessionStore(storePath)
+  const pairedRoutes = (runtimeId: string) => workbenchUserState.savedDeviceRoutes(runtimeId)
   const connectHost = configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
-    ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged)
+    ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged,
+    async runtimeId => (await pairedRoutes(runtimeId)).map(({ offer }) => signal => openNativeMeshSpaceConnection(offer, signal)))
   const runtime = new RuntimeController(
-    sessionStore, connectHost, scratchTopics, undefined, runtimeId => workbenchUserState.savedDeviceRoutes(runtimeId)
+    sessionStore, connectHost, scratchTopics, undefined, pairedRoutes
   )
   const applicationAccess = createDesktopApplicationAccessOwner(runtime, join(app.getPath('userData'), 'application-access.sqlite'))
   const windowGeometryStore = new WindowGeometryStore()

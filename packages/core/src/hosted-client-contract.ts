@@ -392,6 +392,8 @@ export type AgentMuxHostedRpcTraffic = 'terminal-input' | 'prompt-input'
 export type AgentMuxHostedRpcPort = AgentMuxHostedOutputRpcPort & {
   /** Local composition only, deliberately not a delegated Runtime method. */
   remoteTransportObservation?(): import('./remote-transport-observation.js').RemoteTransportObservation | null
+  /** Reconfirm the original owner on the existing subscription reconnect path. */
+  needsOwnerRefresh?(): boolean
   /** A borrowed carrier needs the original route until an abandoned window is returned. */
   retainConversationReturn?(returning: Promise<void>): void
   call<M extends Exclude<AgentMuxHostedRuntimeMethod, AgentMuxHostedStreamMethod>>(method: M,

@@ -60,7 +60,7 @@ export async function firstAvailableRead<A, T>(addresses: readonly A[], limit: n
  * end discovery on an authoritative refusal, including during a slow opening. */
 export async function selectRuntimeRead<A, T>(primary: A, alternatives: () => Promise<readonly A[]>,
   read: (candidate: A, signal: AbortSignal) => Promise<T>, signal?: AbortSignal,
-  continueAfterFailure?: (error: unknown) => boolean) {
+  continueAfterFailure?: (error: unknown) => boolean, primaryHeadStartMs = 350) {
   signal?.throwIfAborted()
   const pending = new Set<AbortController>()
   const discovery = new AbortController()
@@ -87,7 +87,7 @@ export async function selectRuntimeRead<A, T>(primary: A, alternatives: () => Pr
   }
   let start!: () => void
   const ready = new Promise<void>(resolve => { start = resolve })
-  const timer = setTimeout(start, 350)
+  const timer = setTimeout(start, primaryHeadStartMs)
   try {
     const original = attempt(primary).catch(error => {
       if (!winner && continueAfterFailure && !continueAfterFailure(error)) {

@@ -1,3 +1,4 @@
+import { hostTransportLabel } from '../../lib/host-connection-presentation'
 import { readSavedHostResources, sameNodeResourceRevision } from './saved-host-resource-reader'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { NodeOwnerTarget } from '../../../../shared/node-publishing'
@@ -169,8 +170,8 @@ export function HostRuntimePanel({ host, committed, active, ownerTarget }: { hos
         <dl>
           <div><dt>Host route</dt><dd><code>{host.id}</code></dd></div>
           {transport?.transport ? <div><dt>{transport.state === 'connected' ? 'Active transport' : 'Last confirmed transport'}</dt>
-            <dd>{transport.transport === 'ssh' ? 'SSH' : 'Tailcat'}</dd></div> : null}
-          {transport?.failures?.map(failure => <div key={failure.candidate + failure.phase}><dt>{failure.candidate === 'ssh' ? 'SSH' : 'Tailcat'}</dt>
+            <dd>{hostTransportLabel(transport.transport)}</dd></div> : null}
+          {transport?.failures?.map(failure => <div key={failure.candidate + failure.phase}><dt>{hostTransportLabel(failure.candidate)}</dt>
             <dd>{connectionFailureLabel(failure)}</dd></div>)}
           {host.kind === 'ssh' ? <div><dt>Runtime binding</dt><dd><code>{host.runtimeId ?? 'Not confirmed'}</code></dd></div> : null}
           <div><dt>Semantic Runtime</dt><dd><code>{owner?.runtimeId ?? 'Unconfirmed'}</code></dd></div>

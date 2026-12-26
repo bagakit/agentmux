@@ -16,6 +16,7 @@ export type DesktopRuntimeConnector = (config: HostConfig, store: AgentMuxAgentS
 // process. Reconnect only to its Unix endpoint, even after shell hydration.
 const externalResourceHost = Boolean(process.env.AGENTMUX_DESKTOP_RESOURCE_REPORT)
 const launches = new Map<string, Promise<MacosHostServiceOwner>>()
+type PairedRoutes = NonNullable<Parameters<typeof connectSshAgentMux>[0]['pairedRoutes']>
 type HostConfiguration = {
   path: string; connectorDirectory: string
   environment?: Readonly<Record<string, string | undefined>>
@@ -129,8 +130,8 @@ export async function ensureDesktopHost(storePath: string, socketPath: string, c
 
 /** Product connector: the Desktop never constructs a local semantic Core owner. */
 async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAgentSessionStore, configuration?: HostConfiguration,
-  connectOnDemand = false): Promise<DesktopRuntimeClient> {
-  if (config.kind === 'ssh') return await connectSshAgentMux({ waitForReady: false, connectOnDemand,
+  connectOnDemand = false, pairedRoutes?: PairedRoutes): Promise<DesktopRuntimeClient> {
+  if (config.kind === 'ssh') return await connectSshAgentMux({ waitForReady: false, connectOnDemand, ...(pairedRoutes && { pairedRoutes }),
     ...(config.runtimeId ? { expectedRuntimeId: config.runtimeId } : {}), target: { hostId: config.id,
     ...(config.transport === undefined ? {} : { transport: config.transport }), ...(config.tailcat === undefined ? {} : { tailcat: config.tailcat }),
     hostname: config.hostname, ...(config.user ? { user: config.user } : {}),
@@ -199,9 +200,9 @@ export function desktopHostConfiguration(path: string, connectorDirectory: strin
     ...(installed && expected.includes(executable) ? { installedHost: { executable } } : {}) }
 }
 
-export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false) {
+export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false, pairedRoutes?: PairedRoutes) {
   const configuration = desktopHostConfiguration(configurationPath, connectorDirectory, installed)
-  const connect: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, configuration, options?.connectOnDemand)
+  const connect: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, configuration, options?.connectOnDemand, pairedRoutes)
   return Object.assign(connect, {
     connectorDirectory: configuration.connectorDirectory,
     async confirmInstalledForRecovery(storePath: string, socketPath: string): Promise<void> {

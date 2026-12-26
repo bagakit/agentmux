@@ -577,7 +577,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         if (disposed) throw new AgentMuxError('Hosted consumer was released during connection admission.', 'CONTROL_CANCELLED')
         if (controller.signal.aborted || ended || epoch !== eventEpoch || admittedControlEpoch !== undefined && admittedControlEpoch !== controlEpoch) throw new AgentMuxError('The original Host observation ended during connection admission. Retained Session metadata is unchanged; reconnect its original Host.', 'CONTROL_UNAVAILABLE')
       }
-      try { await connectControl(); requireObservation() }
+      try { await connectControl(rpc.needsOwnerRefresh?.()); requireObservation() }
       catch (error) { if (!disposed && epoch === eventEpoch) observeSessions('unavailable', error); throw error }
       const owner = controlOwner!
       admittedControlEpoch = controlEpoch

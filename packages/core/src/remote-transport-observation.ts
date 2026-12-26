@@ -32,8 +32,8 @@ export function readConnectionFailures<Candidate extends number | string>(value:
 export type RemoteTransportObservation = {
   state: 'unopened' | 'connecting' | 'connected' | 'disconnected'
   /** Connected: current carrier. Disconnected: last used carrier, if confirmed. */
-  transport: 'ssh' | 'tailcat' | null
-  /** True only after SSH establishment failed and Tailcat was selected. */
+  transport: 'ssh' | 'tailcat' | 'mesh' | null
+  /** True for a selected Tailcat backup or a paired Mesh connection. */
   fallback: boolean
   /** Successful endpoint probe time, retained as history after disconnect. */
   establishedAt: number | null
@@ -51,12 +51,12 @@ export function parseRemoteTransportObservation(value: unknown): RemoteTransport
   const failures = readConnectionFailures(p.failures, (value): value is 'ssh' | 'tailcat' => value === 'ssh' || value === 'tailcat', 2)
   if (Object.keys(p).some(key => !keys.includes(key)) || Object.hasOwn(p, 'failures') && !failures ||
       !['unopened', 'connecting', 'connected', 'disconnected'].includes(p.state as string) ||
-      p.transport !== null && p.transport !== 'ssh' && p.transport !== 'tailcat' || typeof p.fallback !== 'boolean' ||
+      p.transport !== null && p.transport !== 'ssh' && p.transport !== 'tailcat' && p.transport !== 'mesh' || typeof p.fallback !== 'boolean' ||
       !Number.isSafeInteger(p.observedAt) || (p.observedAt as number) < 0 ||
       p.establishedAt !== null && (!Number.isSafeInteger(p.establishedAt) || (p.establishedAt as number) < 0)) invalid()
   if ((p.state === 'unopened' || p.state === 'connecting') && (p.transport !== null || p.establishedAt !== null || p.fallback) ||
       p.state === 'connected' && (p.transport === null || p.establishedAt === null) ||
-      (p.transport === null) !== (p.establishedAt === null) || p.fallback && p.transport !== 'tailcat') invalid()
+      (p.transport === null) !== (p.establishedAt === null) || (p.transport === 'mesh' ? !p.fallback : p.fallback && p.transport !== 'tailcat')) invalid()
   return { state: p.state, transport: p.transport, fallback: p.fallback,
     establishedAt: p.establishedAt, observedAt: p.observedAt, ...(failures ? { failures } : {}) } as RemoteTransportObservation
 }
