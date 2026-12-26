@@ -227,6 +227,8 @@ Hosted consumer 可为 `runtime.bootstrap` 与 `runtime.events` 选择 `sessions
 
 SDK `readAgentSessionHistory`、JSON-RPC `agent.history` 和 CLI `agent history --host HOST --session SID --source native --kind turn-timing` 共用原生历史读取授权与来源校验。这里只接受原生来源，不接受游标或检索条件。默认最近 30 次响应，`limit` 为 1 至 100，沿用历史页字节预算。返回 `items: []`、`nextCursor: null` 和 `turnTiming`。其中 `responses` 按时间正序排列，缺测字段省略。记录不完整、损坏或超预算时 `truncated` 为真。此标志不保证每份可选日志都存在。
 
+仅原生 `turn-timing` 接受可选 `timingDetails: true`（CLI `--timing-details`）。开启后可返回推理项观测时长、完成事件的接收等待和本轮重复工具次数。默认保留原字段集与分页预算。
+
 [计时字段](../architecture/performance-diagnostics.md#逐轮响应耗时)不携带消息、参数、原生日志、响应或工具标识。沿用页级原生来源。无此能力的 Provider 报 `AGENT_SESSION_HISTORY_UNSUPPORTED`，原历史与用量请求仍可独立使用。
 
 ### 帧、回压与观察成本
