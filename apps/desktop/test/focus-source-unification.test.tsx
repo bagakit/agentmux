@@ -38,6 +38,7 @@ import { mountedRegionKey, mountedSpaceInput } from '../src/renderer/src/lib/spa
 import * as mountedSessions from '../src/renderer/src/lib/space-mount-sessions'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { createAgentDirectorySelector, filterAgentDirectory } from '../src/renderer/src/lib/agent-directory'
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -887,6 +888,20 @@ it.each(['connected', 'rejected', 'pending'])('renews the original Run-bound vis
   } finally { pending.resolve(); selection.removeAllRanges() }
 })
 
+async function observeProjectPriority() {
+  const lanes = vi.spyOn(await import('../src/renderer/src/lib/focus-project-lanes'), 'deriveFocusProjectLanes')
+  return (card: HTMLElement) => lanes.mock.results.flatMap(result => result.type === 'return' ? result.value : [])
+    .filter(lane => lane.contextRefs.some(ref => ref.id === card.dataset.sessionId)).at(-1)?.orderPriority
+}
+
+it('a project with only an unobserved Source keeps unknown activity even after reading its recap', async () => {
+  const priority = await observeProjectPriority()
+  const f = await fixture({ sourceOnly: true, foreign: true, nativeUnavailable: true, metadataUnknown: true })
+  await f.settle(1)
+  await vi.waitFor(() => expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap))
+  expect(priority(cardWith('真正远端的独立任务'))).toBe(4)
+})
+
 it('a cold unknown member reads its original name and bounded recap without a current Run or Native query', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true }); await f.settle(2)
   await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId !== SID)?.querySelector('strong')?.textContent).toBe('真正远端的独立任务'))
@@ -1722,21 +1737,28 @@ it('the original Source input history is consumable by the actual public member 
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
-async function openOriginalRecord() {
+async function openOriginalRecord(runtimeId: string) {
   const list = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
   const open = dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')
   expect(open).not.toBeNull()
   await act(async () => open!.click())
-  const index = () => Array.from(list().options).findIndex(option => option.textContent?.includes('真正远端的独立任务'))
+  const key = focusContextIdentityKey(sourceModel.focusSourceHostId(runtimeId), sourceModel.focusSourceContextId(runtimeId, SID))
+  const index = () => Array.from(list().options).findIndex(option => option.value === key)
   await vi.waitFor(async () => { await act(async () => {}); expect(index()).toBeGreaterThan(0) })
   await act(async () => {
     list().selectedIndex = index()
     list().dispatchEvent(new Event('change', { bubbles: true }))
   })
-  const input = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-list button'))
-    .find(button => button.textContent?.includes('原远端自己的输入'))
-  await vi.waitFor(async () => { await act(async () => {}); expect(input()).toBeDefined() })
-  return input()!
+  // The native user message has no confirmed public excerpt. Locate the
+  // original by its source record and check its body only after opening it.
+  const input = () => document.querySelector<HTMLButtonElement>(
+    '.recent-focus__input-list button[data-record-source="native"][data-record-raw-id="original-native-prompt"]')
+  await vi.waitFor(async () => { await act(async () => {}); expect(input()).toBeTruthy() })
+  const row = input()!
+  expect(row.dataset.conversationItemRef).toBeTruthy()
+  expect(row.textContent).not.toContain('原远端自己的输入')
+  expect(row.getAttribute('aria-label')).not.toContain('原远端自己的输入')
+  return row
 }
 
 async function appendFollowingMessages(f: Awaited<ReturnType<typeof fixture>>, count: number) {
@@ -1761,7 +1783,7 @@ it.each([false, true])('pauses observation without losing the original reading p
     useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
     useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
   })
-  const row = await openOriginalRecord()
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
   const ref = JSON.parse(row.dataset.conversationItemRef!)
   await act(async () => row.click())
   await appendFollowingMessages(f, 320)
@@ -1863,7 +1885,7 @@ it.each([false, true])('pauses observation without losing the original reading p
 it('does not pick a position for the original record while several occurrences are possible', async () => {
   const f = await fixture({ foreign: true, multiple: true })
   await f.settle(2)
-  const row = await openOriginalRecord()
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
   await act(async () => row.click())
   const before = document.querySelector('.recent-focus__message-body')!
   const back = Array.from(before.closest('[role="dialog"]')!.querySelectorAll('button')).find(button => button.textContent === 'Return to Context')!
@@ -1971,7 +1993,7 @@ it('cancels an in-flight original reading when a later key supersedes record nav
     useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
     useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
   })
-  const row = await openOriginalRecord()
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
   const ref = JSON.parse(row.dataset.conversationItemRef!)
   await act(async () => row.click())
   const message = document.querySelector('.recent-focus__message-body')!
@@ -2026,7 +2048,7 @@ it.each(['cancelled', 'offline'])('keeps the original preview and input when the
     useAppStore.getState().setAgentComposerDraft(owner, 'Unsent work')
     useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
   })
-  const row = await openOriginalRecord()
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
   await act(async () => row.click())
   const body = document.querySelector('.recent-focus__message-body')!
   const text = body.textContent
@@ -2081,7 +2103,7 @@ it.each([false, true])('returns the original Source preview to its exact record 
     await act(async () => choices.find(choice => !choice.textContent?.includes('another-original-position'))!.click())
     expect(useAppStore.getState().workbenchSpaceSelection?.regionId).toBe(originalSourceRegionProjectionId(f.target, f.admitted.address.regionId))
   }
-  const input = await openOriginalRecord()
+  const input = await openOriginalRecord(f.d.owner.runtimeId)
   const reference = JSON.parse(input.dataset.conversationItemRef!)
   expect(reference).toMatchObject({ agentSessionId: SID, source: { kind: 'native' } })
   await act(async () => input.click())
@@ -2113,7 +2135,7 @@ it('the original Source preview reads its own image without touching the same-SI
   const original = vi.spyOn(f.d.core, 'sessionHistoryResource')
   const local = vi.spyOn(api.sessions, 'historyResource').mockRejectedValue(new Error('Unexpected direct resource'))
   const pasted = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
-  const input = await openOriginalRecord()
+  const input = await openOriginalRecord(f.d.owner.runtimeId)
   expect(local).not.toHaveBeenCalled()
   expect(original).not.toHaveBeenCalled()
   await act(async () => input.click())
@@ -2191,7 +2213,7 @@ it('reopens only the original member observation after its transport ends, keepi
     useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
     useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
   })
-  const row = await openOriginalRecord()
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
   const ref = JSON.parse(row.dataset.conversationItemRef!)
   await act(async () => row.click())
   await appendFollowingMessages(f, 320)
@@ -2659,8 +2681,9 @@ it('keeps the original history entry after a failed opening and retries a visibl
   await vi.waitFor(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('Conversation history'))
   expect(reading).toHaveBeenCalledOnce()
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-  const row = await openOriginalRecord()
-  expect(row.textContent).toContain('原远端自己的输入')
+  const row = await openOriginalRecord(f.d.owner.runtimeId)
+  await act(async () => row.click())
+  expect(document.querySelector('.recent-focus__message-body')?.textContent).toContain('原远端自己的输入')
   await vi.waitFor(async () => {
     await act(async () => {})
     expect(card().querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap)
@@ -2973,17 +2996,22 @@ it.each([4, 40])('keeps an unfiltered visible recap independent of %i offscreen 
     .toEqual({ joins: 0, peerProjects: 0, origins: 0 })
   // The same member can lose and regain its authoritative task status. Its
   // position stays fixed while the original project priority must follow it.
-  const lanes = vi.spyOn(await import('../src/renderer/src/lib/focus-project-lanes'), 'deriveFocusProjectLanes')
-  const priority = () => lanes.mock.results.flatMap(result => result.type === 'return' ? result.value : [])
-    .filter(lane => lane.contextRefs.some(ref => ref.id === card.dataset.sessionId)).at(-1)?.orderPriority
-  const session = before.contexts.find(row => row.id === card.dataset.sessionId)!.access!.session!
+  const priority = await observeProjectPriority()
+  const member = () => sourceProjectionObservation.value!.contexts.find(row => row.id === card.dataset.sessionId)!
+  const session = member().access!.session!
+  const lastActivity = member().lastActivityAt
+  expect(lastActivity).toEqual(expect.any(Number))
   const { receive } = activeAgentMembers(f, f.d.owner.runtimeId)[0]!
   expect(card.dataset.bucket).toBe('working')
   await act(async () => receive({ type: 'observation-error', error: { code: 'BUSY', message: 'Original status unavailable' } }))
   expect(cardWith(label).dataset.bucket).toBe('idle')
-  expect(priority()).toBe(4)
+  // The independent Space member still confirms recent activity. Losing
+  // the live status cannot erase that fact or authorize the old Run.
+  expect(member().access?.session).toBeUndefined()
+  expect(member().lastActivityAt).toBe(lastActivity)
+  expect(priority(card)).toBe(2)
   await act(async () => receive({ type: 'session', session }))
   expect(cardWith(label).dataset.bucket).toBe('working')
-  expect(priority()).toBe(1)
+  expect(priority(card)).toBe(1)
   expect(cardWith(label).textContent).toContain('Following message 1')
 }, 30000)
