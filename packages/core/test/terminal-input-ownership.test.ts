@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+import { createRequire } from 'node:module'
 import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
-import { terminalInputRevision, terminalStoreRevision } from '../src/terminal-input-revision.js'
+import { prepareTerminalInputRevision, terminalInputRevision, terminalStoreRevision } from '../src/terminal-input-revision.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 
 const owned = (id: string, runId: string, retired: string[] = []): AgentMuxStoredAgentSession => ({
@@ -19,16 +21,21 @@ afterEach(async () => {
   for (const dispose of cleanups.splice(0)) await dispose()
 })
 
-async function fixture(initial = true, name = 'sessions', custom?: AgentMuxMemoryAgentSessionStore) {
+async function fixture(initial = true, name = 'sessions', custom?: AgentMuxMemoryAgentSessionStore, cold = false) {
+  // Cold cases use a separate module instance so that they cannot inherit a
+  // ready reader, nor leave the stable-channel tests dependent on test order.
+  const Client = cold ? (await import('../src/client.js')).AgentMuxClient : AgentMuxClient
+  const Store = cold ? (await import('../src/agent-session-store.js')).AgentMuxFileAgentSessionStore : AgentMuxFileAgentSessionStore
+  if (!cold) await prepareTerminalInputRevision()
   const root = await mkdtemp(join(tmpdir(), 'amux-input-owner-'))
   const path = join(root, name)
-  const store = new AgentMuxFileAgentSessionStore(path)
-  const writer = new AgentMuxFileAgentSessionStore(path)
-  const client = new AgentMuxClient({ store: custom ?? store })
+  const store = new Store(path)
+  const writer = new Store(path)
+  const client = new Client({ store: custom ?? store })
   cleanups.push(async () => { try { await client.dispose() } finally { await rm(root, { recursive: true }) } })
   if (initial) await writer.compareAndSwap(null, owned('other-agent', 'other-run'))
   const inner = client as unknown as { connected: boolean; kernel: {
-    identity(): object; isConnected(): boolean; openInput(id: string): Promise<object>
+    identity(): object; isConnected(): boolean; openInput(id: string): Promise<object>; attach(id: string): Promise<object>
   } }
   const bytes: string[] = []
   const channel = () => ({
@@ -43,12 +50,55 @@ async function fixture(initial = true, name = 'sessions', custom?: AgentMuxMemor
   inner.kernel.isConnected = () => true
   inner.kernel.identity = () => ({ daemonInstanceId: 'original-daemon' })
   inner.kernel.openInput = async () => owner
+  inner.kernel.attach = async runId => ({ run: { runId, pid: 10, nativeService: null, state: { type: 'running' } } })
   const write = (assertCurrent?: () => Promise<void>) =>
     client.writeTerminalBytes({ runId: 'raw' }, 'x', undefined, assertCurrent ? { assertCurrent } : undefined)
   const statements = vi.spyOn(DatabaseSync.prototype, 'prepare')
   const queries = () => statements.mock.calls.filter(([sql]) => sql.includes('FROM run_bindings WHERE run_id=')).length
-  return { path, store, writer, write, bytes, queries, reconnect() { owner = channel() } }
+  return { path, store, writer, write, bytes, queries, attach: () => client.attachTerminal('raw'), reconnect() { owner = channel() } }
 }
+
+it.runIf(process.platform === 'darwin').each(['attach', 'write'] as const)(
+  'keeps %s and input live while the optional native reader is pending', async entry => {
+    vi.resetModules()
+    const require = createRequire(import.meta.url)
+    const path = require.resolve('koffi'), loaded = require.cache[path]
+    delete require.cache[path]
+    const worker = Object.assign(new EventEmitter(), { unref: vi.fn() })
+    const start = vi.fn(() => worker)
+    vi.doMock('node:worker_threads', async original => ({
+      ...await original<typeof import('node:worker_threads')>(), Worker: start
+    }))
+    try {
+      const f = await fixture(true, 'sessions', undefined, true)
+      expect(start).not.toHaveBeenCalled()
+      if (entry === 'attach') await f.attach()
+      else await f.write()
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+      expect(f.queries()).toBe(entry === 'attach' ? 2 : 1)
+      const prior = f.queries()
+      const author = vi.fn(async () => {})
+      await f.write(author)
+      // With no generation, recheck after the asynchronous author too.
+      expect(f.queries()).toBe(prior + 2)
+      const revision = await import('../src/terminal-input-revision.js')
+      if (entry === 'attach') worker.emit('exit', 0)
+      else worker.emit('error', new Error('native reader unavailable'))
+      await revision.prepareTerminalInputRevision()
+      expect(Boolean(revision.terminalStoreRevision(f.path))).toBe(entry === 'attach')
+      await f.write(author)
+      await f.write(author)
+      expect(f.queries()).toBe(prior + (entry === 'attach' ? 3 : 6))
+      expect(author).toHaveBeenCalledTimes(3)
+      expect(f.bytes).toHaveLength(entry === 'attach' ? 3 : 4)
+      expect(start).toHaveBeenCalledOnce()
+    } finally {
+      if (loaded) require.cache[path] = loaded
+      else delete require.cache[path]
+      vi.doUnmock('node:worker_threads')
+      vi.resetModules()
+    }
+  })
 
 it.runIf(process.platform === 'darwin')('checks one binding per stable channel and keeps capacity and authority per key', async () => {
   const f = await fixture()
