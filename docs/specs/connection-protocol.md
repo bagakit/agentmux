@@ -331,6 +331,8 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 `connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。Core 验证原收件身份和原托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。Mote 创建者私聊提交 `body`，可附 `mention: {kind: "requester"}` 或 `{kind: "user", userId}`。共享群提交 `mention` 并由原时间线承担正文。CLI 分别用 `--text`、`--mention-back`、`--mention` 表达。跨 Host 的精确转发保留同一 MID、原 ingress 和调用者的执行 Runtime。持有 ingress ID 不授予权限。
 
+`connection.reply` 与 `space.mote.chat.reply` 可传整数 `waitMs`（1 至 30000 毫秒）。CLI `connection reply --wait-ms 3000` 在私聊受理后等待原分片的状态变化，全部确认、出现明确未施效或达到时限即返回可核对的观察。省略时沿用受理即返回。等待不参与操作身份，不控制 Outbox 调度。群内提及不等待。旧端明确在提交前拒绝这个参数时才可去掉参数沿用原操作。结果未知先用 `connection.reply.inspect` 核对。
+
 私聊返回完整有序的分片操作 ID。共享群返回 `publication` 为 `awaiting-final`、`attached` 或 `not-attached`，附加成功后返回承载提及的准确分片操作 ID。只有 ID 而无观察时，该分片仍待核对。投递 `address` 保存请求的原生引用和可选提及。确认回执的 `mapping.address` 仅包含平台已确认的字段。飞书、Discord 和 Telegram 由各自适配器解释这些事实。查询只读，查询失败不证明回复未施效。冻结的 `space.mote.chat` 操作仍指向原投递。
 
 ### 查询出站结果
