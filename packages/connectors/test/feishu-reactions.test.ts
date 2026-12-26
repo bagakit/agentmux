@@ -1,3 +1,4 @@
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -387,4 +388,75 @@ it('limits reaction names to eight distinct users per key without altering repor
   expect(await oauth().messageReactions!(apiSource,['om_sample'],current,signal,authors)).toEqual([{
     messageId:'om_sample',reactions:[{key:'HEART',label:'HEART',emoji:'❤️',count:30,names:[...authors.values()].slice(0,8)}]
   }])
+})
+
+it('routes only exact user reaction actions and binds their continuation to the original ordered batch', async () => {
+  const mine = { ...item('THUMBSUP','reaction-id','ou_owner'), action_time:String(fixtureEpoch(20023, 12800, 100)) }
+  const pages = { success_msg_reaction_details:[
+    { ...details('om_a',true, mine, item('DONE','app','ou_owner','app'),item('DONE','peer','ou_other')), page_token:'next' },
+    details('om_b',false)
+  ] }
+  const ids = ['om_a','om_b']
+  const expected = [{ id:'reaction-id', senderId:'ou_owner', parentId:'om_a', kind:'other', text:'',
+    automationEvent:'reaction', automationKey:'THUMBSUP', at:fixtureEpoch(20023, 12800, 100) }]
+  await configure({pages:{om_a:pages}})
+  const first = await cli().reactionEvents!(cliSource, ids, null, current)
+  expect(first.events).toEqual(expected)
+  expect(first.more).toBe(true)
+  expect(transport).not.toHaveBeenCalled()
+  const initial = await calls()
+  for (const changed of [[...ids].reverse(), ['om_a'], [...ids,'om_c']])
+    await expect(cli().reactionEvents!(cliSource,changed,first.cursor,current)).rejects.toThrow()
+  await expect(cli().reactionEvents!({...cliSource,channelId:'oc_other'},ids,first.cursor,current)).rejects.toThrow()
+  expect(await calls()).toEqual(initial)
+  await configure({pages:{om_a:{success_msg_reaction_details:[details('om_a',false)]}}})
+  expect(await cli().reactionEvents!(cliSource,ids,first.cursor,current)).toEqual({events:[],more:false,cursor:null})
+  const last = (await calls()).filter(call=>call.args[1]==='reactions').at(-1)!
+  expect(JSON.parse(last.body).queries).toEqual([{message_id:'om_a',page_token:'next'}])
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply(pages))
+  expect((await oauth().reactionEvents!(apiSource,ids,null,current)).events).toEqual(expected)
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(transport.mock.calls[1]![1]?.method).toBe('POST')
+  expect(String(transport.mock.calls[1]![0])).toMatch(/reactions\/batch_query\?user_id_type=open_id$/u)
+})
+
+it('never infers a fresh user reaction from totals, an unverified operator or a failed read', async () => {
+  const mine = { ...item('DONE','reaction-id','ou_owner'), action_time:String(fixtureEpoch(20023, 12800, 100)) }
+  for (const data of [
+    { success_msg_reaction_counts:[counts('om_a',reaction('DONE',1))] },
+    { success_msg_reaction_details:[details('om_a',false,{...mine,action_time:undefined})] },
+    { success_msg_reaction_details:[details('om_a',false,{...mine,reaction_id:undefined})] },
+    { success_msg_reaction_details:[details('om_a',true,mine)] },
+    { success_msg_reaction_details:[details('om_other',false,mine)] },
+    { success_msg_reaction_details:[details('om_a',false,mine)],fail_msg_reaction_details:[{message_id:'om_a'}] }
+  ]) {
+    transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply(data))
+    await expect(oauth().reactionEvents!(apiSource,['om_a'],null,current)).rejects.toThrow()
+  }
+  const ids = Array.from({length:20},(_,i)=>'om_'+i)
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({
+    success_msg_reaction_details:ids.map(id=>details(id,false,{...mine,reaction_id:'id_'+id}))
+  }))
+  expect((await oauth().reactionEvents!(apiSource,ids,null,current)).events).toHaveLength(20)
+  const before = transport.mock.calls.length
+  await expect(oauth().reactionEvents!(apiSource,[...ids,'om_excess'],null,current)).rejects.toThrow()
+  await expect(oauth().reactionEvents!(apiSource,ids,null,async()=>{throw Error('revoked')})).rejects.toThrow('revoked')
+  expect(transport).toHaveBeenCalledTimes(before)
+})
+
+it('keeps exact actions while marking unavailable originals unconfirmed, even when no action was observed', async () => {
+  const action = { ...item('DONE','current','ou_owner'), action_time:String(fixtureEpoch(20023, 12800, 100)) }
+  const failed = {message_id:'om_b',fail_reason:'no_permission'}
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({
+    success_msg_reaction_details:[details('om_a',false,action)], fail_msg_reaction_details:[failed]
+  }))
+  const mixed = await oauth().reactionEvents!(apiSource,['om_a','om_b'],null,current)
+  expect(mixed.events.map(event=>event.id)).toEqual(['current'])
+  expect(mixed.automationWarning).toMatch(/access/)
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({fail_msg_reaction_details:[failed]}))
+  const unknown = await oauth().reactionEvents!(apiSource,['om_b'],null,current)
+  expect(unknown.events).toEqual([])
+  expect(unknown.automationWarning).toMatch(/access/)
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({success_msg_reaction_details:[details('om_b',false)]}))
+  expect(await oauth().reactionEvents!(apiSource,['om_b'],null,current)).toEqual({events:[],cursor:null,more:false})
 })

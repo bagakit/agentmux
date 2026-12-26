@@ -2,6 +2,8 @@ import { appendFileSync, existsSync, symlinkSync, mkdtempSync, readFileSync, ren
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { fixture as hostFixture, person, target } from '../../../apps/host/test/helpers/context-heartbeat.js'
+import type { HookDestination } from '../../../apps/host/src/automation-hook-runner.js'
 import { createFeishuCliContextChannel, createFeishuContextChannel, createHumanAccounts, createUserContextChannels } from '../src/human/index.js'
 
 const self = {
@@ -44,7 +46,7 @@ else if (args[0] === 'whoami') {
   const path = args[2]
   if (args[0] === 'api' && path.endsWith('/user_info')) print({ ok: true, identity: 'user', data: { open_id: config.openId } })
   else {
-    if (config.change) {
+    if (config.change || config.changeAtChat && path.endsWith('/chats/oc_chat')) {
       config.identities[selected].onBehalfOf.openId = 'ou_other'
       fs.writeFileSync('fixture', JSON.stringify(config))
     }
@@ -84,7 +86,9 @@ else if (args[0] === 'whoami') {
           report()
         }, 10)
       } else report()
-    } else print(config.reply)
+    } else if (config.chat && path.endsWith('/chats/oc_chat')) print({ ok:true, identity:'user', data:config.chat })
+    else if (config.search && path.endsWith('/messages/search')) print({ ok:true, identity:'user', data:config.search })
+    else print(config.reply)
   }
 }
 `
@@ -126,8 +130,8 @@ afterEach(() => {
 it('isolates the two transports and enumerates only available CLI users without a network read', async () => {
   const channel = createUserContextChannels(dir).find(c => c.adapterId === source.adapterId)!
   expect(channel.send).toBeUndefined()
-  expect(channel.capabilities).toEqual(expect.arrayContaining(['history', 'on-demand', 'scheduled-history', 'all-history']))
-  expect(channel.capabilities).not.toContain('automation')
+  expect(channel.capabilities).toEqual(expect.arrayContaining(['history', 'automation', 'scheduled-history', 'all-history']))
+  expect(channel.capabilities).not.toContain('on-demand')
   expect(channel.capabilities).not.toContain('send')
   expect(calls()).toEqual([])
   const overseas = { ...self, profile: 'intl', brand: 'lark' }
@@ -335,10 +339,9 @@ it('keeps raw message IDs, updates and references, a frozen cursor and the exact
   expect(requests()).toHaveLength(4)
 })
 
-it('requires an exact source and refuses automation, account changes, and a missing authority before any chat read', async () => {
+it('requires an exact source and refuses account changes, and a missing authority before any chat read', async () => {
   for (const override of [{ adapterId: 'feishu' }, { channelId: 'oc_chat?extra=1' }, { accountId: '工作' }, { accountId: 'ou_owner' }])
     await expect(channel.collect({ ...source, ...override }, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_SOURCE_INVALID' })
-  await expect(channel.collect(source, null, current, undefined, { automation: true })).rejects.toThrow()
   expect(calls()).toEqual([])
   for (const accountId of ['feishu:工作:cli_other:ou_owner', 'feishu:工作:cli_work:ou_other', 'lark:工作:cli_work:ou_owner'])
     await expect(channel.collect({ ...source, accountId }, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
@@ -673,3 +676,98 @@ it.skipIf(process.platform === 'win32').each(['stalled', 'slow', 'manual'])(
       vi.useRealTimers()
     }
   }, 15_000)
+
+it('reads native live messages in one pinned CLI profile and rechecks the account after chat lookup', async () => {
+  const sender = { id_type: 'open_id', sender_type: 'user', id: 'ou_owner' }
+  const message = { ...row, sender, body: { content: '{"text":"@_user_1 !swarm 评审"}' },
+    mentions: [{ key: '@_user_1', id_type: 'open_id', id: sender.id }] }
+  const peer = { ...message, sender: { ...sender, id: 'ou_other' }, message_id: 'om_peer' }
+  const items = [message, peer, { ...peer, message_id: 'om_group', mentions: [] },
+    { ...peer, message_id: 'om_all', mentions: [{ key: '@_all', id: '' }] }]
+  const setup = { reply: { ok: true, identity: 'user', data: { items, has_more: false } }, chat: { chat_mode: 'group' } }
+  configure(setup)
+  const read = (guard = current) => channel.collect(source, channel.openLiveWindow!(source, at), guard, undefined, { automation: true })
+  const page = await read()
+  expect(page.events.map(item => item.automationEvent)).toEqual(['command', 'mention', 'group', 'broadcast'])
+  expect(page.events[0]).toMatchObject({ senderId: 'ou_owner', automationKey: '!swarm' })
+  expect(requests().map(call => call.args[2])).toEqual([info, messages, chats + '/oc_chat'])
+  expect(calls().filter(call => call.args[0] === 'whoami')).toHaveLength(3)
+  expect(fetch).not.toHaveBeenCalled()
+  configure({ ...setup, chat: { chat_mode: 'p2p' } })
+  expect((await read()).events.map(item => item.automationEvent)).toEqual(['command','direct','direct','direct'])
+  configure({ ...setup, changeAtChat: true })
+  await expect(read()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  configure(setup)
+  await expect(read(vi.fn(current).mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('revoked')))).rejects.toThrow('revoked')
+  expect(requests().at(-1)?.args[2]).toBe(messages)
+  const before = requests().length
+  expect((await channel.collect(source, null, current)).events.every(item => !item.automationEvent)).toBe(true)
+  expect(requests()).toHaveLength(before + 2)
+})
+
+it('searches only the authorized CLI inbox lane and checks raw originals under the pinned user identity', async () => {
+  const sender = { id_type:'open_id', sender_type:'user', id:'ou_owner' }
+  const original = { ...row, sender, body:{content:'{"text":"@_user_1 !swarm 开始"}'},
+    mentions:[{key:'@_user_1',id_type:'open_id',id:sender.id}] }
+  const search = {items:[{meta_data:{chat_id:row.chat_id,message_id:row.message_id,from_id:sender.id}}],has_more:false}
+  const config = { search, reply:{ok:true,identity:'user',data:{items:[original]}} }
+  configure(config)
+  const result = await channel.discoverAutomation!(accountId,['command'],at,null,current)
+  expect(result).toMatchObject({items:[{source,event:{id:row.message_id,automationEvent:'command',automationKey:'!swarm'}}],
+    more:false,cursor:null})
+  const [,query,receipt] = requests()
+  expect(requests()).toHaveLength(3)
+  expect(query?.args.slice(0,3)).toEqual(['api','POST',messages+'/search'])
+  expect(JSON.parse(query!.args.at(-1)!)).toEqual({query:'',filter:{from_ids:['ou_owner'],at_chatter_ids:['ou_owner'],
+    from_types:['user'],time_range:{start_time:new Date(eventSecond*1000).toISOString().replace('.000Z','+00:00'),
+      end_time:new Date((eventSecond+11)*1000).toISOString().replace('.000Z','+00:00')}}})
+  expect(receipt?.args.slice(0,3)).toEqual(['api','GET',messages+'/mget'])
+  expect(receipt?.params).toMatchObject({message_ids:[row.message_id]})
+  expect(fetch).not.toHaveBeenCalled()
+  configure({...config,change:true})
+  await expect(channel.discoverAutomation!(accountId,['command'],at,null,current))
+    .rejects.toMatchObject({code:'FEISHU_CLI_ACCOUNT_MISMATCH'})
+  expect(requests().at(-1)?.args[2]).toBe(messages+'/search')
+})
+
+it('delivers one native CLI owner command through the private Host and rechecks its original before dispatch', async () => {
+  const f = hostFixture(true, accountId, undefined, [channel])
+  const dispatch = vi.fn<HookDestination['threads']['dispatch']>(async (_work, _prompt, tick, check,
+    _report, _path, _authorize, _origin, _agent, verify) => {
+    await check()
+    await verify!('private')
+    return { conversationId:'main', agentSessionId:'private', messageId:tick.operationId }
+  })
+  const threads = { dispatch, validateDestination:vi.fn(async()=>{}), isDispatching:()=>false,
+    inspectOccurrence:vi.fn(), reconcileOccurrence:vi.fn(), readHistory:vi.fn() }
+  f.host.runner.start({threads,resource:async()=>({path:'/homes'})})
+  vi.mocked(Date.now).mockReturnValue(at-100)
+  const grant = {subscriptionId:'cli-live',target}
+  await f.host.owner.call('context.subscribe',{...grant,userId:'local',source},person)
+  await f.host.automationHooks.call('automation.hook',{...grant,enabled:true,rule:{
+    event:'command',destination:{kind:'mote'},prompt:'Review',revision:0,debounceMs:0,maxWaitMs:1000,
+    triage:{followUpMs:60000,shortcuts:[{key:'!swarm',prompt:'Coordinate.'}]}
+  }},person)
+  const sender = {id_type:'open_id',sender_type:'user',id:self.onBehalfOf.openId}
+  const original = { ...row,sender,mentions:[{id:sender.id,id_type:'open_id',key:'@_user_1'}],
+    body:{content:'{"text":"@_user_1 !swarm private original"}'} }
+  configure({chat:{chat_mode:'group'},reply:{ok:true,identity:'user',data:{
+    has_more:false,items:[original,{...original,message_id:'om_peer',sender:{...sender,id:'ou_other'}},
+      {...original,message_id:'om_literal',mentions:[]}]
+  }}})
+  vi.mocked(Date.now).mockReturnValue(at+2000)
+  await f.host.runner.poll()
+  await f.host.runner.poll()
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(dispatch.mock.calls[0]![1]).toContain('Coordinate.')
+  expect(dispatch.mock.calls[0]![1]).not.toContain('private original')
+  const history = await f.history()
+  expect(history.events).toMatchObject([{execution:{event:'command',count:1,status:'accepted'}}])
+  const receiptId = history.events[0]!.id
+  const hits = await f.host.automationHooks.call('automation.hits',{target,receiptId},person)
+  const hit = await f.host.automationHooks.call('automation.hit',{target,receiptId,sequence:hits.items[0]!.sequence},person)
+  expect(hit.event).toMatchObject({id:row.message_id,senderId:sender.id})
+  expect(hit.event).not.toHaveProperty('automationKey')
+  expect(requests().filter(call=>call.args[2]===messages)).toHaveLength(2)
+  expect(fetch).not.toHaveBeenCalled()
+})

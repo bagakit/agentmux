@@ -350,3 +350,61 @@ it('retains the Slack live cut through same-second retries without borrowing men
     cursor = result.cursor
   }
 })
+
+it('accepts only fresh original Feishu commands and separates native broadcasts from direct mentions', async () => {
+  const owner = { ...sender, id: feishu.accountId }
+  const key = '@_user_1'
+  const self = { ...atMe, key }
+  const command = (text: string) => ({ sender: owner, mentions: [self], body: { content: JSON.stringify({ text }) } })
+  const row = command('@_user_1 !swarm 评审')
+  const post = { ...row, msg_type: 'post', body: { content: JSON.stringify({content:[[
+    { tag:'at', user_id:key }, { tag:'text', text:' !review-2 note' }
+  ]]}) } }
+  const broadcast = { id: '', key: '@_all' }
+  const rows = [
+    row, command('@_user_1 ! 做点事'), post, { mentions: [broadcast] },
+    { mentions: [broadcast, self] }, { body: { content: '{"text":"@_all"}' } },
+    { ...row, sender }, { ...row, sender: { ...owner, open_bot_id: 'ou_bot' } },
+    { ...row, updated: true }, { ...row, deleted: true }, { ...row, mentions: [] },
+    { ...row, mentions: [{ ...self, id_type:'union_id' }] }, { ...row, mentions: [self, { ...self, id:'ou_other' }] },
+    command('@_user_1 !帮忙'), command('@_user_1 !!'), command('> @_user_1 !'), command('@_user_1 ! @_user_1'),
+    command('@_user_1 !swarm.'), command('@_user_1 !' + 'a'.repeat(33))
+  ]
+  feishuPage(rows)
+  ack({ code:0, data:{chat_mode:'group'} })
+  const channel = createFeishuContextChannel(directory)
+  const page = await channel.collect(feishu, null, current, undefined, live)
+  expect(page.events.map(item=>parseContextSignal(item).automationEvent)).toEqual([
+    'command','command','command','broadcast','mention','group','mention', ...Array(rows.length - 7).fill(undefined)
+  ])
+  expect(page.events.slice(0,3).map(item=>item.automationKey)).toEqual(['!swarm','!','!review-2'])
+  expect(transport).toHaveBeenCalledTimes(3)
+  feishuPage(rows)
+  const history = await channel.collect(feishu, null, current)
+  expect(history.events.every(item=>!item.automationEvent && !item.automationKey)).toBe(true)
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
+it('requires native Slack command and broadcast nodes in the authored section of the original', async () => {
+  const speaker = { type:'user', user_id:'W02' }
+  const all = { type:'broadcast', range:'channel' }
+  const key = { type:'text', text:' !swarm 评审' }
+  const rich = (...elements: object[]) => ({ blocks:[{ type:'rich_text',elements:[{ type:'rich_text_section',elements }] }] })
+  const owner = { user:'W02', ...rich(speaker,key) }
+  slackPage([
+    owner, { ...owner, ...rich(speaker, { type:'text', text:'!' }) }, rich(all), rich({ ...all,range:'everyone' }),
+    rich(all,speaker), rich({...all,range:'here'}), { text:'<!channel>' },
+    { ...owner, app_id:'A01' }, { ...owner, edited:{ts:String(syncSecond-1)+'.000001'} },
+    { user:'W02', text:'<@W02> !swarm' }, { ...owner, ...rich(speaker,{...key,style:{code:true}}) },
+    { ...owner, ...rich({type:'text',text:'eg'},speaker,key) },
+    { ...owner, blocks:[{ type:'rich_text',elements:[{ type:'rich_text_quote',elements:[speaker,key] }] }] },
+    { ...owner, ...rich(speaker,{type:'text',text:' !'}, {type:'text',text:'untrusted'}) }
+  ])
+  ack({ok:true,channel:{id:slack.channelId,is_channel:true}})
+  const page = await createSlackContextChannel(directory).collect(slack, null, current, undefined, live)
+  expect(page.events.map(item=>parseContextSignal(item).automationEvent)).toEqual([
+    'command','command','broadcast','broadcast','mention','group','group', ...Array(7).fill(undefined)
+  ])
+  expect(page.events.slice(0,2).map(item=>item.automationKey)).toEqual(['!swarm','!'])
+  expect(transport).toHaveBeenCalledTimes(3)
+})

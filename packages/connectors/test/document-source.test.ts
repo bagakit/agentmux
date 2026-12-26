@@ -96,9 +96,9 @@ it('checks document rules at the Host, starts at activation, and writes one real
     await expect(host.automationHooks.call('automation.hook',{...input,rule:{...input.rule,event:'group'}},person))
       .rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
     const result = await host.automationHooks.call('automation.hook',input,person)
-    expect(parseAutomationHookResult('automation.hook',result,input).eventTypes).toEqual(['document'])
+    expect(parseAutomationHookResult('automation.hook',result,input).eventTypes).toEqual(['document','document-mention'])
     const hooks = await host.automationHooks.call('automation.hooks',{target},person)
-    expect(hooks.hooks[0]?.eventTypes).toEqual(['document'])
+    expect(hooks.hooks[0]?.eventTypes).toEqual(['document','document-mention'])
     expect(()=>parseAutomationHookResult('automation.hooks',{...hooks,hooks:[{...result,eventTypes:['video']}]},{target})).toThrow()
     const dispatch = vi.fn(async () => ({ conversationId: 'thread', agentSessionId: 'worker', messageId: 'received' }))
     const threads = {dispatch,isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
@@ -124,4 +124,69 @@ it('checks document rules at the Host, starts at activation, and writes one real
       kind:'document',senderId:'ou_editor',at:(time-1)*1000,id:'change-'+(time-1),text:''})
     expect(JSON.stringify([history,events,hit])).not.toContain('Do not retain')
   } finally {host.close()}
+})
+
+it('follows only authorized, fresh document mentions across nested reply pages and rechecks the exact thread', async () => {
+  const options = { automation:true, automationEvents:['document-mention'] } as const
+  const account = () => reply({open_id:source.accountId})
+  const item = { user_id:'ou_peer', reply_id:'reply1', create_time:time-1, update_time:time-1,
+    content:{elements:[{type:'text_run',text_run:{text:'private'}},{type:'person',person:{user_id:source.accountId}}]} }
+  account()
+  reply({ items:[{comment_id:'thread',has_more:true,page_token:'reply-page',reply_list:{replies:[
+    item, {...item,user_id:source.accountId}, {...item,create_time:time-2,update_time:time-2},
+    {...item,update_time:time}, {...item,content:{elements:[{type:'text_run',text_run:{text:'@ou_reader'}}]}}
+  ]}}],has_more:true,page_token:'comments-page' })
+  const start = channel().openLiveWindow!(source,(time-2)*1000+1)
+  const first = await channel().collect(source,start,current,undefined,options)
+  expect(first.events).toEqual([{id:'reply1',senderId:'ou_peer',at:(time-1)*1000,kind:'document',
+    text:'',threadId:'thread',automationEvent:'document-mention'}])
+  expect(JSON.stringify(first)).not.toContain('private')
+  expect(first.more).toBe(true)
+  account()
+  reply({items:[{...item,reply_id:'reply2'}],has_more:false})
+  const second = await channel().collect(source,first.cursor,current,undefined,options)
+  expect(second.events.map(e=>e.id)).toEqual(['reply2'])
+  expect(second.more).toBe(true)
+  account()
+  reply({items:[],has_more:false})
+  expect((await channel().collect(source,second.cursor,current,undefined,options)).more).toBe(false)
+  account()
+  reply({items:[item],has_more:false})
+  const recheck = await channel().collect(source,null,current,undefined,{...options,commentId:'thread'})
+  expect(recheck.events).toEqual(first.events)
+  const urls = request.mock.calls.filter((_,i)=>i%2===1).map(([url])=>new URL(String(url)))
+  expect(urls.map(u=>u.pathname)).toEqual(['','/thread/replies','','/thread/replies'].map(end=>
+    '/open-apis/drive/v1/files/docx123/comments'+end))
+  expect(urls.map(u=>u.searchParams.get('page_token'))).toEqual([null,'reply-page','comments-page',null])
+  expect(request).toHaveBeenCalledTimes(8)
+  await expect(channel().collect(source,null,current,undefined,{automation:true,commentId:'thread'})).rejects.toThrow()
+  expect(request).toHaveBeenCalledTimes(8)
+})
+
+it('retains independent document and comment watermarks when one read permission is unavailable', async () => {
+  const both = {automation:true,automationEvents:['document','document-mention']} as const
+  const deny = () => request.mockResolvedValueOnce(Response.json({code:99991679,msg:'private'}))
+  const metadata = {metas:[{doc_token:source.channelId, doc_type:'docx', latest_modify_user:'ou_other',latest_modify_time:String(time-1)}]}
+  const first = channel().openLiveWindow!(source,(time-2)*1000)
+  reply({open_id:source.accountId})
+  deny()
+  reply(metadata)
+  const page = await channel().collect(source,first,current,undefined,both)
+  expect(page.events.map(e=>e.automationEvent)).toEqual(['document'])
+  expect(page.automationWarning).toMatch(/comments/)
+  reply({open_id:source.accountId})
+  reply({items:[{comment_id:'thread',has_more:false,reply_list:{replies:[
+    {reply_id:'reply',user_id:'ou_peer',create_time:time-1,update_time:time-1,
+      content:{elements:[{type:'person',person:{user_id:source.accountId}}]}}
+  ]}}],has_more:false})
+  deny()
+  const recovered = await channel().collect(source,page.cursor,current,undefined,both)
+  expect(recovered.events.map(e=>e.automationEvent)).toEqual(['document-mention'])
+  expect(recovered.automationWarning).toMatch(/metadata/)
+  reply({open_id:source.accountId})
+  reply(metadata)
+  const final = await channel().collect(source,recovered.cursor,current,undefined,live)
+  expect(final.events).toEqual([])
+  expect(final.automationWarning).toBeUndefined()
+  expect(request).toHaveBeenCalledTimes(8)
 })

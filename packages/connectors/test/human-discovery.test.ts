@@ -295,3 +295,74 @@ it('saves a confirmed chat without a corrupt optional name and isolates unrelate
     conversations: [{ channelId: 'oc_ok' }], partial: true, refine: true
   })
 })
+
+it('discovers only verified Feishu originals, with a frozen inclusive cut and independent command and direct filters', async () => {
+  const accountId = feishu.accountId
+  const discover = channel('feishu').discoverAutomation!
+  const since = Date.now()-5000
+  const sender = {id:'ou_peer',id_type:'open_id',sender_type:'user'}
+  const original = {chat_id:'oc_new',sender,message_id:'om_message',create_time:String(since),
+    msg_type:'text',body:{content:'{"text":"message"}'}}
+  const direct = (message_id:string) => ({display_info:'@me !swarm fake',meta_data:{
+    message_id,chat_id:original.chat_id,is_p2p_chat:true,from_id:sender.id
+  }})
+  const rows = [original, {...original,message_id:'om_old',create_time:String(since-1)},
+    {...original,message_id:'om_edited',updated:true},
+    {...original,message_id:'om_app',sender:{...sender,sender_type:'app'}}]
+  ack(feishu.auth)
+  ack(feishu.page(rows.map(row=>direct(row.message_id)),cursor))
+  ack({code:0,data:{items:[...rows].reverse()}})
+  const first = await discover(accountId,['direct','command'],since,null,current)
+  expect(first.items).toHaveLength(1)
+  expect(first.items[0]).toEqual({source:{adapterId:'feishu',accountId,channelId:original.chat_id},
+    event:{id:original.message_id,kind:'text',senderId:sender.id,text:'message',at:since,automationEvent:'direct'}})
+  expect(transport).toHaveBeenCalledTimes(3)
+  const filter = (i:number) => JSON.parse(String(transport.mock.calls[i]![1]!.body)).filter
+  expect(filter(1)).toEqual({from_types:['user'],chat_type:'p2p',time_range:{
+    start_time:new Date(since).toISOString().replace(/\.\d+Z$/u,'+00:00'),end_time:expect.stringMatching(/\+00:00$/u)}})
+  const originals = new URL(String(transport.mock.calls[2]![0]))
+  expect(originals.pathname).toBe('/open-apis/im/v1/messages/mget')
+  expect(originals.searchParams.getAll('message_ids')).toEqual(rows.map(row=>row.message_id))
+  ack(feishu.auth)
+  ack(feishu.page([]))
+  const second = await discover(accountId,['direct','command'],since,first.cursor,current)
+  expect(second.more).toBe(true)
+  expect(filter(4)).toEqual(filter(1))
+  expect(new URL(String(transport.mock.calls[4]![0])).searchParams.get('page_token')).toBe(cursor)
+  ack(feishu.auth)
+  ack(feishu.page([{
+    meta_data:{message_id:original.message_id,chat_id:original.chat_id,from_id:accountId}
+  }]))
+  ack({code:0,data:{items:[{...original,sender:{...sender,id:accountId},body:{content:'{"text":"@_user_1 ! go"}'},
+    mentions:[{id:accountId,id_type:'open_id',key:'@_user_1'}]}]}})
+  const final = await discover(accountId,['direct','command'],since,second.cursor,current)
+  expect(final).toMatchObject({items:[{event:{automationEvent:'command',automationKey:'!',senderId:accountId}}],more:false,cursor:null})
+  expect(filter(6)).toEqual({from_types:['user'],from_ids:[accountId],at_chatter_ids:[accountId],time_range:filter(1).time_range})
+  expect(transport).toHaveBeenCalledTimes(8)
+  ack(feishu.auth)
+  await expect(discover(accountId,['command'],since,first.cursor,current)).rejects.toThrow()
+  expect(transport).toHaveBeenCalledTimes(9)
+  expect(channel('slack').discoverAutomation).toBeUndefined()
+})
+
+it('cannot use a message search snippet, a group candidate or a mismatched raw original as a direct-message trigger', async () => {
+  const discover = channel('feishu').discoverAutomation!
+  const row = {meta_data:{message_id:'om_message',chat_id:'oc_source',is_p2p_chat:true}}
+  const read = (guard=current) => discover(feishu.accountId,['direct'],Date.now()-5000,null,guard)
+  for (const item of [{display_info:'!swarm'}, {meta_data:{...row.meta_data,is_p2p_chat:false}}]) {
+    ack(feishu.auth)
+    ack(feishu.page([item]))
+    await expect(read()).rejects.toThrow()
+  }
+  expect(transport).toHaveBeenCalledTimes(4)
+  for (const item of [{chat_id:'oc_other',message_id:'om_message'},{chat_id:'oc_source',message_id:'om_other'}]) {
+    ack(feishu.auth)
+    ack(feishu.page([row]))
+    ack({code:0,data:{items:[item]}})
+    await expect(read()).rejects.toThrow()
+  }
+  ack(feishu.auth)
+  ack(feishu.page([row]))
+  await expect(read(vi.fn(current).mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('revoked')))).rejects.toThrow('revoked')
+  expect(transport).toHaveBeenCalledTimes(12)
+})
