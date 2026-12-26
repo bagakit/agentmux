@@ -2,7 +2,7 @@ import { SLACK_PUBLICATION, prepareSlackPublication, slackRateLimitScopes } from
 import { AgentMuxError, type ContextCapability } from '@agentmux/core'
 import type { ConnectionAdapter } from '../connection-host.js'
 import { DISCORD_PUBLICATION, prepareDiscordPublication } from '../adapters/discord/render.js'
-import { createDiscordMetadataCache, readDiscordActor } from '../adapters/discord/metadata-cache.js'
+import { profileCache, readActor } from '../channel-profile-cache.js'
 import { DISCORD_API_DESCRIPTION, validateDiscordApiRequest } from '../adapters/discord/api.js'
 import { TELEGRAM_PUBLICATION, prepareTelegramPublication, telegramRateLimitScopes } from '../adapters/telegram/publication.js'
 import { TELEGRAM_API_DESCRIPTION, validateTelegramApiRequest } from '../adapters/telegram/api.js'
@@ -24,7 +24,6 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('../ada
     discordLoading = undefined
     throw new AgentMuxError('The connection adapter is unavailable. Existing Agents are retained.', 'CONNECTION_ADAPTER_UNAVAILABLE')
   })
-  const discordProfiles = createDiscordMetadataCache()
   const discordAdapter: ConnectionAdapter = {
     adapterId: DISCORD_PUBLICATION.adapterId,
     api: { description: DISCORD_API_DESCRIPTION, validate: validateDiscordApiRequest,
@@ -47,9 +46,9 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('../ada
       member: async (...input) => (await discord()).roomDiscovery.member!(...input), createLink: async (...input) => (await discord()).roomDiscovery.createLink!(...input)
     },
     channelProfiles: {
-      readActor: input => readDiscordActor(input),
+      readActor,
       refreshActor: async (...input) => (await discord()).channelProfiles.refreshActor(...input),
-      getMetadata: input => discordProfiles.getMetadata!(input), listMetadata: input => discordProfiles.listMetadata!(input), clearMetadata: input => discordProfiles.clearMetadata!(input),
+      ...profileCache,
       refreshConversation: async (...input) => (await discord()).channelProfiles.refreshConversation!(...input)
     }
   }

@@ -11,7 +11,7 @@ import { ConnectionProfileHost } from './connection-profile.js'
 import { ConnectionEnrollmentHost } from './connection-enrollment.js'
 import { createRoomDiscovery } from './room-discovery.js'
 import { ChannelStorage, type ChannelStoragePort, type ChannelStorageScope } from './channel-storage.js'
-import type { ChannelProfileAdapter } from './channel-profile-adapter.js'
+import type { ChannelProfileAdapter, ProfileTrigger } from './channel-profile-adapter.js'
 import type { ChannelActorProfileObservation, ChannelProfileReason, ConnectionActor } from '@agentmux/core/connections'
 import type { ChannelMetadataChange, ChannelMetadataPort } from '@agentmux/core/connections'
 import type { ConnectionCredentialIdentity, ConnectionCredentialIdentifyInput } from '@agentmux/core/connections'
@@ -563,14 +563,14 @@ export class ConnectionHost implements ConnectionPort {
     } catch { return missing('storage-unconfirmed') }
   }
   /** Called after durable ACK, independently of the original input and platform response. */
-  async observeChannelActor(config: ConnectionConfig, actor: ConnectionActor): Promise<ChannelActorProfileObservation> {
+  async observeChannelActor(config: ConnectionConfig, actor: ConnectionActor, trigger: ProfileTrigger = { kind: 'on-demand' }): Promise<ChannelActorProfileObservation> {
     const cached = this.readChannelActor(config.connectionId, actor)
     if (this.closed || cached.freshness === 'current' || deferAutomaticProfileLookup(cached)) return cached
     try {
       const current = this.readConfiguration(config.connectionId)
       if (!current?.config.enabled || current.config.adapterId !== config.adapterId ||
           !sameConnectionApplication(current.config.application, actor.application)) return cached
-      return await this.refreshChannelActor(current, actor)
+      return await this.refreshChannelActor(current, actor, trigger)
     } catch (error) {
       const code = error instanceof AgentMuxError && error.code
       const reason = code === 'CHANNEL_METADATA_CREDENTIAL_UNAVAILABLE' ? 'credential-unavailable'
@@ -580,7 +580,7 @@ export class ConnectionHost implements ConnectionPort {
   }
 
   /** Share the native lookup, never the caller's authorization, cancellation or RPC response. */
-  refreshChannelActor(current: ConnectionRecord, actor: ConnectionActor, manual?: { credential: string; signal: AbortSignal }): Promise<ChannelActorProfileObservation> {
+  refreshChannelActor(current: ConnectionRecord, actor: ConnectionActor, trigger: ProfileTrigger, manual?: { credential: string; signal: AbortSignal }): Promise<ChannelActorProfileObservation> {
     const signal = manual?.signal
     signal?.throwIfAborted()
     const { config, revision } = current, { connectionId, adapterId, application } = config
@@ -604,7 +604,7 @@ export class ConnectionHost implements ConnectionPort {
       assertCurrent()
       const storage = this.channelStorage(config)
       // The adapter still owns its cache revision. Fence a late write across reconfiguration.
-      const observation = await adapter.refreshActor({ actor, config, storage: { ...storage,
+      const observation = await adapter.refreshActor({ actor, config, trigger, storage: { ...storage,
         put: input => { assertCurrent(); return storage.put(input) }
       } }, credential, owner)
       assertCurrent()

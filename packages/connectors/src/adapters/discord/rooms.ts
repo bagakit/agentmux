@@ -5,11 +5,10 @@ import type { DiscordClients } from './client.js'
 import { discordId } from './protocol.js'
 import { observeDiscordConversation, type DiscordConversationProfile } from './metadata.js'
 import { observeDiscordActor } from './profile.js'
-import { channelActorKey, parseChannelActorProfileObservation, parseChannelConversationProfileObservation, type ChannelMetadataSubject, type ConnectionConfig } from '@agentmux/core/connections'
+import { profileKey as key } from '../../channel-profile-cache.js'
+import { parseChannelActorProfileObservation, parseChannelConversationProfileObservation, type ChannelMetadataSubject, type ConnectionConfig } from '@agentmux/core/connections'
 import type { ChannelStoragePort } from '../../channel-storage.js'
 import type { RoomProfileObservation } from '../../room-discovery-adapter.js'
-
-const key = (subject: ChannelMetadataSubject) => subject.kind === 'actor' ? 'actor-profile:' + channelActorKey(subject.actor) : 'conversation-profile:' + JSON.stringify(subject.externalConversationId)
 
 /** Enrich only this original native read; group members are not a guild directory. */
 function observeDiscordRoomProfiles(input: { config: ConnectionConfig; externalConversationId?: string; metadata?: RoomProfileObservation }) {
@@ -35,7 +34,7 @@ function observeDiscordRoomProfiles(input: { config: ConnectionConfig; externalC
     },
     actor(user: APIUser) {
       const actor = { application: input.config.application, idType: 'snowflake', userId: user.id }
-      observe({ kind: 'actor', actor }, (storage, expected) => { observeDiscordActor(storage, actor, user, expected) })
+      observe({ kind: 'actor', actor }, (storage, expected) => { observeDiscordActor(storage, actor, user, { kind: 'member-list', ...(input.externalConversationId && { externalConversationId: input.externalConversationId }) }, expected) })
     }
   }
 }

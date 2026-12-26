@@ -4,7 +4,7 @@ import { rpcRecord } from './rpc-data.js'
 import { parseConnectionActor, parseConnectionApplication } from './room-binding-codec.js'
 import { channelActorKey, parseChannelActorProfileObservation } from './channel-profile.js'
 import type { ConnectionApplication } from './connections-contract.js'
-import type { ChannelConversationProfileObservation, ChannelMetadataEntry, ChannelMetadataMethod, ChannelMetadataParamsMap, ChannelMetadataResultMap, ChannelMetadataSubject, ChannelMetadataChange } from './channel-metadata-contract.js'
+import type { ChannelProfileTrace, ChannelProfileOrigin, ChannelConversationProfileObservation, ChannelMetadataEntry, ChannelMetadataMethod, ChannelMetadataParamsMap, ChannelMetadataResultMap, ChannelMetadataSubject, ChannelMetadataChange } from './channel-metadata-contract.js'
 
 export const CHANNEL_METADATA_RPC_METHODS = { 'connection.metadata.watch': 'long', 'connection.metadata.get': 'long', 'connection.metadata.ls': 'long', 'connection.metadata.refresh': 'long', 'connection.metadata.clear': 'long' } as const
 export const isChannelMetadataMethod = (value: unknown): value is ChannelMetadataMethod => typeof value === 'string' && Object.hasOwn(CHANNEL_METADATA_RPC_METHODS, value)
@@ -40,21 +40,39 @@ export function parseChannelMetadataEntry(value: unknown, app: ConnectionApplica
     : !('externalConversationId' in observation) || subject.externalConversationId !== observation.externalConversationId) return fail()
   return { subject, observation, cacheRevision: p.cacheRevision === null ? null : text(p.cacheRevision) }
 }
+export function parseChannelProfileTrace(value: unknown): ChannelProfileTrace {
+  const trace = object(value, ['first', 'latest', 'name', 'avatar'])
+  function origin(raw: unknown): ChannelProfileOrigin {
+    const event = object(raw, ['kind', 'at', 'externalConversationId'])
+    const { kind, externalConversationId: room } = event
+    if (kind !== 'incoming-message' && kind !== 'incoming-action' &&
+        kind !== 'member-list' && kind !== 'on-demand' && kind !== 'refresh') return fail()
+    if ((kind === 'refresh' || kind === 'on-demand') && room !== undefined) return fail()
+    return { kind, at: integer(event.at), ...(room === undefined ? {} : { externalConversationId: text(room) }) }
+  }
+  return { latest: origin(trace.latest), ...(trace.first === undefined ? {} : { first: origin(trace.first) }),
+    ...(trace.name === undefined ? {} : { name: origin(trace.name) }), ...(trace.avatar === undefined ? {} : { avatar: origin(trace.avatar) }) }
+}
 export function parseChannelMetadataParams<M extends ChannelMetadataMethod>(method: M, value: unknown): ChannelMetadataParamsMap[M] {
   if (method === 'connection.metadata.watch') { object(value, []); return {} as ChannelMetadataParamsMap[M] }
   const list = method === 'connection.metadata.ls', clear = method === 'connection.metadata.clear', write = clear || method === 'connection.metadata.refresh'
-  const p = object(value, ['connectionId', ...(write ? ['expectedConnectionRevision'] : []), ...(list ? ['kind', 'limit', 'cursor'] : ['subject']), ...(clear ? ['expectedCacheRevision'] : [])])
+  const p = object(value, ['connectionId', ...(method === 'connection.metadata.get' ? ['includeSource'] : []),
+    ...(method === 'connection.metadata.refresh' ? ['mode'] : []), ...(write ? ['expectedConnectionRevision'] : []), ...(list ? ['kind', 'limit', 'cursor'] : ['subject']), ...(clear ? ['expectedCacheRevision'] : [])])
   const scope = { connectionId: text(p.connectionId), ...(write ? { expectedConnectionRevision: integer(p.expectedConnectionRevision) } : {}) }
   if (list) {
     if (!['actor', 'conversation'].includes(String(p.kind))) return fail()
     return { ...scope, kind: p.kind, ...(p.limit === undefined ? {} : { limit: integer(p.limit, 100) }), ...(p.cursor === undefined ? {} : { cursor: text(p.cursor) }) } as ChannelMetadataParamsMap[M]
   }
-  return { ...scope, subject: parseChannelMetadataSubject(p.subject), ...(clear ? { expectedCacheRevision: p.expectedCacheRevision === null ? null : text(p.expectedCacheRevision) } : {}) } as ChannelMetadataParamsMap[M]
+  const subject = parseChannelMetadataSubject(p.subject)
+  if (p.includeSource !== undefined && (subject.kind !== 'actor' || p.includeSource !== true)) return fail()
+  if (p.mode !== undefined && (subject.kind !== 'actor' || p.mode !== 'on-demand')) return fail()
+  return { ...scope, subject, ...(p.includeSource ? { includeSource: true } : {}), ...(p.mode ? { mode: p.mode } : {}), ...(clear ? { expectedCacheRevision: p.expectedCacheRevision === null ? null : text(p.expectedCacheRevision) } : {}) } as ChannelMetadataParamsMap[M]
 }
 export function parseChannelMetadataResult<M extends ChannelMetadataMethod>(method: M, value: unknown, input: ChannelMetadataParamsMap[M]): ChannelMetadataResultMap[M] {
   if (method === 'connection.metadata.watch') { object(value, []); return {} as ChannelMetadataResultMap[M] }
   const list = method === 'connection.metadata.ls', clear = method === 'connection.metadata.clear'
-  const p = object(value, ['connectionId', 'connectionRevision', 'application', ...(list ? ['entries', 'next'] : ['entry']), ...(clear ? ['cleared'] : [])])
+  const includeSource = method === 'connection.metadata.get' && 'includeSource' in input && input.includeSource
+  const p = object(value, ['connectionId', 'connectionRevision', 'application', ...(includeSource ? ['source'] : []), ...(list ? ['entries', 'next'] : ['entry']), ...(clear ? ['cleared'] : [])])
   const app = application(p.application), scope = { connectionId: text(p.connectionId), connectionRevision: integer(p.connectionRevision), application: app }
   if (scope.connectionId !== input.connectionId || 'expectedConnectionRevision' in input && scope.connectionRevision !== input.expectedConnectionRevision) return fail()
   if (list) {
@@ -66,5 +84,11 @@ export function parseChannelMetadataResult<M extends ChannelMetadataMethod>(meth
   }
   const entry = parseChannelMetadataEntry(p.entry, app), original = input as ChannelMetadataParamsMap['connection.metadata.get']
   if (channelMetadataSubjectKey(entry.subject) !== channelMetadataSubjectKey(original.subject) || clear && typeof p.cleared !== 'boolean') return fail()
+  if (includeSource) {
+    const source = p.source === null ? null : parseChannelProfileTrace(p.source)
+    if (entry.subject.kind !== 'actor' || source && (!entry.cacheRevision || source.latest.at !== entry.observation.checkedAt ||
+        source.name && !entry.observation.profile?.name || source.avatar && !entry.observation.profile?.avatarUrl)) return fail()
+    return { ...scope, entry, source } as ChannelMetadataResultMap[M]
+  }
   return { ...scope, entry, ...(clear ? { cleared: p.cleared } : {}) } as ChannelMetadataResultMap[M]
 }

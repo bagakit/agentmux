@@ -1,9 +1,8 @@
 import type { Client } from '@larksuiteoapi/node-sdk'
-import { channelActorKey, sameConnectionApplication, parseChannelActorProfileObservation, type ChannelActorProfileObservation, type ConnectionConfig } from '@agentmux/core/connections'
-import type { ChannelProfileAdapter, ChannelActorProfileRead } from '../../channel-profile-adapter.js'
-import { AgentMuxError } from '@agentmux/core'
-import { parseChannelConversationProfileObservation, parseChannelMetadataEntry, type ChannelMetadataSubject, type ChannelConversationProfileObservation, type ChannelMetadataEntry } from '@agentmux/core/connections'
-import type { ChannelStoragePort } from '../../channel-storage.js'
+import { sameConnectionApplication, parseChannelActorProfileObservation, parseChannelConversationProfileObservation,
+  type ChannelActorProfileObservation, type ConnectionConfig, type ChannelMetadataSubject, type ChannelConversationProfileObservation } from '@agentmux/core/connections'
+import type { ChannelProfileAdapter } from '../../channel-profile-adapter.js'
+import { actorProfileKey, conversationKey, profileKey, profileCache, PROFILE_FRESH_MS, readActor, writeActorProfile } from '../../channel-profile-cache.js'
 import type { RoomProfileObservation } from '../../room-discovery-adapter.js'
 
 // This exact SDK request can fail either as a transport rejection or as a normal
@@ -16,20 +15,6 @@ export function contactFailure(error: unknown): ContactLookup['failure'] {
   if (e?.code === 'ETIMEDOUT' || e?.code === 'ECONNABORTED') return 'timed-out'
 }
 type WithClient = <T>(config: ConnectionConfig, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal, contact?: ContactLookup) => Promise<T>
-// Display freshness belongs to this native adapter. A stale value remains readable.
-const PROFILE_FRESH_MS = 5 * 60_000
-const actorKey = (input: ChannelActorProfileRead) => 'actor-profile:' + channelActorKey(input.actor)
-const conversationKey = (id: string) => 'conversation-profile:' + JSON.stringify(id)
-const missing = (input: ChannelActorProfileRead): ChannelActorProfileObservation => ({ actor: input.actor, state: 'unknown', profile: null, checkedAt: Date.now(), freshness: 'unknown', reason: 'not-observed' })
-function readActor(input: ChannelActorProfileRead): ChannelActorProfileObservation {
-  const row = input.storage.get(actorKey(input))
-  if (!row) return missing(input)
-  if (row.value.kind !== 'json') throw Error('Original actor profile is not metadata')
-  const observed = parseChannelActorProfileObservation(row.value.value)
-  if (channelActorKey(observed.actor) !== channelActorKey(input.actor)) throw Error('Original actor profile changed identity')
-  if (observed.profile && !observed.profile.name && !observed.profile.avatarUrl) return { ...observed, state: 'unavailable', profile: null, freshness: 'unknown', reason: 'not-visible' }
-  return { ...observed, freshness: observed.profile ? observed.state === 'observed' && Date.now() - observed.profile.observedAt < PROFILE_FRESH_MS ? 'current' : 'stale' : 'unknown' }
-}
 
 /** The native response may omit fields. Retained fields keep their earlier confirmation time. */
 function conversationObservation(config: ConnectionConfig, id: string, native: { name?: unknown; avatar?: unknown }, previous: ChannelConversationProfileObservation | null): ChannelConversationProfileObservation {
@@ -70,9 +55,10 @@ export function createFeishuChannelProfiles(withClient: WithClient): ChannelProf
   const adapter: ChannelProfileAdapter = {
     readActor,
     async refreshActor(input, credential, signal) {
-      const storageKey = actorKey(input), original = input.storage.get(storageKey), cached = readActor(input)
+      const original = input.storage.get(actorProfileKey(input.actor)), cached = readActor(input)
       const failure = (reason: NonNullable<ChannelActorProfileObservation['reason']>): ChannelActorProfileObservation => ({ ...cached, state: 'unavailable', checkedAt: Date.now(), freshness: cached.profile ? 'stale' : 'unknown', reason })
       let observation: ChannelActorProfileObservation
+      let fields: { name: boolean; avatar: boolean } | undefined
       const idType = input.actor.idType, userId = encodeURIComponent(input.actor.userId)
       const contact: ContactLookup = { path: '/contact/v3/users/' + userId }
       if (!['open_id', 'user_id', 'union_id'].includes(idType)) observation = failure('unsupported-actor')
@@ -95,11 +81,12 @@ export function createFeishuChannelProfiles(withClient: WithClient): ChannelProf
             observation = parseChannelActorProfileObservation({ actor: input.actor, state: 'observed', checkedAt: now, freshness: now - observedAt < PROFILE_FRESH_MS ? 'current' : 'stale', profile: {
               ...cached.profile, ...(user.name ? { name: user.name } : {}), ...(avatarUrl ? { avatarUrl } : {}), observedAt
             } })
+            fields = { name: !!user.name, avatar: !!avatarUrl }
           }
         }
       } catch { observation = failure(contact.failure ?? 'source-unconfirmed') }
       if (signal.aborted) return observation
-      try { input.storage.put({ key: storageKey, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } }); return observation }
+      try { writeActorProfile(input.storage, observation, original?.revision ?? null, input.trigger, fields); return observation }
       catch {
         // Another original refresh or clear owns a changed revision. Do not overwrite it.
         const current = readActor(input)
@@ -107,48 +94,11 @@ export function createFeishuChannelProfiles(withClient: WithClient): ChannelProf
       }
     }
   }
-  return Object.assign(adapter, createFeishuMetadata(withClient, adapter))
-}
-
-function createFeishuMetadata(withClient: WithClient, actors: ChannelProfileAdapter): Pick<ChannelProfileAdapter, 'getMetadata' | 'listMetadata' | 'clearMetadata' | 'refreshConversation'> {
-  const storageKey = (subject: ChannelMetadataSubject) => subject.kind === 'actor' ? 'actor-profile:' + channelActorKey(subject.actor) : 'conversation-profile:' + JSON.stringify(subject.externalConversationId)
-  type Read = { config: ConnectionConfig; subject: ChannelMetadataSubject; storage: ChannelStoragePort }
-  function getMetadata(input: Read): ChannelMetadataEntry {
-    const { subject, storage, config } = input, row = storage.get(storageKey(subject))
-    if (subject.kind === 'actor') return parseChannelMetadataEntry({ subject, observation: actors.readActor({ actor: subject.actor, storage }), cacheRevision: row?.revision ?? null }, config.application)
-    let observation: ChannelConversationProfileObservation
-    if (!row) observation = { application: config.application, externalConversationId: subject.externalConversationId, state: 'unknown', profile: null, checkedAt: Date.now(), freshness: 'unknown', reason: 'not-observed' }
-    else {
-      if (row.value.kind !== 'json') throw Error('Original conversation profile is not metadata')
-      const original = parseChannelConversationProfileObservation(row.value.value)
-      observation = { ...original, freshness: original.profile ? original.state === 'observed' && Date.now() - original.profile.observedAt < PROFILE_FRESH_MS ? 'current' : 'stale' : 'unknown' }
-    }
-    return parseChannelMetadataEntry({ subject, observation, cacheRevision: row?.revision ?? null }, config.application)
-  }
   return {
-    getMetadata,
-    listMetadata(input) {
-      const prefix = input.kind === 'actor' ? 'actor-profile:' : 'conversation-profile:'
-      const page = input.storage.list({ limit: input.limit, prefix, ...(input.cursor ? { after: input.cursor } : {}) })
-      const entries = page.entries.map(entry => {
-        const row = input.storage.get(entry.key)
-        if (!row || row.value.kind !== 'json') throw Error('Original metadata value is unavailable')
-        const subject: ChannelMetadataSubject = input.kind === 'actor'
-          ? { kind: 'actor', actor: parseChannelActorProfileObservation(row.value.value).actor }
-          : { kind: 'conversation', externalConversationId: parseChannelConversationProfileObservation(row.value.value).externalConversationId }
-        return getMetadata({ ...input, subject })
-      })
-      return { entries, next: page.next }
-    },
-    clearMetadata(input) {
-      const key = storageKey(input.subject), row = input.storage.get(key)
-      if (!row) return false
-      if (input.expectedCacheRevision === null) throw new AgentMuxError('The exact metadata cache changed. Read its original revision before clearing.', 'CHANNEL_STORAGE_CONFLICT')
-      return input.storage.delete({ key, expectedRevision: input.expectedCacheRevision })
-    },
+    ...adapter, ...profileCache,
     async refreshConversation(input, credential, signal) {
-      const subject: ChannelMetadataSubject = { kind: 'conversation', externalConversationId: input.externalConversationId }, key = storageKey(subject)
-      const original = input.storage.get(key), cached = getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation
+      const subject: ChannelMetadataSubject = { kind: 'conversation', externalConversationId: input.externalConversationId }, key = profileKey(subject)
+      const original = input.storage.get(key), cached = profileCache.getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation
       const failure = (): ChannelConversationProfileObservation => ({ ...cached, state: 'unavailable', checkedAt: Date.now(), freshness: cached.profile ? 'stale' : 'unknown', reason: 'source-unconfirmed' })
       let observation: ChannelConversationProfileObservation
       try {
@@ -161,7 +111,7 @@ function createFeishuMetadata(withClient: WithClient, actors: ChannelProfileAdap
       } catch { observation = failure() }
       if (!signal.aborted) {
         try { input.storage.put({ key, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } }) }
-        catch { return getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation }
+        catch { return profileCache.getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation }
       }
       return observation
     }

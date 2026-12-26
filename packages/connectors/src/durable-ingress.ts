@@ -311,7 +311,9 @@ export class DurableIngressHost implements ConnectionIngressPort {
     await acknowledge()
     // Let the transport finish its native ACK before optional profile I/O. A
     // failed/missing profile is never part of the original input admission.
-    if (event.actor) setImmediate(() => { void this.options.connections.observeChannelActor(connection.config, event.actor!).catch(() => {}) })
+    if (event.actor) setImmediate(() => { void this.options.connections.observeChannelActor(connection.config, event.actor!, {
+      kind: event.kind === 'action' ? 'incoming-action' : 'incoming-message', ...(event.externalConversationId && { externalConversationId: event.externalConversationId })
+    }).catch(() => {}) })
     if (event.kind !== 'action' && event.conversationKind === 'group') setImmediate(() => { void this.options.connections.observeChannelConversation(connection.config, event.externalConversationId).catch(() => {}) })
     return saved
   }

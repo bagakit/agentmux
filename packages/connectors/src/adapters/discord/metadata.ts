@@ -4,13 +4,13 @@ import type { ChannelStoragePort } from '../../channel-storage.js'
 import type { DiscordClients } from './client.js'
 import { discordId } from './protocol.js'
 import { CDN } from '@discordjs/rest'
-import { createDiscordMetadataCache, discordMetadataKey } from './metadata-cache.js'
+import { profileCache, profileKey } from '../../channel-profile-cache.js'
 
 export type DiscordConversationProfile = { id: string; type?: number; name?: string | null; icon?: string | null }
 const cdn = new CDN()
 export function observeDiscordConversation(input: { config: ConnectionConfig; storage: ChannelStoragePort }, channel: DiscordConversationProfile, expectedRevision?: string | null): ChannelConversationProfileObservation {
   const id = discordId(channel.id), now = Date.now()
-  const storageKey = discordMetadataKey({ kind: 'conversation', externalConversationId: id }), row = input.storage.get(storageKey)
+  const storageKey = profileKey({ kind: 'conversation', externalConversationId: id }), row = input.storage.get(storageKey)
   const previous = row?.value.kind === 'json' ? parseChannelConversationProfileObservation(row.value.value) : null
   // Only a group DM owns channel.icon. A guild icon is a different subject.
   let avatarUrl: string | null | undefined
@@ -28,10 +28,9 @@ export function observeDiscordConversation(input: { config: ConnectionConfig; st
 }
 
 export function createDiscordMetadata(clients: DiscordClients): Pick<ChannelProfileAdapter, 'getMetadata' | 'listMetadata' | 'clearMetadata' | 'refreshConversation'> {
-  const cache = createDiscordMetadataCache(), getMetadata = cache.getMetadata
-  return { ...cache, async refreshConversation(input, credential, signal) {
-      const subject: ChannelMetadataSubject = { kind: 'conversation', externalConversationId: discordId(input.externalConversationId) }, original = input.storage.get(discordMetadataKey(subject))
-      const cached = getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation
+  return { ...profileCache, async refreshConversation(input, credential, signal) {
+      const subject: ChannelMetadataSubject = { kind: 'conversation', externalConversationId: discordId(input.externalConversationId) }, original = input.storage.get(profileKey(subject))
+      const cached = profileCache.getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation
       let observation: ChannelConversationProfileObservation
       try {
         await clients.identity(input.config, credential, signal)
@@ -42,8 +41,8 @@ export function createDiscordMetadata(clients: DiscordClients): Pick<ChannelProf
       } catch {
         observation = { ...cached, state: 'unavailable', checkedAt: Date.now(), freshness: cached.profile ? 'stale' : 'unknown', reason: 'source-unconfirmed' }
       }
-      if (!signal.aborted) try { input.storage.put({ key: discordMetadataKey(subject), expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } }) }
-      catch { return getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation }
+      if (!signal.aborted) try { input.storage.put({ key: profileKey(subject), expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } }) }
+      catch { return profileCache.getMetadata({ ...input, subject }).observation as ChannelConversationProfileObservation }
       return observation
     }
   }

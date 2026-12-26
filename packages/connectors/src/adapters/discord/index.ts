@@ -206,10 +206,10 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     const intake = new Map<number, { observed: boolean; callbackFailure: string | null }>()
     const disconnect = (shard: number) => { ready.delete(shard); intake.delete(shard) }
     const storage = () => input.storage()
-    const observeActor = (user: APIUser) => {
+    const observeActor = (user: APIUser, kind: 'incoming-message' | 'incoming-action', externalConversationId?: string) => {
       try {
         const actor = { application: config.application, idType: 'snowflake', userId: user.id }, local = storage()
-        const previous = this.channelProfiles.readActor({ actor, storage: local }), observed = observeDiscordActor(local, actor, user)
+        const previous = this.channelProfiles.readActor({ actor, storage: local }), observed = observeDiscordActor(local, actor, user, { kind, ...(externalConversationId && { externalConversationId }) })
         if (previous.profile?.name !== observed.profile?.name || previous.profile?.avatarUrl !== observed.profile?.avatarUrl) input.metadataChanged?.({ kind: 'actor', actor })
       } catch { /* Display observations cannot reject authenticated input or callbacks. */ }
     }
@@ -287,7 +287,7 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
               finally { this.witnesses.delete(witness) }
             } }) } catch (error) { if (custodyFailed) throw error; socket.callbackFailure = payload.d.id }
           const user = payload.d.member?.user ?? payload.d.user
-          if (payload.d.application_id === config.application.appId && user && !user.bot) observeActor(user)
+          if (payload.d.application_id === config.application.appId && user && !user.bot) observeActor(user, 'incoming-action', payload.d.channel_id)
         }
         if (payload.t === 'MESSAGE_CREATE') {
           const message = payload.d
@@ -298,7 +298,7 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
             const witness = { receiver, raw: JSON.stringify(payload) }; this.witnesses.add(witness)
             try { await input.receive({ raw: witness.raw, transportProof: witness }, () => undefined); socket.observed = true }
             finally { this.witnesses.delete(witness) }
-            observeActor(message.author as APIUser)
+            observeActor(message.author as APIUser, 'incoming-message', message.channel_id)
           }
         }
         if (!receiver.signal.aborted && originalSession && sessions.get(shard)?.sessionId === originalSession.sessionId)

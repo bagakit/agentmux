@@ -1,6 +1,7 @@
-import { sameConnectionApplication } from '@agentmux/core/connections'
+import { readProfileSource } from './channel-profile-cache.js'
+import { deferAutomaticProfileLookup, sameConnectionApplication } from '@agentmux/core/connections'
 import { AgentMuxError } from '@agentmux/core'
-import { parseChannelMetadataParams, parseChannelMetadataResult, type ChannelMetadataPort, type ChannelMetadataInput, type ChannelMetadataGetInput, type ChannelMetadataListInput, type ChannelMetadataSubject, type ChannelMetadataChange } from '@agentmux/core/connections'
+import { parseChannelMetadataParams, parseChannelMetadataResult, type ChannelMetadataPort, type ChannelMetadataGetInput, type ChannelMetadataListInput, type ChannelMetadataSubject, type ChannelMetadataChange } from '@agentmux/core/connections'
 import type { ConnectionHost, SecretPort } from './connection-host.js'
 
 /** Typed metadata management over adapter-owned keys. It cannot enumerate or clear retained effect resources. */
@@ -16,7 +17,9 @@ export function createChannelMetadata(connections: Pick<ConnectionHost, 'readCon
   }
   function read(input: ChannelMetadataGetInput) {
     const { current, adapter, storage } = target(input)
-    return { connectionId: input.connectionId, connectionRevision: current.revision, application: current.config.application, entry: adapter.getMetadata!({ config: current.config, subject: input.subject, storage }) }
+    const entry = adapter.getMetadata!({ config: current.config, subject: input.subject, storage })
+    return { connectionId: input.connectionId, connectionRevision: current.revision, application: current.config.application, entry,
+      ...(input.includeSource && { source: readProfileSource(storage, entry) }) }
   }
   function notify(input: { connectionId: string; subject: ChannelMetadataSubject }) {
     const current = connections.readConfiguration(input.connectionId)
@@ -54,16 +57,21 @@ export function createChannelMetadata(connections: Pick<ConnectionHost, 'readCon
       return parseChannelMetadataResult('connection.metadata.ls', { connectionId: input.connectionId, connectionRevision: current.revision, application: current.config.application, ...result }, input)
     },
     refresh: async (value, context) => {
-      const input: ChannelMetadataInput = parseChannelMetadataParams('connection.metadata.refresh', value)
+      const input = parseChannelMetadataParams('connection.metadata.refresh', value)
       await context?.assertCurrent?.()
       const { current, adapter, storage } = target(input)
+      if (input.mode === 'on-demand' && input.subject.kind === 'actor') {
+        const cached = adapter.readActor({ storage, actor: input.subject.actor })
+        if (deferAutomaticProfileLookup(cached) || (cached.freshness === 'current' && cached.profile?.name && cached.profile.avatarUrl))
+          return read(input)
+      }
       let credential: string | null
       try { credential = await secrets.resolve(current.config.credentialRef) } catch { credential = null }
       if (!credential) throw new AgentMuxError('The original Channel credential is unavailable. Confirmed local metadata and input remain available.', 'CHANNEL_METADATA_CREDENTIAL_UNAVAILABLE')
       await context?.assertCurrent?.(); target(input)
       const requestSignal = context?.signal ? AbortSignal.any([signal, context.signal]) : signal
       if (input.subject.kind === 'actor') {
-        await connections.refreshChannelActor(current, input.subject.actor, { credential, signal: requestSignal })
+        await connections.refreshChannelActor(current, input.subject.actor, { kind: input.mode ?? 'refresh' }, { credential, signal: requestSignal })
       } else {
         if (!adapter.refreshConversation) throw new AgentMuxError('The exact Channel cannot refresh conversation metadata.', 'CHANNEL_METADATA_UNAVAILABLE')
         await adapter.refreshConversation({ config: current.config, externalConversationId: input.subject.externalConversationId, storage }, credential, requestSignal)

@@ -1,6 +1,6 @@
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { useEffect, useMemo, useState } from 'react'
-import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataInput, type ChannelMetadataEntry, type ChannelMetadataResult, type ChannelMetadataSubject, type ConnectionApplication, type RoomBinding } from '@agentmux/core/connections'
+import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataRefreshInput, type ChannelMetadataEntry, type ChannelMetadataResult, type ChannelMetadataSubject, type ConnectionApplication, type RoomBinding } from '@agentmux/core/connections'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
@@ -14,10 +14,10 @@ export const connectorProfileGroupKey = ({ connection, hostingTarget }: Connecto
 
 // Only outstanding requests are shared. Completed observations remain in the Channel owner.
 const refreshSources = new WeakMap<typeof api.connections.call, Map<string, Promise<ChannelMetadataResult>>>()
-export function refreshConnectorProfile(input: ChannelMetadataInput, hostingTarget?: ConnectionHostingTarget, call = api.connections.call) {
+export function refreshConnectorProfile(input: ChannelMetadataRefreshInput, hostingTarget?: ConnectionHostingTarget, call = api.connections.call) {
   const refreshes = refreshSources.get(call) ?? new Map<string, Promise<ChannelMetadataResult>>()
   refreshSources.set(call, refreshes)
-  const key = JSON.stringify([hostingKey(hostingTarget), input.connectionId, input.expectedConnectionRevision, channelMetadataSubjectKey(input.subject)])
+  const key = JSON.stringify([hostingKey(hostingTarget), input.connectionId, input.expectedConnectionRevision, input.mode, channelMetadataSubjectKey(input.subject)])
   const existing = refreshes.get(key)
   if (existing) return existing
   const pending = call('connection.metadata.refresh', input, hostingTarget)
@@ -70,7 +70,7 @@ export function useConnectorProfileGroups(groups: readonly ConnectorProfileGroup
         const missing = !observation.profile?.name || readMissing === 'profile' && !observation.profile?.avatarUrl
         if (nativeOnMiss && missing && !deferAutomaticProfileLookup(observation)) {
           finish(observation, true)
-          result = await refreshConnectorProfile({ connectionId: connection.connectionId, expectedConnectionRevision: result.connectionRevision, subject }, hostingTarget)
+          result = await refreshConnectorProfile({ connectionId: connection.connectionId, expectedConnectionRevision: result.connectionRevision, subject, ...(subject.kind === 'actor' && { mode: 'on-demand' }) }, hostingTarget)
         }
         if (!current()) return
         if (!matches(result)) { finish(); return }
