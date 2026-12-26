@@ -218,7 +218,7 @@ it('keeps both application images when a cold replacement can have written a new
   expect(launch).toHaveBeenCalledTimes(1)
 })
 
-it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recovery'] as const)(
+it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'changed selection', 'confirmed recovery'] as const)(
   '[ui-rollback] preserves the launch failure and both App images with %s', async outcome => {
     const f = await fixture()
     const runtime = { runtimeId: 'runtime', daemonInstanceId: 'instance', buildId: 'build', protocolGeneration: 22 }
@@ -233,6 +233,7 @@ it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recov
       io.pid = 203
       io.after = structuredClone(io.before!)
       io.after.main.pid = io.pid
+      if (outcome === 'changed selection') selectAppendedTab()
       return [io.pid]
     }).mockImplementationOnce(async () => {
       confirm.mockImplementationOnce(async () => {
@@ -245,7 +246,7 @@ it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recov
     const error = await install(f, 'ui-only', null, f.candidate, launch).catch(error => error)
     const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
     const restored = outcome === 'confirmed recovery'
-    const swapped = restored || outcome === 'relaunch failure'
+    const swapped = restored || outcome === 'relaunch failure' || outcome === 'changed selection'
     expect((await readPackageIdentity(f.app)).sourceCommit, JSON.stringify(error.transaction.ui)).toBe((swapped ? 'a' : 'c').repeat(40))
     expect(error).toBe(primary)
     const { ui, native, candidate, previous } = error.transaction
@@ -266,6 +267,9 @@ it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recov
     } else if (outcome === 'relaunch failure') {
       expect(ui.recoveryFailure).toEqual({ stage: 'relaunch-original-app', reason: 'PRIVATE_RELAUNCH_FAILURE' })
       expect(io.pid).toBe(0)
+    } else if (outcome === 'changed selection') {
+      expect(ui.recoveryFailure).toMatchObject({ stage: 'observe-original-workbench' })
+      expect(ui.continuity).toEqual({ before: io.before, after: io.after, changedWorkbenchFields: ['layouts'] })
     } else {
       expect(ui.recoveryFailure).toBeUndefined()
       expect(io.pid).toBe(203)
@@ -725,6 +729,87 @@ it('[source-tab-install] confirms appended Source Tabs independently while prese
   expect(result.ui.observation.main.storage).toEqual(before?.main.storage)
   expect(io.before).toEqual(before)
 })
+
+it('[source-tab-install] compares the original recent order after the same group gains many Tabs in one observation', async () => {
+  const f = await fixture(), group = after().layouts.workspace!.groups[0]!
+  const added = Array.from({ length: 846 }, (_, i) => `later-${i}`)
+  for (const id of added) appendSourceTab(id)
+  group.recentTabIds.splice(1, 0, ...added.reverse())
+  const before = structuredClone(io.before)
+  const result = await install(f)
+  expect(result.ui.status).toBe('committed')
+  expect(result.ui.workbenchContinuity.sourceProjections.confirmedTabIds).toHaveLength(added.length)
+  expect(result.ui.observation.workbench.layouts.workspace.groups[0].recentTabIds).toEqual(group.recentTabIds)
+  expect(io.before).toEqual(before)
+  expect([io.outgoingReads, io.reads, io.quits, io.cutovers]).toEqual([1, 1, 1, 1])
+})
+
+function selectAppendedTab() {
+  appendSourceTab('source')
+  appendSourceTab('new-launcher', false)
+  const group = after().layouts.workspace!.groups[0]!
+  group.recentTabIds.push('new-launcher', 'source')
+  group.activeTabId = 'source'
+  return group
+}
+
+it.each([false, true])('[source-tab-install] reports a new selection independently of the original positions, workspace switch %j', async switched => {
+  const f = await fixture()
+  selectAppendedTab()
+  if (switched) {
+    io.before!.workbench.activeWorkspaceId = 'other'
+    io.before!.workbench.mainSurface = 'agents'
+    after().focus.executionSessionId = null
+  }
+  const expected = { before: structuredClone(io.before), after: structuredClone(io.after) }
+  const result = await install(f)
+  expect(result.ui).toMatchObject({ status: 'unknown', workbenchContinuity: {
+    original: 'selection-changed', originalPositions: 'confirmed',
+    selectionChanges: switched ? ['activeTabId', 'activeWorkspaceId', 'mainSurface', 'focus'] : ['activeTabId'],
+    sourceProjections: { confirmedTabIds: ['source'], unconfirmedTabIds: ['new-launcher'] }
+  } })
+  expect(result.ui.reason).toContain('original Core source')
+  expect(result.ui.reason).toContain('selection')
+  expect(result.ui.continuity).toEqual(expected)
+  expect([io.outgoingReads, io.reads, io.quits, io.cutovers]).toEqual([1, 1, 1, 1])
+})
+
+it('[source-tab-install] keeps selection unconfirmed for a selected new tab even when its origin is confirmed', async () => {
+  const f = await fixture()
+  appendSourceTab('only')
+  after().layouts.workspace!.groups[0]!.activeTabId = 'only'
+  const result = await install(f, 'full')
+  expect(result.ui).toMatchObject({ status: 'unknown', workbenchContinuity: {
+    original: 'selection-changed', selectionChanges: ['activeTabId'],
+    sourceProjections: { confirmedTabIds: ['only'], unconfirmedTabIds: [] }
+  } })
+  expect(result.ui.reason).not.toContain('original Core source')
+  expect(io.reads).toBe(1)
+})
+
+it.each(['reordered history', 'missing history', 'duplicate recent', 'other group', 'other focus', 'other active Tab',
+  'other workspace', 'duplicate Region', 'missing selection', 'lost original', 'other Session', 'changed Run', 'changed control'] as const)(
+  '[source-tab-install] an appended selection cannot hide %s', async change => {
+    const f = await fixture(), group = selectAppendedTab()
+    if (change === 'reordered history') group.recentTabIds.reverse()
+    if (change === 'missing history') group.recentTabIds.shift()
+    if (change === 'duplicate recent') group.recentTabIds.push('source')
+    if (change === 'other group') after().layouts.other!.groups[0]!.recentTabIds.push('source')
+    if (change === 'other focus') after().focus.executionSessionId = 'terminal-session'
+    if (change === 'other active Tab') group.activeTabId = 'tab-b'
+    if (change === 'other workspace') after().activeWorkspaceId = 'other'
+    if (change === 'duplicate Region') after().tabs.at(-1)!.regions[0]!.regionId = 'agent'
+    if (change === 'missing selection') after().tabs[2]!.layout.activeRegionId = 'missing'
+    if (change === 'lost original') after().tabs.shift()
+    if (change === 'other Session') agent().sessionId = 'unrelated-agent'
+    if (change === 'changed Run') agent().control!.run.runId = 'unrelated-run'
+    if (change === 'changed control') Object.assign(agent().control!, { agentSessionId: 'other-session' })
+    const error = await install(f).catch(error => error)
+    expect(error.transaction.ui).toMatchObject({ status:'unknown', continuity:{ before:io.before, after:io.after } })
+    expect(error.transaction.ui.workbenchContinuity).toBeUndefined()
+    if (change === 'changed Run' || change === 'changed control') expect(error.message).toContain('original healthy Run')
+    else expect(error.transaction.ui.changedWorkbenchFields.length).toBeGreaterThan(0)
+  })
 
 it.each(['missing', 'wrong placement', 'wrong Region', 'ambiguous'] as const)('[source-tab-install] keeps %s Source authority unconfirmed beside restored originals', async reason => {
   const f = await fixture(), id = 'original-source-tab:looks-like-a-source'
