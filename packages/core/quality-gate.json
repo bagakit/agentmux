@@ -389,14 +389,18 @@
     },
     "channel-query-cost": {
       "config": "packages/core/test/vitest.cli-cost.config.mts",
-      "scenario": "Read one private channel input and project three original response timelines, with 14, 5 and 4 preceding groups of tools.",
-      "invariant": "Keep inline originals. Count equal native tool inputs within each turn, union overlapping intervals, and load clocks only for the requested suffix.",
+      "scenario": "Execute the channel guide against an isolated message reader, read one private channel input and project three original response timelines, with 14, 5 and 4 preceding groups of tools.",
+      "invariant": "Keep inline originals. Read one original for five projections, reject wrong or refused sources and refresh for another source. Count equal native tool inputs within each turn, union overlapping intervals, and load clocks only for the requested suffix.",
       "adversary": "Oversize the input, change namespace, arguments and turn, then truncate the response suffix without losing earlier comparison evidence.",
       "samples": {
         "inline": [
           "bodyCopies",
           "requiredFieldReads",
           "bytes"
+        ],
+        "script": [
+          "reads",
+          "projections"
         ],
         "front-14": [
           "responses",
@@ -1038,5 +1042,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "abc6662d0fbf5d3a94221cb3e3c1d9c90d582a0ba03cfe2e0f7db9b0ab1f03bc"
+  "revision": "02edaead5a50be0b4d5e72996387a18865335f9b9f995dd1232095a43189945a"
 }
