@@ -182,7 +182,9 @@ ${VERIFIED_DEPLOYMENT}
 (async()=>{
  const {stateDirectory,storePath,env,digest}=JSON.parse(fs.readFileSync(0,'utf8'));
  if(!/^[a-f0-9]{64}$/.test(digest))throw Error();
- const root=path.join(stateDirectory,'core-releases',digest),reader='dist/upgrade-authority.js';
+ // Resolve the owner's storage prefix just as we resolve inventory files. Keep
+ // the original location for authorization and the exact digest under that prefix.
+ const root=path.join(fs.realpathSync(stateDirectory),'core-releases',digest),reader='dist/upgrade-authority.js';
  const deployment=verifiedDeployment(root,digest);
  if(!deployment.files.some(file=>file.path===reader))throw Error();
  const {inspectUpgradeAuthority}=await import(url.pathToFileURL(path.join(root,reader)).href);
