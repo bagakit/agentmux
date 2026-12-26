@@ -59,12 +59,12 @@ it('authoritative Core Session epochs reach Main snapshots and original Renderer
 })
 
 it('Main maps the frozen create epoch to the original Core request without reading a replacement value', async () => {
-  const f = await owningBridge(), create = vi.fn(async () => { throw new Error('Controlled original Core intake boundary') }), read = vi.fn(async () => 'wrong-later-cut')
+  const f = await owningBridge(), create = vi.fn(async (_input: unknown) => { throw new Error('Controlled original Core intake boundary') }), read = vi.fn(async () => 'wrong-later-cut')
   Object.assign(f.client, { createAgentWithDelivery: create, readAgentInputEpoch: read })
   try {
     for (const prompt of ['Original first prompt', undefined]) {
       await expect(f.runtime.launchAgent({ hostId: 'local', workspacePath: '/original/workspace', executorId: 'private', agentSessionId: 'new-original-sid', createOperationId: 'same-original-create', inputEpoch: 'original-birth-cut', inputRuntimeId: 'original-runtime', ...(prompt === undefined ? {} : { prompt }) },
-        { ...composerConfig, executors: { private: { providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } } })).rejects.toThrow('Controlled original Core intake')
+        { ...composerConfig, executors: { private: { label: 'Private', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } } })).rejects.toThrow('Controlled original Core intake')
       expect(create.mock.calls.at(-1)![0]).toMatchObject({ createOperationId: 'same-original-create', inputEpoch: 'original-birth-cut', inputRuntimeId: 'original-runtime' })
     }
     expect(read).not.toHaveBeenCalled()
@@ -79,12 +79,12 @@ it('Main preserves the original resume-input epoch and leaves a no-input recover
     await f.runtime.recoverSession(control, config, '/original/workspace', 'original-resume', { trigger: 'input', input, inputEpoch: 'original-birth-cut' })
     expect(f.client.ensureAgentContinuity).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: 'original-resume', inputEpoch: 'original-birth-cut', input }))
     await f.runtime.recoverSession(control, config, '/original/workspace', 'observe-original-resume')
-    expect(f.client.ensureAgentContinuity.mock.calls.at(-1)![0]).not.toHaveProperty('inputEpoch')
+    expect(vi.mocked(f.client.ensureAgentContinuity).mock.calls.at(-1)![0]).not.toHaveProperty('inputEpoch')
   } finally { await f.dispose() }
 })
 
 it('Main preserves the original public resume request cut through preload without reading a replacement', async () => {
-  const f = await owningBridge(), resume = vi.fn(async () => { throw new Error('Controlled original resume intake') }), reader = vi.fn(async () => 'wrong-fresh-cut')
+  const f = await owningBridge(), resume = vi.fn(async (_input: unknown) => { throw new Error('Controlled original resume intake') }), reader = vi.fn(async () => 'wrong-fresh-cut')
   Object.assign(f.client, { resumeAgent: resume, readAgentInputEpoch: reader })
   try {
     for (const inputEpoch of ['original-public-resume-cut', undefined]) {
@@ -108,12 +108,14 @@ it('the actual public resume control consumer forwards only its frozen request c
 
 it('a new manual composer freezes its current Session epoch before the asynchronous first intake', async () => {
   const session = running('original-birth-cut'), submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
-  let release!: () => void
-  vi.spyOn(api.sessions, 'inspectInput').mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(null) }))
-  expect(useAppStore.getState().send(session.id, 'Original manual input', undefined, 'manual')).toBe(true)
-  await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+  // Fresh local intake checks its own key. Change the live epoch between enqueue and dispatch.
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  expect(useAppStore.getState().enqueueAgentSteer(session.id, 'Original manual input', undefined, 'fresh-local', 'manual',
+    undefined, { execution: 'immediate' })).toBe(true)
   useAppStore.setState({ sessions: [{ ...session, inputEpoch: 'later-current-cut' }] })
-  release(); await useAppStore.getState().flushAgentSteerQueue(session.id)
+  await useAppStore.getState().flushAgentSteerQueue(session.id)
+  expect(inspect).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
   expect(submit.mock.calls[0]![3]).toMatchObject({ expectedRun: session.control.run, inputEpoch: 'original-birth-cut', admissionIntent: { kind: 'manual-actor' } })
   expect(useAppStore.getState().agentSteerQueues[session.id]![0]).toMatchObject({ operationId: submit.mock.calls[0]![2], inputEpoch: 'original-birth-cut' })
 })
@@ -142,7 +144,7 @@ it('original Goal references retain their birth cut or missing legacy cut withou
   expect(() => assertGoalDispatchReference({ goalId: 'original-goal', operationId: 'original-key', inputEpoch: '' })).toThrow()
 })
 
-it.each(['First user body', undefined])('a genuinely new user create freezes namespace observation even for body %s', async prompt => {
+it.each(['First user body', ''])('a genuinely new user create freezes namespace observation even for body %s', async prompt => {
   const tab = createWorkbenchTab('original-launcher', { kind: 'launcher', regionId: 'original-launcher-region', workspaceId: 'workspace' })
   useAppStore.setState({ sessions: [], tabs: { [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout('original-group', [tab.id]) }, activeWorkspaceId: 'workspace' })
   const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue('new-user-birth-cut')
@@ -156,8 +158,11 @@ it.each(['First user body', undefined])('a genuinely new user create freezes nam
 
 it('Core-native initial/interaction producers and saved recovery candidates preserve their observed epoch', () => {
   const session = { ...composerSession(), inputEpoch: 'observed-current-cut', nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'native-original' },
-    capabilities: { ...composerSession().capabilities, nativeConversationInput: { managedRuns: true, interactionQueue: true } } }
-  const initialSession = { ...session, terminalFrontend: { state: 'starting', run: session.control.run, initialization: { phase: 'ready', native: { state: 'confirmed', sessionId: 'native-original' } } } } as Parameters<typeof managedComposerConversationBinding>[0]
+    capabilities: { ...composerSession().capabilities, nativeConversationInput: { managedRuns: true, interactionQueue: true } as const } }
+  const initialSession: Parameters<typeof managedComposerConversationBinding>[0] = { ...session, terminalFrontend: {
+    state: 'starting', run: session.control.run, frontendId: 'original', backendState: 'running', source: 'managed-process', observedAt: 1,
+    initialization: { phase: 'ready', lifecycleOperationId: 'original-start', native: { state: 'confirmed', sessionId: 'native-original' } }
+  } }
   expect(managedComposerConversationBinding(initialSession)).toMatchObject({ inputEpoch: session.inputEpoch })
   expect(interactionNativeComposerBinding({ ...session, pendingInteraction: {} } as never)).toMatchObject({ inputEpoch: session.inputEpoch })
   const candidate = recoveryCandidateSession({ agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath, providerId: session.providerId,
