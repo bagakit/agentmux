@@ -78,6 +78,10 @@ Rates estimate output per active second between native usage updates, including 
 latency and excluding paired tool intervals. The completed turn uses full elapsed time.
 Missing timing means no speed. A truncated sample cannot establish lifetime totals.
 
+Use `agent history --host HOST --session SID --source native --kind turn-timing --limit 30`
+for recent response timings in chronological order. Engine, generation, first output, connection
+and tool clocks can overlap. Omitted clocks are unknown. Never label the remaining time as network.
+
 agent history --source captured or native reads full retained sources. Use history --kind
 user-message for input records, retaining human, Agent, external, platform and
 unknown authorship. For replies, inspect original assistant records and continue a
