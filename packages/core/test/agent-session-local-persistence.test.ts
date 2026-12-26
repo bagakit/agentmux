@@ -100,7 +100,7 @@ describe('target-local durable Session ownership', () => {
 
   it('keeps actual SDK catalog, exact reads and saves independent of retained bodies in other Sessions and the same Session', async () => {
     const samples = []
-    for (const [otherCount, ownCount] of [[1, 1], [128, 1], [128, 500]]) {
+    for (const [otherCount, ownCount] of [[1, 1], [128, 1], [128, 500]] as const) {
       const { path, store } = await fixture()
       const target = session('target', ownCount, 4096)
       await writeFile(path, JSON.stringify(originalDocument([target, ...Array.from({ length: otherCount }, (_, n) => session('other-' + n, 8, 4096))])))
@@ -237,6 +237,28 @@ describe('target-local durable Session ownership', () => {
     expect(reopened!.futurePromptIntents!['intent-3']).toEqual(original.futurePromptIntents!['intent-3'])
   })
 
+  it('rejects a changed pending input between the paired Session read and SDK save', async () => {
+    const { path, store } = await fixture(), original = session('target', 4)
+    await store.compareAndSwap(null, original)
+    const sdk = await client(store), other = new AgentMuxFileAgentSessionStore(path)
+    const read = store.readMetadataWithFutureIntent.bind(store)
+    const paired = vi.spyOn(store, 'readMetadataWithFutureIntent').mockImplementationOnce(async (id, intentId) => {
+      const snapshot = await read(id, intentId)
+      expect(snapshot.session?.futurePromptIntents).toBeUndefined()
+      expect(snapshot.intent).toEqual(original.futurePromptIntents![intentId])
+      await other.compareAndSwapMetadata(snapshot.session, snapshot.session, undefined,
+        { intentId, expected: snapshot.intent, next: { ...snapshot.intent!, active: false } })
+      return snapshot
+    })
+    try {
+      await expect(sdk.saveAgentFuturePromptIntent({ agentSessionId: 'target', expectedRun: original.run,
+        intentId: 'intent-0', operationId: 'operation-0', prompt: original.futurePromptIntents!['intent-0']!.prompt, active: true }))
+        .rejects.toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
+      expect(paired).toHaveBeenCalledOnce()
+      expect(await other.readFuturePromptIntent('target', 'intent-0')).toMatchObject({ active: false })
+    } finally { paired.mockRestore(); await sdk.dispose() }
+  })
+
   it('uses the compiled SDK for a precise save and fresh-process read without reloading future bodies into the catalog', async () => {
     const { path, store } = await fixture(), original = session('target', 500, 4096)
     await store.compareAndSwap(null, original)
@@ -362,7 +384,7 @@ describe('target-local durable Session ownership', () => {
     const registry = new AgentMuxAgentSessionRegistry(store); await registry.load('local')
     const nativeExec = DatabaseSync.prototype.exec
     let lost = false
-    const receipt = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (sql) {
+    const receipt = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
       const result = nativeExec.call(this, sql)
       if (sql === 'COMMIT' && !lost) { lost = true; throw Object.assign(new Error('Private COMMIT acknowledgement lost after native return'), { code: 'EIO' }) }
       return result

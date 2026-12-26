@@ -27,7 +27,7 @@ async function fixture() {
 }
 
 type StoreOwner = {
-  commit(signal?: AbortSignal): Promise<void>
+  commit(signal?: AbortSignal, onAttempt?: () => void): Promise<void>
   database: DatabaseSync | undefined
   sessionWriteTails: Map<string, Promise<void>>
   sessionMetadata(db: DatabaseSync, id: string): AgentMuxStoredAgentSession | null
@@ -38,11 +38,11 @@ function pauseCommits(store: AgentMuxFileAgentSessionStore, count = 1, failure?:
   const owner = store as unknown as StoreOwner
   const original = owner.commit.bind(owner)
   let next = 0
-  vi.spyOn(owner, 'commit').mockImplementation(async signal => {
+  vi.spyOn(owner, 'commit').mockImplementation(async (signal, onAttempt) => {
     const gate = gates[next++]
     if (gate) { gate.entered.resolve(); await gate.release.promise }
     if (gate && failure === 'before') throw new Error('Private commit rejected')
-    await original(signal)
+    await original(signal, onAttempt)
     if (gate && failure === 'after') throw new Error('Private commit ACK lost')
   })
   return gates.map(gate => ({ entered: gate.entered.promise, release: gate.release.resolve }))
