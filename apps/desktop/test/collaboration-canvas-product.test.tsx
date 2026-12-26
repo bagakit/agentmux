@@ -2863,7 +2863,7 @@ it('keeps creation category, original direction and recorded phase distinct thro
     expect(path(edge).getAttribute('stroke')).toBe(sample.getAttribute('stroke'))
   }
   expect(marker(dispatch).querySelector('[data-semantic-icon="object.clipboard"]')).not.toBeNull()
-  expect(legend('derivation').querySelector('[data-semantic-icon="object.branch"]')).not.toBeNull()
+  expect(legend('derivation').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.agent-derivation')
   const category = originalMarker.querySelector('[data-semantic-icon="object.agent-creation"] use')!
   expect(category).not.toBeNull()
   expect(category.getAttribute('href')).toBe('#agentmux-icon-object.agent-creation')
