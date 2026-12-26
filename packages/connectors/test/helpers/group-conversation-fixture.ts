@@ -90,7 +90,8 @@ export async function groupConversationFixture(running = false, updatePublicatio
   const application = { domain: 'signed.example', appId: 'group-app' }, actor = { application, idType: 'email', userId: 'member@example.test' }
   const secret = await services!.secrets.store({ operationId: 'save-secret', secret: 'fixture-signing-key' })
   const config = { connectionId: 'group-bot', adapterId: adapter.adapterId, application, label: 'Group bot', enabled: true, credentialRef: secret.credentialRef }
-  await rpc!.call('connection.configure', { operationId: 'configure-bot', expectedRevision: null, connection: config })
+  const refresh = () => rpc!.call('connection.configure', { operationId: 'configure-bot', expectedRevision: null, connection: config })
+  await refresh()
   const binding = { ...(nativeOutcome ? { inputTarget: { kind: 'native-conversation' as const, source: { providerId: 'claude', nativeSessionId: 'group-native' } } } : {}), operationId: 'link-group', bindingId: 'group-binding', connectionId: config.connectionId, expectedConnectionRevision: 1, expectedSource: { providerId: 'claude', nativeSessionId: 'group-native' }, executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'region' }, externalConversationId: 'native-group', scope: { input: 'mentions-and-replies' as const, publication: 'future-shared-conversation' as const } }
   expect(await rpc!.call('connection.bind', binding)).toMatchObject({ state: 'applied' })
   await vi.waitFor(() => expect(wire.endpoint).toBeDefined())
@@ -104,5 +105,5 @@ export async function groupConversationFixture(running = false, updatePublicatio
   }
   const captured = async () => (await f.store.readCapturedHistory('original-agent')).records.filter(record => record.item.authorExternal)
   const cli = async (args: string[]) => { const result = await runCompiledObjectCli(['--endpoint', 'unix:' + desktopPath, ...args], objectCliEnvironment(f.root)); expect(result.code, result.stdout + result.stderr).toBe(0); return JSON.parse(result.stdout).result }
-  return { ...f, wire, actor, config, binding, message, receive, captured, cli, hosted, hostRpc, nativeSend, get services() { return services }, get rpc() { return rpc }, reopen: async () => { await close(); await open() } }
+  return { ...f, wire, actor, config, binding, message, receive, refresh, captured, cli, hosted, hostRpc, nativeSend, get services() { return services }, get rpc() { return rpc }, reopen: async () => { await close(); await open() } }
 }

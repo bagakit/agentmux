@@ -77,13 +77,19 @@ it('backs off failed enrichment independently of the settled original, then repa
   await vi.waitFor(() => expect(f.services.ingress!.received(f.config.connectionId)).toEqual({ ingressIds: [], deferred: true, nextAfterIngressId: null }))
   expect((await f.services.ingress!.inspect({ ingressId })).inputReceipt!.ref).toEqual(receipt.ref)
   const poll = vi.spyOn(f.services.ingress!, 'received'), dispatch = vi.spyOn(f.services.ingress!, 'dispatch')
-  await grant()
+  // Replaying the same configuration refreshes the original receiver. Grant
+  // changes wake publication only and cannot drive inbound recovery.
+  const receiver = async () => (await f.rpc.call('connection.inspect', { connectionId: f.config.connectionId })).connection!.receiver!.ref
+  const ref = await receiver()
+  await f.refresh()
   await vi.waitFor(() => expect(poll).toHaveBeenCalled())
+  expect(await receiver()).toBe(ref)
   await new Promise(resolve => setImmediate(resolve))
   expect(dispatch).not.toHaveBeenCalled()
   record.mockImplementation(capture)
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
-  await grant() // existing receiver refresh, not an explicit message retry
+  await f.refresh()
+  expect(await receiver()).toBe(ref)
   await vi.waitFor(() => expect(f.services.ingress!.readMessage(ingressId)?.group?.recording).toBeUndefined())
   clock.mockRestore()
   expect(f.services.ingress!.received(f.config.connectionId)).toEqual({ ingressIds: [], nextAfterIngressId: null })
