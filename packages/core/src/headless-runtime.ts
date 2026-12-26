@@ -289,7 +289,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     // Join the original local identity load. Never wait for a remote peer or delay serving Unix clients.
     if (signingRecovery) auditBaseline = server.originalMeshReady().catch(() => {})
       .then(() => creationAuthority.recordAuthorityObservation()).catch(() => {})
-    storageRecovery?.start({ automatic: options.automaticBackups === true })
+    storageRecovery?.start({ automatic: options.automaticBackups })
     capsules.start()
     hosted.publishControlEndpointState(server.controlEndpointState())
     // The Client publishes scoped failures and continues its original observation. Metadata

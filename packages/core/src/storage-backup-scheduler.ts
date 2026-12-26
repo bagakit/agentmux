@@ -51,6 +51,7 @@ export class BackupScheduler {
   private timerDue = 0
   private ownerRetry: CaptureRetry | undefined
   private running = false
+  private disposed = false
 
   constructor(private readonly sources: ReadonlyMap<string, RecoverySource>, private readonly trigger: () => void) {}
 
@@ -60,20 +61,35 @@ export class BackupScheduler {
 
   watch(): void {
     for (const source of this.sources.values()) this.attachSource(source)
-    this.changed()
+    if (!this.disposed) this.changed()
   }
 
   private attachSource(source: RecoverySource): void {
-    if (!source.subscribe) return
+    if (this.disposed || !source.subscribe) return
     const old = this.subscriptions.get(source.id)
-    try { old?.stop() } catch (error) { this.failedSubscriptions.set(source.id, issueCode(error)); return }
+    if (old) {
+      this.subscriptions.delete(source.id)
+      try { old.stop() }
+      catch (error) {
+        if (!this.disposed) this.subscriptions.set(source.id, old)
+        this.failedSubscriptions.set(source.id, issueCode(error))
+        return
+      }
+      if (this.disposed) return
+    }
     const subscription: Subscription = { stop: () => {} }
     this.subscriptions.set(source.id, subscription); this.failedSubscriptions.delete(source.id)
-    try { subscription.stop = source.subscribe(() => { if (this.subscriptions.get(source.id) === subscription) this.changed(source.id) }, issue => {
-      if (this.subscriptions.get(source.id) !== subscription) return
-      delete subscription.attempt
-      this.failedSubscriptions.set(source.id, issue.code); this.changed(source.id)
-    }) }
+    try {
+      subscription.stop = source.subscribe(() => {
+        if (this.subscriptions.get(source.id) === subscription) this.changed(source.id)
+      }, issue => {
+        if (this.subscriptions.get(source.id) !== subscription) return
+        delete subscription.attempt
+        this.failedSubscriptions.set(source.id, issue.code); this.changed(source.id)
+      })
+      // The source may have disabled scheduling before returning its stop handle.
+      if (this.disposed) subscription.stop()
+    }
     catch (error) { this.failedSubscriptions.set(source.id, issueCode(error)) }
   }
   private async retryWatch(id: string, subscription: Subscription, retry: () => Promise<void>): Promise<void> {
@@ -221,6 +237,7 @@ export class BackupScheduler {
   }
 
   dispose(): string | undefined {
+    this.disposed = true
     let issue: string | undefined
     if (this.timer) clearTimeout(this.timer)
     if (this.maintenanceTimer) clearTimeout(this.maintenanceTimer)

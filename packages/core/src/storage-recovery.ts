@@ -170,7 +170,6 @@ export class AgentMuxStorageRecovery {
   private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id), error => { this.restoreCleanupIssue ??= issueCode(error) })
   private readonly sources = new Map<string, RecoverySource>()
   private scheduler: BackupScheduler | undefined
-  private manualOnly = false
   private startupMaintenance = true
   private capturing: Promise<RecoveryGeneration> | undefined
   private lastGeneration: RecoveryGeneration | null = null
@@ -193,9 +192,14 @@ export class AgentMuxStorageRecovery {
     if (!isAbsolute(directory) || !namespace || !isOrdinaryGenerationCount(defaultRetention)) invalid('Recovery requires its original namespace and a positive ordinary generation count.')
     for (const source of sources) { if (!source.id || this.sources.has(source.id)) invalid('Recovery source identities must be unique.'); this.sources.set(source.id, source) }
   }
-  start(options?: { automatic: boolean }): void {
+  /**
+   * Read retained recovery points and choose the scheduling mode. Call
+   * `start({ automatic: true })` to watch sources and schedule captures.
+   * Unlike earlier releases, `start()` selects manual mode and stops prior
+   * watches and timers. Explicit capture and restore work in either mode.
+   */
+  start(options?: { automatic: boolean | undefined }): void {
     if (this.disposed) return
-    this.manualOnly = options?.automatic === false
     // A retained recovery point remains visible with the scheduler off.
     void this.scanGenerations(false, async id => {
       const { manifest, hash } = await this.readManifest(id, false, new Set())
@@ -207,25 +211,25 @@ export class AgentMuxStorageRecovery {
         if (!point.gaps.some(gap => gap.code === importedCoverageGap)) this.captureBaseline = point
       }
     }).catch(error => { this.failure = issueCode(error) })
-    if (this.manualOnly) this.stopAutomatic()
-    else this.automaticScheduler().watch()
+    if (options?.automatic === true) {
+      if (this.scheduler) return
+      this.scheduler = new BackupScheduler(this.sources, () => { void this.runCapture(true, true).catch(() => {}) })
+      this.scheduler.watch()
+    } else if (this.scheduler) this.stopAutomatic()
   }
 
   private stopAutomatic(): void {
     this.optimizing?.abort()
     this.nativeWork.clear()
-    const issue = this.scheduler?.dispose()
+    const previous = this.scheduler
     this.scheduler = undefined
+    const issue = previous?.dispose()
     if (issue) this.failure = issue
   }
 
-  private automaticScheduler(): BackupScheduler {
-    return this.scheduler ??= new BackupScheduler(this.sources, () => { void this.runCapture(true, true).catch(() => {}) })
-  }
-
-  /** Explicit invalidation by an embedding source also supports owners without file watchers. */
+  /** Notify an active scheduler. Calling `changed()` no longer starts one. */
   changed(sourceId?: string): void {
-    if (!this.disposed && !this.manualOnly) this.automaticScheduler().changed(sourceId)
+    this.scheduler?.changed(sourceId)
   }
 
   status(): RecoveryStatus {
@@ -273,7 +277,7 @@ export class AgentMuxStorageRecovery {
       throw error
     } finally {
       this.capturing = undefined
-      // A first explicit invalidation can enroll the scheduler mid-copy.
+      // An explicit opt-in can install a new scheduler mid-copy.
       // Its timer may already have joined this capture. Re-arm any dirty work.
       this.scheduler?.finish(automatic && selected && scheduler === this.scheduler ? { selected, costs } : undefined)
       const nativeCost = costs.get(providerSource)
@@ -692,14 +696,14 @@ export class AgentMuxStorageRecovery {
           try { await this.reclaimUnpublishedObjects() }
           catch (error) { this.maintenanceIssue ??= issueCode(error) }
         }
-        if (firstObservation && archives && !this.maintenanceIssue && !this.disposed && !this.manualOnly)
+        if (firstObservation && archives && !this.maintenanceIssue && this.scheduler)
           this.queueArchives(archives, nativeOriginals)
         return verified
       }
       this.maintenanceIssue = null
       const retained = await this.prune(generationId, archives, automaticCosts).catch(error => { this.maintenanceIssue = issueCode(error) })
       const cost = costs.get(providerSource)
-      if (retained && archives && !this.disposed && !this.manualOnly) {
+      if (retained && archives && this.scheduler) {
         this.queueArchives(archives, nativeOriginals)
         if (nativeOriginals && cost) await this.compactNativeHistory(output, cost)
       }
@@ -1050,7 +1054,7 @@ export class AgentMuxStorageRecovery {
       if (this.maintaining) return this.scheduleNativeWork(bytes)
       const cost: CaptureCost = { hashedBytes: 0, elapsedMs: 0 }
       this.maintaining = this.withOwnerLock('maintenance', () => automaticCapture.run(true, async () => {
-        if (this.disposed || this.manualOnly) return
+        if (!this.scheduler) return
         const output = join(await this.captureStagingDirectory(), mintObjectId())
         await mkdir(output, { recursive: true, mode: 0o700 })
         try { await this.compactNativeHistory(output, cost) }
@@ -1182,7 +1186,7 @@ export class AgentMuxStorageRecovery {
     } finally { if (!stage) await this.releaseCaptureStage(output) }
   }
   private async compactNativeHistory(stage: string, cost: CaptureCost) {
-    if (this.disposed || this.manualOnly) return
+    if (!this.scheduler) return
     const controller = this.optimizing = new AbortController(), start = performance.now()
     try {
       if (this.unconfirmedObject) return await this.confirmReplacement(this.unconfirmedObject, cost)
@@ -1200,7 +1204,7 @@ export class AgentMuxStorageRecovery {
             this.nativeWork.set(sha256, { bytes: work.bytes })
           if (result === 'retry' && !work.retry && !controller.signal.aborted) this.nativeWork.set(sha256, { ...work, retry: true })
         } catch (error) {
-          if (issueCode(error) !== 'RECOVERY_COMPACTION_UNCONFIRMED' && !this.disposed && !this.manualOnly) {
+          if (issueCode(error) !== 'RECOVERY_COMPACTION_UNCONFIRMED' && this.scheduler) {
             if (controller.signal.aborted) this.nativeWork.set(sha256, work)
             else if (!work.retry) this.nativeWork.set(sha256, { ...work, retry: true })
           }
