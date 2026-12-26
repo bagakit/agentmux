@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { hasContextAuthor, isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
-import { rememberAvatars, reserveProfiles } from './people-sweep.js'
+import { ProfileQueue, type ProfileJob } from './people-queue.js'
+import { finishProfiles, rememberAvatars, reserveProfiles } from './people-sweep.js'
 import { validProfileAvatar } from './profile.js'
 import { historyPage, personalDisplay, visibility } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -82,10 +83,12 @@ function detailWriter(db: DatabaseSync) {
 // Personal display data only. No joining on names, aliases, or bot identities.
 // Deliberately separate from the archive version, grants and Hook cursors.
 export class PersonalPeople {
-  private batches = 0
+  private readonly queue: ProfileQueue
 
   constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources,
-    private readonly stopped: AbortSignal, private readonly quota?: number) {}
+    private readonly stopped: AbortSignal, private readonly quota?: number) {
+    this.queue = new ProfileQueue(stopped, (job,signal) => this.dispatch(job,signal))
+  }
 
   read(source: ContextSource, events: readonly Evidence[], rich?: ContextHistoryFormat): People {
     const people = authors(events)
@@ -134,33 +137,22 @@ export class PersonalPeople {
     return [...people.values()]
   }
 
-  private claim(saved: HumanSource, events: ContextSignal[], directory: boolean, scheduled: boolean) {
-    const source = saved.source
-    const key = sourceKey(source)
-    // An empty manual check can also fill profiles for a pre-directory archive.
-    // Never retain a name rejected by version or retention checks at admission.
-    // A shared copy of the same original can own the current sequence. Never use
-    // a superseded observation to query a different author in the directory.
-    const observed = new Map(events.filter(hasContextAuthor).map(row => [row.id, row.senderId]))
-    const stored = events.length ? this.db.prepare(`SELECT seq,data FROM ${visibility(undefined, true).table}
-      WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
+  resume(saved: HumanSource, channel: UserContextChannel) {
+    return this.refresh(saved, [], channel, undefined, 'scheduled')
+  }
+
+  changed(saved: HumanSource) {
+    if (!saved.continuous || !saved.enabled || saved.retention !== 'full') this.queue.cancel(saved.source)
+  }
+
+  // A queued page can outlive an edit or withdrawal. Validate only its
+  // original message/author pairs against the current records on dispatch.
+  private confirmed(source: ContextSource, hints: Map<string, string>) {
+    if (!hints.size) return []
+    return this.db.prepare(`SELECT seq,data FROM ${visibility(undefined, true).table}
+      WHERE source=? AND native IN (${Array(hints.size).fill('?').join(',')})`).all(sourceKey(source), ...hints.keys())
       .map(row => personalDisplay(this.db, Number(row.seq), JSON.parse(String(row.data))))
-      .filter(row => observed.get(row.id) === row.senderId)
-      : scheduled ? [] : historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
-    const authorsOnPage = authors(directory ? stored : stored.filter(row => row.senderName))
-    if (!authorsOnPage.size && !(scheduled && directory)) return
-    const account = accountKey(source)
-    return this.sources.writeCache(source, saved, (db, generation) => {
-      const page = [...authorsOnPage.values()]
-      saveSignatures(db, account, page)
-      // Never let contact I/O hold up a message receipt. A busy Host leaves the
-      // sweep position intact for the next successful automatic check.
-      if (!directory || this.batches >= 2) return
-      return optionalWrite(db, () => {
-        const claim = reserveProfiles(db, account, page, scheduled ? key : undefined)
-        return claim && { ...claim, generation }
-      })
-    })
+      .filter(row => hints.get(row.id) === row.senderId && hasContextAuthor(row))
   }
 
   async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel | undefined,
@@ -168,32 +160,44 @@ export class PersonalPeople {
     const scheduled = trigger === 'scheduled'
     if (scheduled && !saved.continuous) return
     if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || caller?.aborted || this.stopped.aborted) return
-    let started = false
-    // A bare identifier is already present on the page. Without a directory
-    // or a display name there is nothing to persist beyond the message.
     if (!channel?.senderProfiles && !events.some(event => event.senderName)) return
     try {
-      const claim = this.claim(saved, events, !!channel?.senderProfiles, scheduled)
-      if (!claim || !channel?.senderProfiles) return
       const { source } = saved
-      const { account, generation, ids, now, skipAvatarFor } = claim
-      // The source has authorized and committed this exact page.
-      // A successful one-shot Unix RPC closes its socket. The remaining cache
-      // fill belongs to the Host and must still match the saved source policy.
-      // A batch may have to verify the account, load the directory and
-      // retrieve remote images. Its budget is independent of the chat page.
-      const signal = AbortSignal.any([this.stopped, AbortSignal.timeout(30_000)])
+      const account = accountKey(source)
+      const rows = events.length ? this.confirmed(source, new Map(events.filter(hasContextAuthor).map(row => [row.id,row.senderId])))
+        : scheduled ? [] : historyPage(this.db,sourceKey(source),undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
+      const generation = this.sources.writeCache(source, saved, (db, current) => {
+        saveSignatures(db, account, [...authors(rows).values()])
+        return current
+      })
+      if (channel?.senderProfiles && (scheduled || rows.length)) {
+        const hints = new Map(rows.filter(hasContextAuthor).map(row => [row.id, row.senderId]))
+        this.queue.enqueue({ source, account, channel, generation, scheduled, hints })
+      }
+    } catch { /* A profile refresh cannot invalidate a committed message page. */ }
+  }
+
+  private async dispatch(job: ProfileJob, signal: AbortSignal) {
+    const { source, channel, generation, scheduled, hints } = job
+    if (!channel.senderProfiles) return
+    const claim = this.sources.writeCache(source, { generation }, db => {
+      const page = authors(this.confirmed(source, hints))
+      return reserveProfiles(db, job.account, [...page.values()], scheduled ? sourceKey(source) : undefined)
+    })
+    if (!claim?.ids) return claim?.after
+    const { account, ids, now, skipAvatarFor } = claim
+    hints.clear()
+    try {
       const check = () => {
         signal.throwIfAborted()
         this.sources.access(source, generation)
       }
-      this.batches++
-      started = true
       const records = await observeRead(channel.senderProfiles({ ...source }, [...ids], async () => check(), signal,
         ...(skipAvatarFor.length ? [{ skipAvatarFor: [...skipAvatarFor] }] : [])), signal)
-      if (!records.length || records.length > ids.length) return
       signal.throwIfAborted()
-      const changed = this.sources.writeCache(source, claim, db => {
+      const changed = this.sources.writeCache(source, { generation }, db => {
+        finishProfiles(db, claim)
+        if (!records.length || records.length > ids.length) return false
         const write = db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
           WHERE account=? AND sender=? AND checked=?`)
         const save = scheduled ? undefined : detailWriter(db)
@@ -229,7 +233,16 @@ export class PersonalPeople {
         return updated || added.length > 0
       })
       if (changed) this.sources.profilesChanged(source)
-    } catch { /* Optional enrichment cannot invalidate a committed page. */ }
-    finally { if (started) this.batches-- }
+    } catch (error) {
+      // A stopped Host leaves an expiring lease. A live Host must finish a
+      // timed-out batch, or a single stalled contact can starve the next page.
+      if (this.stopped.aborted || signal.aborted && signal.reason?.name !== 'TimeoutError') return
+      const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
+      const retryAt = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
+        ? retry : undefined
+      this.sources.writeCache(source, { generation }, db => finishProfiles(db, claim, retryAt))
+      if (scheduled && retryAt) return Math.max(retryAt, now + 60_000)
+    }
+    return claim.after
   }
 }
