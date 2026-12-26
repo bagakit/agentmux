@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { blake3 } from '@noble/hashes/blake3.js'
+import { agentHostRecord, agentHostTranscript } from './agent-host-transcript.js'
 import { resolveGrokHome } from './home.js'
 import type { ProviderHookEnvironment } from '../hook-services.js'
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReadBudget, NativeHistoryReaderContext,
@@ -210,19 +211,22 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
     const grokHome = resolveGrokHome(services, context)
     const candidate = join(grokHome, 'sessions', encodedGroup, sessionId, GROK_UPDATES_FILE)
 
+    return qualifyTranscript(candidate, allowMissing, 'updates')
+  }
+
+  async function qualifyTranscript(path: string, observe: boolean, format: 'updates' | 'agent-host') {
+    let file
     try {
-      const s = await stat(candidate)
-      if (!s.isFile()) {
-        throw new AgentMuxError('Native transcript path has not been established.', 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE')
-      }
-    } catch (err: unknown) {
-      // Observation can await the first write to this exact native source.
-      if (allowMissing && (err as NodeJS.ErrnoException).code === 'ENOENT') return candidate
-      if (err instanceof AgentMuxError) throw err
+      file = format === 'updates' ? await stat(path) : await lstat(path)
+    } catch (error) {
+      // Observation may precede the first write to this exact source.
+      if (observe && (error as NodeJS.ErrnoException).code === 'ENOENT') return path
       throw new AgentMuxError('Native transcript path has not been established.', 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE')
     }
-
-    return candidate
+    if (!file.isFile()) {
+      throw new AgentMuxError('The original Grok transcript is not a regular file.', 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE')
+    }
+    return path
   }
 
   async function verifyGrokSummaryIdentity(
@@ -231,13 +235,19 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
     budget: NativeHistoryReadBudget,
     requireStable = false
   ): Promise<void> {
+    await verifyMetadata(sessionDir, context, budget, requireStable, 'updates')
+  }
+
+  async function verifyMetadata(sessionDir: string, context: GrokHistoryTarget, budget: NativeHistoryReadBudget,
+    requireStable: boolean, format: 'updates' | 'agent-host'): Promise<boolean> {
     context.signal.throwIfAborted()
-    const summaryPath = join(sessionDir, GROK_SUMMARY_FILE)
+    const summaryPath = join(sessionDir, format === 'updates' ? GROK_SUMMARY_FILE : 'meta.json')
 
     let file
     try {
       file = await open(summaryPath, constants.O_RDONLY | constants.O_NONBLOCK | (requireStable ? constants.O_NOFOLLOW : 0))
     } catch (err: unknown) {
+      if (format === 'agent-host' && (err as NodeJS.ErrnoException).code === 'ENOENT') return false
       if (!requireStable && (err as NodeJS.ErrnoException).code === 'ENOENT') {
         // Summary absence is ONLY valid when sessionDir is the exact native directory:
         // <grokHome>/sessions/<encoded_cwd>/<nativeSessionId>
@@ -247,7 +257,7 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
         if (resolve(sessionDir) !== expectedNativeDir) {
           throw new AgentMuxError('Grok session directory does not match expected native identity.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
         }
-        return
+        return true
       }
       throw new AgentMuxError('Grok summary metadata is inaccessible.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     }
@@ -277,18 +287,14 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
         throw new AgentMuxError('Grok summary contains non-object metadata.', 'AGENT_SESSION_HISTORY_INVALID_TRANSCRIPT')
       }
 
-      const info = isRecord(parsed.info) ? parsed.info : undefined
-      if (!info) {
+      const info = format === 'agent-host' ? parsed : parsed.info
+      if (!isRecord(info)) {
         throw new AgentMuxError('Grok summary does not contain required info object.', 'AGENT_SESSION_HISTORY_INVALID_TRANSCRIPT')
       }
-
-      const id = extractString(info.id)
-      if (!id || id !== context.source.nativeSessionId) {
-        throw new AgentMuxError('Grok transcript belongs to another native Session.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-      }
-
-      const cwd = extractString(info.cwd)
-      if (!cwd || cwd !== context.workspacePath) {
+      const id = format === 'agent-host' ? info.sessionId : info.id
+      const workspace = format === 'agent-host' ? Array.isArray(info.workspacePaths) && info.workspacePaths.includes(context.workspacePath)
+        : info.cwd === context.workspacePath
+      if (id !== context.source.nativeSessionId || !workspace) {
         throw new AgentMuxError('Grok transcript belongs to another native Session.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
       }
       if (before) {
@@ -298,12 +304,13 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
           throw new AgentMuxError('The original Grok summary changed during source qualification.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
         }
       }
+      return true
     } finally {
       await file.close()
     }
   }
 
-  // updates.jsonl is Grok's durable conversation owner. Raw model inputs are not a
+  // For the updates protocol only the durable update stream owns the conversation. Raw model inputs are not a
   // fallback: compaction and replay can replace chat_history.jsonl independently.
   type Update = { params: Record<string, unknown>; update: Record<string, unknown>; kind: string; method: string }
   function updateRecord(record: Record<string, unknown>, sessionId: string): Update {
@@ -577,17 +584,44 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
     return NativeJsonlHistoryReader.open({ ...context, transcriptPath }, budget)
   }
 
-  /** Observe the same verified native updates file as history and changes. */
-  async function observeGrokSessionHistory(context: ObservationContext): Promise<Observation> {
-    const budget: NativeHistoryReadBudget = { bytesRead: 0, startedAt: Date.now() }
-    const transcriptPath = await resolveGrokUpdatesPath(context, true)
+  // Agent Host transcripts are reading evidence only. Execution status and
+  // recovery retain their own requirements for original update protocol records.
+  async function historySource(context: GrokHistoryTarget, budget: NativeHistoryReadBudget, observe = false) {
+    const id = context.source.nativeSessionId
+    if (!context.transcriptPath && isSafeGrokSessionId(id)) {
+      const host = agentHostTranscript(resolveGrokHome(services, context), context.workspacePath, id)
+      if (await verifyMetadata(host.directory, context, budget, true, 'agent-host')) {
+        const transcriptPath = await qualifyTranscript(host.path, observe, 'agent-host')
+        return { transcriptPath, format: 'agent-host' as const }
+      }
+    }
+    const transcriptPath = await resolveGrokUpdatesPath(context, observe)
     await verifyGrokSummaryIdentity(dirname(transcriptPath), context, budget)
+    return { transcriptPath, format: 'updates' as const }
+  }
+
+  async function openHistory(context: NativeHistoryReaderContext<Context>) {
+    const budget = { bytesRead: 0, startedAt: Date.now() }
+    const { transcriptPath, format } = await historySource(context, budget)
+    const reader = await NativeJsonlHistoryReader.open({ ...context, transcriptPath }, budget)
+    if (format === 'agent-host') {
+      const history = (entry: NativeJsonlHistoryRecord) => agentHostRecord(entry, nativeValues, AgentMuxError)
+      return { reader, format, projection: { history, async change() {
+        const entry = await reader.readNext()
+        return entry && originalChange(history(entry))
+      } } }
+    }
+    return { reader, format, projection: new GrokMessageProjection(reader, context.source.nativeSessionId) }
+  }
+
+  async function observeGrokSessionHistory(context: ObservationContext): Promise<Observation> {
+    const { transcriptPath } = await historySource(context, { bytesRead: 0, startedAt: Date.now() }, true)
     return observeNativeJsonlHistory({ ...context, transcriptPath })
   }
   async function readGrokSessionHistoryPage(context: NativeHistoryReaderContext<Context>) {
-    const reader = await openGrokReader(context)
+    const { reader, projection } = await openHistory(context)
     try {
-      const items: AgentSessionHistoryItem[] = [], projection = new GrokMessageProjection(reader, context.source.nativeSessionId)
+      const items: AgentSessionHistoryItem[] = []
       while (items.length < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
@@ -600,13 +634,13 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
     } finally { await reader.close() }
   }
   async function readGrokConversationChanges(context: ProviderConversationChangesContext) {
-    const reader = await openGrokReader(context)
+    const { reader, projection } = await openHistory(context)
     try {
       if (context.head && (context.after !== undefined || context.tail)) throw new AgentMuxError('A beginning checkpoint cannot include another source position.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
       // Grok groups physical updates into one projected message; a rewritten source requires a fresh selected read.
       await reader.seekChanges(context.after, context.tail === true)
       if (context.through !== undefined) await reader.limitChanges(context.through)
-      const initialCursor = await reader.changesCursor(), projection = new GrokMessageProjection(reader, context.source.nativeSessionId)
+      const initialCursor = await reader.changesCursor()
       const steps: { change: GrokProjectionChange; cursor: string }[] = [], ids = new Set<string>()
       if (!context.tail && !context.head) while (ids.size < context.limit) {
         const change = await projection.change()
@@ -646,12 +680,19 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
 
   /** Locate the original byte identity, then read only its own adjoining text group. */
   async function readGrokSessionHistoryRecord(context: AgentProviderSessionHistoryRecordContext): Promise<Item> {
-    const reader = await openGrokReader({ ...context, limit: 1 })
+    const { reader, format, projection } = await openHistory({ ...context, limit: 1 })
     try {
-      const match = /^grok-update:(0|[1-9][0-9]*)$/u.exec(context.recordId), start = match ? Number(match[1]) : NaN
+      const pattern = format === 'agent-host' ? /^grok-transcript:(0|[1-9][0-9]*)$/u : /^grok-update:(0|[1-9][0-9]*)$/u
+      const match = pattern.exec(context.recordId), start = match ? Number(match[1]) : NaN
       const entry = Number.isSafeInteger(start) ? await reader.readAt(start) : null
       if (!entry) throw new AgentMuxError('The original Grok record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
-      const row = updateRecord(entry.value, context.source.nativeSessionId), projection = new GrokMessageProjection(reader, context.source.nativeSessionId)
+      if (format === 'agent-host') {
+        if (context.turnId !== undefined) throw new AgentMuxError('The original Grok turn is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
+        const item = await projection.history(entry)
+        await reader.verifyUnchanged()
+        return reader.materializeItem(item)
+      }
+      const row = updateRecord(entry.value, context.source.nativeSessionId)
       let item = rawRecord(entry, row)
       if (publicChunk(row)) {
         const group = await projection.complete(entry)
