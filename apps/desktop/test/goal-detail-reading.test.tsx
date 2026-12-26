@@ -213,6 +213,7 @@ it('distinguishes previous delivery, owner and actual reviewer before sending an
   expect(intro.querySelector('[data-recipient-state="exited"]')?.textContent).toContain('Morgan')
   expect(intro.textContent).toContain('No report for this round')
   expect(intro.textContent).toContain('Goal confirmed')
+  expect(dom.container.querySelector('.goals-alignment .goal-review__disclosure > summary')?.textContent).toContain('Goal confirmed · 1 success criterion')
   expect(intro.textContent).toContain('Earlier copy at drafts/guide.md')
   expect(intro.querySelector('[data-goal-open-report], .goals-evidence__open')).toBeNull()
   expect(intro.querySelectorAll('.primary-button')).toHaveLength(1)
