@@ -1,4 +1,4 @@
-import { currentRunBinding, terminalInputRevision } from './terminal-input-revision.js'
+import { currentRunBinding, prepareTerminalInputRevision, terminalInputRevision } from './terminal-input-revision.js'
 import { parseAgentDerivation, type AgentMuxAgentDerivation } from './agent-child-relation.js'
 import type { AgentCapturedTimelineRead } from './types.js'
 import { capturedSystemContextId } from './conversation.js'
@@ -6594,6 +6594,7 @@ export class AgentMuxClient {
   private async startPreparedTerminalNative(input: AgentMuxPreparedTerminal, initialRuntime?: AgentMuxCreationRuntime): Promise<AgentMuxRun> {
     const { prepared, request } = decodePreparedRun(input, 'INVALID_TERMINAL_PREPARATION')
     this.requireConnected()
+    if (this.store instanceof AgentMuxFileAgentSessionStore) void prepareTerminalInputRevision()
     return await this.withExecutionDirectoryAdmission(prepared.workspacePath, async () => {
       if (initialRuntime && !isDeepStrictEqual(this.terminalCreationRuntimeIdentity(), initialRuntime)) throw new AgentMuxError('The original initial Start owner changed during admission. Its key remains unconfirmed; no Start was submitted.', 'TERMINAL_INITIAL_RUNTIME_CHANGED')
       const run = await (initialRuntime ? this.kernel.startPrepared(request, prepared.createOperationId, initialRuntime) : this.kernel.startPrepared(request, prepared.createOperationId))
@@ -6738,6 +6739,7 @@ export class AgentMuxClient {
     observationOrigin?: AgentMuxObservationOrigin): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
     await this.assertRawTerminal(runRef(runId))
+    if (this.store instanceof AgentMuxFileAgentSessionStore) void prepareTerminalInputRevision()
     return await this.withRunSnapshot(runId, () => this.kernel.attach(runId, afterByte, observationOrigin ? snapshot => {
       if (snapshot.run.runId !== runId || this.registry.findByRun(runRef(runId))) {
         throw new AgentMuxError('Terminal refresh returned another Run or Session.', 'STALE_AGENT_SESSION_BINDING')
@@ -14686,7 +14688,11 @@ export class AgentMuxClient {
       // Never return the ACK through admission: Promise assimilation would
       // recreate the full-receipt queue this boundary replaces.
       releaseAdmission()
-      return await diagnostic.measure('native-input', () => completion)
+      const result = await diagnostic.measure('native-input', () => completion)
+      // A writer may never attach. Keep its first receipt independent of any
+      // optional preparation for later input.
+      if (store && !proof) void prepareTerminalInputRevision()
+      return result
     } finally { releaseAdmission() }
   }
 

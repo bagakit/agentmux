@@ -1,4 +1,7 @@
+import { once } from 'node:events'
 import { createRequire } from 'node:module'
+import { setImmediate } from 'node:timers/promises'
+import { Worker } from 'node:worker_threads'
 import { basename, dirname } from 'node:path'
 import { readlinkSync } from 'node:fs'
 import { canonicalSessionFile } from './agent-session-database.js'
@@ -17,13 +20,36 @@ attributes.writeUInt16LE(5)
 attributes.writeUInt32LE(common, 4)
 let get: GetAttributes | undefined
 let errno: (() => number) | undefined
-function revision(path: string, type = 1): string | undefined {
-  if (!get) {
-    const native = createRequire(import.meta.url)('koffi') as typeof import('koffi')
-    errno = native.errno
-    get = native.load('/usr/lib/libSystem.B.dylib').func(
-      'int getattrlist(const char *path, const void *attributes, void *result, size_t size, unsigned long options)') as GetAttributes
+let loading: Promise<void> | undefined
+
+// Optional acceleration only. No attachment or input waits for the native
+// reader. Until ready, the Store must use its actual indexed ownership read.
+export function prepareTerminalInputRevision(): Promise<void> | undefined {
+  if (process.platform !== 'darwin') return
+  return loading ??= loadReader().catch(() => { /* The indexed ownership check stays available. */ })
+}
+
+async function loadReader(): Promise<void> {
+  await setImmediate()
+  const require = createRequire(import.meta.url)
+  const entry = require.resolve('koffi')
+  // Even dynamic import performs synchronous filesystem and native loading.
+  // Warm the installed package's own entry off-thread, once per process.
+  // The worker owns no Run or Store. Its module cache is separate from ours.
+  if (!require.cache[entry]?.loaded) {
+    const worker = new Worker(entry, { execArgv: [] })
+    worker.unref()
+    const [code] = await once(worker, 'exit')
+    if (code !== 0) return
   }
+  const native = require('koffi') as typeof import('koffi')
+  errno = native.errno
+  get = native.load('/usr/lib/libSystem.B.dylib').func(
+    'int getattrlist(const char *path, const void *attributes, void *result, size_t size, unsigned long options)') as GetAttributes
+}
+
+function revision(path: string, type = 1): string | undefined {
+  if (!get) return
   const result = Buffer.alloc(60)
   // FSOPT_ATTR_CMN_EXTENDED, FSOPT_NOFOLLOW. Only ENOENT proves absence.
   if (get(path, attributes, result, result.length, 0x21) !== 0)
