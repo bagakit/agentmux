@@ -45,9 +45,14 @@ it('mounted original acceptance leaves work open, then explicit Finish goal uses
   await demands.proposeGrounding('goal', report()); await publish(); await mount()
   const expected = (await demands.get('goal'))!, originalRun = structuredClone(session.run), lifecycle = noLifecycleChange()
   const originalInput = [...writes], originalSessions = useAppStore.getState().sessions.map(item => item.control)
-  expect(button('Accept and finish').classList.contains('primary-button')).toBe(true)
-  expect(button('Accept results').classList.contains('primary-button')).toBe(false)
-  await click('Accept results')
+  expect([...container.querySelectorAll('.goals-detail .primary-button')].map(node => node.textContent?.trim())).toEqual(['Review results'])
+  expect(button('Accept and finish').classList.contains('primary-button')).toBe(false)
+  expect(button('Accept and keep open').classList.contains('primary-button')).toBe(false)
+  await click('Review results')
+  expect(container.querySelector('.goal-review--report .goal-review__disclosure[open]')).toBeTruthy()
+  expect(accepts()).toEqual([])
+  expect(await demands.get('goal')).toEqual(expected)
+  await click('Accept and keep open')
   await settled(async () => expect((await demands.get('goal'))!.grounding!.acceptedAt).toBeGreaterThan(0))
   const acceptedGoal = (await demands.get('goal'))!
   expect(acceptedGoal.status).toBe('todo')
@@ -69,12 +74,12 @@ it('mounted original acceptance leaves work open, then explicit Finish goal uses
   for (const call of lifecycle) expect(call).not.toHaveBeenCalled()
 })
 
-it('the primary gap completion action preserves the reviewed gap through actual IPC and durable storage', async () => {
+it('explicit gap completion without a separate review click preserves the reviewed gap through actual IPC and durable storage', async () => {
   await demands.proposeGrounding('goal', report('gap')); await publish(); await mount()
   const submission = (await demands.get('goal'))!.grounding!.submissionId
-  const primary = container.querySelector<HTMLButtonElement>('.goals-grounding .primary-button')!
-  expect(primary?.textContent).toMatch(/Accept/iu); expect(primary?.textContent).toMatch(/finish/iu); expect(primary?.textContent).toMatch(/gap/iu)
-  await act(async () => primary.click())
+  expect([...container.querySelectorAll('.goals-grounding .primary-button')].map(node => node.textContent?.trim())).toEqual(['Review results'])
+  expect(button('Accept gaps and keep open').disabled).toBe(false)
+  await click('Accept with gaps and finish')
   await settled(async () => expect((await demands.get('goal'))!.status).toBe('done'))
   expect(accepts()).toEqual([accepted(submission, true, true)])
   expect((await demands.get('goal'))!.grounding).toMatchObject({ submissionId: submission, acceptedAt: expect.any(Number), checks: report('gap').checks })
@@ -94,7 +99,7 @@ it('shows three distinct current gaps and their impacts before accepting the exa
   })) }
   const { demand: submitted } = await demands.proposeGrounding('goal', result)
   await publish(); await mount()
-  const gaps = container.querySelector<HTMLElement>('[aria-label="Gaps in the current result"]')!
+  const gaps = container.querySelector<HTMLElement>('[aria-label="Checks needing attention"]')!
   const finish = button('Accept with gaps and finish')
   expect(gaps).not.toBeNull()
   expect(gaps.closest('details')).toBeNull()
@@ -135,7 +140,7 @@ it('a currently accepted report stays the list conclusion while original finite 
   expect(button('Finish goal')).toBeTruthy()
 })
 
-it('a stale primary finish cannot close or accept a replacement report, and reload never retries the acknowledgement', async () => {
+it('a stale explicit finish cannot close or accept a replacement report, and reload never retries the acknowledgement', async () => {
   await demands.proposeGrounding('goal', report()); await publish(); await mount()
   const old = (await demands.get('goal'))!
   await openDemandStore({ root: demands.root }).proposeGrounding('goal', { ...report(), summary: 'New report requiring review.' })

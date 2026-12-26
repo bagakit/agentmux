@@ -167,7 +167,18 @@ it('omits empty Execution records for ended Goals with no work and keeps one sol
   useAppStore.setState({ demands: { [reviewable.id]: reviewable }, selectedDemandId: reviewable.id, mainSurface: 'board', goalReadingEntry: null })
   await dom.render(<GlobalBoardSurface />)
   const primaries = [...dom.container.querySelectorAll<HTMLButtonElement>('.goals-detail .primary-button')].map(el => el.textContent?.trim())
-  expect(primaries).toEqual(['Accept and finish'])
+  expect(primaries).toEqual(['Review results'])
+  const report = dom.container.querySelector<HTMLButtonElement>('[data-goal-open-report]')!
+  const finish = dom.container.querySelector<HTMLButtonElement>('[data-goal-finish]')!
+  const keep = dom.container.querySelector<HTMLButtonElement>('[data-goal-accept]')!
+  expect(keep.textContent).toBe('Accept and keep open')
+  expect(finish.textContent).toBe('Accept and finish')
+  expect(keep.disabled || finish.disabled).toBe(false)
+  const accept = vi.spyOn(useAppStore.getState(), 'acceptDemandResult')
+  await act(async () => { report.click(); report.click() })
+  expect(dom.container.querySelector('.goal-review--report .goal-review__disclosure[open]')).toBeTruthy()
+  expect(accept).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.goals-detail .primary-button')).toBe(report)
 })
 
 const handoffGoal = (): DemandRecord => ({

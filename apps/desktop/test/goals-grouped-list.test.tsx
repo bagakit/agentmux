@@ -212,10 +212,12 @@ describe('Goal definition heading', () => {
 })
 
 describe('Normal-path copy reads as guidance, not disclaimers', () => {
-  it('says what Accept and finish does in one clause and drops the reassurance chain', async () => {
+  it('explains reviewing and finishing alongside both approval choices', async () => {
     seed(); useAppStore.setState({ selectedDemandId: 'review' }); await dom.render(<GlobalBoardSurface />)
     const results = dom.container.querySelector('.goals-grounding')!
-    expect(results.textContent).toContain('Accept and finish also closes the goal.')
+    const choices = results.querySelector('[data-goal-finish]')!.parentElement!
+    expect(choices.querySelector('[data-goal-accept]')).toBeTruthy()
+    expect(choices.textContent).toContain('Review opens the evidence. Finishing stops follow-up.')
     expect(results.textContent).not.toContain('Original Agents keep running')
     expect(results.textContent).not.toContain('ends its scheduled follow-up')
   })
