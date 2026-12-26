@@ -106,6 +106,10 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
 
+### 会话历史的局部核对
+
+`context.history` 的近期发送顺序读取可传 `checkpoint:true`，后续用上次返回的短期凭据查询。响应 `changed` 为含两端的发送时间区间，null 表示可确认没有范围内变动，缺失表示覆盖未知。后者需要完整重读。凭据只在原连接和原查询条件内使用，没有读取权限。旧端明确拒绝时仅移除该选项。仅在选择 `presentation:"identified"` 后，提及片段才可带经原消息确认的 `mentionId`，普通展示仍只给文字。
+
 ### 本人消息展示
 
 `context.history` 的本人最近全文请求（`recent:true, bodies:true, rich:"structured"`）与 `context.item` 的 `rich:"structured"` 请求可独立传入 `presentation:true`。分页逐项返回 `events[].presentation`，单条在 `event` 同级返回 `presentation`。未请求、正文被截断、仅元数据、已删除和文档记录均不携带该字段。要读取转发子项的结构和已确认的行内表情图形，传 `presentation:"expanded"`。旧 Host 明确拒绝该形式时先改传 `true`，再拒绝才去掉此字段，保留回应请求、原序号和查询位置。权限、传输和结果校验失败不触发协商回退。
@@ -418,13 +422,26 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 ## 原生 API
 
-方法：`connection.api.identities`、`connection.api.request`、`connection.api.inspect`、`connection.api.image`。合同：[connection-api-contract](../../packages/core/src/connection-api-contract.ts)。行为要求见[绑定身份与原生 OpenAPI](../design/behavior/conversation-channels.md#绑定身份与原生-openapi)。
+方法：`connection.api.identities`、`connection.api.request`、`connection.api.inspect`、`connection.api.image`、`connection.api.meeting`。合同：[connection-api-contract](../../packages/core/src/connection-api-contract.ts)。行为要求见[绑定身份与原生 OpenAPI](../design/behavior/conversation-channels.md#绑定身份与原生-openapi)。
 
 - `identities` 列出该 Session 可用的身份及 adapter 声明的请求、响应格式和文档地址，不返回凭据。普通绑定身份带 `externalConversationId`，已确认的私有 Main 机器人身份带 `moteSpaceId`。若有来源未能核实，保留已确认项，并按来源返回 `bindingsUnconfirmed` 或 `mainUnconfirmed`。
 - 发起请求时原样携带所选身份的 `bindingId`、`bindingRevision`、`connectionId`、`connectionRevision` 和该身份带有的 `moteSpaceId`。Main 机器人身份取自已确认的机器人配置和当前主角色，无需先收消息。单条 `inputOnly` 只提供对应消息的处理范围。换主后须重新发现身份，即使换回原主也不能复用旧选择器。原调用者仍可用 `inspect` 查原回执。
 - `request` 以选定身份调用平台原生 API：`method`、相对路径、`query`、JSON `body` 或 multipart `files`（文件以 base64 随请求传入，不读取执行 Host 上的路径）。平台 origin 与认证由 adapter 负责。回执只记录方法、路径和覆盖完整请求（含文件字节）的摘要，不保存正文。
 - 回执状态为 `responded`（带 HTTP 状态和响应体，可能已脱敏）或 `unknown`。HTTP 响应不代表平台业务操作成功。同一 `operationId` 只返回原结果，改动目标或正文时报冲突。
 - `image` 用于发现结果声明 `api.messageImageRead` 的身份。输入选择准确 binding/connection 修订、原消息与资源 ID，可带原线程 ID 和字节预算（沿文件上传的 4 MiB 上限）。只读返回回显准确资源和 `read` 字节及 SHA-256 版本，或 `unavailable` 及失败阶段。二进制不进入通用 API 回执或消息引用 journal。CLI 的 `--output` 仅在本机发布新的私有文件。
+
+### 私人主会话的机器人参会
+
+`connection.api.meeting` 与 `amux connection api meeting --input FILE|-` 使用 `connection.api.identities` 返回的原机器人选择器，必须包含 `moteSpaceId`。入会是外部操作，须先获得对本次参会的指示。被提及、收到邀请或在聊天看见会议号均不代表同意。
+
+| action | 除 identity 外的参数 | 行为 |
+|---|---|---|
+| join | number、operationId | 以机器人身份申请加入指定会议。accepted 表示拿到会议 ID，等候室放行和内容访问仍须分别确认 |
+| accept | operationId | 等待至多 20 秒，只接受已配对私聊账号在本次等待中发出的邀请。调用结束不继续监听。未收到匹配回执时 no-invite 不发起入会 |
+| events | joinOperationId、可选 cursor | 只读取原身份、原操作者已确认入会回执所指向的会议。page 含 entries、more 和可选 cursor、ended、partial。字幕和聊天仅随本次响应返回，不再写入操作日志 |
+| leave | joinOperationId、独立 operationId | 退出原会议并核对回执。结束 Agent 回合不会自动离会 |
+
+同一身份和原操作者通过原生 API 拿到的正式入会成功回执也可用。退会动作绑定原入会操作号，即使再次加入同一场会议，也不能重复使用上一次离会的操作号。原生业务码由接入方解释。unknown 保留原操作号，用 `connection.api.inspect` 核对，禁止按超时重发。失去身份后不能借旧回执继续读会中内容。此入口不录音、不发言，也不会自动切换到个人身份。
 
 ## 管理认证、应用接入与资料
 
