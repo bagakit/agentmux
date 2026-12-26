@@ -290,7 +290,9 @@ it.each(['idle-unobserved', 'active-applied'])('lost %s keeps original Mobile in
   const client = await f.hosted(createWebSocket)
   await client.readAgentSessions()
   await f.rpc.call('device.hello', { name: 'independent healthy peer' })
-  const storage = new Map<string, string>(), control = createMobileTerminalControl({ client, agentSessionId: 'caller', report: () => {},
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const storage = new Map<string, string>()
+  const control = createMobileTerminalControl({ client, agentSessionId: 'caller', targetRuntimeId: owner.runtimeId, report: () => {},
     storage: () => ({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) }, removeItem: key => { storage.delete(key) } }) })
   f.cleanup(() => control.dispose())
   const ack = held(), raw = f.rawInput.getMockImplementation()!
