@@ -36,7 +36,7 @@ function review(pages) {
   const events = new Map(), origins = new Map(), controls = new Set()
   for (const { rule, since, session, rows } of pages) {
     assert.ok(tag(rule) && tag(session) && Number.isSafeInteger(since))
-    if (!origins.has(rule)) origins.set(rule, { since, until: Infinity, tasks: [] })
+    if (!origins.has(rule)) origins.set(rule, { since, until: Infinity, tasks: [], exceptions: [] })
     assert.equal(origins.get(rule).since, since, 'Use one effective date per decision version')
     for (const row of rows) {
       const { id, at, kind, first, proof, read, prompted } = row
@@ -64,13 +64,20 @@ function review(pages) {
       events.set(id, task)
       const origin = origins.get(rule)
       if (kind === 'apply') origin.tasks.push(task)
+      if (kind === 'boundary') origin.exceptions.push(task)
       if (kind === 'changed') origin.until = Math.min(origin.until, at)
     }
   }
   const all = [...events.values()]
   for (const task of all) {
-    if (task.kind === 'apply' || task.kind === 'boundary')
-      assert.ok((task.firstAt ?? task.readAt ?? task.at) < origins.get(task.rule).until, 'Do not credit a superseded version')
+    if (task.kind !== 'apply' && task.kind !== 'boundary') continue
+    const { until } = origins.get(task.rule)
+    assert.ok((task.firstAt ?? task.readAt ?? task.at) < until, 'Do not credit a superseded version')
+    // A request or read before a known change cannot date the delivery.
+    if (Number.isFinite(until) && task.firstAt === undefined) {
+      task.first = undefined
+      task.frozen = undefined
+    }
   }
   const corrected = new Map()
   for (const reply of all.filter(r => r.kind === 'correction')) {
@@ -96,9 +103,23 @@ function review(pages) {
   }
   // Follow the first unprompted opportunity after a confirmed repeat, even if its outcome is unknown.
   const next = new Set(), tied = new Set()
-  const byRule = [...origins].map(([rule, { tasks }]) => {
+  // One vote per decision version. Never substitute a later success for a missing first result.
+  const contrast = { paired: 0, bothRight: 0, applyOnly: 0 }
+  const earliest = rows => {
+    if (!rows.length) return 'missing'
+    if (rows[1]?.at === rows[0].at) return 'tied'
+    return rows[0].first ?? 'unknown'
+  }
+  const byRule = [...origins].map(([rule, { tasks, exceptions }]) => {
     tasks.sort((a, b) => a.at - b.at)
     const independent = tasks.filter(t => t.prompted === false)
+    const use = earliest(independent)
+    const skip = earliest(exceptions.filter(t => t.prompted === false).sort((a, b) => a.at - b.at))
+    if ([use, skip].every(v => v === 'right' || v === 'wrong')) {
+      contrast.paired++
+      if (use === 'right' && skip === 'right') contrast.bothRight++
+      if (use === 'right' && skip === 'wrong') contrast.applyOnly++
+    }
     let i = 0
     const times = tasks.map(t => corrected.get(t.id)).filter(at => at !== undefined)
     for (const at of times.sort((a, b) => a - b)) {
@@ -107,7 +128,7 @@ function review(pages) {
       if (independent[i + 1]?.at === independent[i].at) tied.add(independent[i])
       else next.add(independent[i])
     }
-    return { rule, sessions: new Set(tasks.map(r => r.session)).size,
+    return { rule, firstUnaided: { apply: use, boundary: skip }, sessions: new Set(tasks.map(r => r.session)).size,
       trajectory: tasks.map(r => ({ day: r.ageDays, prompted: r.prompted ?? null, first: r.first ?? null,
         frozen: r.frozen ?? null, repeated: corrected.has(r.id) ? true : null, nextUnaided: next.has(r) })) }
   })
@@ -116,7 +137,7 @@ function review(pages) {
     unverified: all.filter(r => r.unverified && !r.receipt).length, unreviewed: all.filter(r => !r.kind).length,
     changed: all.filter(r => r.kind === 'changed').length, apply: results(apply), boundary: results(boundary),
     unaided: results(unaided), afterRead: results(unaided.filter(r => r.readAt !== undefined && r.firstAt !== undefined)),
-    confirmedRepeats: apply.length ? corrected.size : null, nextUnaided: { ...results([...next]), tied: tied.size }, byRule }
+    contrast, confirmedRepeats: apply.length ? corrected.size : null, nextUnaided: { ...results([...next]), tied: tied.size }, byRule }
 }
 
 // Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
@@ -207,6 +228,21 @@ function test() {
     paired: 1, wins: 1, losses: 0, netPerTask: 1 })
   assert.equal(score.unaided.firstPass, 1)
   assert.equal(score.nextUnaided.firstPass, 1)
+  assert.equal(score.contrast.paired, 0) // The boundary's reminder status is unknown.
+  const exception = { ...next.rows[1], prompted: false }
+  const later = { ...exception, id: 'later', at: exception.at + 10, first: 'right' }
+  const contrast = (...rows) => review([{ ...next, rows: [next.rows[0], later, ...rows] }])
+  assert.deepEqual(contrast(exception).contrast, { paired: 1, bothRight: 0, applyOnly: 1 })
+  assert.equal(contrast({ ...exception, prompted: true }).contrast.bothRight, 1)
+  assert.equal(contrast({ ...exception, first: undefined }).contrast.paired, 0)
+  assert.equal(contrast({ ...exception, at: later.at }).byRule[0].firstUnaided.boundary, 'tied')
+  assert.equal(review([{ ...next, rows: [next.rows[0]] },
+    { ...next, rule: 'other', rows: [exception] }]).contrast.paired, 0)
+  const earlier = { ...retry, prompted: false }
+  const split = review([{ ...next, rows: [next.rows[0], exception] }, { ...page, rows: [earlier] }])
+  assert.deepEqual(split.contrast, { paired: 1, bothRight: 0, applyOnly: 0 })
+  assert.deepEqual(split.byRule[0].firstUnaided, { apply: 'wrong', boundary: 'wrong' })
+  assert.equal(contrast({ ...exception, first: undefined }).byRule[0].firstUnaided.boundary, 'unknown')
   const another = (day, prompted) => ({ id: 'additional', at: message('new', day).recordedAt, kind: 'apply', prompted, proof: 'new' })
   const follow = row => review([page, { ...next, rows: [row, ...next.rows] }]).nextUnaided
   assert.equal(follow(another(20, false)).firstPass, 1)
@@ -239,6 +275,15 @@ function test() {
   assert.throws(() => review([{ ...page, rows: [{ ...retry, unverified: true }] }]), /receipt/)
   assert.throws(() => review([{ ...next, rows: [{ ...next.rows[0], prompted: true }] }]), /independent/)
   const update = { at: feedback.at, kind: 'changed', id: 'replacement', proof: 'new decision' }
+  const revision = { ...page, rows: [{ ...update, at: later.at + 1 }] }
+  const firstPair = [next.rows[0], later]
+  const revised = review([{ ...next, rows: firstPair }, revision])
+  assert.equal(revised.contrast.paired, 0)
+  assert.equal(revised.apply.firstPass, null)
+  assert.equal(revised.boundary.firstPass, null)
+  assert.equal(revised.apply.paired, 0)
+  const dated = firstPair.map(task => ({ ...task, firstAt: task.at }))
+  assert.equal(review([revision, { ...next, rows: dated }]).contrast.bothRight, 1)
   assert.throws(() => review([next, { ...page, rows: [update] }]), /superseded/)
   assert.throws(() => review([page, page]), /Duplicate/)
   assert.throws(() => review([page, { ...next, rows: [{ ...feedback, id: 'early', at: retry.at }] }]), /later/)
