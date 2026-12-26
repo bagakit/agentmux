@@ -1,3 +1,6 @@
+import { addAbortListener } from 'node:events'
+import type { ContextSenderProfile } from '@agentmux/core'
+
 /** Only fetch native thumbnails. Neither credential nor redirect may follow an avatar URL. */
 export async function feishuConversationAvatar(chat: Record<string, unknown>, id: string, current: () => Promise<void>, signal: AbortSignal) {
   if (chat.chat_id !== undefined && chat.chat_id !== id || typeof chat.avatar !== 'string') return
@@ -48,6 +51,47 @@ function profileText(value: unknown) {
   return typeof value === 'string' && value.length <= 256 && !/\p{Cc}/u.test(value) && value.trim()
 }
 
+type Photo = { profile: ContextSenderProfile; url: URL; alternate?: URL }
+
+// Variants can be the same CDN object once resized and stripped of query data.
+function enqueue(queue: Photo[], profile: ContextSenderProfile, avatar?: Record<string, unknown>) {
+  if (!avatar) return
+  let first: URL | undefined
+  for (const value of [avatar.avatar_72, avatar.avatar_240, avatar.avatar_640, avatar.avatar_origin]) {
+    const url = thumbnailUrl(value)
+    if (!url) continue
+    if (!first) first = url
+    else if (url.href !== first.href) {
+      queue.push({profile, url:first, alternate:url})
+      return
+    }
+  }
+  if (first) queue.push({profile, url:first})
+}
+
+async function loadPhotos(queue: Photo[], current: () => Promise<void>, signal: AbortSignal) {
+  if (!queue.length || signal.aborted) return
+  const photos = AbortSignal.any([signal, AbortSignal.timeout(6_000)])
+  let remaining = 8
+  async function worker() {
+    while (remaining && !photos.aborted) {
+      const job = queue.shift()
+      if (!job) return
+      remaining--
+      const image = await thumbnail(job.url, current, photos).catch(() => null)
+      if (photos.aborted) return
+      if (image) job.profile.avatarDataUrl = image
+      // Every author's first key is already ahead of this optional retry.
+      else if (image !== null && job.alternate) queue.push({profile:job.profile, url:job.alternate})
+    }
+  }
+  // A hung identity check or transport must not withhold completed profiles.
+  let abort: Disposable | undefined
+  const stopped = new Promise<void>(resolve => { abort = addAbortListener(photos, () => resolve()) })
+  try { await Promise.race([Promise.all([worker(), worker()]), stopped]) }
+  finally { abort?.[Symbol.dispose]() }
+}
+
 // User-authorized contact lookup. Accept only identities requested for this
 // page. Contact details and original URLs never leave the adapter.
 export const contactsPath = '/contact/v3/users/batch'
@@ -58,37 +102,18 @@ export async function feishuProfiles(senderIds: readonly string[], read: (ids: s
   const { items } = await read(ids)
   if (!Array.isArray(items) || items.length > ids.length) return []
   const pending = new Set(ids)
-  // Give the CDN its own window after account and directory checks. Let
-  // completed images return when one download stalls, without aborting the caller.
-  const photos = AbortSignal.any([signal, AbortSignal.timeout(6_000)])
-  // Give each selected contact its first thumbnail before spending spare
-  // requests on a different key. Variants can all refer to the same small image.
-  let remaining = 8
-  async function photo(avatar: Record<string, unknown> | undefined) {
-    if (!avatar) return
-    const tried = new Set<string>()
-    for (const value of [avatar.avatar_72, avatar.avatar_240, avatar.avatar_640, avatar.avatar_origin]) {
-      if (!remaining || tried.size === 2 || photos.aborted) return
-      const url = thumbnailUrl(value)
-      if (!url || tried.has(url.href)) continue
-      tried.add(url.href)
-      remaining--
-      const image = await thumbnail(url, current, photos)
-      if (image === null) return
-      if (image) return image
-    }
-  }
-  const profiles = await Promise.all(items.map(async row => {
+  const profiles: ContextSenderProfile[] = []
+  const queue: Photo[] = []
+  for (const row of items) {
     const senderId: unknown = row?.open_id
-    if (typeof senderId !== 'string' || !pending.delete(senderId)) return
+    if (typeof senderId !== 'string' || !pending.delete(senderId)) continue
     const name = profileText(row.name)
     const alternateName = profileText(row.en_name)
     const jobTitle = profileText(row.job_title)
-    const avatarDataUrl = skipAvatarFor?.includes(senderId) ? undefined : await photo(row.avatar).catch(() => undefined)
-    if (name || alternateName || jobTitle || avatarDataUrl) return {
-      senderId, ...(name && { name }), ...(alternateName && { alternateName }),
-      ...(jobTitle && { jobTitle }), ...(avatarDataUrl && { avatarDataUrl })
-    }
-  }))
-  return profiles.filter(profile => profile !== undefined)
+    const profile = { senderId, ...(name && { name }), ...(alternateName && { alternateName }), ...(jobTitle && { jobTitle }) }
+    profiles.push(profile)
+    if (!skipAvatarFor?.includes(senderId)) enqueue(queue, profile, row.avatar)
+  }
+  await loadPhotos(queue, current, signal)
+  return profiles.filter(row => row.name || row.alternateName || row.jobTitle || row.avatarDataUrl)
 }
