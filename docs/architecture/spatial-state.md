@@ -66,7 +66,7 @@ Core 的 `space.snapshot`／`space.watch` 以准确 `{runtimeId,spaceId}` 读取
 
 Core 文档保存实体、全部绑定、原 Group／Region 分割树及选择。客户端资源元数据作为 JSON 保留，由原宿主解释；Core 不创建 Browser 页面、文件、PTY 或 Run。已保存布局不证明 Native surface 已挂载。
 
-Desktop 恢复工作面后，在后台核对已脱离布局的本机原空间投影。只有原 Core 明确确认该 Session 已退役、没有待处理的重新打开请求，且当前原图、展示和私有输入都不再需要这个单一 Agent 视图时，才从客户端快照移除该投影。提交前再核对原实例和当前展示。保留原件、历史输入、草稿和队列。外部设备断连、目录缺项或读取失败时保留原视图。详见 [退役投影核对](../../apps/desktop/src/renderer/src/lib/retired-source-projections.ts)。
+Desktop 恢复工作面后，在后台核对已脱离布局的本机原空间投影。只有原 Core 明确确认该 Session 已退役、没有待处理的重新打开请求，且当前原图、展示和私有输入都不再需要这个单一 Agent 视图时，才从客户端快照移除该投影。原 Run 须与创建回执一致，或由 Core 的 `inspectAgentStop` 按同一 Session 和 Run 确认退役，且退役时间与历史记录一致。读取不会发起或继续 Stop。提交前再核对原实例、退役状态、当前空间图和展示。保留原件、历史输入、草稿和队列。外部设备断连、目录缺项或读取失败时保留原视图。详见 [退役投影核对](../../apps/desktop/src/renderer/src/lib/retired-source-projections.ts)。
 
 ### 如何提交与合并
 
