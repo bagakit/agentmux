@@ -458,7 +458,12 @@ export class AgentPromptSubmissionCoordinator {
           assertAgentInputEpoch(current, binding)
           completePromptPreparationPhase(boundary)
           beginPromptPreparationPhase(boundary, 'current-run')
-          let currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId).catch(boundary?.targetReadFailed))
+          // Both reads are pinned by the same input lease and epoch. Observe
+          // receipt failures immediately, but preserve the Run failure priority.
+          const status = observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId).catch(boundary?.targetReadFailed))
+          const receipt = observeInput(diagnostic, 'input-receipt', async () => this.deps.store.readPromptAdmission(current.agentSessionId, binding.expectedRun, submissionId))
+            .then(value => ({ value }), (error: unknown) => ({ error }))
+          let currentRun = await status
           completePromptPreparationPhase(boundary)
           this.deps.assertAgentRun(current, currentRun)
           if (currentRun.state.type !== 'running') {
@@ -466,7 +471,9 @@ export class AgentPromptSubmissionCoordinator {
           }
           // The exact original claim remains authoritative after a later input
           // moves the latest projection. Never reinterpret Native as PTY bytes.
-          const original = await observeInput(diagnostic, 'input-receipt', () => this.deps.store.readPromptAdmission(current.agentSessionId, binding.expectedRun, submissionId))
+          const observed = await receipt
+          if ('error' in observed) throw observed.error
+          const original = observed.value
           if (control?.onlyIfUnclaimed && original) throw new AgentMuxError(
             'The original deferred input already has a claim. Inspect its exact receipt; this owner will not replay it.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
           const originalAdmission = original?.admission
