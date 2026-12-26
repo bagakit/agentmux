@@ -82,6 +82,29 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     (payload.thread_id === undefined || payload.thread_id === nativeSessionId) &&
     (payload.session_id === undefined || payload.session_id === nativeSessionId)
 
+  // This standalone commentary directive is recorded twice, as an event and
+  // a response. It describes a UI activity, never a turn result or tool receipt.
+  function browserCompletionTitle(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string) {
+    if (payload.phase !== 'commentary' || payload.delivery !== undefined || !sameSource(payload, nativeSessionId) ||
+      payload.status !== undefined && payload.status !== 'completed' || object(record.metadata).client_authored === true) return
+    let value: unknown
+    if (record.type === 'event_msg' && payload.type === 'agent_message') value = payload.message
+    else if (record.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' &&
+      Array.isArray(payload.content) && payload.content.length === 1) {
+      const part = object(payload.content[0])
+      if (part.type !== 'output_text' || part.annotations != null && (!Array.isArray(part.annotations) || part.annotations.length)) return
+      value = part.text
+    }
+    if (!isNativeText(value)) return
+    const wire = services.nativeTextHead(value)
+    const prefix = '::browser-complete{title='
+    if (wire.length !== value.length || !wire.startsWith(prefix + '"') || !wire.endsWith('"}')) return
+    try {
+      const title: unknown = JSON.parse(wire.slice(prefix.length, -1))
+      if (typeof title === 'string' && title.trim() && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)) return title
+    } catch { /* Preserve malformed commentary as speech. */ }
+  }
+
   function legacyFinal(record: Record<string, unknown>, nativeSessionId: string) {
     const payload = object(record.payload)
     return record.type === 'event_msg' && payload.type === 'agent_message' && payload.phase === 'final_answer' &&
@@ -489,9 +512,14 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     const invocation = nativeConversationProvenance(parts, { providerId: 'codex', nativeSessionId })
     const conversation = input ? { ...invocation, nativeInput: input } : invocation
     const phase = asyncMessage ? nativeItem.phase : payload.phase
+    const completion = !conflict && !final && !retainedContext ? browserCompletionTitle(record, payload, nativeSessionId) : undefined
+    if (completion) {
+      kind = 'activity'
+      title = record.type === 'event_msg' ? 'Browser activity event' : completion
+    }
     return { id, kind, contentParts: parts.map(part => ({ ...part, contentEligibility: mcpParts ? part.contentEligibility ?? 'unconfirmed'
         : contentEligibility === 'public' ? part.contentEligibility ?? 'public' : contentEligibility })),
-      ...(injected === 'command-sessions' ? { recordPurpose: 'system-event' as const } : {}),
+      ...(completion || injected === 'command-sessions' ? { recordPurpose: 'system-event' as const } : {}),
       ...(record.type === 'token_usage_record' || record.type === 'event_msg' &&
         (type === 'task_started' || type === 'task_complete' || type === 'turn_aborted')
         ? { recordPurpose: 'system-event' as const, ...metrics(record, payload, rollout) } : {}),
