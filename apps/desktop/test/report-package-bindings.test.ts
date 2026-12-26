@@ -49,6 +49,25 @@ function fixture(overrides: Record<string, unknown> = {}) {
 }
 
 describe('binding diagnostics follow-up', () => {
+  it('preserves a resumed Session without presenting its creation Run as current', async () => {
+    const resumed = { ...active, session: { ...active.session, retiredRuns: [{ runId: 'original' }] } }
+    const { query } = fixture({
+      'space state': { state: { graph: { regions: [{ ...location('current'), runId: 'original' }] } } },
+      'agent ls --limit 500': { sessions: [resumed], unavailableSessions: [], retired: [], errors: [], nextCursor: null }
+    })
+    const report = await reportBindings(query, { details: true })
+    expect(report).toHaveProperty('regions.1', expect.objectContaining({ outcome: 'localSession', state: 'running',
+      runCheck: 'priorRun', action: 'keepOriginalSession', cleanup: 'keep' }))
+  })
+
+  it.each([['new', 'matched', 'keepOriginalSession'], ['old', 'otherRun', 'verifyOriginalRun'],
+    [null, 'sessionOnly', 'inspectOriginalCreation']])('keeps the Session separate from the saved Run %s', async (runId, runCheck, action) => {
+    const { query } = fixture({ 'space state': { state: { graph: { regions: [{ ...location('current'), runId }] } } } })
+    const report = await reportBindings(query, { details: true })
+    expect(report).toHaveProperty('regions.1', expect.objectContaining({ outcome: 'localSession', state: 'running', runCheck, action, cleanup: 'keep' }))
+    expect(report).not.toHaveProperty('regions.1.runId')
+  })
+
   it('separates a catalog miss, absent execution and unconfigured original projections without probing other routes', async () => {
     const ids = ['a', 'b', 'c']
     const tabs = ids.map(id => projection(id, 'another-core'))

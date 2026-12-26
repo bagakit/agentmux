@@ -23,7 +23,7 @@ import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
 import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
-import { restoreMeshSources } from '../src/renderer/src/lib/restore-mesh-sources'
+import { createSourceBindingLifecycle } from '../src/renderer/src/lib/source-binding-lifecycle'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -108,6 +108,12 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
     observeSourceTabProjections({ tabs, mountedSpaceObservations, mountedSpaceSessions: {
       [key]: { ...metadata, members: { [memberKey]: member }, ...patch }
     } }).mountedRunMatches[0]
+  const resumed = { ...fact, state: { ...current, session: { ...current.session, retiredRuns: [current.session.run], run: { runId: 'successor' } } } }
+  const lineage = observeSourceTabProjections({ tabs, mountedSpaceObservations, mountedSpaceSessions: {
+    [key]: { ...metadata, members: { [memberKey]: resumed } }
+  } })
+  expect(lineage.mountedRunMatches).toEqual([])
+  expect(lineage.mountedChecks).toEqual([{ ...position, check: 'priorRun' }])
   const location = fact.occurrences[0]!
   const rejected: Record<string, MountedSessionFact> = {
     'another owner': { ...fact, state: { ...current, authority: { ...current.authority, ownerInstanceId: 'other' } } },
@@ -140,6 +146,8 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   const released = await reportBindings(read, { details: true })
   expect(released.counts).toMatchObject({ mountedSession: 0, unknown: 1 })
   expect(released).toHaveProperty('regions.0.sourceReceipt', 'position')
+  expect(released).toHaveProperty('regions.0.restoreCheck', 'lastMatched')
+  expect(released).toHaveProperty('regions.0.action', 'openOriginalSpaceForLiveCheck')
   expect(Object.values(useAppStore.getState().mountedSpaceSessions[key]!.lastConfirmed)).toHaveLength(1)
   expect(f.b.inventory).not.toHaveBeenCalled()
 })
@@ -175,8 +183,13 @@ it('checks three saved dormant Mesh agents through one original source and relea
   useAppStore.setState({ ...state.restoredWorkbench, mountedSpaceInputs: state.mountedSpaceInputs, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
   const before = useAppStore.getState()
   expect(observeSourceTabProjections(before).sourceTabProjections).toHaveLength(0)
-  const controller = new AbortController()
-  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  function start() {
+    const lifecycle = createSourceBindingLifecycle(useAppStore.getState, useAppStore.setState)
+    cleanup.push(() => lifecycle.dispose())
+    return lifecycle
+  }
+  const controller = start()
+  await controller.start()
   const after = useAppStore.getState()
   expect(after.tabs).toBe(before.tabs)
   expect(after.layouts).toBe(before.layouts)
@@ -191,24 +204,40 @@ it('checks three saved dormant Mesh agents through one original source and relea
   expect(mountedChecks.map(item => item.check).sort()).toEqual(['creationUnknown', 'matchedAtRestore', 'matchedAtRestore'])
   expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot', 'inspect'])
   expect(sessions).toHaveBeenCalledOnce()
-  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  await controller.start()
   expect(sessions).toHaveBeenCalledOnce()
   const key = spaceMountKey(f.reference)
+  const denied = Object.assign(Error('read denied'), { code: 'CONTROL_PERMISSION_DENIED' })
+  calls.mockClear().mockImplementationOnce(desktop.api.call).mockRejectedValueOnce(denied)
+  controller.connected()
+  await vi.waitFor(() => expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check).sort())
+    .toEqual(['accessDenied', 'matchedAtRestore', 'matchedAtRestore']))
+  expect(sessions).toHaveBeenCalledOnce()
+  controller.connected()
+  expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot', 'inspect'])
+  useAppStore.setState({ mountedSpaceObservations: {} })
+  sessions.mockRejectedValueOnce(denied)
+  calls.mockClear().mockImplementationOnce(desktop.api.call).mockRejectedValueOnce(denied)
+  const blocked = start()
+  await blocked.start()
+  blocked.connected()
+  expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check)).toEqual(Array(3).fill('accessDenied'))
+  expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot', 'inspect'])
   useAppStore.setState({ mountedSpaceObservations: {} })
   calls.mockClear().mockRejectedValueOnce(Object.assign(Error('private failure'), { code: 'CONTROL_PERMISSION_DENIED' }))
-  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  await start().start()
   expect(calls).toHaveBeenCalledOnce()
   const failed = observeSourceTabProjections(useAppStore.getState())
   expect(failed.sourceTabProjections).toEqual([])
-  expect(failed.mountedChecks.map(item => item.check)).toEqual(Array(3).fill('sourceUnavailable'))
+  expect(failed.mountedChecks.map(item => item.check)).toEqual(Array(3).fill('accessDenied'))
   useAppStore.setState({ mountedSpaceObservations: {} })
   calls.mockClear().mockRejectedValueOnce(Object.assign(Error('publishing'), { code: 'MESH_LINK_UNAVAILABLE' }))
-  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  await start().start()
   expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot', 'snapshot', 'inspect'])
   expect(calls.mock.calls[0]![1]).toEqual(calls.mock.calls[1]![1])
   expect(observeSourceTabProjections(useAppStore.getState()).sourceTabProjections).toHaveLength(3)
   useAppStore.setState({ mountedSpaceObservations: {} })
-  const race = restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  const race = start().start()
   useAppStore.getState().observeSpaceMount(target, { reading: true })
   await race
   expect(useAppStore.getState().mountedSpaceObservations[key]).toEqual({ reading: true })
