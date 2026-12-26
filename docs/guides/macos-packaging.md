@@ -222,6 +222,8 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 `review.counts` 按状态覆盖全部位置，原 `counts` 记录底层观测结果。例如已配置的主机连接失败时，独立读取器仍可能确认当前会话。此时明细仍保留连接失败，展示按 `session` 处理。核对界面参见[重启恢复告示](../design/presentation/session-recovery.md#重启恢复告示)。
 
+处理建议跟随展示状态。即使直连超时，原空间能确认当前运行或同一会话的历史运行时，仍建议保留原会话。读取被拒时先核对原空间授权。连接失败仍计入 `counts.connectionFailure`，可单独排查。仅有上次匹配记录不能证明当前会话可用。
+
 按 `actions` 看下一步的分布。`--details` 的 `action` 和 `cleanup` 按区域列出。报告只读。`keep` 保留原件，`desktopRecheck` 表示由 Desktop 核对脱离布局的本机私有投影。启动后及原空间刷新时，Desktop 只对原 Runtime、同一实例、确切 Session 和原 Run 复核退役记录。原图、布局、挂载、其他视图、待处理请求、重开、输入与草稿仍有引用时保留。清理只移除已确认脱离的展示副本，不删除会话或历史。证据不足可在原来源恢复后刷新重查。
 
 如果恢复时原空间或成员仍在读取，两个读取器都就绪后只补查受影响的原空间。本机连接恢复时可重新核对未能读取的凭据。并发刷新合并处理，窗口退出后不提交迟到的结果。验收时按原 Tab 和 Region 对照安装前后回执，另核实 Session、Run、草稿与队列。仅有目录退役标记或主机超时不能作为删除依据。
