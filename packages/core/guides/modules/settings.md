@@ -234,10 +234,14 @@ inventories, never per-Run status or a background global sampler.
 
 settings hosts inspect --host HOST also reports the observing service's original
 Host Runtime RPC carrier, when available. It is not the saved preference or the
-remote listener's state. Desktop can report `transport: "mesh"` with `fallback: true`
+remote listener's state. Both the standalone Host and Desktop can report `transport: "mesh"` with `fallback: true`
 when a saved device pairing confirms the bound Runtime and workbench access.
 Core checks this alternative if the configured channel fails or its initial
 identity read stalls. Explicit SSH commands and the saved preference stay unchanged.
+Each service owns its connection and reports its own current channel. The default
+CLI observes the standalone Host. A Host configured with the original device
+bindings can reconnect even when Desktop is closed. A Host without this source
+keeps its configured channels. Neither service creates a pairing on failure.
 Only adopted connections are current. A closed channel's last confirmed transport
 is retained as history, never relabeled currently connected.
 An unopened or unavailable observation remains unknown. The carrier fact does not

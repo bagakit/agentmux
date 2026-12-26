@@ -47,6 +47,15 @@ Restart the Host with the same namespace to keep identities and operation receip
 
 Desktop launches this entry with its configuration file and connector directory, so the Host is Desktop's connector owner and Desktop Main opens no second one ([connector Host composition](../../docs/architecture/conversation.md#连接器的-host-组合与设置路由)). Calls the Host does not own itself, such as Browser pages and Capsule presentation, are forwarded to Desktop over `control.sock.desktop`; a phone's call is forwarded only with that device's forwarding authority. Goal methods other than `goal.focus`, and schedule, progress and automation methods, are never forwarded: if their owner is missing, they fail and the Goal, Session and operation are kept. The connector hosting Host is a different fact from a Binding's execution Host.
 
+When `AGENTMUX_HOST_CONFIGURATION_PATH` names the native profile's
+`agentmux.config.json`, the Host can use the same [paired Mesh routes](../../docs/design/behavior/mesh.md#当前通信方式)
+as Desktop while the app is closed. On SSH interruption or stalled initial
+discovery, the Host verifies the sibling workbench database against its identity
+file and reads only the saved device links and bindings. Other configuration
+filenames keep their configured routes. No pairing or profile is created.
+Use `amux settings hosts inspect --host HOST` to see this service's adopted
+channel. Desktop reports its own independent connection.
+
 ## Phone access
 
 Phone access needs the durable file Session Store. The Host keeps the device registry (`agentmux-devices.json`) and the Relay key pair (`agentmux-relay-keypair.json`) next to it, serves the phone page and the Relay on port 8443, and issues connection-offer links that carry the Host's public key for end-to-end encryption. Each device is authenticated by its key; its requests run as the principal `HOST_ID:DEVICE_ID`, and each connection's queued requests are capped at 8 MiB and 128 frames. `mobileAccess` reports a missing LAN address or a listener startup failure. An active listener checks the current network interfaces on the next query. If the listener has yet to start, the Host retries every 5 seconds. Existing Agent sessions remain available. Only the first attempt may create the device registry; a later read failure never re-enrolls from scratch. Behavior is defined in [phone Relay connection](../../docs/design/behavior/public-control.md#手机版-relay-连接).
