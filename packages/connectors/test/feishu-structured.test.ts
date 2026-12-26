@@ -106,9 +106,40 @@ it('uses only resolved native mention placeholders for plain text and leaves aut
   }]}).events[0]!
   expect(event.text).toBe(original)
   expect(api.messageParts!(event,'structured')).toEqual([
-    text('**Hi** '),{...text('@Maya'),style:{role:'mention'}},text(' and @_user_2 @Maya [OK]')
+    text('**Hi** '),{...text('@Maya'),style:{role:'mention',mentionId:'ou_1'}},text(' and @_user_2 @Maya [OK]')
   ])
   expect(cli.messageParts!(event,'styled')).toEqual([text('**Hi** @Maya and @_user_2 @Maya [OK]')])
+})
+
+it('binds each native mention to its own recipient, never names, positions, broadcasts or conflicting evidence', () => {
+  const labels = [
+    {key:'@_user_2',name:'Kai',id:'ou_b',id_type:'open_id'},
+    {key:'@_user_1',name:'Kai',id:'ou_a'},
+    {key:'@_all',name:'all',id:'ou_everyone'},
+    {key:'@_user_3',name:'Unknown',id:'ou_wrong',id_type:'user_id'},
+    {key:'@_user_4',name:'A',id:'ou_4'}, {key:'@_user_4',name:'A',id:'ou_5'}
+  ]
+  const bind = (msg_type:string, data:object) => page.decode({has_more:false,items:[{
+    chat_id:'oc_room',message_id:'om_named',create_time:String(at),sender:{id:'ou_writer'},msg_type,
+    body:{content:JSON.stringify(data)},mentions:labels
+  }]}).events[0]!
+  const plain = bind('text',{text:'@Kai @_user_1 @_user_2 @_all @_user_3 @_user_4 \x60@_user_1\x60 https://example.org/@_user_2'})
+  const post = bind('post',{content:[[{tag:'at',user_id:'ou_a'},{tag:'at',user_id:'@_user_2'},
+    {tag:'at',user_id:'ou_b',user_name:'@_user_1'},{tag:'at',user_id:'ou_a',style:['code']},
+    {tag:'at',user_name:'Kai'},{tag:'code_block',text:'@_user_1'}]]})
+  const card = bind('interactive',{elements:[{tag:'markdown',content:'<at id="ou_a"></at> and @_user_2'},
+    {tag:'at',user_id:'ou_b'},{tag:'at_all',user_id:'ou_a'},{tag:'person',user_id:'ou_a'}]})
+  for (const channel of [api,cli]) {
+    for (const event of [plain,post,card]) {
+      const parts = channel.messageParts!(event,'structured')!
+      const recipients = parts.flatMap(part => part.kind === 'text' && part.style?.mentionId ? [part.style.mentionId] : [])
+      expect(recipients).toEqual(event === card ? ['ou_a','ou_b','ou_b'] : ['ou_a','ou_b'])
+      expect(JSON.stringify(channel.messageParts!(event,'styled'))).not.toContain('mentionId')
+    }
+    const archived = {...plain,mentionLabels:plain.mentionLabels!.map(({key,name}) => ({key,name}))}
+    expect(visible(archived)).toBe(visible(plain))
+    expect(JSON.stringify(channel.messageParts!(archived,'structured'))).not.toContain('mentionId')
+  }
 })
 
 it('shows only read-only control captions, checked state and declared chart axes', () => {
@@ -181,7 +212,7 @@ it('keeps the original visible language and its media when a supplemental label 
 
 it('distinguishes identical opaque payloads by native type and never grants keys through a display hint', () => {
   const raw = {file_key:'file_private',file_name:'Project'}
-  for (const [kind, label] of [['sticker','Sticker'],['folder','Folder\nProject']] as const) {
+  for (const [kind, label] of [['sticker','Sticker\nSticker image unavailable from this source'],['folder','Folder\nProject']] as const) {
     const event = capture(raw,kind)
     expect(event).toMatchObject({kind:'other',nativeType:kind})
     expect(visible(event)).toBe(label)
@@ -194,6 +225,19 @@ it('distinguishes identical opaque payloads by native type and never grants keys
   expect(feishuMessageParts(unknown,'structured')).toBeUndefined()
   expect(visible(capture({chat_id:'oc_private'},'share_chat'))).toBe('Shared group')
   expect(visible(capture({user_id:'ou_private'},'share_user'))).toBe('Shared contact')
+})
+
+it('keeps a sticker description without granting a download for opaque keys or remote thumbnails', () => {
+  const sticker = capture({file_key:'file_private',image_key:'img_private',thumbnail:'https://example.org/icon',
+    description:'Waving cat',name:'Waving cat'},'sticker')
+  for (const channel of [api,cli]) {
+    expect(channel.messageParts!(sticker,'structured')).toEqual([
+      {...text('Sticker'),style:{role:'title'}}, text('\nWaving cat\n'),
+      {...text('Sticker image unavailable from this source'),style:{role:'note'}}
+    ])
+    expect(sticker.resources).toBeUndefined()
+    for (const key of ['file_private','img_private']) expect(() => feishuResourceType({...sticker,resources:[key]},key)).toThrow()
+  }
 })
 
 it('keeps archived post media ahead of newly readable emoji-only translations and body versions', () => {

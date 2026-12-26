@@ -158,16 +158,25 @@ it('validates the card against the full projection before omitting optional emoj
   const { context, channel, load, history } = await opened()
   channel.messageParts = () => [
     {kind:'text',text:'Review',style:{role:'title'}},
-    {kind:'text',text:'[Approved]',style:{role:'emoji',glyph:'👍'}}
+    {kind:'text',text:'[Approved]',style:{role:'emoji',glyph:'👍'}},
+    {kind:'text',text:'@Kai',style:{role:'mention',mentionId:'actor'}}
   ]
   channel.messagePresentation = (_event, parts) => parts.some(part => 'style' in part && part.style?.glyph)
     ? {kind:'card',headerSize:1} : undefined
-  await load([original('card','Review')])
+  await load([{...original('card','Review'),mentions:['actor']}])
   const compact = (await history()).events[0]!
   const full = (await context.host.owner.call('context.history',{...read,presentation:'expanded'},person)).events[0]!
   expect(compact.presentation).toEqual({kind:'card',headerSize:1})
   expect(full.presentation).toEqual(compact.presentation)
   expect(compact.parts?.[1]).toEqual({kind:'text',text:'[Approved]',style:{role:'emoji'}})
   expect(full.parts?.[1]).toMatchObject({style:{glyph:'👍'}})
+  expect(full.parts?.[2]).toEqual({kind:'text',text:'@Kai',style:{role:'mention'}})
+  expect(compact.parts?.[2]).toEqual(full.parts?.[2])
+  const item = {source,sequence:full.sequence,rich:'structured'} as const
+  expect((await context.host.owner.call('context.item',{...item,presentation:'expanded'},person)).parts).toEqual(full.parts)
+  const identified = (await context.host.owner.call('context.history',{...read,presentation:'identified'},person)).events[0]!
+  expect(identified.parts?.[1]).toEqual(full.parts?.[1])
+  expect(identified.parts?.[2]).toMatchObject({style:{role:'mention',mentionId:'actor'}})
+  expect((await context.host.owner.call('context.item',{...item,presentation:'identified'},person)).parts).toEqual(identified.parts)
   expect(JSON.stringify(await context.host.owner.call('context.history',read,person))).not.toContain('👍')
 })

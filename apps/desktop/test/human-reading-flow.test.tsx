@@ -131,3 +131,15 @@ it('follows a nested quote to its exact saved parent within the open topic, leav
   expect(dom.container.querySelector('.hi-log [data-selected=true]')?.getAttribute('data-message-id')).toBe(before)
   expect(calls).toEqual(reads)
 })
+
+it('keeps an unmatched deleted author inspectable without using opaque ID digits as a name or initials', async () => {
+  const id = 'unresolved_person_00195'
+  const view = setup([row(1,{senderName:'',senderId:id,deleted:true,text:''}),row(2,{senderName:'Lina',senderId:'another'})])
+  await view.show()
+  const removed = dom.container.querySelector('[data-message-id="row1"]')!
+  expect(removed.textContent).toContain('Deleted message')
+  expect(removed.querySelector('bdi[title="'+id+'"]')?.textContent).toBe('Unknown sender')
+  expect(removed.querySelector('.hi-sender-avatar')?.textContent).not.toContain('95')
+  expect(dom.container.querySelector('[data-message-id="row2"]')?.textContent).toContain('Lina')
+  expect(view.calls).toEqual(['context.history'])
+})

@@ -11,6 +11,25 @@ const item = { source, sequence:7 }
 const row = { ...event, sequence:7, truncated:false, parts:[image] }
 const result = { source, events:[row], next:null }
 
+it('accepts change ranges only for negotiated, sent-order history checkpoints', () => {
+  const checkpoint = 'a'.repeat(64)
+  const input = {...request, order:'sent', checkpoint} as const
+  const page = {...result, checkpoint:'b'.repeat(64), changed:{from:0,to:10}}
+  expect(parseUserContextParams('context.history',input)).toEqual(input)
+  for (const changed of [page.changed,null,undefined]) {
+    const reply = changed === undefined ? {...result,checkpoint} : {...page,changed}
+    expect(parseUserContextResult('context.history', reply,input)).toEqual(reply)
+  }
+  for (const args of [{...input,checkpoint:''},{...input,checkpoint:false},{...input,topicId:'a'},
+    {...input,range:{from:1,to:5}},{...input,order:undefined}])
+    expect(()=>parseUserContextParams('context.history',args)).toThrow()
+  for (const args of [request,{...input,checkpoint:true} as const])
+    expect(()=>parseUserContextResult('context.history',page,args)).toThrow()
+  for (const reply of [{...result,changed:null},{...page,checkpoint:'invalid'},
+    {...page,changed:{from:7,to:6}},{...page,changed:{from:0,to:5,rows:[]}}])
+    expect(()=>parseUserContextResult('context.history',reply,input)).toThrow()
+})
+
 it('validates negotiated newer cursors and rejects replay or a direction change in located history', () => {
   const input = {...request, order:'sent', rich:true, anchor:7,newer:true} as const
   const cursor = {sequence:7,at:12}
@@ -50,6 +69,48 @@ it.each(['styled','detailed'] as const)('returns only the current message and it
     expect(() => parseUserContextResult('context.history',{...page,events},input)).toThrow()
   }
   expect(() => parseUserContextResult('context.history',{...page,next:2},input)).toThrow()
+})
+
+it('limits mention profiles to visible, negotiated original text with a matching recipient', () => {
+  const input = {...request, rich:'structured',presentation:'identified'} as const
+  expect(parseUserContextParams('context.history',input)).toEqual(input)
+  const style = {role:'mention',mentionId:'peer'}
+  const hit = {kind:'text',text:'@Kai',style}
+  const original = {...row,mentions:['peer','hidden'],parts:[hit]}
+  const page = {...result,events:[original],people:[{senderId:'peer',name:'Kai',observedAt:12}]}
+  expect(parseUserContextResult('context.history',page,input)).toEqual(page)
+  for (const presentation of ['expanded',true,undefined] as const)
+    expect(() => parseUserContextResult('context.history',{...result,events:[original]},
+      {...request,rich:'structured',...(presentation && {presentation})})).toThrow()
+  expect(() => parseUserContextResult('context.history',{...page,people:[{senderId:'hidden',observedAt:12}]},input)).toThrow()
+  for (const part of [{...hit,format:'code'}, {...hit,kind:'link',href:'https://example.org'},
+    {...hit,style:{...style,marks:['code']}}, {...hit,style:{...style,role:'note'}},
+    {...hit,style:{...style,mentionId:'stranger'}}])
+    expect(() => parseUserContextResult('context.history',{...result,events:[{...original,parts:[part]}]},input)).toThrow()
+  const full = {...item,event:{...event,mentions:['peer']},parts:[hit]}
+  expect(() => parseUserContextResult('context.item',full,{...item,rich:'structured',presentation:'expanded'})).toThrow()
+  expect(parseUserContextResult('context.item',full,{...item,rich:'structured',presentation:'identified'})).toEqual(full)
+  expect(() => parseUserContextResult('context.item',{...full,event},{...item,rich:'structured',presentation:'identified'})).toThrow()
+})
+
+it('bounds additional cached profiles per identified page and excludes system and withheld rows', () => {
+  const input = {...request, rich:'structured',presentation:'identified'} as const
+  const mentions = Array.from({length:51},(_,i) => 'peer'+i)
+  const parts = mentions.map(mentionId => ({kind:'text',text:'@Kai',style:{role:'mention',mentionId}}))
+  const page = {...result,events:[{...row,mentions,parts}]}
+  const people = mentions.map(senderId => ({senderId,observedAt:3}))
+  const bounded = {...page,people:people.slice(0,50)}
+  expect(parseUserContextResult('context.history',bounded,input)).toEqual(bounded)
+  expect(() => parseUserContextResult('context.history',{...page,people},input)).toThrow()
+  const gone = {id:'retired',senderId:'peer',kind:'text',at:12,sequence:8,truncated:false,text:'',deleted:true}
+  const retired = {...result,events:[gone],people:[{senderId:'peer',observedAt:12,name:'Known'}]}
+  expect(parseUserContextResult('context.history',retired,input)).toEqual(retired)
+  expect(() => parseUserContextResult('context.history',retired,{...input,presentation:'expanded'})).toThrow()
+  for (const patch of [{senderId:'system'}, {retained:'metadata'}, {kind:'document'}]) {
+    const event = {...gone,...patch}
+    expect(() => parseUserContextResult('context.history',{...retired,events:[event],
+      people:[{senderId:event.senderId,observedAt:12}]},input)).toThrow()
+  }
 })
 
 it('binds optional directory details to the detailed history of the same authors', () => {

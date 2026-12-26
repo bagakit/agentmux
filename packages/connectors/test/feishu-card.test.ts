@@ -320,7 +320,9 @@ it('unwraps complete card paragraphs across styled text, mentions and links on b
   expect(event.resources).toEqual(['img_saved'])
   for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
     const saved = JSON.parse(JSON.stringify(event))
-    expect(channel.messageParts!(saved,'structured')).toEqual(styled)
+    expect(channel.messageParts!(saved,'structured')).toEqual([
+      {...text('请 '),style:{marks:['bold']}}, {...text('@Taylor'),style:{role:'mention',mentionId:'ou_peer'}}, text(' 看 '), ...tail
+    ])
     expect(channel.messageParts!(saved,false)).toEqual([text('请 @Taylor 看 '),...tail])
     expect(channel.resourceKeys!(saved)).toEqual(['img_saved'])
     expect(saved).toEqual(event)

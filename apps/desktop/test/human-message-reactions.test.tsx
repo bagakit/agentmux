@@ -26,7 +26,7 @@ it('shows only the original message reactions in chat and thread, with known nam
   const call = vi.spyOn(api.userContext, 'call').mockResolvedValue(history)
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await dom.render(<MessageTimeline item={item} collected={false} />)
-  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', { ...request, rich: 'structured', reactions: true, presentation: 'expanded', limit: 20 })
+  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', { ...request, rich: 'structured', reactions: true, presentation: 'identified', checkpoint:true, limit: 20 })
   const mine = list(post.id)!
   expect(mine.textContent).toBe('❤️Mina, 阿宁+2')
   expect(mine.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('4 people, including you')
@@ -79,16 +79,31 @@ it('expands only additional saved names for the selected group and distinguishes
   expect(call).toHaveBeenCalledOnce()
 })
 
+it('keeps the same page on a Host predating both checkpoints and identified mentions', async () => {
+  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({code:'INVALID_CONTROL_REQUEST'})
+    .mockRejectedValueOnce({code:'INVALID_CONTROL_REQUEST'}).mockResolvedValueOnce(history)
+  await readHistory({...request,checkpoint:true}, 'structured')
+  const page = {...request,rich:'structured',reactions:true}
+  expect(call.mock.calls).toEqual([
+    ['context.history',{...page,checkpoint:true,presentation:'identified'}],
+    ['context.history',{...page,presentation:'identified'}],
+    ['context.history',{...page,presentation:'expanded'}]
+  ])
+})
+
 it('retains compact layouts on a Host that only rejects child layouts', async () => {
-  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code:'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(history)
+  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code:'INVALID_CONTROL_REQUEST' })
+    .mockRejectedValueOnce({ code:'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(history)
   await readHistory(request, 'structured')
-  expect(call.mock.calls.map(([,input]) => 'presentation' in input && input.presentation)).toEqual(['expanded', true])
+  expect(call.mock.calls.map(([,input]) => 'presentation' in input && input.presentation)).toEqual(['identified', 'expanded', true])
 })
 
 it('keeps reactions when a Host only rejects presentation', async () => {
-  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(history)
+  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
+    .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(history)
   const result = await readHistory(request, 'structured')
   expect(call.mock.calls).toEqual([
+    ['context.history', { ...request, rich: 'structured', reactions: true, presentation: 'identified' }],
     ['context.history', { ...request, rich: 'structured', reactions: true, presentation: 'expanded' }],
     ['context.history', { ...request, rich: 'structured', reactions: true, presentation: true }],
     ['context.history', { ...request, rich: 'structured', reactions: true }]
@@ -101,9 +116,11 @@ it('retries the exact structured page without reactions only on explicit old Hos
   const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
     .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
     .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
+    .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
     .mockResolvedValueOnce({ source, events: [post], next: 5, people: [{ senderId: post.senderId, name: 'Maya', observedAt: 1000 }] })
   const result = await readHistory(page, 'structured')
   expect(call.mock.calls).toEqual([
+    ['context.history', { ...page, rich: 'structured', reactions: true, presentation: 'identified' }],
     ['context.history', { ...page, rich: 'structured', reactions: true, presentation: 'expanded' }],
     ['context.history', { ...page, rich: 'structured', reactions: true, presentation: true }],
     ['context.history', { ...page, rich: 'structured', reactions: true }],

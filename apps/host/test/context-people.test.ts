@@ -786,6 +786,57 @@ it('fills older archives on an empty personal check and ignores data arriving af
   expect((await owner.call('context.history',read,caller)).people?.[0]?.avatarDataUrl).toEqual(avatarDataUrl)
 })
 
+it('uses only observed same-account profiles for withdrawn authors and projected mentions without collecting them', async () => {
+  const events: ContextSignal[] = [{...message(1),text:'retired body',resources:['retired file']},message(2,'peer')]
+  const {owner,store,channel,senderProfiles} = fixture(events)
+  channel.structuredParts = true
+  channel.messageParts = event => {
+    const entry = event.mentionLabels?.[0]
+    if (entry) return [{kind:'text',text:'@'+entry.name,style:{role:'mention',...(entry.senderId && {mentionId:entry.senderId})}}]
+  }
+  const expanded = {...read,rich:'structured',presentation:'identified'} as const
+  await owner.call('context.collect',{source},caller)
+  await vi.waitFor(async () => expect((await owner.call('context.history',expanded,caller)).people?.[0]).toMatchObject({avatarDataUrl}))
+  const withdrawn = {...message(1),text:'',deleted:true as const,updatedAt:10}
+  const mention = {...message(3,'other'),text:'token',mentions:['peer'],mentionLabels:[{key:'token',name:'Alias'}]}
+  events.splice(0,2, withdrawn, mention)
+  await owner.call('context.collect',{source},caller)
+  const view = () => owner.call('context.history',{...expanded,limit:1},caller)
+  expect((await view()).events[0]?.parts).toEqual([{kind:'text',text:'@Alias',style:{role:'mention'}}])
+  events.splice(0,2,{...mention,mentionLabels:[{key:'token',name:'Alias',senderId:'peer'}]})
+  await owner.call('context.collect',{source},caller)
+  const current = await view()
+  const hit = current.events[0]!
+  expect(hit.parts).toEqual([{kind:'text',text:'@Alias',style:{role:'mention',mentionId:'peer'}}])
+  expect(current.people).toContainEqual(expect.objectContaining({senderId:'peer',avatarDataUrl}))
+  const full = {source,sequence:hit.sequence,rich:'structured'} as const
+  expect((await owner.call('context.item',{...full,presentation:'identified'},caller)).parts).toEqual(hit.parts)
+  const old = await owner.call('context.history',{...expanded,limit:1,presentation:'expanded'},caller)
+  expect(old.people?.map(p=>p.senderId)).toEqual(['other'])
+  expect(old.events[0]?.parts).toEqual([{kind:'text',text:'@Alias',style:{role:'mention'}}])
+  for (const presentation of [true,'expanded'] as const)
+    expect((await owner.call('context.item',{...full,presentation},caller)).parts).toEqual(old.events[0]?.parts)
+  expect(hit).not.toHaveProperty('mentionLabels')
+  const page = await owner.call('context.history',expanded,caller)
+  expect(page.people).toContainEqual(expect.objectContaining({senderId:'same',name:'Ada',avatarDataUrl}))
+  expect(page.events.at(-1)).toMatchObject({deleted:true,text:''})
+  expect(JSON.stringify(page)).not.toContain('retired')
+  expect(senderProfiles.mock.calls.flatMap(args=>args[1]).filter(id=>id==='same'||id==='peer').sort()).toEqual(['peer','same'])
+  const chat = {...source,channelId:'elsewhere'}
+  for (const target of [chat,other]) {
+    store.sources.configure({source:target,enabled:true,retention:'full'})
+    store.append(store.sources.access(target),null,{cursor:'one',more:false,events:[withdrawn,{...withdrawn,id:'unknown',senderId:'new'}]})
+    const local = await owner.call('context.history',{...expanded,source:target},caller)
+    expect(local.people).toEqual(target === chat ? [{senderId:'same',name:'Ada',avatarDataUrl,observedAt:expect.any(Number)}] : undefined)
+    expect(await owner.call('context.history',{...expanded,presentation:'expanded',source:target},caller)).not.toHaveProperty('people')
+  }
+  store.sources.configure({source:chat,enabled:true,retention:'metadata'})
+  expect(await owner.call('context.history',{...expanded,source:chat},caller)).not.toHaveProperty('people')
+  store.sources.configure({source,enabled:false,retention:'full'})
+  store.sources.configure({source,enabled:true,retention:'full'})
+  expect((await view()).events[0]?.parts).toEqual([{kind:'text',text:'@Alias',style:{role:'mention'}}])
+})
+
 it('reuses observed names across chats on the same account without rewriting old messages or storing bare IDs', async () => {
   const events = [message(1)]
   const { owner, store, path, channel } = fixture(events)

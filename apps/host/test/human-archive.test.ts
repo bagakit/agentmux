@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import { appendSignals, historyPage, signalSchema } from '../src/context/human/signals.js'
+import { historyChanges } from '../src/context/human/history-changes.js'
 import { parseHumanSourceParams, parseHumanSourceResult } from '../../../packages/core/src/context/human-sources.js'
 import { feishuMessageParts, feishuResourceType } from '../../../packages/connectors/src/human/feishu-content.js'
 import { createFeishuContextChannel } from '../../../packages/connectors/src/human/feishu.js'
@@ -25,6 +26,145 @@ function archive() {
 function row(id:string,at:number,threadId?:string) {
   return { id, at, text:'fixture',kind:'text' as const,senderId:'writer',...(threadId && {threadId}) }
 }
+
+it.each([false,true])('keeps native mention bindings private to the exact stored version and rollback-safe (shared=%s)', shared => {
+  const db = archive()
+  onTestFinished(() => db.close())
+  const grant = {source,subscriptionId:'shared'}
+  const original = {...row('message',10), mentions:['first','second'], mentionLabels:[{key:'token',name:'Kai'}]}
+  const bind = (senderId:string) => ({...original, mentionLabels:[{key:'token',name:'Kai',senderId}]})
+  const current = () => historyPage(db,'here',undefined,5,undefined,
+    {...read,rich:'structured',presentation:'identified'}).events[0] as ContextSignal & { sequence:number }
+  appendSignals(db,'here',shared ? grant : owner,[original])
+  appendSignals(db,'here',owner,[original])
+  expect(current().mentionLabels).toEqual(original.mentionLabels)
+  expect(appendSignals(db,'here',owner,[bind('first')])).toBe(1)
+  expect(current().mentionLabels).toEqual(bind('first').mentionLabels)
+  expect(appendSignals(db,'here',owner,[bind('second')])).toBe(0)
+  expect(current().mentionLabels).toEqual(bind('first').mentionLabels)
+  if (!shared) appendSignals(db,'here',grant,[original])
+  expect(current().mentionLabels).toEqual(bind('first').mentionLabels)
+  const binding = db.prepare('SELECT seq,source,native FROM personal_mention_bindings').all()
+  expect(binding).toEqual([{seq:current().sequence,source:'here',native:original.id}])
+  expect(JSON.parse(String(db.prepare('SELECT hints FROM personal_signal_hints').get()?.hints)).mentionLabels).toEqual(original.mentionLabels)
+  appendSignals(db,'here',owner,[{...original,text:'next version',updatedAt:30}])
+  expect(current().mentionLabels).toEqual(original.mentionLabels)
+  for (const entry of db.prepare('SELECT data FROM past_signals UNION ALL SELECT data FROM signals UNION ALL SELECT data FROM personal_signals').all())
+    expect(JSON.parse(String(entry.data)).mentionLabels?.[0]?.senderId).toBeUndefined()
+  expect(db.prepare('SELECT seq FROM personal_mention_bindings').all()).toEqual([])
+  appendSignals(db,'here',owner,[{...bind('second'),updatedAt:40}])
+  expect(current().mentionLabels).toEqual(bind('second').mentionLabels)
+  appendSignals(db,'here',owner,[{...row('message',10),deleted:true,text:'',updatedAt:50}])
+  expect(db.prepare('SELECT seq FROM personal_mention_bindings').all()).toEqual([])
+  expect(current()).not.toHaveProperty('mentionLabels')
+})
+
+it('keeps the readable original if only the optional identity relation cannot be written', () => {
+  const db = archive()
+  onTestFinished(() => db.close())
+  const label = {key:'token',name:'Kai'}
+  const original = {...row('message',10),mentions:['peer'],mentionLabels:[{...label,senderId:'peer'}]}
+  db.exec("CREATE TEMP TRIGGER unavailable BEFORE INSERT ON personal_mention_bindings BEGIN SELECT RAISE(ABORT,'full'); END; BEGIN")
+  expect(appendSignals(db,'here',owner,[original])).toBe(1)
+  db.exec('COMMIT')
+  const page = historyPage(db,'here',undefined,5,undefined,{...read,rich:'structured',presentation:'identified'})
+  expect(page.events[0]).toMatchObject({text:original.text,mentions:['peer'],mentionLabels:[label]})
+  expect(db.prepare('SELECT seq FROM personal_mention_bindings').all()).toEqual([])
+})
+
+it('bounds versioned history changes across writers, edits, late inserts and withdrawal, forgetting proofs on reopen', async () => {
+  const sample = fixture()
+  await sample.host.owner.call('context.source',{source:chat,enabled:true,retention:'full'},person)
+  await sample.grant()
+  const history = (checkpoint:true|string) => sample.host.owner.call('context.history',{...read,source:chat,checkpoint},person)
+  async function collect(cursor:string, events:ContextSignal[], shared=false) {
+    sample.collect.mockResolvedValueOnce({cursor,events,more:false})
+    if (shared) await sample.sync()
+    else await sample.host.owner.call('context.collect',{source:chat},person)
+  }
+  const original = row('A',25)
+  await collect('first',[original,row('B',40)])
+  const before = await history(true)
+  expect(before.checkpoint).toMatch(/^[a-f0-9]{64}$/)
+  expect(await history(before.checkpoint!)).toMatchObject({changed:null})
+  await collect('append',[row('C',70)])
+  const appended = await history(before.checkpoint!)
+  expect(appended.changed).toEqual({from:70,to:70})
+  await collect('edit',[{...original,text:'changed',updatedAt:80}],true)
+  const edited = await history(appended.checkpoint!)
+  expect(edited.changed).toEqual({from:25,to:25})
+  expect(edited.events.find(r=>r.id==='A')?.text).toBe('changed')
+  await collect('late',[row('late',10),{...original,text:'',deleted:true,updatedAt:90}])
+  const removed = await history(edited.checkpoint!)
+  expect(removed.changed).toEqual({from:10,to:25})
+  expect(removed.events.find(r=>r.id==='A')?.deleted).toBe(true)
+  expect((await history(before.checkpoint!)).changed).toEqual({from:10,to:70})
+  sample.reopen()
+  const fresh = await history(removed.checkpoint!)
+  expect(fresh.checkpoint).toBeTruthy()
+  expect(fresh.changed).toBeUndefined()
+  expect(fresh.events).toEqual(removed.events)
+})
+
+it('records in-place changes transactionally and discards incomplete or unrelated history proofs', () => {
+  const db = archive()
+  try {
+    db.exec(`ALTER TABLE personal_sources ADD COLUMN generation INTEGER DEFAULT 1;
+      ALTER TABLE personal_sources ADD COLUMN enabled INTEGER DEFAULT 1;
+      INSERT INTO personal_sources(source,retention) VALUES('here','full'),('there','full');
+      CREATE TABLE personal_reactions(seq INTEGER PRIMARY KEY,source TEXT,data TEXT);
+      CREATE TABLE personal_signatures(account TEXT,sender TEXT,name TEXT,sent INTEGER);`)
+    appendSignals(db,'here',owner,[row('first',10)])
+    const check = (checkpoint:string|true, key='here') => historyChanges(db,key,{...read,checkpoint})!
+    const initial = check(true).checkpoint
+    appendSignals(db,'there',owner,[row('elsewhere',9)])
+    expect(check(initial).changed).toBeNull()
+    expect(check(initial,'there').changed).toBeUndefined()
+    db.exec("BEGIN; INSERT INTO personal_reactions VALUES(1,'here','[]'); ROLLBACK")
+    db.exec("INSERT INTO personal_reactions VALUES(1,'here',NULL); DELETE FROM personal_reactions")
+    expect(check(initial).changed).toBeNull()
+    db.exec("INSERT INTO personal_reactions VALUES(1,'here','[]')")
+    expect(check(initial).changed).toEqual({from:10,to:10})
+    const bindings = check(true).checkpoint
+    db.exec("INSERT INTO personal_mention_bindings VALUES(1,'here','first','[]')")
+    expect(check(bindings).changed).toEqual({from:10,to:10})
+    const profile = check(true).checkpoint
+    db.prepare('INSERT INTO personal_signatures VALUES (?,?,?,?)').run(JSON.stringify(['synthetic','me']),'writer','Alias',90)
+    expect(check(profile).changed).toBeUndefined()
+    const policy = check(true).checkpoint
+    db.exec("UPDATE personal_sources SET enabled=0 WHERE source='here'")
+    expect(check(policy).changed).toBeUndefined()
+    const before = check(true).checkpoint
+    appendSignals(db,'here',owner,Array.from({length:257},(_,i)=>row('late-'+i,30+i)))
+    expect(check(before).changed).toBeUndefined()
+    expect(check(check(true).checkpoint).changed).toBeNull()
+
+    // A previous optional schema, an unreadable row and a table dropped by
+    // migration must not let a diagnostic trigger abort application writes.
+    db.exec('CREATE TABLE personal_message_details(legacy TEXT)')
+    const legacy = check(true).checkpoint
+    db.exec("INSERT INTO personal_message_details VALUES('saved')")
+    expect(check(legacy).changed).toBeUndefined()
+    db.exec(`ALTER TABLE personal_message_details RENAME TO old_details;
+      CREATE TABLE personal_message_details(seq INTEGER PRIMARY KEY,data TEXT)`)
+    const migrated = check(true).checkpoint
+    db.exec("INSERT INTO personal_message_details VALUES(1,'[]')")
+    expect(check(migrated).changed).toEqual({from:10,to:10})
+    const moved = check(true).checkpoint
+    db.exec("UPDATE personal_signals SET data=json_set(data,'$.at',30) WHERE seq=1")
+    expect(check(moved).changed).toEqual({from:10,to:30})
+    const priorSource = check(true).checkpoint
+    const otherSource = check(true,'there').checkpoint
+    db.exec("UPDATE personal_signals SET source='there',seq=1001 WHERE seq=1")
+    expect(check(priorSource).changed).toEqual({from:30,to:30})
+    expect(check(otherSource,'there').changed).toEqual({from:30,to:30})
+    const broken = check(true).checkpoint
+    db.exec("INSERT INTO signals VALUES(999,'here','corrupt','not json')")
+    expect(check(broken).changed).toBeUndefined()
+    db.exec("DROP TABLE signals; DELETE FROM personal_reactions")
+    expect(db.prepare('SELECT count(*) AS remaining FROM personal_reactions').get()?.remaining).toBe(0)
+  } finally { db.close() }
+})
 
 it.each(['personal','shared'])('retains only version facts on first and later %s withdrawals under metadata', async writer => {
   const sample = fixture()

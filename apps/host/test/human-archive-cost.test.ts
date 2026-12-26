@@ -102,6 +102,21 @@ it('keeps a valid original when the completed projection exceeds the record budg
   expect(JSON.parse(String(saved.data))).toEqual({...partial,resources:fitting.resources})
 })
 
+it.each([0,3000])('binds a mention once without rewriting the original or reading any unrelated rows (%i)', unrelated => {
+  const {db,save} = archive(unrelated,'full')
+  const old = {...original,text:'x'.repeat(60_000)+' token',mentions:['contact'],mentionLabels:[{key:'token',name:'Kai'}]}
+  const fresh = {...old,mentionLabels:[{key:'token',name:'Kai',senderId:'contact'}]}
+  save(personal,old)
+  db.exec('DELETE FROM writes')
+  const changes = () => Number(db.prepare('SELECT total_changes() AS n').get()!.n)
+  const before = changes()
+  expect(save(personal,fresh)).toEqual({written:1,decoded:[bytes(old)],writes:[]})
+  const bindings = JSON.stringify([['token','contact']])
+  expect(db.prepare('SELECT seq,bindings FROM personal_mention_bindings').all()).toEqual([{seq:unrelated+1,bindings}])
+  expect(save(personal,fresh)).toEqual({written:0,decoded:[bytes(old),Buffer.byteLength(bindings)],writes:[]})
+  expect(changes()-before).toBe(1)
+})
+
 it.each([0,3000])('stores only private display fields on a shared replay with %i unrelated rows', unrelated => {
   const { db,save } = archive(unrelated,'full')
   const body = { ...original,text:'a'.repeat(60_000)+' token',mentions:['contact'] }

@@ -4,7 +4,8 @@ import { api } from '../src/renderer/src/lib/api'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
 import { MatchTerm, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
 import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
-import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
+import { readHistory, type Message } from '../src/renderer/src/components/human-context/inboxPages'
+import { act } from 'react'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
@@ -115,14 +116,16 @@ it.each([false, true])('negotiates only the requested full message and ignores t
   const input = { source, sequence: row.sequence, rich: 'structured' }
   const full = { source, sequence: row.sequence, event: { id: row.id, kind: 'other' as const, text: row.text, at: row.at, senderId: row.senderId } }
   const call = vi.spyOn(api.userContext, 'call')
-  if (older) call.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(full)
+  if (older) call.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
+    .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(full)
   else call.mockResolvedValueOnce({ ...full, presentation: { kind: 'chat', title: 'Full version' } })
   await render(row)
   expect(call).not.toHaveBeenCalled()
   await dom.click('.hi-link')
   expect(call.mock.calls).toEqual([
-    ['context.item', { ...input, presentation: 'expanded' }],
-    ...(older ? [['context.item', { ...input, presentation: true }], ['context.item', input]] : [])
+    ['context.item', { ...input, presentation: 'identified' }],
+    ...(older ? [['context.item', { ...input, presentation: 'expanded' }],
+      ['context.item', { ...input, presentation: true }], ['context.item', input]] : [])
   ])
   expect(dom.container.textContent).not.toContain('Stale preview')
   if (older) expect(dom.container.querySelector('[data-reference]')).toBeNull()
@@ -194,6 +197,55 @@ it('expands a local forward tree with shared cards and quotes but no attachment 
   expect(copy.mock.calls[0]?.[0]).toContain('Status')
   expect(copy.mock.calls[0]?.[0]).toContain('Image not saved')
   expect(messageLinks(row)).toEqual([])
+})
+
+it('opens only the native mention under the pointer, keeps search and copy exact and reuses the local author filter', async () => {
+  const copy = vi.spyOn(api.ui,'writeClipboardText').mockResolvedValue(undefined)
+  const find = vi.fn()
+  const hit = (mentionId?:string) => ({kind:'text' as const,text:'@Kai',style:{role:'mention' as const,...(mentionId && {mentionId})}})
+  const read = vi.spyOn(api.userContext,'call').mockResolvedValue({source,next:null,events:[
+    {...message,kind:'post',mentions:['peer','second'],parts:[hit('peer'),hit('second'),hit(),{kind:'text',text:' @Kai'}]},
+    {...message,id:'old',sequence:6,deleted:true,text:'',senderId:'peer'}
+  ],people:[{senderId:'peer',name:'Alice',jobTitle:'Design',observedAt:42}]})
+  const {events} = await readHistory({source,recent:true,bodies:true},'structured')
+  await dom.render(<MatchTerm.Provider value="Kai">
+    <HumanMessage source={source} event={events[0]!} revision="v1" self={undefined} continuation={false} findSender={find} />
+  </MatchTerm.Provider>)
+  const triggers = body().querySelectorAll<HTMLButtonElement>('button[aria-haspopup=dialog]')
+  expect(triggers).toHaveLength(2)
+  expect(triggers[0]?.querySelector('mark')?.textContent).toBe('Kai')
+  await act(async () => triggers[0]!.click())
+  const card = document.querySelector('.hi-profile-card')!
+  expect(card.textContent).toContain('Alice')
+  expect(card.querySelector('.hi-sender-avatar')?.textContent).toBe('AL')
+  expect(card.textContent).toContain('Design')
+  expect(card.querySelector('code')?.textContent).toBe('peer')
+  await act(async () => card.querySelector('button')!.click())
+  expect(find).toHaveBeenCalledWith('peer','Kai')
+  await act(async () => triggers[1]!.click())
+  expect(document.querySelector('.hi-profile-card code')?.textContent).toBe('second')
+  expect(document.querySelector('.hi-profile-card')?.textContent).not.toContain('Alice')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('@Kai@Kai@Kai @Kai')
+  await render(events[1]!)
+  expect(dom.container.textContent).toContain('Alice')
+  expect(body().textContent).toBe('Deleted message')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('keeps native mention labels out of automatic URLs and nested disclosure controls', async () => {
+  const name = '@Kai https://example.org/literal'
+  const hit = {kind:'text',text:name,style:{role:'mention',mentionId:'peer'}} as const
+  const row: Message = {...message,kind:'card',mentions:['peer'],parts:[
+    {kind:'text',text:'Details ',style:{role:'title'},disclosure:{titleSize:2,size:2,expanded:true}},hit,
+    hit,{kind:'text',text:' https://example.org/brief'}
+  ]}
+  await render(row)
+  expect(body().querySelector('summary')?.textContent).toContain(name)
+  expect(body().querySelector('summary button')).toBeNull()
+  expect(body().querySelectorAll('.hi-mention-trigger')).toHaveLength(1)
+  expect(body().querySelector('.hi-mention-trigger')?.textContent).toBe(name)
+  expect(messageLinks(row).map(link => link.href)).toEqual(['https://example.org/brief'])
 })
 
 it('keeps emoji labels searchable and copyable while exposing a named visual glyph', async () => {

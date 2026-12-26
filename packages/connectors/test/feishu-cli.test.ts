@@ -460,7 +460,7 @@ it('reads the CLI message and the sender thumbnail under one account without for
   const {events} = await channel.collect(source,null,current)
   const event = events[0]!
   expect(event).toMatchObject({senderId:'ou_author',senderName:'Author',text:content,mentions:['ou_peer']})
-  const mention = {kind:'text',text:'@林',style:{role:'mention'}}
+  const mention = {kind:'text',text:'@林',style:{role:'mention',mentionId:'ou_peer'}}
   expect(channel.messageParts!(event,'structured')).toEqual([
     {kind:'text',text:'请 '},mention,{kind:'text',text:' 检查 '},mention
   ])

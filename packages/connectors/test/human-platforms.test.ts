@@ -384,7 +384,7 @@ it('rechecks the saved Feishu card labels before downloading a topic image from 
   expect(channel.messageParts!(event)).toEqual([{ kind: 'text', text: '@Lin' }])
   expect(event.resources).toBeUndefined()
   const { mentionLabels, ...unnamed } = event
-  expect(mentionLabels).toEqual([{ key, name: 'Lin' }])
+  expect(mentionLabels).toEqual([{ key, name: 'Lin', senderId: 'ou_peer' }])
   const download = (saved: typeof event) => channel.resource!(feishu, saved, 'img_old', current)
   await expect(download({ ...event, resources: ['img_old'] })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   await expect(download(unnamed)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })

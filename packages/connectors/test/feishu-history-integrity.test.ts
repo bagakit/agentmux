@@ -126,7 +126,10 @@ it('admits bounded label hints only on original full messages with mention evide
   const label = { key: '@_user_1', name: 'Alex' }
   const event = { ...original, mentions: ['ou_1'], mentionLabels: [label] }
   expect(parseContextSignal(event)).toEqual(event)
+  const identified = {...event,mentionLabels:[{...label,senderId:'ou_1'}]}
+  expect(parseContextSignal(identified)).toEqual(identified)
   for (const patch of [
+    {mentionLabels:[{...label,senderId:'ou_missing'}]},
     { mentions: undefined }, { retained: 'metadata', text: '' }, { deleted: true, text: '' }, { kind: 'document', text: '' },
     { mentionLabels: [] }, { mentionLabels: [label, label] }, { mentionLabels: [{ ...label, url: 'unexpected' }] },
     { mentionLabels: [{ ...label, name: 'x'.repeat(257) }] }, { mentionLabels: [{ ...label, key: 'x'.repeat(65) }] },
@@ -227,12 +230,12 @@ it('uses only same-message labels for native placeholders, avoiding ordinary tex
   ]]})
   for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
     for (const event of projected) expect(channel.messageParts!(event,'structured')).toEqual([
-      {kind:'text',text:'请'},{kind:'text',text:'@林',style:{role:'mention'}},{kind:'text',text:'，谢谢。'+literal}
+      {kind:'text',text:'请'},{kind:'text',text:'@林',style:{role:'mention',mentionId:'ou_writer'}},{kind:'text',text:'，谢谢。'+literal}
     ])
     expect(channel.messageParts!(post,'structured')).toEqual([
-      {kind:'text',text:'@林',style:{role:'mention',marks:['bold']}},
+      {kind:'text',text:'@林',style:{role:'mention',marks:['bold'],mentionId:'ou_writer'}},
       {kind:'text',text:'@_user_1',style:{marks:['code']}},
-      {kind:'text',text:'@林',style:{role:'mention'}},
+      {kind:'text',text:'@林',style:{role:'mention',mentionId:'ou_writer'}},
       {kind:'link',text:'@_user_1',href:'https://example.org/@_user_1'}
     ])
   }
@@ -259,7 +262,7 @@ it('keeps the original post, legacy placeholders and attachments when aliases or
   const text = '@_user_1 '.repeat(1200)+mentions.map(m=>m.id).join(' ')
   const content = JSON.stringify({content:[[{tag:'text',text},{tag:'img',image_key:'img_saved'}]]})
   const event = decode({...base,msg_type:'post',body:{content},mentions})[0]!
-  expect(event.mentionLabels).toEqual(mentions.map(({key,name})=>({key,name})))
+  expect(event.mentionLabels).toEqual(mentions.map(({key,name,id})=>({key,name,senderId:id})))
   for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
     expect(channel.messageParts!(event,'structured')).toEqual([{kind:'text',text},{kind:'image',resourceId:'img_saved'}])
     expect(channel.resourceKeys!(event)).toEqual(['img_saved'])
@@ -278,7 +281,7 @@ it('reprojects archived topic paragraphs on both transports without changing raw
     {tag:'text',content:original}, {tag:'code_span',content:'<p>原样</p>'}
   ]}]})
   for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
-    const body = [{kind:'text',text:'第一段 '},{kind:'text',text:'@林',style:{role:'mention'}},{kind:'text',text:'\n第二段'}]
+    const body = [{kind:'text',text:'第一段 '},{kind:'text',text:'@林',style:{role:'mention',mentionId:'ou_writer'}},{kind:'text',text:'\n第二段'}]
     const read = (message: typeof post) => channel.messageParts!(parseContextSignal(JSON.parse(JSON.stringify(message))), 'structured')
     expect(read(legacy)).toEqual(body)
     expect(read(post)).toEqual([...body.slice(0,2),{kind:'text',text:'\n第二段\n'},{kind:'image',resourceId:'img_one'}])
@@ -290,7 +293,7 @@ it('reprojects archived topic paragraphs on both transports without changing raw
 })
 
 const taggedMention = {tag:'at',user_id:'@_user_1'}
-const projectedMention = {kind:'text',text:'@林',style:{role:'mention'}}
+const projectedMention = {kind:'text',text:'@林',style:{role:'mention',mentionId:'ou_writer'}}
 const savedImage = {tag:'img',image_key:'img_one'}
 
 it.each([

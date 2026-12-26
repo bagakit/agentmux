@@ -236,7 +236,7 @@ it('identifies the reader using the connector sender identity without changing t
   expect(sender('U111')).toBe('You')
   expect(sender('T111:U111')).not.toBe('You')
   expect(dom.container.textContent).not.toContain('Edited')
-  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, bodies: true, order: 'sent', limit: 20 })
+  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, bodies: true, order: 'sent', checkpoint:true, limit: 20 })
 })
 
 const metadata: HumanSource = { ...item, retention: 'metadata', coverage: 'unknown' }
@@ -619,6 +619,85 @@ function laidOutLog() {
   return { log, scroll, reads }
 }
 
+it('settles a seven-message legacy page without treating publication as another read', async () => {
+  const events = Array.from({length:7},(_,i)=>row(String(7-i),7-i))
+  const render = () => dom.render(<MessageTimeline item={item} collected={false}/>)
+  history.mockResolvedValueOnce({source,events,next:null}).mockRejectedValue(Error('Unexpected repeat'))
+  await render()
+  await render()
+  expect(messages()).toEqual(events.map(r=>r.text).reverse())
+  expect(history).toHaveBeenCalledOnce()
+  expect(dom.container.querySelector('.hi-log [role=alert],.hi-log .hi-info[role=status]')).toBeNull()
+})
+
+it('checks only the head and the changed interval of a loaded chat and reopens every page after a checkpoint gap', async () => {
+  const render = (liveKey:number) => dom.render(<MessageTimeline item={item} collected={false} liveKey={liveKey} />)
+  const data = Array.from({length:60},(_,i)=>row(String(60-i),60-i))
+  const changes = [undefined, null, {from:61000,to:61000}, {from:18000,to:18000}, {from:18500,to:18500}, undefined]
+  let step = 0
+  history.mockImplementation(async input => {
+    const start = input.after === undefined ? 0 : data.findIndex(r=>r.sequence===input.after)+1
+    const events = data.slice(start,start+20)
+    const changed = changes[step]
+    return {source,events,next:start+20<data.length ? events.at(-1)!.sequence : null,
+      ...(start && input.checkpoint ? {checkpoint:'a'.repeat(64),changed:null} : !start &&
+        {checkpoint:String(step).repeat(64), ...(changed !== undefined && {changed})})}
+  })
+  await render(step)
+  expect(history.mock.calls[0]?.[0].checkpoint).toBe(true)
+  await dom.click('.hi-earlier')
+  await dom.click('.hi-earlier')
+  expect(messages()).toHaveLength(60)
+  async function check(count:number) {
+    history.mockClear()
+    await render(++step)
+    expect(history.mock.calls[0]?.[0].checkpoint).toBe(String(step-1).repeat(64))
+    expect(history).toHaveBeenCalledTimes(count)
+  }
+  await check(1)
+  data.unshift(row('61',61))
+  await check(1)
+  expect(messages().at(-1)).toBe('message 61')
+  const position = data.findIndex(r=>r.id==='18')
+  data[position] = row('18',62,{at:18000,edited:true,text:'Edited original'})
+  await check(2)
+  expect(history.mock.calls[1]?.[0].checkpoint).toBe('3'.repeat(64))
+  expect(messages()).toContain('Edited original')
+  expect(messages()).not.toContain('message 18')
+  data.splice(position,0,row('late',63,{at:18500,text:'Late arrival'}))
+  await check(2)
+  expect(messages()).toContain('Late arrival')
+  expect(messages()).toContain('Edited original')
+  await check(3)
+  expect(messages()).toEqual(data.slice(0,60).map(r=>r.text).reverse())
+})
+
+it('keeps the verified window when a second edit races a targeted read and retries from the original checkpoint', async () => {
+  const render = (liveKey:number) => dom.render(<MessageTimeline item={item} collected={false} liveKey={liveKey} />)
+  const rows = (end:number) => Array.from({length:20},(_,i)=>row(String(end-i),end-i))
+  const head = {source,events:rows(40),next:21,checkpoint:'a'.repeat(64)}
+  const tail = {source,events:rows(20),next:null}
+  const changed = {from:17000,to:17000}
+  const fresh = {...head,checkpoint:'b'.repeat(64),changed}
+  const pending = deferred<UserContextResultMap['context.history']>()
+  const revised = {...tail,events:[row('17',41,{at:17000,text:'Revised'}),...tail.events.slice(4)]}
+  history.mockResolvedValueOnce(head).mockResolvedValueOnce(tail).mockResolvedValueOnce(fresh)
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(fresh)
+    .mockResolvedValueOnce({...revised,checkpoint:'d'.repeat(64),changed:null})
+  await render(0)
+  await dom.click('.hi-earlier')
+  await render(1)
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({after:18,checkpoint:fresh.checkpoint})
+  await act(async()=>pending.resolve({...revised,checkpoint:'c'.repeat(64),changed}))
+  expect(messages()).toHaveLength(40)
+  expect(messages()).toContain('message 17')
+  expect(dom.container.querySelector('.hi-log [role=alert]')).not.toBeNull()
+  await render(2)
+  expect(history.mock.calls[4]?.[0].checkpoint).toBe(head.checkpoint)
+  expect(messages()).toContain('Revised')
+  expect(messages()).not.toContain('message 17')
+})
+
 it('continues a located chat towards newer messages while pinning the bottom and retaining the earlier page', async () => {
   const {log,scroll} = laidOutLog()
   const pending = deferred<UserContextResultMap['context.history']>()
@@ -963,7 +1042,8 @@ it('shows only available text, preserving link targets and metadata-only Hook re
 })
 
 it('locates a newly read match even when a legacy Host paginates by change time', async () => {
-  history.mockRejectedValueOnce(Object.assign(Error('Unsupported order'), { code: 'INVALID_CONTROL_REQUEST' }))
+  history.mockRejectedValueOnce(Object.assign(Error('Unsupported checkpoint'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockRejectedValueOnce(Object.assign(Error('Unsupported order'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockResolvedValueOnce({ source, events: [row('old-hit', 10, { at: 1000 })], next: 10 })
     .mockResolvedValueOnce({ source, events: [row('new-hit', 5, { at: 2000 })], next: null })
   await dom.render(<MessageTimeline item={item} collected={false} />)
@@ -1106,7 +1186,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(history).toHaveBeenCalledTimes(1)
   await dom.click('.hi-quote')
   expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich, referencesOf: 9,
-    ...(rich === 'structured' && { reactions: true, presentation: 'expanded' }) }])
+    ...(rich === 'structured' && { reactions: true, presentation: 'identified' }) }])
   expect(thread()?.querySelector('[aria-label="View profile · Casey"]')).not.toBeNull()
   expect(thread()?.querySelector('[data-message-id="picture"]')?.textContent).toContain('Original draft')
   expect(thread()?.querySelector('.hi-resource')?.textContent).toContain('draft.png')
@@ -1121,7 +1201,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(thread()?.querySelector('img')?.getAttribute('src')).toBe('blob:sketch')
   await dom.click('.hi-log .hi-earlier')
   expect(history.mock.calls.at(-1)?.[0]).toEqual({ source, recent: true, order: 'sent', bodies: true,
-    rich, ...(rich === 'structured' && { reactions: true, presentation: 'expanded' }), limit: 20, after: 8, beforeAt: 8000 })
+    rich, ...(rich === 'structured' && { reactions: true, presentation: 'identified' }), limit: 20, after: 8, beforeAt: 8000 })
   expect(history).toHaveBeenCalledTimes(3)
   expect(messages()).toEqual(['message gap', 'message nearby', 'message reply'])
   await dom.click('[aria-label="Back to messages"]')
@@ -2085,13 +2165,16 @@ it.each(['CONTROL_PROTOCOL_ERROR', 'UNKNOWN_READ_FAILURE'])('retains verified re
 it('keeps the same anchor on a previous Host and stops offering unsupported newer pages', async () => {
   const anchor = {id:'25',sequence:25}
   const earlier = {source,events:[row('25',25)],next:25}
-  history.mockRejectedValueOnce(Object.assign(Error('Unsupported field'), {code:'INVALID_CONTROL_REQUEST'}))
-    .mockResolvedValue(earlier)
+  history.mockImplementation(async input => {
+    if (input.checkpoint || input.newer) throw Object.assign(Error('Unsupported field'), {code:'INVALID_CONTROL_REQUEST'})
+    return earlier
+  })
   const render = (liveKey:number) => dom.render(<LocatedMessages anchor={anchor} item={item}
     collected={false} back={vi.fn()} liveKey={liveKey}/>)
   await render(0)
   await render(1)
-  expect(history.mock.calls.map(([{anchor,newer}])=>[anchor,newer])).toEqual([[25,true],[25,undefined],[25,undefined]])
+  expect(history.mock.calls.map(([{anchor,newer,checkpoint}])=>[anchor,newer,checkpoint])).toEqual([
+    [25,true,true],[25,true,undefined],[25,undefined,undefined],[25,undefined,undefined]])
   expect(messages()).toEqual(['message 25'])
   expect(dom.container.querySelector('.hi-newer')).toBeNull()
   expect(dom.container.querySelector('.hi-earlier')).not.toBeNull()
@@ -2100,6 +2183,7 @@ it('keeps the same anchor on a previous Host and stops offering unsupported newe
 it('lets the same result open after a rejected location and a temporary check failure', async () => {
   const page = { source, events: [row('original', 9)], next: null }
   history.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Object.assign(Error('Unsupported checkpoint'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockRejectedValueOnce(Object.assign(Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockRejectedValueOnce(Object.assign(Error('Unsupported location'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockRejectedValueOnce(Error('Check interrupted')).mockResolvedValue(page)
@@ -2112,7 +2196,7 @@ it('lets the same result open after a rejected location and a temporary check fa
   await dom.click(archiveAction)
   await dom.click('.hi-archive-results .hi-show-chat')
   expect(messages('.hi-context-reader')).toEqual(['message original'])
-  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9, undefined, undefined, 9])
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9, 9, undefined, undefined, 9])
 })
 
 it('lands on the requested thread preview once and leaves a later reader scroll alone', async () => {

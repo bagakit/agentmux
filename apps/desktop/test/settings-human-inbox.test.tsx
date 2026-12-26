@@ -100,7 +100,7 @@ it('reads only the displayed account, fetches a bounded page on demand and shows
   expect(calls).toEqual(['context.sources'])
   expect(rail()[0]?.textContent).toContain(first.accountId)
   await act(async () => rail()[0]!.click())
-  expect(history).toHaveBeenCalledWith({ source: first, recent: true, order: 'sent', bodies: true, limit: 20 })
+  expect(history).toHaveBeenCalledWith({ source: first, recent: true, order: 'sent', bodies: true, checkpoint:true, limit: 20 })
   expect(log()).toContain('Outcome unknown')
   expect(log()).toContain('Batch #91 recorded ' + new Date(receipt.at).toLocaleString())
   await click('Show full message')
@@ -169,7 +169,7 @@ it('keeps a slow collection local to its source and reopens the newest page afte
   expect(log()).not.toContain('8 received')
   await click('Collect now')
   expect(collect).toHaveBeenLastCalledWith({ source: second, expectedRevision: 'r2' })
-  expect(history).toHaveBeenLastCalledWith({ source: second, recent: true, order: 'sent', bodies: true, limit: 20 })
+  expect(history).toHaveBeenLastCalledWith({ source: second, recent: true, order: 'sent', bodies: true, checkpoint:true, limit: 20 })
   expect(log()).toContain('4 received')
 })
 
@@ -398,7 +398,7 @@ it('keeps the full source available for ambiguous short names and shows only the
   expect(rail()[1]?.title).toContain(two.accountId)
   expect(rail()[0]?.getAttribute('aria-label')).not.toEqual(rail()[1]?.getAttribute('aria-label'))
   await act(async () => rail()[1]!.click())
-  expect(history).toHaveBeenLastCalledWith({ source: two, recent: true, order: 'sent', bodies: true, limit: 20 })
+  expect(history).toHaveBeenLastCalledWith({ source: two, recent: true, order: 'sent', bodies: true, checkpoint:true, limit: 20 })
   expect(log()).not.toContain(two.channelId)
   expect(dom.container.querySelector('.hi-scope')?.textContent).toContain(two.accountId)
   expect(rail()[0]?.textContent).toContain(one.accountId)
@@ -537,6 +537,7 @@ it('negotiates rich and sent fields on the first directory read and does not swi
     return { sources, next:null }
   })
   history.mockRejectedValueOnce(unsupported)
+    .mockRejectedValueOnce(unsupported)
     .mockResolvedValueOnce({ source: first, next: 14, events: [{ ...latest, truncated: true }] })
     .mockRejectedValueOnce(unsupported)
   await dom.render(<HumanInbox />)
@@ -556,7 +557,8 @@ it('negotiates rich and sent fields on the first directory read and does not swi
   expect(log()).toContain('Original body')
   await click('Load earlier changes')
   expect(history).toHaveBeenLastCalledWith({ source: first, recent: true, limit: 20, after: 14 })
-  expect(history).toHaveBeenCalledTimes(3)
+  expect(history.mock.calls.map(([query])=>[query.checkpoint,query.order])).toEqual([
+    [true,'sent'],[undefined,'sent'],[undefined,undefined],[undefined,undefined]])
   expect(log()).toContain('Unsupported read')
   expect(log()).toContain('Original body')
 })
@@ -867,11 +869,11 @@ it.each([
   expect(directory.mock.calls.map(([query]) => query.rich)).toEqual([...attempts,rich])
   expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich, ...(attempts.length === 1 && { includeCapabilities:true }) })
   await act(async () => rail()[0]!.click())
-  expect(history).toHaveBeenCalledExactlyOnceWith({ source: first, recent: true, order: 'sent', bodies: true, limit: 20, rich,
-    ...(rich === 'structured' && { reactions: true, presentation: true }) })
+  expect(history).toHaveBeenCalledExactlyOnceWith({ source: first, recent: true, order: 'sent', bodies: true, limit: 20, rich, checkpoint:true,
+    ...(rich === 'structured' && { reactions: true, presentation: 'identified' }) })
   await click('Show full message')
   expect(api.userContext.call).toHaveBeenCalledWith('context.item', { source: first, sequence: latest.sequence, rich,
-    ...(rich === 'structured' && { presentation: true }) })
+    ...(rich === 'structured' && { presentation: 'identified' }) })
   expect(log()).toContain('Original body')
 })
 
@@ -882,7 +884,7 @@ it('reads a styled source without assuming reference support from the initial st
   expect(directory).toHaveBeenCalledExactlyOnceWith({ previews:true, order:'sent', rich:'structured', includeCapabilities:true })
   await act(async () => rail()[0]!.click())
   await dom.click('.hi-quote')
-  expect(history).toHaveBeenCalledExactlyOnceWith({ source:first, recent:true, bodies:true, order:'sent', limit:20, rich:'styled' })
+  expect(history).toHaveBeenCalledExactlyOnceWith({ source:first, recent:true, bodies:true, order:'sent', checkpoint:true, limit:20, rich:'styled' })
   expect(dom.container.querySelector('.hi-thread')?.textContent).toContain(latest.text)
 })
 
@@ -1069,7 +1071,7 @@ it('refreshes late author photos and confirmed mentions on the open source even 
     await tick()
     expect(history).toHaveBeenCalledTimes(2)
     expect(history).toHaveBeenLastCalledWith({ source, recent: true, order: 'sent', bodies: true, limit: 20,
-      rich: 'structured', reactions: true, presentation: true })
+      rich: 'structured', reactions: true, presentation: 'identified' })
     expect(body().textContent).toBe('请 @林晓 查收')
     expect(body().querySelector('[data-part-role="mention"]')?.textContent).toBe('@林晓')
     expect(dom.container.querySelector('.hi-sender-avatar img')?.getAttribute('src')).toBe(avatarDataUrl)
