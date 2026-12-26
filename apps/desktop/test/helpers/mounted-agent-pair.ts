@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { MountedTerminalOwner } from '../../../../packages/core/src/mounted-terminal.js'
 import { afterEach, expect, vi } from 'vitest'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams } from '../../../../packages/core/src/public-rpc.js'
 import { AgentMuxControlServer } from '../../../../packages/core/src/public-rpc-server.js'
@@ -55,6 +56,7 @@ const socket = (path: string) => ({ transport: 'unix' as const, path })
 export async function mountedAgentPair(cleanup: Cleanup, a: Owner, b: Peer,
   spatial: AgentMuxSpatialStateStore, mount: { workspaceId: string; reference: { runtimeId: string; spaceId: string }; zoneId: string },
   hooks: {
+    terminalRequests?: boolean
     before?(method: AgentMuxRpcMethod, params: AgentMuxRpcParams<AgentMuxRpcMethod>, hostId: string): Promise<void> | void
     after?(method: AgentMuxRpcMethod, params: AgentMuxRpcParams<AgentMuxRpcMethod>): void
   }) {
@@ -104,6 +106,9 @@ export async function mountedAgentPair(cleanup: Cleanup, a: Owner, b: Peer,
   cleanup.push(() => hosted.dispose())
   const desktop = new AgentMuxControlServer({ socketPath: desktopPath,
     coreClients: () => [{ hostId: 'local', client: hosted }], messageProjection: port,
+    ...(hooks.terminalRequests ? { mountedTerminal: new MountedTerminalOwner(join(a.root, 'terminal-requests'),
+      (plan, signal) => runtime.openReviewedProjectTerminal(plan, signal),
+      (plan, signal) => runtime.inspectReviewedProjectTerminal(plan, signal)) } : {}),
     callOriginalCore: (hostId, method, params, context) => {
       expect(hostId).toBe('local')
       if (!context.caller) throw Error('Missing managed caller at the local Core')
@@ -122,5 +127,5 @@ export async function mountedAgentPair(cleanup: Cleanup, a: Owner, b: Peer,
     ...(implicitDesktop ? [] : ['--endpoint', 'unix://' + host.path]), 'agent', ...args],
     objectCliEnvironment(a.root, { AGENTMUX_AGENT_SESSION_ID: a.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: a.capability, NODE_NO_WARNINGS: '1' }))
   calls.length = 0
-  return { cli, remote, local, calls, reads, tab, region, projection, snapshot }
+  return { cli, remote, local, calls, reads, tab, region, projection, snapshot, port, desktop, host }
 }
