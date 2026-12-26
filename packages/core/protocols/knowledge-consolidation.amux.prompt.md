@@ -42,7 +42,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ~~~text
 After rework, repeated friction or a verified win, check what a successor would do from the original. If the next decision would change, update the authorized method and its short index once. Give the missed check, when it applies and when to skip it. Link the version, first delivery, correction or rollback and verified outcome. Skip routine logs and lessons already clear in the work.
 
-Keep the condition that changes the decision and its exceptions. Preserve source, date, scope and evidence links. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
+Make the note stand alone. Keep the condition that changes the decision, scope, effective date, exceptions, open questions and dated source link. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
 ~~~
 
 ## extract
