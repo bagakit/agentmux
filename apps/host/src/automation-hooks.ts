@@ -22,8 +22,28 @@ export class AutomationHooks implements AutomationHookPort {
   }
 
   async call<M extends AutomationHookMethod>(method: M, raw: AutomationHookParamsMap[M], caller: UserContextCaller): Promise<AutomationHookResultMap[M]> {
-    const params = structuredClone(parseAutomationHookParams(method, raw))
+    const parsed = structuredClone(parseAutomationHookParams(method, raw))
     await caller.assertCurrent()
+    if (method==='automation.matters') {
+      if (caller.agent) return denied()
+      const query=parsed as AutomationHookParamsMap['automation.matters']
+      return this.role.withHookRole(query.target,caller,mote=>
+        (this.context.exists ? this.context.hooks.matters(query,mote) : {items:[],next:null}) as AutomationHookResultMap[M])
+    }
+    if (method==='automation.matter') {
+      const input=parsed as AutomationHookParamsMap['automation.matter']
+      if (!this.context.exists || input.change && (input.change.action==='propose')!==!!caller.agent) return denied()
+      const confirm=caller.agent ? async(mote:string)=>{
+        const receipt=this.context.hooks.execution(input,mote,'main')
+        if (receipt.status==='unknown') {
+          if (!this.runner) return denied()
+          await this.runner.verifyExecution(receipt,'main',caller.signal)
+        }
+      } : undefined
+      return this.role.withHookRole(input.target,caller,mote=>
+        this.context.hooks.matter(input,mote,caller.agent) as AutomationHookResultMap[M],confirm)
+    }
+    const params=parsed as AutomationHookParamsMap[Exclude<AutomationHookMethod,'automation.matters'|'automation.matter'>]
     if ('accountId' in params) {
       const runner=this.runner
       if (caller.agent || !runner) return denied()

@@ -445,7 +445,7 @@ export class HookRunner {
           const triage = rules.triage(batch,rule)
           const request = {target:sub.target,subscriptionId:sub.subscriptionId,enabled:true,followUp:{receiptId:id,action:'stop'}}
           const instructions = triage ? '\n'+renderAmuxProtocol('schedule-input','mote-event-triage',{
-            following:String(triage.following || 'none'),observingUntil:String(triage.observingUntil || 'none'),request:JSON.stringify(request)}) : ''
+            matter:JSON.stringify(receipt),following:String(triage.following || 'none'),observingUntil:String(triage.observingUntil || 'none'),request:JSON.stringify(request)}) : ''
           const prompt = [rule.prompt,triage?.prompt,note+guide+instructions].filter(Boolean).join('\n\n')
           const result = await dispatch(work,prompt,{scheduleId,occurrenceAt,operationId,
             ...(batch.inputEpoch != null && { inputEpoch:batch.inputEpoch }),

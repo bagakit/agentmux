@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
+import { accessMatter, listMatters } from './automation-matters.js'
 import { denied, type ContextPageRunner, type HookSubscription } from './context/store.js'
 import { AgentMuxError, sameAutomationHookContext, type UserContextCaller, type UserContextResultMap } from '@agentmux/core'
 import { canTriage } from './automation-triage.js'
@@ -62,7 +63,7 @@ const schema = `
 
 export class AutomationJournal {
   constructor(private readonly db: DatabaseSync,
-    private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
+    private readonly transaction: <T>(work: (db: DatabaseSync) => T, mode?:'read'|'write') => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
       { subscription: ContextSubscription; through: number },
     private readonly changes: ContextChanges,
@@ -74,6 +75,20 @@ export class AutomationJournal {
   execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>|'main') {
     if (!this.rules) denied()
     return matchReceipt(this.db,input,scopeKey(input.target,mote),agent,'verify')
+  }
+
+  matters(input:AutomationHookParamsMap['automation.matters'],mote:string) {
+    return this.transaction(db=>listMatters(db,scopeKey(input.target,mote),input),'read')
+  }
+
+  matter(input:AutomationHookParamsMap['automation.matter'],mote:string,agent:UserContextCaller['agent']) {
+    const item=this.transaction(db=>accessMatter(db,scopeKey(input.target,mote),input,agent,(subscription,event)=>{
+      const sub=this.position(input.target,mote,subscription).subscription
+      const retention=db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(sourceKey(sub.source))?.retention
+      return !!sub.receiving && canTriage(sub,String(retention ?? 'full'),event)
+    }),input.change ? 'write' : 'read')
+    if (input.change) this.changes.grant('activity',item.subscriptionId)
+    return item
   }
 
   matches(input:MatchRequest, mote:string, agent:UserContextCaller['agent']|'main',
@@ -157,10 +172,13 @@ export class AutomationJournal {
     return this.rules?.delivery(sub.subscriptionId,receiving)
   }
 
-  private limits({source,scope,receiving}:HookSubscription) {
-    const row = this.db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(sourceKey(source))
-    return {receiving:receiving !== false,read:scope?.read ?? 'full', archive:!!scope?.range,
-      retention:row?.retention === 'metadata' ? 'metadata' as const : 'full' as const}
+  private presentation({source,scope,receiving}:HookSubscription) {
+    const row = this.db.prepare('SELECT retention,display_name FROM personal_sources WHERE source=?').get(sourceKey(source))
+    return {
+      ...(typeof row?.display_name==='string' && {displayName:row.display_name}),
+      context:{receiving:receiving !== false,read:scope?.read ?? 'full', archive:!!scope?.range,
+        retention:row?.retention === 'metadata' ? 'metadata' as const : 'full' as const}
+    }
   }
 
   list(subscriptions: HookSubscription[], supported: (adapter:string) => boolean = () => false, agent=false) {
@@ -171,7 +189,7 @@ export class AutomationJournal {
       const executable = !scope?.range && supported(source.adapterId)
       const details = agent && !subscription.receiving ? {} :
         rules?.describe(subscriptionId,executable,agent) ?? (!agent && executable ? {executable,delegated:false,rules:[]} : {})
-      return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details, ...(!agent && {context:this.limits(subscription)}) }
+      return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details, ...(!agent && this.presentation(subscription)) }
     })
   }
 
@@ -188,7 +206,8 @@ export class AutomationJournal {
     const saved = this.transaction(db => {
       const { subscription, through } = this.position(target, mote, subscriptionId)
       if (agent && (!subscription.receiving || params.expectedContext)) denied()
-      const context = agent ? undefined : this.limits(subscription)
+      const presentation = agent ? undefined : this.presentation(subscription)
+      const context = presentation?.context
       if (params.expectedContext && !sameAutomationHookContext(params.expectedContext, context))
         throw new AgentMuxError('Review the subscription. Its receiving or access settings changed.', 'INVALID_CONTROL_REQUEST')
       const executable = canExecute(subscription)
@@ -209,7 +228,7 @@ export class AutomationJournal {
         } else if (this.installed()) changed = !!db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId).changes
       }
       const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
-      return { subscriptionId, source: subscription.source, enabled: recording, ...(context && {context}),
+      return { subscriptionId, source: subscription.source, enabled: recording, ...presentation,
         ...this.rules?.describe(subscriptionId,executable,agent) ?? (!agent && executable ? {executable,delegated:false,rules:[]} : {}) }
     })
     const grant = { target, subscriptionId, source: saved.source }
