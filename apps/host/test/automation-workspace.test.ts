@@ -1091,3 +1091,22 @@ it('surfaces an unresolved first Goal input without a tick or a pause reason and
   expect(JSON.stringify(page)).not.toContain('private goal')
   expect(f.probes).toEqual([])
 })
+
+it('lists only the current local Agent’s own schedules without actions or delivery', async () => {
+  const f = await open([arrangement('mine', { agentSessionId: 'managed' }), arrangement('other')])
+  const owner = await rpcOwnerFixture(['managed'])
+  cleanup.push(owner.close)
+  const identity = { agentId: 'agent-mine', currentSessionId: 'managed', currentTarget: { hostId: 'local', agentSessionId: 'managed' } }
+  const client = Object.assign(owner.client, { readAgentIdentityForSession: async () => identity })
+  const service = new AgentMuxRpcService({
+    coreClients: () => [{ hostId: 'local', client: client as never }],
+    automation: createAutomationPort({ progress: f.progress, store: f.store, readAgentIdentity: async () => identity as never })
+  })
+  cleanup.push(async () => service.dispose())
+  const context = { ...user, caller: owner.credentials }
+  const page = await service.call('automation.list', { scope: { kind: 'agent', id: identity.agentId }, view: 'all' }, context)
+  expect(page.rows).toHaveLength(1)
+  expect(page.rows[0]).toMatchObject({ target: { kind: 'agent', id: identity.agentId }, actions: [] })
+  await expect(service.call('automation.list', all, context)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.probes).toEqual([])
+})

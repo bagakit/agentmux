@@ -87,3 +87,32 @@ describe('Task control asks the one gate with its caller, and never for stop', (
     expect(tasks.stopTaskBatch).toHaveBeenCalledOnce()
   })
 })
+
+it('runs only a typed screenshot, binding large results to the original Agent, Browser and permission', async () => {
+  const { browserScreenshotAccess } = await import('../src/main/browser-screenshot.js')
+  const { profileOf, agentAccess, check } = gate({ automation: false })
+  let enabled = true
+  const access = browserScreenshotAccess(createBrowserAutomationGate({ automation: () => enabled, profileOf, agentAccess }, 'capture'))
+  const id = 'b-open'
+  const input = { kind: 'capture', within: 'article[data-label="preview"]', pixelRatio: 2 }
+  await expect(check(id, agent)).rejects.toMatchObject({ code: 'BROWSER_AUTOMATION_DISABLED' })
+  await expect(access.prepare('b-guarded', input, agent)).rejects.toMatchObject({ code: 'BROWSER_PROFILE_AGENT_ACCESS_OFF' })
+  await expect(access.prepare(id, { ...input, code: 'return 4' }, agent)).rejects.toThrow()
+  const shot = await access.prepare(id, input, agent)
+  const reference = { kind: 'browser-result-artifact', id: 'r1', browserId: id, operationId: 'op1', workspaceId: 'w1',
+    navigationId: 'page1', format: 'json', byteLength: 90_000, maxReadBytes: 65_536, capturedAt: 2000 }
+  const report = { runOperation: { id: 'op1', browserId: id }, result: reference }
+  const { result } = await shot.deliver(report)
+  expect(result).toMatchObject({ ...reference, captureProof: expect.any(String) })
+  const read = { kind: 'capture-read', reference, proof: (result as {captureProof?: unknown}).captureProof, offset: 65536 }
+  await (await access.prepare(id, read, agent)).check()
+  await expect(access.prepare(id, read, { agentSessionId: 'other' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(access.prepare(id, { ...read, reference: { ...reference, id: 'other' } }, agent)).rejects.toThrow()
+  enabled = false
+  await expect(shot.deliver(report)).rejects.toMatchObject({ code: 'BROWSER_AUTOMATION_DISABLED' })
+  access.invalidate()
+  enabled = true
+  await expect(shot.check()).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(access.prepare(id, read, agent)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await (await access.prepare(id, input, agent)).check()
+})

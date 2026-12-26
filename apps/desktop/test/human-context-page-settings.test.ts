@@ -75,3 +75,23 @@ it('saves one page preference through the shared settings owner and reads it bac
     expect(shots).toBe(2)
   } finally { release(); await service.dispose(); await original.close() }
 })
+
+it.each(['humanContext.agentPage.capture', 'browser.agentScreenshots'])('skips redundant confirmation and preserves a concurrent revocation for %s', async key => {
+  const { owner, save } = await configOwnerFixture()
+  const write = (value: string, confirm?: (key: string) => Promise<void>) =>
+    executeSettingsControl({ ...envelope, operation: 'settings.set', key, value }, owner, undefined, confirm)
+  let confirmations = 0
+  const approve = async () => { confirmations++ }
+  expect(await write('true', approve)).toMatchObject({ entry: { key, value: true } })
+  expect(confirmations).toBe(0)
+  expect(save).not.toHaveBeenCalled()
+  await write('false')
+  await expect(write('true')).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(write('true', async () => {
+    await write('true', approve)
+    await write('false')
+  })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(confirmations).toBe(1)
+  expect(await write('true', approve)).toMatchObject({ entry: { key, value: true } })
+  expect(confirmations).toBe(2)
+})

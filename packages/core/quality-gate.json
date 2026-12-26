@@ -599,6 +599,7 @@
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "context-watch": "packages/core/test/context-watch.test.ts",
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
+    "agent-daily-access": "packages/core/test/agent-daily-access.test.ts",
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
@@ -1057,5 +1058,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "8294928c4a720eadf67e118ece0cb8ad4de74d73a1f90bd530e4b05538c77d41"
+  "revision": "0a477cbcc1a5fe41312125e8668f14e9e4ad3a20d46bcb33ad396e256840a1d3"
 }

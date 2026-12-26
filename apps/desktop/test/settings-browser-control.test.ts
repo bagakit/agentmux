@@ -37,6 +37,8 @@ vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ Br
 vi.mock('../src/main/browser-view-manager.js', () => ({ BrowserViewManager: class {
   setPresentationWindowOwner() {}
   async release() {}
+  resourceTargets() { return [] }
+  async flushProfileActivity() {}
   constructor(_window: unknown, _profiles: unknown, _ledger: unknown, options: { rememberScheme: typeof ipc.remember }) { ipc.remember = options.rememberScheme }
   dispose() {}
 } }))
@@ -95,7 +97,9 @@ describe('Browser settings share the sole typed Main owner', () => {
     expect(Object.hasOwn(f.owner.current.browser, 'agentAutomation')).toBe(false)
     await executeSettingsControl({ ...envelope, operation: 'settings.set', key: 'browser.agentAutomation', value: 'false' }, f.owner)
     expect(await f.bytes()).toBe(bytes); expect(f.runtime.prepare).not.toHaveBeenCalled(); expect(f.publish).not.toHaveBeenCalled()
-    await executeSettingsControl({ ...envelope, operation: 'settings.set', key: 'browser.agentAutomation', value: 'true' }, f.owner)
+    const confirm = vi.fn(async () => {})
+    await executeSettingsControl({ ...envelope, operation: 'settings.set', key: 'browser.agentAutomation', value: 'true' }, f.owner, undefined, confirm)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('browser.agentAutomation')
     expect(f.owner.current.browser.agentAutomation).toBe(true); expect(f.owner.current.browser.appLinkSchemes).toBeUndefined()
     const committed = await f.bytes(), count = f.publish.mock.calls.length
     await executeSettingsControl({ ...envelope, operation: 'settings.set', key: 'browser.agentAutomation', value: 'true' }, f.owner)

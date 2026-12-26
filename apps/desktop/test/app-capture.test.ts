@@ -737,3 +737,25 @@ it('refuses to scroll when a grant is withdrawn while checking the currently pre
   await expect(service.call('app.scroll', request, agent)).rejects.toMatchObject(denied)
   expect(main.scrollTop).toBe(0)
 })
+
+it('leaves the exact native input barrier attached and requires pixels from every other visible layer', async () => {
+  const { window, resolve, pixel } = await fixture()
+  const view = (id: number) => ({
+    webContents: { id, isDestroyed: () => false, capturePage: vi.fn(async () => pixel) },
+    getVisible: () => true, getBounds: () => ({ x: 0, y: 0, width: 1, height: 1 })
+  })
+  const page = view(2), shield = view(3), overlay = view(4)
+  const children = [page, shield, overlay]
+  window.contentView.children = children as never
+  const source = new AppCaptureSource({ windowForDocument: resolve }, {
+    captureWorkbenchViews: () => [{ view: page as never, browserId: 'page', navigationId: 'nav', inputShield: shield as never }]
+  }, async () => ({ status: 'shown', presentation: 'as-requested' }))
+  const actor = { kind: 'user', id: local.principal.id } as const
+  shield.webContents.capturePage.mockRejectedValue(new Error('No composited input layer'))
+  const frame = await source.capture(target, { actor, originalLocalUser: true })
+  expect(frame.layers.map(layer => layer.webContentsId)).toEqual([1, 2, 4])
+  expect(shield.webContents.capturePage).not.toHaveBeenCalled()
+  expect(window.contentView.children).toEqual([page, shield, overlay])
+  overlay.webContents.capturePage.mockRejectedValue(new Error('Unconfirmed overlay'))
+  await expect(source.capture(target, { actor, originalLocalUser: true })).rejects.toThrow('Unconfirmed overlay')
+})

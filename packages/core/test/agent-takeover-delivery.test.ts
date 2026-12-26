@@ -131,6 +131,11 @@ it('finds one original handoff from either participant by RPC and CLI without se
   expect(observe).toHaveBeenCalledOnce()
   expect(JSON.stringify(page)).not.toContain('read-via=')
   expect((await f.rpc.call(method, outbound)).records).toEqual(page.records)
+  const own = await f.rpc.call(method, outbound, { credentials: f.credentials })
+  expect(own.records).toMatchObject([{ operationId: request.operationId, handoff: 'confirmed', inputKey: confirmed.inputKey }])
+  expect(own.records[0]!.source).not.toHaveProperty('closeOperationId')
+  await expect(f.rpc.call(method, { ...outbound, subject: { ...outbound.subject, runtimeId: 'wrong' } },
+    { credentials: f.credentials })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect((await f.rpc.call(method, { ...inbound, direction: 'outgoing' })).records).toEqual([])
   expect((await f.rpc.call(method, { ...inbound, subject: { ...inbound.subject, runtimeId: 'different' } })).records).toEqual([])
   const input = join(f.root, 'lookup.json')

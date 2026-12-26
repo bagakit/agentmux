@@ -231,6 +231,16 @@ describe('ConfigStore workspace identity', () => {
     expect(onDisk.browser.agentAutomation, '补齐没落盘，下次冷启动又是 undefined').toBe(false)
   })
 
+  it.each([
+    [undefined, undefined, true], [false, undefined, false], [true, undefined, true],
+    [true, false, false], [false, true, true]
+  ] as const)('retains the original screenshot choice across reloads (scripts %s, screenshots %s)', async (agentAutomation, agentScreenshots, expected) => {
+    const { store, path } = await storeFixture()
+    await writeFile(path, JSON.stringify({ ...baseConfig, browser: { ...baseConfig.browser, agentAutomation, agentScreenshots } }))
+    expect((await store.get()).browser.agentScreenshots).toBe(expected)
+    expect(JSON.parse(await readFile(path, 'utf8')).browser.agentScreenshots).toBe(expected)
+  })
+
   it('keeps an authored Agent browser automation opt-in instead of resetting it to the default', async () => {
     // 反向那一半：上面那条只证明「缺席补成 false」。若补齐逻辑写成无条件覆盖，
     // 上面那条照样绿，而用户开过的开关每次读都被按回去。两条合起来才夹住。
@@ -991,8 +1001,8 @@ describe('ConfigStore workspace identity', () => {
       ],
       // get() back-fills the notification default for a config saved before the field existed.
       notifications: { mode: DEFAULT_NOTIFICATION_MODE_ID },
-      // 同理：授权位也是后加的字段，get() 会把它补成具体的 false 再交出去。
-      browser: { ...saved.browser, agentAutomation: false },
+      // 缺省配置补齐独立的脚本和截图选择。
+      browser: { ...saved.browser, agentAutomation: false, agentScreenshots: true },
       // 同理：prompt 库也是后加的字段。**键缺席**（这个 fixture 就是）读成默认那两条；
       // 用户显式删光留下的 `[]` 不在此列，那条由本文件「用户删光之后不被回填」单独钉。
       composerShortcuts: DEFAULT_CONFIG.composerShortcuts
@@ -1067,8 +1077,8 @@ describe('ConfigStore workspace identity', () => {
       saveBookmark: false,
       more: false
     })
-    // save() 存的是作者写的形状，get() 交出的是补齐过的形状——这里点名差的就是授权位那一个字段。
-    expect((await store.get()).browser).toEqual({ ...saved.browser, agentAutomation: false })
+    // save() 保存原字段，get() 补齐两项权限。
+    expect((await store.get()).browser).toEqual({ ...saved.browser, agentAutomation: false, agentScreenshots: true })
     expect(await readFile(path, 'utf8')).not.toContain('openExternal')
   })
 

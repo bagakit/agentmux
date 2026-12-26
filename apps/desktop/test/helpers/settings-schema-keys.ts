@@ -23,6 +23,9 @@ export async function scalarSettingsSchemaKeys(sourceFile: string | URL = new UR
     if (['appearance.conversationDetailLevel', 'appearance.conversationShowSendReceipts',
       'appearance.conversationConfirmedSendReceipt', 'appearance.conversationImageTemplate', 'focus.projects', 'focus.zonePresentations',
       'goals.freshness', 'goals.loop'].includes(prefix)) return [prefix]
+    // The durable metric retains its original name. The public scope is a single JSON setting.
+    if (prefix === 'toolkit.agentObservation.metric') return ['toolkit.agentObservation.sessionMetric']
+    if (prefix === 'toolkit.agentObservation.scope') return [prefix]
     if (prefix === 'goalsCommonActions') return [`${prefix}.collapsed`]
     if (ts.isIdentifier(expression)) {
       const definition = declarations.get(expression.text)

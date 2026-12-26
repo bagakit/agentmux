@@ -21,7 +21,7 @@ function retained(payload: unknown) {
   const reference = { kind: 'browser-result-artifact', id: 'original-result', ...target,
     workspaceId: 'original-workspace', navigationId: 'navigation-at-start',
     format: 'json', byteLength: bytes.length, maxReadBytes: 65536, capturedAt: 1 }
-  const read = vi.fn(async ({ code, browserId, operationId }: typeof target & { code: string }) => {
+  const read = vi.fn(async ({ code, browserId, operationId }: typeof target & { code: string | import('../src/browser-screenshot.js').BrowserScreenshot }) => {
     const readResult = (requested: unknown, { offset, maxBytes }: { offset: number; maxBytes: number }) => {
       expect(requested).toEqual(reference)
       expect(maxBytes).toBe(reference.maxReadBytes)
@@ -30,7 +30,7 @@ function retained(payload: unknown) {
       return { reference, encoding: 'base64', data: part.toString('base64'), offset, returnedBytes: part.length,
         totalBytes: bytes.length, nextOffset: next === bytes.length ? null : next }
     }
-    const result = await runInNewContext('(async () => {' + code + '})()', { readResult })
+    const result = typeof code === 'object' && code.kind === 'capture-read' ? readResult(code.reference, {offset:code.offset,maxBytes:65536}) : await runInNewContext('(async () => {' + code + '})()', { readResult })
     return { outcome: report.outcome, runOperation: { id: operationId, browserId }, result }
   })
   return { original: { ...report, result: reference }, read }
@@ -41,7 +41,7 @@ it('routes capture flags through the original Browser program and retains an exp
     '--within', '#report > section', '--pixel-ratio', '2', '--output', 'report.png'])
   expect(invocation.command.method).toBe('browser.run')
   expect(invocation.params).toEqual({ browserId: 'original-page', operationId: 'original-operation',
-    code: 'return await captureScreenshot({"within":"#report > section","pixelRatio":2})' })
+    code: { kind: 'capture', within:'#report > section', pixelRatio:2 } })
   expect(invocation.output).toBe('report.png')
   await expect(parseAgentMuxCliInvocation(['browser', 'capture', '--browser', 'B', '--output', 'a.png', '--within', 'main', '--clip', '{}'])).rejects.toThrow('Choose one')
   await expect(parseAgentMuxCliInvocation(['browser', 'capture', '--browser', 'B', '--output', 'a.png', '--pixel-ratio', '0'])).rejects.toThrow('pixel-ratio')
@@ -77,12 +77,12 @@ it('exports a retained large screenshot through bounded reads of its original re
   const largeCapture = { ...capture, source: { ...capture.source, fixtureText: '界🙂'.repeat(20000) } }
   const { original, read } = retained(largeCapture)
   const reference = original.result
-  const resolved = await resolveBrowserCaptureReport(original, target, read)
+  const resolved = await resolveBrowserCaptureReport({ ...original, result: { ...reference, captureProof: 'test-proof' } }, target, read)
   expect(resolved).toEqual({ ...report, result: largeCapture, resultArtifact: reference })
   expect(original.result).toBe(reference)
   expect(read).toHaveBeenCalledTimes(3)
   const requests = read.mock.calls.map(([params]) => params)
-  expect(requests.every(params => params.browserId === target.browserId)).toBe(true)
+  expect(requests.every(params => params.browserId === target.browserId && typeof params.code === 'object' && params.code.kind === 'capture-read')).toBe(true)
   expect(new Set([target.operationId, ...requests.map(params => params.operationId)]).size).toBe(requests.length + 1)
   const dir = await mkdtemp(join(tmpdir(), 'amux-capture-')); directories.push(dir)
   const path = join(dir, 'large.png'); await writeBrowserCaptureFile(path, resolved)
@@ -145,7 +145,7 @@ it.each(['wrong operation', 'wrong page', 'valid PNG', 'valid HAR', 'retained HA
   const png = scenario === 'wrong page' ? { ...capture, browserId: 'other-page' } : capture
   const { original, read } = retained(har)
   const probe = new ObjectCliProbe(async ({ params }) => {
-    const request = params as typeof target & { code: string }
+    const request = params as typeof target & { code: string | import('../src/browser-screenshot.js').BrowserScreenshot }
     const result = request.operationId !== target.operationId ? (await read(request)).result
       : scenario === 'retained HAR' ? original.result : isHar ? har : png
     return {

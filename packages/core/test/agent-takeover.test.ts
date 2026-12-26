@@ -470,7 +470,12 @@ it('the authenticated recipient reads its exact incoming Takeover with the CLI a
   }, JSON.stringify(query))
   expect(read.code, read.stderr + read.stdout).toBe(0)
   expect(JSON.parse(read.stdout).result).toEqual(page)
-  for (const input of [{ ...query, direction: 'outgoing' as const }, { ...query, subject: { ...query.subject, agentSessionId: f.source.agentSessionId } },
+  expect((await recipient.call('agent.takeover.ls', { ...query, direction: 'outgoing' })).records).toEqual([])
+  const outgoing = await f.rpc.call('agent.takeover.ls', { ...query, direction: 'outgoing',
+    subject: { ...query.subject, agentSessionId: f.source.agentSessionId } }, { credentials: f.credentials })
+  expect(outgoing.coverage.audience).toBe('source')
+  expect(outgoing.records).toEqual(page.records)
+  for (const input of [{ ...query, subject: { ...query.subject, agentSessionId: f.source.agentSessionId } },
     { ...query, subject: { ...query.subject, runtimeId: 'different-runtime-with-same-session' } }]) {
     await expect(recipient.call('agent.takeover.ls', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   }
