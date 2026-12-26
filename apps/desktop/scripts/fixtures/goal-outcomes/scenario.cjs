@@ -16,13 +16,25 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       const button = detail.querySelector('[data-goal-closeout-handoff] button, [data-goal-open-report]')
       if (!button) return { text: detail.textContent.slice(0, 256) }
       const box = button.getBoundingClientRect()
-      return { overflow: detail.scrollWidth - detail.clientWidth, hit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+      const artwork = detail.querySelector('.goal-review__art')?.getBoundingClientRect()
+      const report = detail.querySelector('.goal-review--report')
+      const brief = detail.querySelector('.goals-detail__brief')
+      return { ...(report && artwork ? {
+        artVisible: artwork.left >= 0 && artwork.right <= innerWidth && artwork.width > 0,
+        reportFirst: report.getBoundingClientRect().top < brief.getBoundingClientRect().top,
+        summaries: detail.querySelectorAll('.goal-outcome__excerpt, [data-goal-result-summary]').length
+      } : {}), overflow: detail.scrollWidth - detail.clientWidth, hit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
         state: detail.querySelector('[data-recipient-state]')?.dataset.recipientState, button: button.textContent }
     })
     result.operations.push({ width, theme, mode, chinese, measurements })
     await frame(`${mode}-${width}-${theme}.png`)
     assert.equal(measurements.hit, true, JSON.stringify(measurements))
     assert.equal(measurements.overflow, 0)
+    if (mode === 'accepted' || mode === 'review') {
+      assert.equal(measurements.artVisible, true)
+      assert.equal(measurements.reportFirst, true)
+      assert.equal(measurements.summaries, 1)
+    }
     if (mode === 'handoff') {
       assert.equal(measurements.state, 'exited')
       await read(() => document.querySelector('[data-goal-open-brief]').focus())

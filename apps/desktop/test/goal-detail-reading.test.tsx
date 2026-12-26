@@ -205,6 +205,11 @@ it('distinguishes previous delivery, owner and actual reviewer before sending an
   expect(intro.textContent).toContain('Earlier copy at drafts/guide.md')
   expect(intro.querySelector('[data-goal-open-report], .goals-evidence__open')).toBeNull()
   expect(intro.querySelectorAll('.primary-button')).toHaveLength(1)
+  const separateTask = dom.container.querySelector('[data-goal-finite-start]')?.closest('details')
+  expect(separateTask?.open).toBe(false)
+  await act(async () => separateTask!.querySelector('summary')!.click())
+  expect(separateTask?.open).toBe(true)
+  expect(request).not.toHaveBeenCalled()
   expect(dom.container.querySelector('[data-goal-grounding]')?.closest('details:not([open])')).toBeTruthy()
   expect(dom.container.querySelector<HTMLDetailsElement>('.goal-plan-disclosure')?.open).toBe(false)
   expect(inspect).toHaveBeenCalledExactlyOnceWith('local', 'reviewer')
@@ -242,7 +247,10 @@ it('keeps one check in flight after double click and preserves an uncertain oper
   expect(request).toHaveBeenCalledTimes(1)
   await act(async () => useAppStore.setState({ demands: { [goal.id]: { ...goal, closeoutHandoff: { ...goal.closeoutHandoff!, delivery: 'confirmed' } } } }))
   expect(primary()).toBeNull()
-  expect(dom.container.querySelector('[data-goal-closeout-handoff="confirmed"]')?.textContent).toContain('Open conversation')
+  const handoff = dom.container.querySelector('[data-goal-closeout-handoff="confirmed"]')!
+  expect(handoff.textContent).toContain('Open conversation')
+  expect(handoff.textContent).toContain('No need to resend')
+  expect(dom.container.querySelector('.goal-separate-check summary')?.textContent).toContain('Other request')
   expect(request).toHaveBeenCalledTimes(1)
 })
 
@@ -263,8 +271,13 @@ it('never offers a previous report as current and opens exact evidence for the c
   expect(outcome().textContent).toContain('Previous report')
   expect(outcome().querySelector('.goals-evidence__open')).toBeNull()
   const current = { ...report, alignmentRevision: 2, submissionId: 'current', acceptedAt: null, summary: 'Current guide' }
-  await act(async () => useAppStore.setState({ demands: { [goal.id]: { ...goal, grounding: current, acceptedResults: [report] } } }))
-  expect(outcome().textContent).toContain('Current report · Not accepted')
+  await act(async () => useAppStore.setState({ demands: { [goal.id]: { ...goal, status: 'in_review', grounding: current, acceptedResults: [report] } } }))
+  const original = dom.container.querySelector<HTMLElement>('[data-goal-grounding-submission="current"]')!
+  expect(original.querySelector('.goal-review__status')?.textContent).toMatch(/Ready for your review|Not accepted/)
+  expect(dom.container.querySelectorAll('[data-goal-result-summary]')).toHaveLength(1)
+  expect(dom.container.textContent?.split('Current guide')).toHaveLength(2)
+  expect(original.contains(outcome().querySelector('[data-goal-open-report]'))).toBe(true)
+  expect(original.compareDocumentPosition(dom.container.querySelector('.goals-detail__brief')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
   await dom.click('.goal-outcome .goals-evidence__open')
   expect(open).toHaveBeenCalledExactlyOnceWith(current.checks[0]!.evidence[0])
@@ -272,4 +285,11 @@ it('never offers a previous report as current and opens exact evidence for the c
   expect(dom.container.querySelector('[data-goal-grounding-submission="current"] .goal-review__disclosure[open]')).toBeTruthy()
   await dom.click('.goal-outcome details summary')
   await vi.waitFor(() => expect(outcome().textContent).toContain('Original draft'))
+  await act(async () => useAppStore.setState({ demands: { [goal.id]: {
+    ...goal, status: 'done', grounding: { ...current, acceptedAt: 3 }, acceptedResults: [report]
+  } } }))
+  expect(dom.container.querySelector('[data-goal-result-state="accepted"]')).toBe(original)
+  expect(dom.container.textContent?.split('Current guide')).toHaveLength(2)
+  expect(original.querySelector('.goal-review__disclosure[open]')).toBeTruthy()
+  expect(original.querySelector('[data-goal-finish]')).toBeNull()
 })
