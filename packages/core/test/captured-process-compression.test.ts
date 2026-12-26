@@ -146,6 +146,146 @@ it('reads a page of short live calls without parsing absent headers or compiling
   }
 })
 
+function framedStart(index: number, bytes: number) {
+  const start = hook(index, 'start')
+  const item = { ...start.item, toolInput: '状态'.repeat(200) }
+  item.toolInput += 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(item)))
+  return { ...start, item }
+}
+
+it('reuses short live frames through reads and replays without retaining transient summaries', async ({ onTestFinished, task }) => {
+  const { root, store, reader, db } = await fixture(onTestFinished)
+  const client = new AgentMuxClient({ store: reader })
+  onTestFinished(() => client.dispose())
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  probe.target(store.path)
+  await store.applyTimelineMutation(hook(99, 'finish'))
+  const calls = Array.from({ length: 24 }, (_, index) => framedStart(index, 3072))
+  const initialBytes = await retainedFileBytes(root)
+  probe.reset()
+  for (const call of calls) await store.applyTimelineMutation(call)
+  const write = probe.stats(), retainedBytes = await retainedFileBytes(root)
+  const summaries = () => db.prepare('SELECT count(*) AS n FROM captured_process_headers WHERE sequence>1').get()!.n
+  const during = summaries()
+  expect(db.prepare('SELECT count(*) AS n FROM captured_tool_frames WHERE raw_bytes=3072').get()!.n).toBe(calls.length)
+  probe.reset()
+  expect((await client.sessionTimeline(id, { processDetails: 'deferred' })).items.slice(1))
+    .toEqual(calls.map(call => capturedConversationProcessHeader(call.item)))
+  const read = probe.stats()
+  probe.reset()
+  for (const call of calls) expect((await reader.applyTimelineMutation(call)).changed).toBe(false)
+  const replay = probe.stats(), after = summaries()
+  Object.assign(task.meta, { during, after, write, read, replay, initialBytes, retainedBytes })
+  expect.soft(during).toBe(0)
+  expect.soft(after).toBe(0)
+  expect(write.failures + read.failures + replay.failures).toBe(0)
+  expect(write.writeBytes).toBeGreaterThan(0)
+  expect.soft(write.writeBytes).toBeLessThan(calls.length * 160 * 1024)
+  expect.soft(retainedBytes - initialBytes).toBeLessThan(calls.length * 5 * 1024)
+  expect(read.readBytes).toBeGreaterThan(0)
+  expect.soft(read.readBytes).toBeLessThan(calls.length * 10 * 1024)
+  expect(read.writeBytes + replay.writeBytes).toBe(0)
+  expect(await retainedFileBytes(root)).toBe(retainedBytes)
+  for (const index of calls.keys()) await store.applyTimelineMutation(hook(index, 'finish'))
+  expect(summaries()).toBe(calls.length)
+  const page = await reader[readCapturedProcessHistory](id, { limit: calls.length }, 1)
+  expect(page.records.map(row => 'processHeader' in row && row.processHeader.item.status))
+    .toEqual(calls.map((_, i) => i % 2 ? 'complete' : 'failed').reverse())
+})
+
+it('uses original UTF-8 bytes for the live frame cutoff and preserves the frozen continuation', async ({ onTestFinished }) => {
+  const { store, reader, header, db } = await fixture(onTestFinished)
+  const over = framedStart(6, 4097), exact = framedStart(7, 4096), next = framedStart(8, 3072)
+  const first = await store.applyTimelineMutation(over)
+  const live = await store.applyTimelineMutation(exact)
+  const last = await store.applyTimelineMutation(next)
+  expect(db.prepare('SELECT raw_bytes FROM captured_tool_frames ORDER BY sequence').all().map(row => row.raw_bytes))
+    .toEqual([4097, 4096, 3072])
+  expect(header(first.position.sequence)).toBe(JSON.stringify(capturedConversationProcessHeader(over.item)))
+  const query = { afterSequence: 0, throughSequence: last.position.sequence }
+  const page = await reader[readCapturedProcessHistory](id, query, 4096)
+  expect(page.records.map(row => 'processHeader' in row && row.processHeader))
+    .toEqual([over, exact].map(call => capturedConversationProcessHeader(call.item)))
+  expect(page.more).toBe(true)
+  const remaining = await reader[readCapturedProcessHistory](id, { ...query, afterSequence: live.position.sequence }, 4096)
+  expect(remaining.records).toMatchObject([{ revision: last.position.revision, processHeader: capturedConversationProcessHeader(next.item) }])
+  expect(remaining.more).toBe(false)
+  expect(header(live.position.sequence)).toBeUndefined()
+  const unlinked = { ...capturedStorageRecords(1)[1]!, toolInput: next.item.toolInput }
+  const independent = await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: unlinked })
+  expect(header(independent.position.sequence)).toBe(JSON.stringify(capturedConversationProcessHeader(unlinked)))
+  expect(db.prepare('SELECT raw_bytes FROM captured_tool_frames WHERE sequence=?').get(independent.position.sequence)?.raw_bytes)
+    .toBeLessThan(4096)
+  expect((await reader.readCapturedHistory(id, { recordId: exact.item.id })).records[0]?.item).toEqual(exact.item)
+  await store.applyTimelineMutation(hook(7, 'finish'))
+  const retired = await reader[readCapturedProcessHistory](id, { throughSequence: live.position.sequence, recordId: exact.item.id })
+  expect(retired.records).toMatchObject([{ item: null, revision: live.position.revision }])
+  expect(retired.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))
+})
+
+it.for(['checksum', 'truncated frame', 'length'])('isolates a live frame with an unconfirmed %s and retries the original cut', async (fault, { onTestFinished }) => {
+  const { store, reader, db, header } = await fixture(onTestFinished)
+  const client = new AgentMuxClient({ store: reader })
+  onTestFinished(() => client.dispose())
+  const tool = hook(1, 'finish'), user = capturedStorageRecords(1)[0]!, live = framedStart(2, 3072)
+  await store.applyTimelineMutation(tool)
+  const { position, stream } = await store.applyTimelineMutation(live)
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: user })
+  const { sequence, revision, firstSequence } = position
+  const original = () => reader.readCapturedHistory(id, { epoch: stream.epoch, recordId: position.id, recordRevision: revision })
+  const preview = () => reader[readCapturedProcessHistory](id, { epoch: stream.epoch, throughSequence: 3 }, 4096)
+  const before = await preview()
+  const frame = db.prepare('SELECT item_json FROM captured_record_versions WHERE sequence=?').get(sequence)!.item_json as Uint8Array
+  expect(frame).toBeInstanceOf(Uint8Array)
+  expect(header(sequence)).toBeUndefined()
+  const replace = db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?')
+  function damage() {
+    if (fault === 'length') db.prepare('DELETE FROM captured_tool_frames WHERE sequence=?').run(sequence)
+    else if (fault === 'truncated frame') replace.run(frame.subarray(0, 4), sequence)
+    else {
+      const corrupt = Buffer.from(frame)
+      corrupt[0] = corrupt[0]! ^ 1
+      replace.run(corrupt, sequence)
+    }
+  }
+  function restore() {
+    if (fault !== 'length') replace.run(frame, sequence)
+    else db.prepare('INSERT INTO captured_tool_frames VALUES (?,?,?,?,?)').run(id, stream.epoch, sequence, 3072, live.item.createdAt)
+  }
+  damage()
+  if (fault !== 'length') {
+    await expect(original()).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' })
+  } else {
+    expect((await original()).records[0]?.item).toEqual(live.item)
+    const stale = { ...live.item, createdAt: live.item.createdAt - 1, updatedAt: live.item.updatedAt - 1, toolInput: 'old' }
+    expect(await reader.applyTimelineMutation({ type: 'upsert', agentSessionId: id, item: stale })).toMatchObject({ changed: false, position })
+    expect(header(sequence)).toBeUndefined()
+  }
+  const partial = await preview()
+  expect(partial.records).toMatchObject([{ item: user }, { item: null, recordId: position.id, sequence, firstSequence, revision },
+    { processHeader: capturedConversationProcessHeader(tool.item) }])
+  const gap = { code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', message: expect.stringMatching(/frame.*sequence 2.*retry/) }
+  expect(partial.stream.gaps).toEqual([gap])
+  const recent = await client.sessionTimeline(id, { processDetails: 'deferred' })
+  expect(recent.items).toEqual([capturedConversationProcessHeader(tool.item), user])
+  expect(recent.stream?.gaps).toEqual([gap])
+  expect(recent.stream?.positions.map(p => p.sequence)).toEqual([1, 3])
+  restore()
+  expect(await preview()).toEqual(before)
+  expect(header(sequence)).toBeUndefined()
+  // Missing order evidence keeps this body at the old cut after completion.
+  db.prepare('DELETE FROM captured_order_witnesses WHERE sequence=?').run(sequence)
+  const finished = await store.applyTimelineMutation(hook(2, 'finish'))
+  expect(finished.position.firstSequence).toBe(firstSequence)
+  damage()
+  expect(await preview()).toEqual(partial)
+  expect((await reader[readCapturedProcessHistory](id, { recordId: position.id })).records)
+    .toMatchObject([{ revision: finished.position.revision, processHeader: { item: { status: 'failed' } } }])
+  restore()
+  expect(await preview()).toEqual(before)
+})
+
 it('keeps live calls at their exact positions across budget misses, replays and completion', async ({ onTestFinished }) => {
   const { store, reader, header } = await fixture(onTestFinished)
   // Establish a projection table and keep an unrelated finished call available.
@@ -172,7 +312,7 @@ it('keeps live calls at their exact positions across budget misses, replays and 
   ])
 })
 
-it('continues frozen changes at the first live call that needs a fresh page without losing input coverage', async ({ onTestFinished }) => {
+it.for(['text', 'frame'])('continues frozen changes at the first live call that needs a fresh page without losing input coverage (%s)', async (storage, { onTestFinished }) => {
   const { root, store, reader } = await fixture(onTestFinished)
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'frozen-inputs'))
   onTestFinished(() => { vi.unstubAllEnvs() })
@@ -184,6 +324,7 @@ it('continues frozen changes at the first live call that needs a fresh page with
   // Two originals exceed the 4 KiB minimum. Eight exceed the 20 KiB public
   // wire budget, which also has to carry the checkpoint and continuation.
   const calls = Array.from({ length: 8 }, (_, index) => {
+    if (storage === 'frame') return framedStart(index, 3072)
     const start = hook(index, 'start'), at = 1_000_000_000_000_000 + index
     return { ...start, item: { ...start.item, id: 'live-' + index, createdAt: at, updatedAt: at, toolInput: mixedToolOutput('run', 30) } }
   })
