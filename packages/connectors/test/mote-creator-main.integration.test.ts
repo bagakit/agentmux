@@ -35,6 +35,7 @@ it('bounds creator intake through first Core submission for an active Main', asy
   const start = f.submission.mock.invocationCallOrder[0]!
   const counts = Object.fromEntries(Object.entries(probes).map(([key, spy]) =>
     [key, spy.mock.invocationCallOrder.filter(index => index < start).length]))
+  expect(counts.graph).toBe(0)
   expect(counts.executors).toBe(0)
   expect(record.input?.agentSessionId).toBe('original-main')
   expect(f.submission).toHaveBeenCalledOnce()
