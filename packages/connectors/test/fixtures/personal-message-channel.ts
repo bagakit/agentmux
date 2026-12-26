@@ -2,11 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, vi } from 'vitest'
 
-const source = { adapterId: 'feishu-cli', accountId: 'feishu:local:cli_app:ou_self', channelId: 'oc_direct' }
-
 // A private executable has complete ownership of this test's PATH. Model only
 // the CLI identity and exact requested message window, without a platform login.
-export function isolatePersonalChannel(directory: string) {
+export function isolatePersonalChannel(directory: string, appId = 'cli_app') {
+  const source = { adapterId: 'feishu-cli', accountId: 'feishu:local:' + appId + ':ou_self', channelId: 'oc_direct' }
   vi.stubEnv('PATH', directory)
   vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR', directory)
   vi.stubGlobal('fetch', vi.fn(async () => { throw Error('Unexpected network request') }))
@@ -17,7 +16,7 @@ const fs = require('node:fs')
 process.chdir(process.env.LARKSUITE_CLI_CONFIG_DIR)
 const [cmd, method, path] = process.argv.slice(2)
 const out = data => console.log(JSON.stringify({ok: true, identity: 'user', data}))
-if (cmd === 'whoami') console.log(JSON.stringify({brand: 'feishu', profile: 'local', appId: 'cli_app',
+if (cmd === 'whoami') console.log(JSON.stringify({brand: 'feishu', profile: 'local', appId: ${JSON.stringify(appId)},
   identity: 'user', identitySource: 'flag', available: true, onBehalfOf: {openId: 'ou_self'}}))
 else if (cmd !== 'api' || method !== 'GET') process.exit(1)
 else if (path === '/open-apis/authen/v1/user_info') out({open_id: 'ou_self'})

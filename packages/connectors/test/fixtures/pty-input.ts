@@ -3,6 +3,7 @@ import type { rpcOwnerFixture } from '../../../core/test/helpers/public-rpc-owne
 export async function useFixturePtyInput(h: Awaited<ReturnType<typeof rpcOwnerFixture>>) {
   // This known-started source has only the fixture's PTY port. Do not advertise a
   // native input transport whose actor/channel this journal fixture never supplies.
+  if (!('providers' in h.client)) throw new Error('Fixture needs the original AgentMuxClient')
   const provider = h.client.providers.get('claude')
   const { nativeConversationInput: _native, asyncQuestionReply: _reply, ...capabilities } = provider.catalog.capabilities
   const { prepareNativeInput: _prepare, ...terminal } = provider

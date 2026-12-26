@@ -3,6 +3,9 @@ import { defaultHttpInstance, WSClient, type HttpInstance } from '@larksuiteoapi
 import type { ConnectionConfig } from '@agentmux/core/connections'
 import type { ConnectionIngressTransport, DurableIngressHost } from '../../src/index.js'
 
+// The SDK's response interceptor exposes the HttpInstance contract at this boundary.
+export const feishuSdkHttp = defaultHttpInstance as Pick<HttpInstance, 'request'>
+
 export const feishuConfig: ConnectionConfig = { connectionId: 'feishu-connection', adapterId: 'feishu', application: { domain: 'open.feishu.cn', appId: 'cli_0123456789abcdef' }, label: 'Team bot', enabled: true, credentialRef: 'host-credential' }
 export const botOpenId = 'original-bot-open-id'
 export function feishuPayload(overrides: Record<string, unknown> = {}) {

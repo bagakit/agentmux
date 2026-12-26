@@ -312,3 +312,12 @@ it.each([
   expect(query.get('end_time')).toBe(String(syncSecond + 600))
   expect(transport).toHaveBeenCalledTimes(4)
 })
+
+it.each(['identity', 'history'])('propagates the original retry deadline from the %s read without logging the body', async step => {
+  if (step === 'history') transport.mockResolvedValueOnce(ok(identity))
+  transport.mockResolvedValueOnce(new Response('private response', { status: 429, headers: { 'Retry-After': '135' } }))
+  const failure = await collect().catch(error => error)
+  expect(failure).toMatchObject({ retryAt: Date.now() + 135_000 })
+  expect(String(failure)).not.toContain('private response')
+  expect(transport).toHaveBeenCalledTimes(step === 'history' ? 2 : 1)
+})
