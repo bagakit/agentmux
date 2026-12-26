@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -26,12 +26,32 @@ it('loads only the inventoried authority reader in the exact candidate and owner
     const digest = hash(JSON.stringify(inventory)), root = join(releases, digest)
     await rename(staged, root)
     await writeFile(join(root, 'deployment.json'), JSON.stringify({ digest, files: inventory }))
-    const read = () => spawnSync(process.execPath, ['-e', READ_UPGRADE_AUTHORITY], {
-      input: JSON.stringify({ stateDirectory, storePath, env, digest }), encoding: 'utf8', timeout: 10_000
+    const read = (directory = stateDirectory) => spawnSync(process.execPath, ['-e', READ_UPGRADE_AUTHORITY], {
+      input: JSON.stringify({ stateDirectory: directory, storePath, env, digest }), encoding: 'utf8', timeout: 10_000
     })
     const first = read()
     expect(first.status, first.stderr).toBe(0)
     expect(JSON.parse(first.stdout)).toEqual({ location: { stateDirectory, storePath }, env })
+
+    // A remapped home must resolve to the same release, while the authorization
+    // reader still receives the original storage namespace.
+    const alias = join(stateDirectory, 'mapped')
+    await symlink(stateDirectory, alias, 'dir')
+    const mapped = read(alias)
+    expect(mapped.status, mapped.stderr).toBe(0)
+    expect(JSON.parse(mapped.stdout)).toEqual({ location: { stateDirectory: alias, storePath }, env })
+
+    // Equal content outside the inventoried release must never authorize a read.
+    const outside = join(stateDirectory, 'outside.mjs')
+    await rename(join(root, reader), outside)
+    await symlink(outside, join(root, reader))
+    for (const location of [alias, stateDirectory]) {
+      const escaped = read(location)
+      expect(escaped.status).toBe(1)
+      expect(escaped.stdout).toBe('')
+    }
+    await unlink(join(root, reader))
+    await rename(outside, join(root, reader))
 
     const changed = source + '; console.log("unexpected reader executed")'
     await writeFile(join(root, reader), changed)
