@@ -153,7 +153,10 @@ export class HumanContext {
     const check = scheduled && this.store.sources.automatic(source, channel, request.expectedRevision)
     const key = (check && check.recent ? 'recent/' : '') + (personal ? access.generation : 'shared') + sourceKey(source)
     // A manual page already owns this source. A timer never adopts its window or blocks on its UI.
-    if (scheduled && this.collecting.has(key)) return
+    if (scheduled && this.collecting.has(key)) {
+      this.store.sources.delay(source, Date.now() + 5000)
+      return
+    }
     // Only a conditional request needs to verify the page before sharing a read.
     while (this.collecting.has(key)) {
       if (personal && request?.expectedRevision) this.store.sources.checkpoint(source, request)

@@ -1,4 +1,5 @@
-import type { ContextSource, HumanSource } from '@agentmux/core'
+import type { ContextSource, HumanSource, UserContextChannel } from '@agentmux/core'
+import type { ConversationActivity } from '@agentmux/connectors'
 import type { ContextStore } from '../store.js'
 import type { HumanContext } from './index.js'
 import { sourceKey } from './sources.js'
@@ -12,11 +13,43 @@ export class PersonalChecks {
   private closed = false
   private timer?: NodeJS.Timeout
   private wakeAt = Infinity
+  private immediate = false
+  private readonly pending = new Map<string, ConversationActivity>()
+  private flush: NodeJS.Immediate | undefined
   private readonly active = new Map<string, {
-    account: string; stop: AbortController; startedAt: number; retention: HumanSource['retention']
+    account: string; stop: AbortController; startedAt: number; retention: HumanSource['retention']; notified?: boolean
   }>()
 
   constructor(private readonly store: ContextStore, private readonly human: HumanContext) {}
+
+  // Keep SDK delivery independent of disk, queue pressure and user credentials. Overflow
+  // drops only an acceleration hint. The ordinary check still owns the complete cursor.
+  notify({ scope, channelId }: ConversationActivity, channel: (adapterId: string, mode: 'scheduled') => UserContextChannel) {
+    if (this.closed || !scope || !channelId || this.pending.size >= 256) return
+    this.pending.set(JSON.stringify([scope, channelId]), { scope, channelId })
+    this.flush ??= setImmediate(() => {
+      this.flush = undefined
+      try {
+        if (this.closed || !this.store.exists) return
+        for (const hint of this.pending.values()) {
+          for (const { source, key } of this.store.sources.activityTargets(hint.channelId)) {
+            try {
+              const mounted = channel(source.adapterId, 'scheduled')
+              if (mounted.activityScope?.(source.accountId) !== hint.scope) continue
+              const reading = this.active.get(key)
+              if (reading) reading.notified = true
+              else this.advance(key)
+            } catch { /* An unavailable mount must not mask a different original. */ }
+          }
+        }
+      } catch { /* A storage interruption leaves every existing timer and cursor intact. */ }
+      finally { this.pending.clear() }
+    }).unref()
+  }
+
+  private advance(key: string) {
+    if (this.store.sources.progress.request(key, Date.now() + pageDelay) || this.wakeAt < Date.now()) this.wake()
+  }
 
   statuses(rows: HumanSource[]) {
     const keys = rows.filter(row => row.enabled && row.continuous).map(row => sourceKey(row.source))
@@ -34,20 +67,27 @@ export class PersonalChecks {
   }
 
   wake(ms = pageDelay) {
-    const at = Date.now() + ms
+    const now = Date.now()
+    const at = now + ms
     // A burst of source saves must not keep postponing an earlier check.
-    if (this.closed || at >= this.wakeAt) return
+    if (this.closed || this.immediate || at >= this.wakeAt && this.wakeAt >= now) return
+    // A timer can still have time left after the system wakes. Run the overdue
+    // check on the next turn without letting a burst postpone it again.
+    this.immediate = this.wakeAt < now
     clearTimeout(this.timer)
-    this.wakeAt = at
+    this.wakeAt = this.immediate ? now : at
     this.timer = setTimeout(() => {
+      this.immediate = false
       this.wakeAt = Infinity
       try { this.tick() } catch { this.retry() }
-    }, ms)
+    }, this.immediate ? 0 : ms)
     this.timer.unref()
   }
 
   close() {
     this.closed = true
+    clearImmediate(this.flush)
+    this.pending.clear()
     clearTimeout(this.timer)
     for (const task of this.active.values()) task.stop.abort()
   }
@@ -61,7 +101,7 @@ export class PersonalChecks {
   private schedule() {
     if (this.closed || this.active.size >= concurrency) return
     try {
-      const next = this.store.sources.nextCheck()
+      const next = this.store.sources.nextCheck([...this.active.keys()])
       if (next !== undefined) this.wake(Math.min(interval, Math.max(pageDelay, next - Date.now())))
     } catch { this.retry() }
   }
@@ -85,10 +125,13 @@ export class PersonalChecks {
     const sources = this.store.sources
     for (const source of this.ready()) {
       const key = sourceKey(source)
-      // Persist a retry time even if the Host exits before the page receipt.
-      sources.delay(source, Date.now() + interval)
-      const observed = sources.info(source)
-      if (!observed.continuous || !observed.enabled) continue
+      // A running check is local to this Host. Leave its committed due
+      // untouched so an interrupted page is ready on the next cold start.
+      const observed = sources.find(source)
+      if (!observed?.continuous || !observed.enabled) {
+        sources.delay(source, Date.now() + interval)
+        continue
+      }
       const stop = new AbortController()
       this.active.set(key, { account: accountKey(source), stop, startedAt: Date.now(), retention: observed.retention })
       // The status is queryable immediately. Only announce ongoing work if
@@ -102,7 +145,11 @@ export class PersonalChecks {
       void this.check(observed, stop.signal).catch(() => this.retry()).finally(() => {
         stop.signal.removeEventListener('abort',clear)
         clear()
+        const notified = this.active.get(key)?.notified
         this.active.delete(key)
+        if (notified && !this.closed && !stop.signal.aborted) {
+          try { this.advance(key) } catch { /* Resume the regular check below. */ }
+        }
         if (!this.closed) this.store.changes.publish({ kind: 'collection', source })
         // A slow sibling must not hold a ready continuation or the next due source.
         this.schedule()
@@ -125,6 +172,7 @@ export class PersonalChecks {
       // A changed policy, manual check or backfill owns its own receipt. Report only our unchanged page.
       const sources = this.store.sources
       if (sources.info(source).revision === revision) {
+        sources.delay(source, Date.now() + interval)
         const { cursor, replay } = sources.checkpoint(source)
         const issue = 'Scheduled check unavailable. Check the account and source settings.'
         if (!replay) sources.commit(source, cursor, undefined, issue)

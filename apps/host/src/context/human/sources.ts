@@ -7,6 +7,9 @@ import { isConversationName } from '@agentmux/core/context-discovery'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap, type UserContextChannel } from '@agentmux/core'
 
+// A malformed legacy key cannot block creation or use of the optional wake-up index.
+const channelKey = "CASE WHEN json_valid(source) THEN json_extract(source,'$.channelId') END"
+
 /** Same canonical channel, different collection authority. A replay never advances the live cursor. */
 export const personalSchema = `
   CREATE TABLE IF NOT EXISTS personal_sources (
@@ -23,6 +26,7 @@ export const personalSchema = `
   CREATE TABLE IF NOT EXISTS personal_checks (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
+  CREATE INDEX IF NOT EXISTS by_check_channel ON personal_checks(${channelKey});
   ${progressSchema}
 `
 
@@ -190,8 +194,12 @@ export class PersonalSources {
           requires_confirmation=0`).run(key,Number(enabled),retention,input.displayName ?? null,initialCursor ?? null)
       if (input.displayName) db.prepare('UPDATE personal_conversation_profiles SET name=NULL WHERE source=? AND name IS NOT NULL').run(key)
       if (input.continuous!==undefined || !enabled) {
+        const now = Date.now()
+        this.progress.expire(now)
         const changed = enabled && input.continuous
-          ? db.prepare('INSERT OR IGNORE INTO personal_checks VALUES (?,0)').run(key)
+          ? db.prepare(`INSERT OR IGNORE INTO personal_checks VALUES (?,COALESCE((
+              SELECT retry_at FROM personal_check_backoff WHERE source=? AND retry_at>?
+            ),0))`).run(key,key,now)
           : db.prepare('DELETE FROM personal_checks WHERE source=?').run(key)
         if (changed.changes) db.prepare('UPDATE personal_sources SET generation=generation+1 WHERE source=?').run(key)
       }
@@ -201,8 +209,24 @@ export class PersonalSources {
     return saved
   }
 
-  nextCheck() {
-    return this.db.prepare('SELECT due FROM personal_checks ORDER BY due LIMIT 1').get()?.due as number|undefined
+  nextCheck(active: string[]) {
+    // At most four running sources can precede the first eligible entry.
+    if (!active.length) return this.db.prepare('SELECT due FROM personal_checks ORDER BY due LIMIT 1').get()?.due as number|undefined
+    return this.db.prepare(`SELECT due FROM personal_checks
+      WHERE source NOT IN (SELECT value FROM json_each(?)) ORDER BY due LIMIT 1`)
+      .get(JSON.stringify(active))?.due as number|undefined
+  }
+
+  /** A channel alone carries no authority. Resolve the exact account namespace before waking. */
+  activityTargets(channelId: string) {
+    return this.db.prepare(`SELECT source FROM personal_checks WHERE ${channelKey}=?`).all(channelId)
+      .flatMap(({ source: key }) => {
+        try {
+          const source = parseContextSource(JSON.parse(String(key)))
+          if (source.channelId === channelId && sourceKey(source) === key) return [{ source, key }]
+        } catch { /* Keep unconfirmed rows for the normal queue. */ }
+        return []
+      })
   }
 
   due(now:number, limit:number) {
@@ -218,7 +242,7 @@ export class PersonalSources {
   }
 
   delay(source:ContextSource, when:number) {
-    this.db.prepare('UPDATE personal_checks SET due=? WHERE source=?').run(when,sourceKey(source))
+    this.db.prepare('UPDATE personal_checks SET due=MAX(due,?) WHERE source=?').run(when,sourceKey(source))
   }
 
   private row(source: ContextSource, expected?: Pick<UserContextParamsMap['context.source'], 'expectedPolicy' | 'expectedRevision'>) {
@@ -309,10 +333,12 @@ export class PersonalSources {
     if (cursor !== prior) sourceConflict()
     if (!page) {
       // A rate-limited manual page and its automatic check share this source.
-      if (retryAt) this.db.prepare('UPDATE personal_checks SET due=MAX(due,?) WHERE source=?').run(retryAt,key)
       const message = issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.'
-      if (this.db.prepare('UPDATE personal_sources SET issue=? WHERE source=? AND issue IS NOT ?').run(message,key,message).changes)
-        this.changes.publish({ kind: 'collection', source })
+      const changed = this.transaction(db => {
+        if (retryAt) this.progress.defer(key, retryAt)
+        return db.prepare('UPDATE personal_sources SET issue=? WHERE source=? AND issue IS NOT ?').run(message,key,message).changes
+      })
+      if (changed) this.changes.publish({ kind: 'collection', source })
     } else {
       const columns = replay ? 'replay_cursor=?' : 'cursor=?,range_start=NULL,range_end=NULL'
       this.db.prepare(`UPDATE personal_sources SET ${columns},collected=?,more=?,issue=NULL WHERE source=?`)

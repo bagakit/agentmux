@@ -40,7 +40,7 @@ function groupSpeakerMote(graph: AgentMuxSpatialGraph, reference: { hostId: stri
   return candidates.size === 1 ? candidates.values().next().value : undefined
 }
 
-export type HostConnectionOptions = Pick<Parameters<typeof createConnectionServices>[0], 'directory' | 'adapters' | 'moteChat'> & {
+export type HostConnectionOptions = Pick<Parameters<typeof createConnectionServices>[0], 'directory' | 'adapters' | 'moteChat' | 'activity'> & {
   moteMain?: () => (import('@agentmux/core/mote-dialogue').MoteMainReader & { roles?: ReturnType<typeof import('./mote-main-observation.js').createMoteMainObservation> }) | undefined
   spatial?: AgentMuxSpatialStateStore
   /** Original profile/workspace configuration; read on demand, never a copied Host snapshot. */

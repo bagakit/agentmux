@@ -25,6 +25,7 @@ import { PersonalMessageExtras } from './human/message-extras.js'
 import { PersonalMediaFiles } from './human/media-files.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
+import { prepareCheckBackoff } from './human/check-progress.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { type AddedTopic, appendSignals, personalDisplay, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
@@ -160,6 +161,7 @@ export class ContextStore {
           operation TEXT PRIMARY KEY REFERENCES actions(id), origin TEXT NOT NULL REFERENCES subscriptions(id), seq INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS by_origin ON disclosures(origin);
       `)
+      prepareCheckBackoff(db)
       if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='requires_confirmation'").get())
         db.exec('ALTER TABLE personal_sources ADD COLUMN requires_confirmation INTEGER NOT NULL DEFAULT 0')
       if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='display_name'").get())

@@ -16,6 +16,20 @@ export const progressSchema = `
   ) WITHOUT ROWID;
 `
 
+// Run once in the Context schema transaction. Older Hosts kept the only
+// evidence of a manual retry deadline in due, even after clearing the issue.
+export function prepareCheckBackoff(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_check_backoff'").get()) return
+  db.exec(`CREATE TABLE personal_check_backoff (
+      source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE,
+      retry_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX by_check_retry ON personal_check_backoff(retry_at);`)
+  db.prepare(`INSERT INTO personal_check_backoff(source,retry_at)
+    SELECT c.source,c.due FROM personal_checks c INDEXED BY by_due_check
+    JOIN personal_sources s USING(source) WHERE c.due>?`).run(Date.now())
+}
+
 type Progress = {
   regular_due: number | null; recent_due: number | null; recent_cursor: string | null
   success: number | null; received: number | null; written: number | null; more: number | null; issue: string | null
@@ -25,14 +39,17 @@ export type CheckPosition = {
   startedAt: number
   recent: boolean
   supportsRecent: boolean
+  backlog: boolean
   // Transient receipt populated by the archive in this page's transaction.
   activity?: { latest?: number }
   cursor: string | null
 }
 type Page = { received: number; written: number; more: boolean; cursor: string }
 
-/** One indexed row per automatic source. Only the automatic runner writes it. */
+/** Only a committed automatic check advances progress. Manual reads can impose a deadline. */
 export class CheckProgress {
+  private nextExpiry = 0
+
   constructor(private readonly db: DatabaseSync) {}
 
   statuses(keys: string[], started: (key: string) => number | undefined) {
@@ -58,10 +75,47 @@ export class CheckProgress {
     return this.db.prepare('SELECT * FROM personal_check_progress WHERE source=?').get(key) as Progress | undefined
   }
 
+  // A manual read and both automatic positions share the same provider
+  // deadline. Updating one receipt must not clear another reader's limit.
+  defer(key: string, retryAt: number) {
+    this.db.prepare(`INSERT INTO personal_check_backoff(source,retry_at)
+      VALUES (?,?) ON CONFLICT(source) DO UPDATE SET retry_at=MAX(retry_at,excluded.retry_at)`).run(key, retryAt)
+    this.db.prepare('UPDATE personal_checks SET due=MAX(due,?) WHERE source=?').run(retryAt, key)
+    this.nextExpiry = Math.min(this.nextExpiry, retryAt)
+  }
+
+  // No timer or active subscription belongs to this metadata. Retire even
+  // disabled sources' old limits in bounded batches on existing transactions.
+  expire(now: number) {
+    if (now < this.nextExpiry) return
+    this.db.prepare(`DELETE FROM personal_check_backoff WHERE source IN (
+      SELECT source FROM personal_check_backoff WHERE retry_at<=? ORDER BY retry_at LIMIT 8
+    )`).run(now)
+    const next = this.db.prepare('SELECT retry_at FROM personal_check_backoff ORDER BY retry_at LIMIT 1').get()
+    // This hint only defers housekeeping. Enforcement always reads the persisted deadline.
+    this.nextExpiry = Math.min(now + interval, Number(next?.retry_at ?? Infinity))
+  }
+
+  request(key: string, due: number) {
+    // Only accelerate a known successful, healthy schedule. A later due
+    // than the active clocks can also be a cooldown for an occupied cursor.
+    return !!this.db.prepare(`UPDATE personal_checks AS c SET due=MAX(:due,p.success+2000,COALESCE(b.retry_at,0))
+      FROM personal_check_progress p JOIN personal_sources s USING(source)
+      LEFT JOIN personal_check_backoff b USING(source)
+      WHERE c.source=:key AND p.source=c.source AND s.enabled=1 AND s.requires_confirmation=0
+        AND p.success IS NOT NULL AND p.issue IS NULL AND s.issue IS NULL
+        AND (s.replay_cursor IS NOT NULL OR p.regular_due IS NULL OR c.due<=p.regular_due)
+        AND (p.recent_due IS NULL OR c.due<=p.recent_due)
+        AND c.due>MAX(:due,p.success+2000,COALESCE(b.retry_at,0))`).run({ key, due }).changes
+  }
+
   plan(key: string, source: ContextSource, channel: UserContextChannel,
     state: { cursor: string | null; replay: boolean; more: boolean; issue: string | null }) {
     const startedAt = Date.now()
     const row = this.read(key)
+    // A preconfigured initial import already has a cursor. An interrupted
+    // incremental check can also have one after begin(), even before success.
+    const backlog = state.more || state.cursor !== null && row?.regular_due == null
     const supportsRecent = !!channel.openLiveWindow
     const adaptive = supportsRecent && !!channel.capabilities?.includes('history')
     const recentDue = row?.recent_due
@@ -85,7 +139,7 @@ export class CheckProgress {
         } catch {
           // Constructing the optional recent window cannot disable the
           // original continuation. Try the independent window next cycle.
-          if (!state.replay) return { startedAt, recent: false, supportsRecent: false, cursor: null }
+          if (!state.replay) return { startedAt, recent: false, supportsRecent: false, backlog, cursor: null }
           cursor = state.cursor ?? channel.openWindow?.(source, null) ?? null
         }
       } else if (channel.openLiveWindow && channel.openWindow) cursor = channel.openWindow(source, null)
@@ -93,7 +147,7 @@ export class CheckProgress {
       this.db.prepare(`INSERT INTO personal_check_progress(source,recent_cursor) VALUES (?,?)
         ON CONFLICT(source) DO UPDATE SET recent_cursor=excluded.recent_cursor`).run(key, cursor)
     }
-    return { startedAt, recent, supportsRecent, cursor, ...(adaptive && { activity: {} }) }
+    return { startedAt, recent, supportsRecent, backlog, cursor, ...(adaptive && { activity: {} }) }
   }
 
   unavailable(key: string, issue: string) {
@@ -131,14 +185,17 @@ export class CheckProgress {
     const next = !success ? check.startedAt + interval : outcome.more ? now + pageDelay :
       check.activity ? now + this.activityDelay(key, now, check.activity.latest) : check.startedAt + interval
     const regular = check.recent ? row?.regular_due : next
-    const partial = !success || outcome.more
+    // Do not invent a new window for a failed incremental read. Retry the
+    // original cursor first. Actual history continuations keep both paths.
+    const partial = success ? outcome.more : check.backlog || row?.recent_due != null
     const recent = check.recent ? next : check.supportsRecent && partial ? row?.recent_due ?? check.startedAt + interval : null
     const cursor = check.recent && success ? outcome.cursor : recent != null ? row?.recent_cursor : null
     const replay = this.db.prepare('SELECT replay_cursor IS NOT NULL AS active FROM personal_sources WHERE source=?').get(key)?.active
     const due = replay ? next : Math.min(regular ?? now, recent ?? Infinity)
     // A provider retry deadline applies to this source, across both positions.
-    this.db.prepare('UPDATE personal_checks SET due=? WHERE source=?')
-      .run(success ? due : Math.max(due, outcome.retryAt ?? 0), key)
+    this.expire(now)
+    if (!success && outcome.retryAt) this.defer(key, outcome.retryAt)
+    this.db.prepare('UPDATE personal_checks SET due=MAX(due,?) WHERE source=?').run(due, key)
     this.db.prepare(`INSERT INTO personal_check_progress
         (source, regular_due, recent_due, recent_cursor, success, received, written, more, issue)
       VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(source) DO UPDATE SET regular_due=excluded.regular_due,

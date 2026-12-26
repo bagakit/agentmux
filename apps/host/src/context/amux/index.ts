@@ -64,6 +64,11 @@ export class ContextMux implements UserContextPort {
     this.checks.wake()
   }
 
+  /** In-process hints from the original Host's active transports only. Never an RPC input. */
+  conversationActivity(hint: import('@agentmux/connectors').ConversationActivity) {
+    this.checks.notify(hint, this.adapters.channel)
+  }
+
   automationChannel(adapterId:string):UserContextChannel {
     const channel = this.adapters.channel(adapterId, true)
     if (!this.supportsAutomation(adapterId)) denied()

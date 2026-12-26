@@ -100,6 +100,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   let moteMain: ReturnType<typeof createHostMoteMainReader> | undefined
   const executionHosts = options.executionHosts
   const connectionOwner = options.connections ? createHostConnectionOwner({ ...options.connections,
+    activity: hint => userContext?.owner.conversationActivity(hint),
     ...(executionHosts ? { clients: executionHosts.clients } : {}), moteMain: () => moteMain }) : undefined
   const fileUploads = options.fileUploads ?? new FileUploadOwner()
   let runtime: Awaited<ReturnType<typeof startHeadlessAgentMux>> | undefined
