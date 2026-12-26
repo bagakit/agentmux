@@ -181,7 +181,8 @@ const handoffGoal = (): DemandRecord => ({
 
 async function showHandoff(goal: DemandRecord, recipient = composerSession('reviewer')) {
   const owner = composerSession('owner')
-  const inspect = vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recipient, ...recipient.control, retiredRuns: [] } as Awaited<ReturnType<typeof api.sessions.creation>>)
+  const inspect = vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recipient.control, providerId: recipient.providerId,
+    executorId: recipient.executorId, workspacePath: recipient.workspacePath, createdAt: recipient.createdAt, updatedAt: recipient.updatedAt, retiredRuns: [] })
   const observe = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(recipient)
   const responsibility = vi.spyOn(api.demands, 'delegation').mockResolvedValue({ goalId: goal.id, goalUpdatedAt: goal.updatedAt,
     delegations: [], observations: [], responsibility: goal.responsibility!, diskDurability: 'confirmed' })
