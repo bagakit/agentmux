@@ -3,7 +3,7 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
   await until(() => document.querySelector('[data-goal-detail-id^="read-outcome"]'))
   const scenes = [
     [1240, 'dark', 'handoff', true], [410, 'light', 'handoff', false],
-    [1060, 'light', 'review', false], [410, 'dark', 'accepted', true], [960, 'light', 'busy', false]
+    [1060, 'light', 'review', false], [410, 'dark', 'review', true], [410, 'dark', 'accepted', true], [960, 'light', 'busy', false]
   ]
   for (const [width, theme, mode, chinese] of scenes) {
     win.setContentSize(width, 820)
@@ -19,7 +19,14 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       const artwork = detail.querySelector('.goal-review__art')?.getBoundingClientRect()
       const report = detail.querySelector('.goal-review--report')
       const brief = detail.querySelector('.goals-detail__brief')
+      const actions = [...detail.querySelectorAll('[data-goal-accept], [data-goal-finish]')].map(item => {
+        const bounds = item.getBoundingClientRect()
+        return { label: item.textContent, secondary: !item.classList.contains('primary-button'),
+          hit: item.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)) }
+      })
       return { ...(report && artwork ? {
+        reviewPrimary: detail.querySelectorAll('.primary-button').length === 1 && button.matches('.primary-button'),
+        actions,
         artVisible: artwork.left >= 0 && artwork.right <= innerWidth && artwork.width > 0,
         reportFirst: report.getBoundingClientRect().top < brief.getBoundingClientRect().top,
         summaries: detail.querySelectorAll('.goal-outcome__excerpt, [data-goal-result-summary]').length
@@ -57,10 +64,14 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
         assert.ok(targets.every(item => item.hit && item.bottom < 780), JSON.stringify(targets))
       }
     } else if (mode === 'review') {
+      assert.ok(measurements.reviewPrimary)
+      assert.equal(measurements.actions.length, 2)
+      assert.ok(measurements.actions.every(item => item.secondary && item.hit))
       await read(() => document.querySelector('[data-goal-open-report]').focus())
       await press('Enter')
       await until(() => document.querySelector('[data-goal-result-state="reported"] .goal-review__disclosure[open]'))
-      await frame('evidence.png')
+      assert.ok(await read(() => !!document.querySelector('[data-goal-result-state="reported"] [data-goal-open-report].primary-button')))
+      await frame(`evidence-${width}-${theme}.png`)
     } else if (mode === 'busy') assert.equal(measurements.state, 'busy')
   }
 }
