@@ -796,18 +796,23 @@ function workbenchIdentity(workbench, { browserRestoreDigests, expectedAfterRest
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0) }
 }
 
-/** Reconcile only Tabs appended to existing Groups. Every original identity and position still compares strictly. */
-function separateAppendedTabs(actual, expected) {
+/** Compare the original positions without changing either observation. Selection changes
+ * on a new Tab can be reported separately, never used to certify the old focus. */
+function separateAppendedTabs(actual, expected, candidate) {
   const originalIds = new Set(expected.tabs.map(tab => tab.id))
   const additions = actual.tabs.filter(tab => !originalIds.has(tab.id))
   const byId = new Map(additions.map(tab => [tab.id, tab]))
   if (!additions.length || byId.size !== additions.length) return null
   const seenRegions = new Set(expected.tabs.flatMap(tab => tab.regions.map(region => region.regionId)))
-  for (const tab of additions) for (const { regionId } of tab.regions) {
-    if (seenRegions.has(regionId)) return null
-    seenRegions.add(regionId)
+  for (const tab of additions) {
+    if (!tab.regions.some(region => region.regionId === tab.layout.activeRegionId)) return null
+    for (const { regionId } of tab.regions) {
+      if (seenRegions.has(regionId)) return null
+      seenRegions.add(regionId)
+    }
   }
-  const placed = new Set()
+  const placed = new Set(), selectionChanges = new Set()
+  let selected
   const layouts = Object.fromEntries(Object.entries(actual.layouts).map(([workspaceId, layout]) => {
     const originalGroups = new Map(expected.layouts[workspaceId]?.groups.map(group => [group.id, group]))
     const groups = layout.groups.map(group => {
@@ -818,19 +823,43 @@ function separateAppendedTabs(actual, expected) {
         if (placed.has(tabId) || byId.get(tabId)?.workspaceId !== workspaceId) return group
         placed.add(tabId)
       }
-      return { ...group, tabOrder: group.tabOrder.slice(0, original.tabOrder.length) }
+      // Only remove new members of this exact group. All original recent entries
+      // must still compare in order, including any that were previously inactive.
+      const appendedIds = new Set(appended)
+      if (new Set(group.recentTabIds).size !== group.recentTabIds.length) return group
+      const recentTabIds = group.recentTabIds.filter(id => !appendedIds.has(id))
+      const projected = { ...group, recentTabIds, tabOrder: group.tabOrder.slice(0, original.tabOrder.length) }
+      if (candidate && appendedIds.has(group.activeTabId)) {
+        selectionChanges.add('activeTabId')
+        projected.activeTabId = original.activeTabId
+        if (workspaceId === actual.activeWorkspaceId && group.id === layout.activeGroupId) selected = byId.get(group.activeTabId)
+      }
+      return projected
     })
     return [workspaceId, { ...layout, groups }]
   }))
   if (placed.size !== additions.length) return null
-  return { original: { ...actual, layouts, tabs: actual.tabs.filter(tab => originalIds.has(tab.id)) }, additions }
+  const original = { ...actual, layouts, tabs: actual.tabs.filter(tab => originalIds.has(tab.id)) }
+  // A background addition cannot explain switching workspaces or changing focus.
+  // A recovery of the old App still requires the exact original selection.
+  if (selected && actual.mainSurface === 'workbench') {
+    const active = selected.regions.find(region => region.regionId === selected.layout.activeRegionId)
+    for (const key of ['activeWorkspaceId', 'mainSurface', 'focus']) {
+      if (isDeepStrictEqual(actual[key], expected[key])) continue
+      if (key === 'focus' && (actual.focus.pmoSessionId !== expected.focus.pmoSessionId ||
+        actual.focus.executionSessionId !== (active?.sessionId ?? null))) continue
+      selectionChanges.add(key)
+      original[key] = expected[key]
+    }
+  }
+  return { original, additions, selectionChanges: [...selectionChanges] }
 }
 
-function observeSourceProjectionAdditions(tabs, receipts = []) {
+function observeSourceProjectionAdditions({ additions, selectionChanges }, receipts = []) {
   const byTab = new Map()
   for (const receipt of receipts) byTab.set(receipt.tabId, byTab.has(receipt.tabId) ? null : receipt)
   const confirmedTabIds = [], unconfirmedTabIds = []
-  for (const tab of tabs) {
+  for (const tab of additions) {
     const receipt = byTab.get(tab.id)
     const regionIds = new Set(receipt?.regions.map(region => region.regionId))
     const sourceRegionIds = new Set(receipt?.regions.map(region => region.sourceRegionId))
@@ -839,11 +868,14 @@ function observeSourceProjectionAdditions(tabs, receipts = []) {
     if (confirmed) confirmedTabIds.push(tab.id)
     else unconfirmedTabIds.push(tab.id)
   }
-  return { original: 'confirmed', sourceProjections: { confirmedTabIds, unconfirmedTabIds } }
+  const sourceProjections = { confirmedTabIds, unconfirmedTabIds }
+  return selectionChanges.length
+    ? { original: 'selection-changed', originalPositions: 'confirmed', selectionChanges, sourceProjections }
+    : { original: 'confirmed', sourceProjections }
 }
 
 /** Actual loaded identity and complete Store topology, not process appearance. */
-async function qualifyUi(appPath, before, { outgoing = false, progress, settled }) {
+async function qualifyUi(appPath, before, { outgoing = false, progress, settled, candidate }) {
   const { observeUiClient, requireOutgoingWorkbenchStorage } = await import('./package-runtime-upgrade.mjs')
   const browserRestore = before?.workbench.tabs.some(tab => tab.regions.some(region =>
     region.kind === 'browser' && region.mode === 'normal' && region.profileId)) ?? false
@@ -871,7 +903,7 @@ async function qualifyUi(appPath, before, { outgoing = false, progress, settled 
       const comparison = { includeSurvey, includeSurveyPageReferences, browserRestoreDigests: observation.main.browserRestoreDigests }
       const actual = workbenchIdentity(observation.workbench, comparison)
       const expected = workbenchIdentity(before.workbench, { ...comparison, expectedAfterRestart: true })
-      const appended = separateAppendedTabs(actual, expected)
+      const appended = separateAppendedTabs(actual, expected, candidate)
       const restoredOriginal = appended?.original ?? actual
       changedWorkbenchFields = Object.keys(expected).filter(key => !isDeepStrictEqual(restoredOriginal[key], expected[key]))
       progress.checking('workbench-continuity', changedWorkbenchFields)
@@ -885,15 +917,14 @@ async function qualifyUi(appPath, before, { outgoing = false, progress, settled 
         // reported as unconfirmed in the receipt rather than turning a restored workbench into a failure.
         if ((region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && region.control) {
           if (region.control.hostId === 'local' && settled?.has(region.control.run.runId)) continue
-          assert(restored && restored.kind === region.kind && restored.control && region.control &&
-            restored.control.run.runId === region.control.run.runId && restored.control.hostId === region.control.hostId,
+          assert(restored?.kind === region.kind && isDeepStrictEqual(restored.control, region.control),
           'An original healthy Run is not yet available in its restored Region.')
         }
         // Browser descriptors and placement are protected by equality above.
         // Navigation remains a page-local observation in this same receipt; restoring
         // the original workbench does not require waking hidden pages or network access.
       }
-      if (appended) workbenchContinuity = observeSourceProjectionAdditions(appended.additions, observation.workbench.sourceTabProjections)
+      if (appended) workbenchContinuity = observeSourceProjectionAdditions(appended, observation.workbench.sourceTabProjections)
     }
     return { observation, workbenchContinuity }
   } catch (error) {
@@ -920,14 +951,14 @@ async function qualifyOutgoingUi(appPath) {
   })
 }
 
-async function awaitUiActivation(appPath, before, runtimePlan = null, settled = null) {
+async function awaitUiActivation(appPath, before, runtimePlan = null, { settled, candidate = false } = {}) {
   const { confirmUiRuntime, assertUiRuntimeObservation, confirmUiTerminalRebindings } = await import('./package-runtime-upgrade.mjs')
   const deadline = Date.now() + GUI_STARTUP_HANG_GUARD_MS
   return reportGuiQualification('installed-gui', async progress => {
     let lastError, continuity = { before, after: null }
     do {
       try {
-        const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress, settled })
+        const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress, settled, candidate })
         continuity = { before, after: observed }
         progress.checking('runtime-continuity')
         const confirmation = runtimePlan ? await confirmUiRuntime(runtimePlan) : null
@@ -1377,7 +1408,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         relaunched = await launch(destination)
         stage = 'observe-candidate-workbench'
         const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade),
-          coldPlan?.restart ? new Set(coldPlan.originalRuns.map(run => run.id)) : null)
+          { candidate: true, settled: coldPlan?.restart ? new Set(coldPlan.originalRuns.map(run => run.id)) : null })
         observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
         if (coldPlan) {
           stage = 'wait-for-cold-listener'
@@ -1429,8 +1460,10 @@ export async function installApplication(appPath, { intent = installIntent, home
         unconfirmed.push('Survey Page reference continuity is unconfirmed because an original or restored stored Page reference observation is unavailable.')
       const bindings = before && bindingDiagnostics(before.workbench)
       if (bindings) unconfirmed.push(bindingSummary(bindings))
+      if (workbenchContinuity?.original === 'selection-changed')
+        unconfirmed.push('Original Tab positions are intact. An appended Tab is selected. The original selection and focus are not confirmed.')
       if (workbenchContinuity?.sourceProjections.unconfirmedTabIds.length)
-        unconfirmed.push('The original workbench was restored; the original Core source of one or more appended Tabs is unconfirmed.')
+        unconfirmed.push('The original Core source of one or more appended Tabs is unconfirmed.')
       if (unconfirmed.length > 0) return { intent, ui: {
         status: 'unknown', path: destination, observation: observed, terminalRebindings,
         reason: `The candidate GUI is active. ${unconfirmed.join(' ')}`,
