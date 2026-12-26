@@ -1475,6 +1475,27 @@ export class PublicationStore {
     this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
       .run(operationId, projectionId, revision, operation.fragment.ordinal, ...scopeKey(boundary), encode(operation), operation.state)
   }
+  /** A lone second resource can join the complete pair until its first side effect.
+   * Preserve journal order and operation identity. Both layouts stay dense for older readers. */
+  private pendingSecondMedia(unit: ConversationUnit, parts: PublicationPayload[], latest: PublicationOperation[], source: MediaSource, revision: string): PublicationOperation | undefined {
+    const [prior] = latest, [record] = unit.records
+    if (parts.length !== 2 || latest.length !== 1 || !prior || prior.state !== 'pending' || prior.effect !== 'upsert' ||
+        prior.fragment.ordinal !== 0 || prior.fragment.count !== 1 || prior.predecessorOperationId || prior.originalMessage ||
+        prior.uploads || prior.prepared || prior.attempt !== undefined || prior.mapping || prior.receipt ||
+        unit.records.length !== 1 || !record || !isCompleteConversationRecord(record) || record.original.kind !== 'native') return
+    const raw = record.original.item.contentParts
+    if (raw.length !== 2 || !parts.every((part, index) => {
+      const original = raw[index]!
+      return original.kind === 'resource' && original.contentEligibility === 'public' && (part.kind === 'image' || part.kind === 'file') &&
+        original.resourceType === part.kind && part.part.selector.kind === 'native-part' && part.part.selector.partIndex === index &&
+        same(part.part.record, record.reference) && part.part.recordRevision === record.revision
+    }) || !sameMediaSource(prior, source) || !same(prior.payload, parts[1]) ||
+      prior.sourceRevision !== digest({ kind: 'sequence', parts: [prior.payload] })) return
+    // A slot with history may anchor an old mapping or a shared cancelled image.
+    if (this.database.prepare('SELECT 1 FROM connector_publication_operation WHERE projection_id=? AND operation_id<>? LIMIT 1')
+      .get(prior.projectionId, prior.operationId)) return
+    return { ...prior, fragment: { ordinal: 1, count: 2 }, sourceRevision: revision }
+  }
   /** False keeps the original qualification gap open. Existing valid coverage includes unchanged fragments. */
   private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs'], replyAddress?: true): boolean {
     const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal').all(projectionId).map(row => this.read(row)!)
@@ -1516,7 +1537,8 @@ export class PublicationStore {
     const mediaSource: MediaSource = { bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
       reference: unit.event.reference!, target, sourceRecords: [...references], sourceProofs, ...(event ? { event } : {}),
       ...(replyQueryIngressId ? { replyQueryIngressId } : {}) }
-    const previous = new Map(latest.map(o => [o.fragment.ordinal, o])), count = Math.max(parts.length, ...latest.map(o => o.fragment.ordinal + 1))
+    const second = this.pendingSecondMedia(unit, parts, latest, mediaSource, revision)
+    const previous = new Map((second ? [second] : latest).map(o => [o.fragment.ordinal, o])), count = Math.max(parts.length, ...latest.map(o => o.fragment.ordinal + 1))
     // Stage this version so a still-unqualified recovery does not persist another
     // operation, cancel its neighbours or report a new wake to the reader.
     const updates: PublicationOperation[] = [], inserts: PublicationOperation[] = []
@@ -1596,6 +1618,8 @@ export class PublicationStore {
       if (rows.some(row => row.value.kind === 'legacy-representation') ||
           !this.matchesRepresentation(boundary, candidate, rows, projected)) return false
     }
+    if (second) this.database.prepare('UPDATE connector_publication_operation SET source_revision=?,fragment_ordinal=?,operation_json=? WHERE operation_id=?')
+      .run(second.sourceRevision, second.fragment.ordinal, encode(second), second.operationId)
     for (const update of updates) this.write(update)
     for (const operation of inserts) this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
       .run(operation.operationId, projectionId, revision, operation.fragment.ordinal, ...scopeKey(boundary), encode(operation), 'pending')
