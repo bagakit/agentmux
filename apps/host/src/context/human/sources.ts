@@ -3,6 +3,7 @@ import type { ContextChanges } from '../changes.js'
 import { personalDisplay, preview, savedTime } from './signals.js'
 import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { hash } from 'node:crypto'
+import { isConversationName } from '@agentmux/core/context-discovery'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap, type UserContextChannel } from '@agentmux/core'
 
@@ -13,6 +14,9 @@ export const personalSchema = `
     generation INTEGER NOT NULL DEFAULT 1, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT,
     range_start INTEGER, range_end INTEGER, replay_cursor TEXT,
     requires_confirmation INTEGER NOT NULL DEFAULT 0, display_name TEXT);
+  CREATE TABLE IF NOT EXISTS personal_conversation_profiles (
+    source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE,
+    name TEXT, retry INTEGER NOT NULL DEFAULT 0, delay INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS personal_topic_pages (
     source TEXT NOT NULL REFERENCES personal_sources(source), topic TEXT NOT NULL,
     generation TEXT NOT NULL, cursor TEXT, PRIMARY KEY(source,topic)) WITHOUT ROWID;
@@ -85,11 +89,12 @@ const boundary = (order: 'ASC' | 'DESC') => `(
   )`
 const personalRow = 'SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous'
 function selectPersonal(previews = false, order?: 'sent') {
-  return `${personalRow}, ${boundary('ASC')} AS earliestAt, ${boundary('DESC')} AS latestAt
+  return `${personalRow}, (SELECT name FROM personal_conversation_profiles WHERE source=p.source) AS observedName,
+    ${boundary('ASC')} AS earliestAt, ${boundary('DESC')} AS latestAt
     ${previews ? latestVersion(order) : ''} FROM personal_sources p`
 }
 
-type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null }
+type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null; observedName: string | null }
 
 type Project = (adapterId: string, event: ContextSignal, rich: 'styled') => ContextMessagePart[] | undefined
 
@@ -127,9 +132,10 @@ function directoryPreview(adapterId: string, event: ContextSignal, project?: Pro
   return preview(event, 'full')
 }
 
-function entry(db: DatabaseSync, { earliestAt, latestAt, latest, ...row }: SourceEntry, project?: Project) {
+function entry(db: DatabaseSync, { earliestAt, latestAt, latest, observedName, ...row }: SourceEntry, project?: Project) {
   // Shared writes can change both projections without changing the collection revision.
   const saved = describe(row)
+  if (!saved.displayName && isConversationName(observedName)) saved.displayName = observedName
   if (earliestAt === null || latestAt === null) saved.savedSpan = null
   else if (earliestAt >= 0 && Number.isSafeInteger(earliestAt) && Number.isSafeInteger(latestAt))
     saved.savedSpan = { earliestAt, latestAt }
@@ -182,6 +188,7 @@ export class PersonalSources {
           enabled=excluded.enabled,retention=excluded.retention,display_name=COALESCE(excluded.display_name,display_name),
           generation=generation+CASE WHEN enabled<>excluded.enabled OR retention<>excluded.retention THEN 1 ELSE 0 END,
           requires_confirmation=0`).run(key,Number(enabled),retention,input.displayName ?? null,initialCursor ?? null)
+      if (input.displayName) db.prepare('UPDATE personal_conversation_profiles SET name=NULL WHERE source=? AND name IS NOT NULL').run(key)
       if (input.continuous!==undefined || !enabled) {
         const changed = enabled && input.continuous
           ? db.prepare('INSERT OR IGNORE INTO personal_checks VALUES (?,0)').run(key)

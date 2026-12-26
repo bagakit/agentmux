@@ -31,6 +31,15 @@ function conversationTitle({ displayName, source }: HumanSource) {
   return displayName || shortId(source.channelId)
 }
 
+// A write receipt may omit decoration and a directory page has a shared
+// thumbnail budget. Keep only these two fields from the same exact source.
+function withKnownProfile(row: Conversation, prior?: Conversation): Conversation {
+  if (!prior || sourceKey(row.source) !== sourceKey(prior.source)) return row
+  const displayName = !row.displayName?.trim() && prior.displayName
+  const avatarDataUrl = !row.avatarDataUrl && prior.avatarDataUrl
+  return displayName || avatarDataUrl ? { ...row, ...(displayName && { displayName }), ...(avatarDataUrl && { avatarDataUrl }) } : row
+}
+
 function ConversationMark({ row }: { row: Conversation }) {
   return <span className="hi-mark" aria-hidden="true">
     <ConversationAvatar name={row.displayName} avatarDataUrl={row.avatarDataUrl} />
@@ -152,7 +161,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     let current = true
     void readConversation(pinned.source).catch(() => undefined).then(item => {
       if (!current) return
-      if (item) choose(item)
+      if (item) choose(withKnownProfile(item, pinned))
       check(item ? undefined : { row: pinned, failed: true })
     })
     return () => { current = false }
@@ -162,24 +171,27 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const rows = useMemo(() => {
     const loaded = new Map(list.items.map(row => [sourceKey(row.source), row]))
     if (pinned && key) loaded.set(key, pinned)
+    else if (key && loaded.has(key)) loaded.set(key, withKnownProfile(loaded.get(key)!, selected))
     for (const [key, receipt] of receipts) {
       const item = receipt.refreshed ?? receipt.item
       if (!item) continue
       const previous = loaded.get(key)
       // A write receipt describes collection, without the list's local preview.
-      loaded.set(key, {
+      loaded.set(key, withKnownProfile({
         ...item,
         ...(!receipt.refreshed && previous?.capabilities && { capabilities: previous.capabilities }),
         ...(!receipt.refreshed && previous?.canPreviewImages && { canPreviewImages:true as const }),
         ...(!receipt.refreshed && previous?.canReadRichHistory && { canReadRichHistory:previous.canReadRichHistory }),
-        ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
-        ...(!item.avatarDataUrl && previous?.avatarDataUrl && { avatarDataUrl: previous.avatarDataUrl })
-      })
+        ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest })
+      }, previous))
     }
-    if (linkedPreview) loaded.set(sourceKey(linkedPreview.source), linkedPreview)
+    if (linkedPreview) {
+      const linkedKey = sourceKey(linkedPreview.source)
+      loaded.set(linkedKey, withKnownProfile(linkedPreview, loaded.get(linkedKey)))
+    }
     return [...loaded.values()].sort((a, b) =>
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
-  }, [list.items, pinned, key, receipts, linkedPreview])
+  }, [list.items, pinned, key, selected, receipts, linkedPreview])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
   const { titleCounts, accountLabel } = useMemo(() => {
     const titleCounts = new Map<string, number>()

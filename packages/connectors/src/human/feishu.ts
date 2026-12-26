@@ -1,6 +1,6 @@
 import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { fetchMessageResource, resourceReaders } from './message-resource.js'
-import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
+import { contactsPath, feishuChatProfile, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { discoverFeishuInbox } from './feishu-inbox.js'
 import { classifyFeishuPage, feishuEvents, openIdPattern } from './feishu-automation.js'
@@ -151,12 +151,11 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
         return request(contactsPath + '?' + params, token, signal)
       }, current, signal, options?.skipAvatarFor)
     },
-    async conversationAvatar(source, assertCurrent, signal) {
+    ...feishuChatProfile(async (source, assertCurrent, signal) => {
       const token = await authenticate(source, directory, signal)
       await assertCurrent()
-      const chat = await request(chats + '/' + encodeURIComponent(source.channelId), token, signal)
-      return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
-    },
+      return request(chats + '/' + encodeURIComponent(source.channelId), token, signal)
+    }),
     async discoverAutomation(accountId, events, since, cursor, current, signal) {
       const { token } = await userIdentity(directory, signal, accountId)
       return discoverFeishuInbox({ adapterId, accountId }, accountId, events, since, cursor, async (params, filter) => {

@@ -186,7 +186,8 @@ export class PersonalPeople {
     })
     if (!claim?.ids) return claim?.after
     const { account, ids, now, skipAvatarFor } = claim
-    hints.clear()
+    const pending = new Set(claim.remaining)
+    for (const [message,author] of hints) if (!pending.has(author)) hints.delete(message)
     try {
       const check = () => {
         signal.throwIfAborted()

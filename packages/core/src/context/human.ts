@@ -71,6 +71,11 @@ export type UserContextChannel = {
   backgroundSource?(source: ContextSource): ContextSource | undefined
   /** Optional local thumbnail for the exact user conversation. Return static raster data only, never a URL to fetch. */
   conversationAvatar?(source: ContextSource, assertCurrent: () => Promise<void>, signal: AbortSignal): Promise<string | undefined>
+  /** Read display hints from the same verified conversation. Manual and scheduled personal pages
+   * may use this instead of conversationAvatar. Missing fields never invalidate prior observations.
+   * Return static local raster data only and omit image requests when the cached image is fresh. */
+  conversationProfile?(source: ContextSource, assertCurrent: () => Promise<void>, signal: AbortSignal, options?: { skipAvatar: true }):
+    Promise<{ displayName?: string; avatarDataUrl?: string } | undefined>
   /** Optional batch observation of original message authors on this account. Scheduled
    * full-message collection may use this to cache avatars for current and saved authors.
    * For a manual profile refresh, omit image requests for senders with fresh cached avatars.

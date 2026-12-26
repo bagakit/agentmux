@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { CONTEXT_RESOURCE_CHUNK_LIMIT, CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { previewTooLarge, resourceReaders, resourceUnavailable } from './message-resource.js'
-import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
+import { contactsPath, feishuChatProfile, feishuProfiles } from './feishu-avatar.js'
 import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { discoverFeishuInbox } from './feishu-inbox.js'
 import { classifyFeishuPage, feishuEvents } from './feishu-automation.js'
@@ -291,12 +291,11 @@ export function createFeishuCliContextChannel(): UserContextChannel {
         return user.profiles(ids, current)
       }, current, signal, options?.skipAvatarFor)
     },
-    async conversationAvatar(source, assertCurrent, signal) {
+    ...feishuChatProfile(async (source, assertCurrent, signal) => {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
       const user = await verify(selection(source.accountId), signal)
-      const chat = await user.chat(source.channelId, assertCurrent)
-      return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
-    },
+      return user.chat(source.channelId, assertCurrent)
+    }),
     async discoverAutomation(accountId, events, since, cursor, current, signal) {
       const user = await verify(selection(accountId), signal)
       return discoverFeishuInbox({ adapterId, accountId }, user.openId, events, since, cursor,

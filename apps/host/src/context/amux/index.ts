@@ -99,6 +99,10 @@ export class ContextMux implements UserContextPort {
       }
     }, origin)
     if (!saved.existing) this.checks.changed(saved)
+    else if (!origin && !saved.displayName && settings.displayName) {
+      // A repeated selection can supply a missing label, never a new collection policy.
+      if (this.store.avatars.rememberName(saved.source, settings.displayName)) saved.displayName = settings.displayName
+    }
     return this.describeSource(saved)
   }
 
@@ -229,7 +233,10 @@ export class ContextMux implements UserContextPort {
         // A topic, joined check or unconfirmed page does not own a conversation lookup.
         if (saved.page) {
           const channel = this.adapters.channel(saved.source.adapterId)
-          if (!isDocumentOnlyChannel(channel.capabilities)) await this.store.avatars.refresh(saved, channel, caller)
+          if (!isDocumentOnlyChannel(channel.capabilities)) {
+            const name = await this.store.avatars.refresh(saved, channel, caller)
+            if (name) saved.displayName = name
+          }
         }
         return this.describeSource(saved)
       }

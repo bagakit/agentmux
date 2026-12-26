@@ -45,6 +45,7 @@ export class HumanContext {
   changed(saved: HumanSource) {
     this.topics.changed(saved)
     this.store.people.changed(saved)
+    if (!saved.continuous || !saved.enabled || saved.retention !== 'full') this.store.avatars.cancel(saved.source)
   }
 
   // Match the explicit collection RPC deadline. Bound the page owner, its
@@ -238,6 +239,7 @@ export class HumanContext {
     if (saved && !isDocumentOnlyChannel(channel.capabilities)) {
       if ('generation' in access && access.check && saved.continuous && saved.retention === 'full') {
         // Even an empty page can make progress on previously saved authors and threads.
+        if (channel.conversationProfile) void this.store.avatars.background(saved, channel, access.generation)
         void this.store.people.refresh(saved, page.events, channel, signal, 'scheduled')
         if (supportsTopic(channel)) this.topics.wake(saved, channel, page.events, access.generation)
       } else if (page.events.length || explicit && !range) {

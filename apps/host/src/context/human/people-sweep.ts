@@ -102,7 +102,7 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
     SELECT account,sender,sent,CASE WHEN image IS NOT NULL THEN checked END
     FROM authors JOIN personal_people USING(account,sender) WHERE true
     ON CONFLICT(account,sender) DO UPDATE SET sent=excluded.sent WHERE sent<excluded.sent`).run(...args)
-  const rows = db.prepare(`SELECT sender,checked,fetched,manual_after,started FROM personal_people JOIN personal_avatar_activity USING(account,sender)
+  const rows = db.prepare(`SELECT sender,checked,fetched,manual_after,started,name IS NOT NULL AS named FROM personal_people JOIN personal_avatar_activity USING(account,sender)
     LEFT JOIN personal_avatar_flights USING(account,sender)
     WHERE account=? AND sender IN (${senders.map(() => '?').join(',')})`).all(account, ...senders)
   const due = new Map<string, number>()
@@ -110,11 +110,11 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
   for (const row of rows) {
     const sender = String(row.sender)
     const nextPicture = row.fetched == null ? 0 : Number(row.fetched) + refreshAfter
-    if (!sweep && row.manual_after != null && nextPicture > now) {
+    if (!sweep && (row.manual_after != null || !row.named) && nextPicture > now) {
       // A scheduled observation authorized only the picture. The first manual
       // collection may still request the rest of the card, even in the same ms.
       detailsOnly.add(sender)
-      due.set(sender, Number(row.manual_after))
+      due.set(sender, row.manual_after == null ? Number(row.checked) + manualRetry : Number(row.manual_after))
     } else {
       const retry = row.started != null && row.started === row.checked
         ? Number(row.started) + lease
@@ -131,7 +131,10 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
     .run(now, account, ...ids)
   if (skipAvatarFor.length) db.prepare(`UPDATE personal_avatar_activity SET manual_after=?
     WHERE account=? AND sender IN (${skipAvatarFor.map(() => '?').join(',')})`).run(now + manualRetry, account, ...skipAvatarFor)
-  const more = sweep?.commit(due)
+  // A manual import is authorized for this page only. Keep precisely the
+  // unclaimed authors, not a cursor into the rest of the conversation.
+  const remaining = sweep ? [] : current.slice(batch)
+  const more = sweep ? sweep.commit(due) : remaining.length > 0
   if (!ids.length) return more ? { after: now + 1000 } : undefined
   if (sweep) {
     const reserve = db.prepare('INSERT OR REPLACE INTO personal_avatar_flights VALUES (?,?,?)')
@@ -139,7 +142,7 @@ export function reserveProfiles(db: DatabaseSync, account: string, page: Author[
     db.prepare(`INSERT INTO personal_avatar_pacing(account,due) VALUES (?,?)
       ON CONFLICT(account) DO UPDATE SET due=excluded.due`).run(account, now + spacing)
   }
-  return { account, ids, now, skipAvatarFor, after: more ? now + spacing : undefined }
+  return { account, ids, now, skipAvatarFor, remaining, after: more ? now + spacing : undefined }
 }
 
 export function finishProfiles(db: DatabaseSync, claim: { account: string; ids: string[]; now: number }, retryAt?: number) {

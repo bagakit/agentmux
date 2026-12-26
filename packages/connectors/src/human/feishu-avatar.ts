@@ -1,5 +1,22 @@
 import { addAbortListener } from 'node:events'
-import type { ContextSenderProfile } from '@agentmux/core'
+import type { ContextSenderProfile, UserContextChannel } from '@agentmux/core'
+import { isConversationName } from '@agentmux/core/context-discovery'
+
+// Keep both channel methods on one authenticated conversation read. The native
+// chat name is independent of a missing, unusable, or rate-limited CDN image.
+export function feishuChatProfile(read: (...args: Parameters<NonNullable<UserContextChannel['conversationAvatar']>>) =>
+  Promise<Record<string, unknown>>): Required<Pick<UserContextChannel,'conversationAvatar'|'conversationProfile'>> {
+  const conversationProfile: NonNullable<UserContextChannel['conversationProfile']> = async (source, current, signal, options) => {
+    const id = source.channelId
+    const chat = await read({ ...source }, current, signal)
+    if (chat.chat_id !== undefined && chat.chat_id !== id) return
+    const displayName = isConversationName(chat.name) && chat.name.trim() !== id && chat.name.trim()
+    const avatarDataUrl = !options?.skipAvatar && await feishuConversationAvatar(chat, id, current, signal)
+    if (displayName || avatarDataUrl) return { ...(displayName && {displayName}), ...(avatarDataUrl && {avatarDataUrl}) }
+    return undefined
+  }
+  return { conversationProfile, async conversationAvatar(...args) { return (await conversationProfile(...args))?.avatarDataUrl } }
+}
 
 /** Only fetch native thumbnails. Neither credential nor redirect may follow an avatar URL. */
 export async function feishuConversationAvatar(chat: Record<string, unknown>, id: string, current: () => Promise<void>, signal: AbortSignal) {
