@@ -55,7 +55,9 @@ export class TopicSweep {
     this.pending.delete(key)
     const stop = new AbortController()
     this.active = { key, stop }
-    const signal = AbortSignal.any([this.store.signal, stop.signal, AbortSignal.timeout(30_000)])
+    const timer = setTimeout(() => stop.abort(), 30_000)
+    timer.unref()
+    const signal = AbortSignal.any([this.store.signal, stop.signal])
     try {
       const next = this.store.nextScheduledTopic(job.source, job.generation, job.hints)
       job.hints.clear()
@@ -65,6 +67,7 @@ export class TopicSweep {
       // A failed read retained its cursor and delayed just that thread.
       // A stale policy or local lock will be revisited on the next check.
     } finally {
+      clearTimeout(timer)
       this.active = undefined
       this.schedule(pageDelay)
     }

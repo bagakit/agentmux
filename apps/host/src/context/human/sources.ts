@@ -1,4 +1,4 @@
-import { CheckProgress, progressSchema, type CheckPosition } from './check-progress.js'
+import { CheckProgress, interval, progressSchema, type CheckPosition } from './check-progress.js'
 import type { ContextChanges } from '../changes.js'
 import { personalDisplay, preview, savedTime } from './signals.js'
 import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
@@ -200,7 +200,14 @@ export class PersonalSources {
 
   due(now:number, limit:number) {
     return this.db.prepare('SELECT source FROM personal_checks WHERE due<=? ORDER BY due LIMIT ?').all(now,limit)
-      .map(row=>parseContextSource(JSON.parse(String(row.source))))
+      .flatMap(row => {
+        try {
+          const source = parseContextSource(JSON.parse(String(row.source)))
+          if (sourceKey(source) === row.source) return [source]
+        } catch { /* Keep an unreadable entry for repair without blocking the due queue. */ }
+        this.db.prepare('UPDATE personal_checks SET due=? WHERE source=?').run(now + interval, row.source!)
+        return []
+      })
   }
 
   delay(source:ContextSource, when:number) {
@@ -258,9 +265,10 @@ export class PersonalSources {
       { cursor: row.cursor, replay: row.replay_cursor !== null, more: !!row.more, issue: row.issue })
   }
 
-  checkFailed(source: ContextSource, check: CheckPosition, prior: string | null, issue?: string, retryAt?: number) {
+  checkFailed(source: ContextSource, generation: number, check: CheckPosition, prior: string | null, issue?: string, retryAt?: number) {
     const message = issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.'
     this.transaction(() => {
+      this.access(source, generation)
       if (check.recent) {
         if (!this.progress.matches(sourceKey(source), prior)) sourceConflict()
       } else this.issue(source, prior, message)
@@ -288,11 +296,13 @@ export class PersonalSources {
     this.changes.publish({ kind: 'collection', source })
   }
 
-  commit(source: ContextSource, prior: string | null, page?: { cursor: string; more: boolean }, issue?: string) {
+  commit(source: ContextSource, prior: string | null, page?: { cursor: string; more: boolean }, issue?: string, retryAt?: number) {
     const key = sourceKey(source)
     const { cursor, replay } = this.checkpoint(source)
     if (cursor !== prior) sourceConflict()
     if (!page) {
+      // A rate-limited manual page and its automatic check share this source.
+      if (retryAt) this.db.prepare('UPDATE personal_checks SET due=MAX(due,?) WHERE source=?').run(retryAt,key)
       const message = issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.'
       if (this.db.prepare('UPDATE personal_sources SET issue=? WHERE source=? AND issue IS NOT ?').run(message,key,message).changes)
         this.changes.publish({ kind: 'collection', source })

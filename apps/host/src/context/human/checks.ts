@@ -1,17 +1,20 @@
-import type { HumanSource } from '@agentmux/core'
+import type { ContextSource, HumanSource } from '@agentmux/core'
 import type { ContextStore } from '../store.js'
 import type { HumanContext } from './index.js'
 import { sourceKey } from './sources.js'
 import { interval, pageDelay } from './check-progress.js'
 
 const concurrency = 4
+const accountKey = (source: ContextSource) => JSON.stringify([source.adapterId, source.accountId])
 
 /** Durable opt-in belongs to the personal source. A manual backfill owns its frozen window. */
 export class PersonalChecks {
   private closed = false
   private timer?: NodeJS.Timeout
   private wakeAt = Infinity
-  private readonly active = new Map<string, { stop: AbortController; startedAt: number; retention: HumanSource['retention'] }>()
+  private readonly active = new Map<string, {
+    account: string; stop: AbortController; startedAt: number; retention: HumanSource['retention']
+  }>()
 
   constructor(private readonly store: ContextStore, private readonly human: HumanContext) {}
 
@@ -63,18 +66,31 @@ export class PersonalChecks {
     } catch { this.retry() }
   }
 
+  // Look only one batch ahead. Prefer accounts without a running read,
+  // then fill the remaining slots in due order, including same-account work.
+  private ready() {
+    const busy = new Set(Array.from(this.active.values(), task => task.account))
+    const first: ContextSource[] = [], rest: ContextSource[] = []
+    for (const source of this.store.sources.due(Date.now(), concurrency * 2)) {
+      if (this.active.has(sourceKey(source))) continue
+      const account = accountKey(source)
+      if (busy.has(account)) rest.push(source)
+      else { busy.add(account); first.push(source) }
+    }
+    return [...first, ...rest].slice(0, concurrency - this.active.size)
+  }
+
   private tick() {
     if (this.closed || !this.store.exists || this.active.size >= concurrency) return
     const sources = this.store.sources
-    for (const source of sources.due(Date.now(), concurrency - this.active.size)) {
+    for (const source of this.ready()) {
       const key = sourceKey(source)
-      if (this.active.has(key)) continue
       // Persist a retry time even if the Host exits before the page receipt.
       sources.delay(source, Date.now() + interval)
       const observed = sources.info(source)
       if (!observed.continuous || !observed.enabled) continue
       const stop = new AbortController()
-      this.active.set(key, { stop, startedAt: Date.now(), retention: observed.retention })
+      this.active.set(key, { account: accountKey(source), stop, startedAt: Date.now(), retention: observed.retention })
       this.store.changes.publish({ kind: 'collection', source })
       void this.check(observed, stop.signal).catch(() => this.retry()).finally(() => {
         this.active.delete(key)

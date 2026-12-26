@@ -19,8 +19,8 @@ type PersonalCheck = Pick<UserContextParamsMap['context.collect'], 'range' | 'ex
   trigger: 'manual' | 'scheduled'
 }
 
-// Stop waiting for a scheduled adapter that ignores cancellation. Late results never reach the store.
-async function scheduledRead<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+// Abandon a wait even when an adapter ignores cancellation. Only the winning receipt may reach the store.
+async function guardedRead<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
   signal.throwIfAborted()
   let listener: ReturnType<typeof addAbortListener> | undefined
   const stopped = new Promise<never>((_, reject) => {
@@ -42,7 +42,25 @@ export class HumanContext {
         { signal, assertCurrent: async () => signal.throwIfAborted() }, channel))
   }
 
-  changed(saved: HumanSource) { this.topics.changed(saved) }
+  changed(saved: HumanSource) {
+    this.topics.changed(saved)
+    this.store.people.changed(saved)
+  }
+
+  // Match the explicit collection RPC deadline. Bound the page owner, its
+  // authority checks and each waiting reader separately. Neither a cancelled
+  // join nor a stalled connector may retire another reader's authority.
+  private async explicit<T>(caller: UserContextCaller, operation: (reader: UserContextCaller) => Promise<T>) {
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(new AgentMuxError(
+      'Collection timed out. Check the original source and retry the pending page.', 'CONTROL_TIMEOUT')), 60_000)
+    timer.unref()
+    const signal = AbortSignal.any([this.store.signal, deadline.signal, ...(caller.signal ? [caller.signal] : [])])
+    try {
+      signal.throwIfAborted()
+      return await operation({ signal, assertCurrent: () => guardedRead(signal, () => caller.assertCurrent()) })
+    } finally { clearTimeout(timer) }
+  }
 
   async profile(sharedOnly: boolean) {
     const { displayName, about, shareWithAgents } = resolveUserProfile(await this.options.profile())
@@ -51,7 +69,13 @@ export class HumanContext {
 
   async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller,
     trigger: PersonalCheck['trigger']): Promise<UserContextResultMap['context.collect']> {
-    if (trigger === 'scheduled' && (input.range || input.restartWindow || input.topic)) sourceConflict()
+    if (trigger === 'manual') return this.explicit(caller, reader => this.readPersonal(input, reader, trigger))
+    if (input.range || input.restartWindow || input.topic) sourceConflict()
+    return this.readPersonal(input, caller, trigger)
+  }
+
+  private async readPersonal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller,
+    trigger: PersonalCheck['trigger']) {
     if (input.topic) {
       if (!input.expectedRevision) sourceConflict()
       return this.collectTopic(input.source, input.topic, input.expectedRevision, caller)
@@ -61,7 +85,7 @@ export class HumanContext {
       await caller.assertCurrent()
       this.store.sources.access(input.source,access.generation)
     }
-    const receipt = await this.collect(access, !!input.restartWindow, current, caller.signal, { ...input, trigger })
+    const receipt = await this.collectPage(access, !!input.restartWindow, current, caller.signal, { ...input, trigger })
     await current()
     // A joined check or unconfirmed page supplies source status only.
     return receipt ?? this.store.sources.info(input.source)
@@ -90,7 +114,7 @@ export class HumanContext {
       try {
         const read = () => channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal,
           ...(inline ? [{ reactions: true as const }] : []))
-        response = scheduledChannel && caller.signal ? await scheduledRead(caller.signal, read) : await read()
+        response = await guardedRead(caller.signal ?? this.store.signal, read)
       } catch (error) {
         await current()
         if (scheduledChannel) throw error
@@ -112,8 +136,13 @@ export class HumanContext {
     }
   }
 
-  async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal,
-    request?: PersonalCheck) {
+  collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal) {
+    return this.explicit({ assertCurrent: current, ...(signal && { signal }) },
+      reader => this.collectPage(access, restart, reader.assertCurrent, reader.signal))
+  }
+
+  private async collectPage(access: Collection, restart: boolean, current: () => Promise<void>,
+    signal = this.store.signal, request?: PersonalCheck) {
     const { source } = access
     const range = request?.range
     const personal = 'generation' in access
@@ -127,7 +156,7 @@ export class HumanContext {
     // Only a conditional request needs to verify the page before sharing a read.
     while (this.collecting.has(key)) {
       if (personal && request?.expectedRevision) this.store.sources.checkpoint(source, request)
-      const shared = await this.collecting.get(key)!.then(() => true, () => false)
+      const shared = await guardedRead(signal, () => this.collecting.get(key)!.then(() => true, () => false))
       await current()
       if (shared && !restart && !range) return
     }
@@ -160,10 +189,10 @@ export class HumanContext {
   }
 
   private async fetchPage(channel: UserContextChannel, access: Collection, start: string | null, prior: string | null,
-    range: ContextRange | null, current: () => Promise<void>, signal: AbortSignal | undefined, explicit: boolean) {
+    range: ContextRange | null, current: () => Promise<void>, signal: AbortSignal, explicit: boolean) {
     let authorityFailure: { error: unknown } | undefined
     const beforeRead = async () => {
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       try { await current() }
       catch (error) { authorityFailure = { error }; throw error }
     }
@@ -175,7 +204,7 @@ export class HumanContext {
     try {
       const read = () => channel.collect({ ...access.source }, start, beforeRead, signal,
         ...(inline ? [{ automation: false, reactions: true as const }] : []))
-      result = signal && !explicit && 'generation' in access ? await scheduledRead(signal, read) : await read()
+      result = await guardedRead(signal, read)
       page = verifiedPage(result, start, range, channel.capabilities)
     } catch (error) {
       if (authorityFailure) throw authorityFailure.error
@@ -185,8 +214,18 @@ export class HumanContext {
         ? retry : undefined
       const issue = retryAt ? 'Channel rate limited. Retry the same page after ' + new Date(retryAt).toISOString() : contextCollectionIssue(error)
       if ('generation' in access) {
-        if (access.check) this.store.sources.checkFailed(access.source, access.check, prior, issue, retryAt)
-        else this.store.sources.commit(access.source, prior, undefined, issue)
+        if (access.check) {
+          this.store.sources.checkFailed(access.source, access.generation, access.check, prior, issue, retryAt)
+          // A failed primary page must not strand the original account's
+          // independent queues after a restart. Respect provider backoff.
+          if (!retryAt && access.retention === 'full' && !isDocumentOnlyChannel(channel.capabilities)) {
+            const saved = this.store.sources.info(access.source)
+            if (saved.enabled && saved.continuous && saved.retention === 'full') {
+              void this.store.people.resume(saved, channel)
+              if (supportsTopic(channel)) this.topics.wake(saved, channel, [], access.generation)
+            }
+          }
+        } else this.store.sources.commit(access.source, prior, undefined, issue, retryAt)
       } else this.store.fail(access.source,prior,issue)
       return
     }
