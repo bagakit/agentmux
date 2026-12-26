@@ -14,7 +14,9 @@ export * from './publication-wire.js'
 export { PublicationStore } from './publication-store.js'
 export * from './core-conversation-port.js'
 
-export * from './durable-ingress.js'
+export { DurableIngressHost, type DurableIngressCore, type DurableIngressOptions, type IngressAuthenticator,
+  type VerifiedIngressEvent, type VerifiedIngressMessage, type VerifiedIngressAction, type IngressApplicationMessage,
+  type ConnectionQuestionForm, type ConnectionQuestionFormInput } from './durable-ingress.js'
 export * from './connection-receivers.js'
 export * from './core-ingress-port.js'
 export * from './agent/index.js'

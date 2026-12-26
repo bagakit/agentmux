@@ -2,7 +2,7 @@ import { AgentMuxError, mintObjectId } from '@agentmux/core'
 import { parseConnectionObservation, parseConnectionReceiverObservation, type ConnectionConfig, type ConnectionObservation, type ConnectionRecord, type ConnectionReceiverObservation, type ConnectionReceiverRecoverInput, type ConnectionReceiverRecoveryOperation } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import { credentialLookupFailure } from './credential-observation.js'
-import type { DurableIngressHost } from './durable-ingress.js'
+import { isIngressAuthorityRefusal, type DurableIngressHost } from './durable-ingress.js'
 import type { ChannelStoragePort } from './channel-storage.js'
 import type { ChannelMetadataSubject } from '@agentmux/core/connections'
 
@@ -29,7 +29,7 @@ export interface ConnectionIngressTransport {
     receive(input: ConnectionTransportEvent, acknowledge: () => void | Promise<void>): ReturnType<DurableIngressHost['receive']>
   }): Promise<ConnectionIngressReceiver>
 }
-type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; pending?: boolean; passHasWork?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
+type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; pending?: boolean; passHasWork?: boolean; unresolved: Map<string, 'failed' | 'blocked'>; authorizationBlocked: number; rechecks?: Iterator<string>; after?: string }
 type ReceiverObservation = Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake' | 'recovery'> & { receiver?: ConnectionReceiverObservation }
 function terminalReceipt(receiver: ConnectionIngressReceiver): ConnectionReceiverEnd | undefined {
   return receiver.closed.aborted ? receiver.closed.reason as ConnectionReceiverEnd : undefined
@@ -89,7 +89,7 @@ export class ConnectionReceivers {
         catch { continue } // No new lane or recovery admission without the original policy.
         let lane = this.lanes.get(record.config.connectionId)
         if (!lane) {
-          lane = { record, abort: new AbortController(), ref: mintObjectId(), opening: false, dispatchFailures: new Set() }
+          lane = { record, abort: new AbortController(), ref: mintObjectId(), opening: false, unresolved: new Map(), authorizationBlocked: 0 }
           this.lanes.set(record.config.connectionId, lane)
         }
         try {
@@ -121,7 +121,7 @@ export class ConnectionReceivers {
     } catch { lane.recoveryFailed = true }
     // A previously failed original may have been claimed elsewhere. Recheck it without
     // replaying a claimed input; keep an iterator so earlier failures cannot starve later ones.
-    const rechecks = lane.rechecks ??= lane.dispatchFailures.values()
+    const rechecks = lane.rechecks ??= lane.unresolved.keys()
     for (let n = 0; n < RECOVERY_BATCH; n++) {
       const next = rechecks.next()
       if (next.done) { delete lane.rechecks; break }
@@ -225,14 +225,34 @@ export class ConnectionReceivers {
   private defer(lane: Lane, ingressId: string): void {
     setImmediate(() => {
       if (this.closed || lane.abort.signal.aborted) return
-      void this.ingress.dispatch(ingressId, lane.abort.signal).then(() => { lane.dispatchFailures.delete(ingressId) }, () => { if (!lane.abort.signal.aborted) lane.dispatchFailures.add(ingressId) })
+      void this.ingress.dispatch(ingressId, lane.abort.signal).then(
+        result => {
+          if (result.observation === 'unavailable') return
+          // A retained claim without its input receipt cannot establish a changed wait.
+          if (result.ingress?.state === 'claimed' && result.ingress.kind !== 'action' && !result.inputReceipt) return
+          this.dispatchObservation(lane, ingressId)
+        },
+        error => this.dispatchObservation(lane, ingressId, isIngressAuthorityRefusal(error) ? 'blocked' : 'failed'))
     }).unref()
+  }
+  // One slot per original across redeliveries. Reading diagnostics never walks
+  // a backlog, and only an observation of this same original can clear it.
+  private dispatchObservation(lane: Lane, id: string, state?: 'failed' | 'blocked'): void {
+    if (lane.abort.signal.aborted) return
+    const previous = lane.unresolved.get(id)
+    if (previous === state) return
+    if (previous === 'blocked') lane.authorizationBlocked--
+    if (state === 'blocked') lane.authorizationBlocked++
+    if (state) lane.unresolved.set(id, state)
+    else lane.unresolved.delete(id)
   }
   observation(connectionId: string, revision: number): ReceiverObservation | null {
     const lane = this.lanes.get(connectionId)
     if (!lane || lane.record.revision !== revision) return null
     const recovery: ConnectionObservation['recovery'] = { scan: lane.recoveryFailed ? 'unavailable' : 'observed',
-      dispatchFailed: lane.dispatchFailures.size > 0, ...(lane.recoveryFailed || lane.pending === undefined ? {} : { pending: lane.pending }) }
+      dispatchFailed: lane.unresolved.size > lane.authorizationBlocked,
+      ...(lane.authorizationBlocked ? { authorizationBlocked: lane.authorizationBlocked } : {}),
+      ...(lane.recoveryFailed || lane.pending === undefined ? {} : { pending: lane.pending }) }
     if (!lane.receiver) return { ...(lane.startup ?? { authentication: notTested, transport: notStarted }), intake: notStarted, recovery }
     // SDK probes and the terminal receipt have independent lifetimes.
     const source = lane.receiver

@@ -200,7 +200,7 @@ export function formatGroupDiagnosis(report: GroupDiagnosis) {
   if (adapterService.value) lines.push(`Platform automatic service: ${adapterService.value.adapterId} · ${adapterService.value.enabled ? 'on' : 'off'} · revision ${adapterService.value.revision}`)
   if (connection.value) { lines.push(`Connection revision: ${connection.value.revision} · enabled ${connection.value.enabled}`); for (const stage of ['authentication', 'transport', 'intake', 'delivery'] as const) lines.push(`Application ${stage}: ${connection.value[stage].state} · ${connection.value[stage].reason ?? 'no recorded reason'}`) }
   const recovery = connection.value?.recovery
-  if (recovery) lines.push(`Inbound recovery · scan ${recovery.scan} · pending work ${recovery.pending ?? 'unknown'} · dispatch failure ${recovery.dispatchFailed}`)
+  if (recovery) lines.push(`Inbound recovery · scan ${recovery.scan} · pending work ${recovery.pending ?? 'unknown'} · dispatch failure ${recovery.dispatchFailed}${recovery.authorizationBlocked ? ` · authorization blocked ${recovery.authorizationBlocked}` : ''}`)
   if (binding.value) lines.push(`Binding state: ${binding.value.state} · current revision ${binding.value.currentRevision ?? 'unconfirmed'} · scope ${binding.value.scope.input} / ${binding.value.scope.publication} · active grants input ${binding.value.activeInputGrants} / answer ${binding.value.activeAnswerGrants} / permission ${binding.value.activePermissionGrants}`)
   const out = outgoing.value
   if (out) {

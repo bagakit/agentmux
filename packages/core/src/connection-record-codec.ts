@@ -52,10 +52,12 @@ export function parseConnectionObservation(value: unknown): ConnectionObservatio
   }
   const stages = { authentication: stage(p.authentication), transport: stage(p.transport), intake: stage(p.intake), delivery: stage(p.delivery) }
   if (p.recovery === undefined) return stages
-  const r = object(p.recovery, ['scan', 'pending', 'dispatchFailed'])
+  const r = object(p.recovery, ['scan', 'pending', 'dispatchFailed', 'authorizationBlocked'])
   if (r.scan !== 'observed' && r.scan !== 'unavailable' || typeof r.dispatchFailed !== 'boolean' ||
+    r.authorizationBlocked !== undefined && (typeof r.authorizationBlocked !== 'number' || !Number.isSafeInteger(r.authorizationBlocked) || r.authorizationBlocked < 1) ||
     r.pending !== undefined && (r.scan !== 'observed' || typeof r.pending !== 'boolean')) return fail()
-  return { ...stages, recovery: { scan: r.scan, dispatchFailed: r.dispatchFailed, ...(r.pending === undefined ? {} : { pending: r.pending }) } }
+  return { ...stages, recovery: { scan: r.scan, dispatchFailed: r.dispatchFailed,
+    ...(r.authorizationBlocked === undefined ? {} : { authorizationBlocked: r.authorizationBlocked }), ...(r.pending === undefined ? {} : { pending: r.pending }) } }
 }
 export function parseConnectionOperation(value: unknown): ConnectionOperation {
   const p = object(value, ['operationId', 'status', 'connection'])
