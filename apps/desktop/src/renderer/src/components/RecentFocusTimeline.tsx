@@ -551,7 +551,7 @@ function trackLayerRef(report?: (tracks: ReadonlyMap<string, TimelineParticipant
 const MemoKeyframeSettings = memo(TimelineKeyframeSettings)
 
 const TraceRecipients = createContext<ReadonlySet<string> | null>(null)
-const TrackWindow = createContext<{ range: FocusTimeWindow; position: number; layer: ReturnType<typeof trackLayerRef> } | null>(null)
+const TrackWindow = createContext<{ range: FocusTimeWindow; layer: ReturnType<typeof trackLayerRef> } | null>(null)
 
 // Moving the window updates only the projection, not the Session selectors.
 function useTrackSource({ track, nativeMessages, mountedMessages, recordedMessageTracks, retainedWork,
@@ -670,8 +670,21 @@ function MessageBand() {
 
 type ProjectionProps = { row: FocusTimeTrackProps; source: ReturnType<typeof useTrackSource> }
 
+// A fixed anchor can move "now" on every zoom. Only the guide and the
+// native running control need that coordinate on an otherwise parked row.
+const PlayheadStyle = createContext<CSSProperties | undefined>(undefined)
+
+function TrackPlayhead({ now }: { now: number }) {
+  return <span className="recent-focus__playhead" data-now={now} style={useContext(PlayheadStyle)} aria-hidden="true" />
+}
+
+function TrackLive(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} style={useContext(PlayheadStyle)}><ThemeStatusPresenceRunningIcon size={6} /></button>
+}
+
 function FocusTimeProjection({ row, source }: ProjectionProps) {
-  const { range: window, layer, position } = useContext(TrackWindow)!
+  const { range: window, layer } = useContext(TrackWindow)!
+  const hasNow = useContext(PlayheadStyle) !== undefined
   // Time facts, keyboard order and project summaries always stay current.
   // Only the visual layout inside an offscreen work button is deferred.
   // Intersection belongs to the track. Crossing a time boundary can
@@ -719,7 +732,7 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
   // original intervals and clipped starts, not their positions in pixels.
   const visibleWork = source.workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? source.workSegments
   return <MessageTicks.Provider value={messageGroups}>
-    <TrackSurface row={row} source={source} localClips={localClips} window={window} position={position}
+    <TrackSurface row={row} source={source} localClips={localClips} window={window} hasNow={hasNow}
       visibleWork={visibleWork} messages={messages} messageGroups={messageGroups}
       skipped={skipped} trackLayer={trackLayer} reveal={reveal}
       trackKey={participant && focusContextIdentityKey(participant.hostId, participant.id)} />
@@ -732,11 +745,11 @@ type SurfaceProps = ProjectionProps & {
   messageGroups: ReturnType<typeof focusMessageMarkers>
   localClips: ReturnType<ReturnType<typeof createFocusClipSelector>> | undefined
   trackKey: string | undefined
-  window: FocusTimeWindow; position: number; skipped: boolean; reveal: React.FocusEventHandler<HTMLDivElement>
+  window: FocusTimeWindow; hasNow: boolean; skipped: boolean; reveal: React.FocusEventHandler<HTMLDivElement>
   trackLayer: (node: HTMLDivElement | null) => void | (() => void)
 }
 
-const TrackSurface = memo(function TrackSurface({ row, source, localClips, visibleWork, messages, messageGroups, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
+const TrackSurface = memo(function TrackSurface({ row, source, localClips, visibleWork, messages, messageGroups, window, hasNow, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
   const { track, selected, nativeMessages, retainedWork, observing, now, scaleWidth, lanePath, laneProject, laneSummary,
     time, onSelect, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence } = row
   const { originalSource, trackHost, framesFor, agent, canonicalSessionId, name, trackRecords,
@@ -758,7 +771,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
   const messageGroupVersion = useMemo(() => messageGroups.length && JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
     group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
-  const liveNow = context?.processState === 'running' && position >= 0 && position <= 100
+  const liveNow = context?.processState === 'running' && hasNow
   const directInputs = useMemo(() => {
     if (!nativeMessages) return localClips?.inputs
     const inputs = trackRecords.flatMap(record => {
@@ -897,7 +910,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
           onSelect={onSelect} onInspect={onInspect} />
       </RecordCount.Provider>
       <div className="recent-focus__lane" style={{ '--timeline-marker-size': `${TIMELINE_MARKER_SIZE}px`, '--timeline-marker-radius': `${TIMELINE_MARKER_RADIUS}px`, '--timeline-marker-height': `${TIMELINE_MARKER_HEIGHT}px` } as React.CSSProperties}>
-        {position >= 0 && position <= 100 ? <span className="recent-focus__playhead" data-now={now} style={{ left: `${position}%` }} aria-hidden="true" /> : null}
+        {hasNow && <TrackPlayhead now={now} />}
         {work && context ? <button type="button" aria-keyshortcuts="F" className="recent-focus__working is-current" data-timeline-clip={clipFinish(currentCue, currentCaption)} data-clip-source={currentCue?.source} data-timeline-start={Math.max(window.start, work.enteredAt)} data-working-entered-at={work.enteredAt} data-working-through={Math.min(now, window.end)} data-run-id={context.runId}
           style={{ left: `${work.left}%`, width: `${work.width}%` }}
           aria-label={`Return to ${name}, working since ${dateClock(work.enteredAt)}, Run start unknown${clipDescription(currentCue, currentCaption, currentQuery?.plain)}`}
@@ -946,10 +959,10 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
           <span key={first} className="recent-focus__shared-caption" aria-hidden="true" style={{ left: `${left}%`, width: `${width}%` }}>
             <span dir="auto">{formatted ?? text}</span>{width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
           </span>)}
-        {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (position - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
-        {liveNow && context ? <button type="button" className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
-          style={{ left: `${position}%` }} aria-label={`Return to ${name}, ${currentFact}, current time ${source.nowLabel}`}
-          {...hoverEvent(`live:${track.key}`, () => focusLiveFacts(name, liveLabel, project, now, time))} onClick={() => onSelect(context.id, context)}><ThemeStatusPresenceRunningIcon size={6} /></button> : null}
+        {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (focusTimePosition(now, window) - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
+        {liveNow && context ? <TrackLive className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
+          aria-label={`Return to ${name}, ${currentFact}, current time ${source.nowLabel}`}
+          {...hoverEvent(`live:${track.key}`, () => focusLiveFacts(name, liveLabel, project, now, time))} onClick={() => onSelect(context.id, context)} /> : null}
         {segments.map((item, index) => <button key={`${item.focusedAt}:${index}`} type="button" className={`recent-focus__segment${selected ? ' is-current' : ''}${item.end === undefined ? ' is-open' : ''}`}
           style={{ left: `${item.left}%`, width: item.width === undefined ? undefined : `${item.width}%` }}
           data-timeline-start={Math.max(window.start, item.focusedAt)} data-focused-at={item.focusedAt} data-known-end={item.end} aria-current={selected ? 'true' : undefined}
@@ -966,7 +979,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   // window. A leading cut also exposes the clipped start to the guide.
   if (!before.skipped || !after.skipped || before.row !== after.row || before.source !== after.source ||
       before.localClips !== after.localClips || before.trackLayer !== after.trackLayer) return false
-  if (before.position !== after.position && [before.position, after.position].some(p => p >= 0 && p <= 100)) return false
+  if (before.hasNow !== after.hasNow) return false
   const { workIndex, workHistory, currentStart } = after.source
   if (after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
   if (!sameMessageGroups(before.messageGroups, after.messageGroups)) return false
@@ -1570,7 +1583,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const reportTracks = useContext(FocusTrackDemand)
   const layer = useMemo(() => trackLayerRef(reportTracks), [reportTracks])
   const position = focusTimePosition(now, range)
-  const projection = useMemo(() => ({ range, layer, position }), [range, layer, position])
+  const playhead = useMemo(() => position >= 0 && position <= 100 ? { left: `${position}%` } : undefined, [position])
+  const projection = useMemo(() => ({ range, layer }), [range, layer])
   const previewRange = useMemo(() => preview?.records && focusMessageRange(preview.records), [preview?.records])
   const previewContext = preview?.message ? preview.origin && originalRecipient(contexts, preview.origin, preview.message) : inputContext
   const localPreview = preview?.origin !== undefined && preview.origin.runtimeId === undefined
@@ -1704,7 +1718,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
           <TimelineRuler viewport={viewportRef} readTime={guideTime} window={range} ticks={ticks} className="recent-focus__time-scale" tickClassName="recent-focus__tick"
             title={`Scroll horizontally or Shift+scroll to browse time · ${time.zone}`} describe={tick => time.detailed(tick.instant)}
             label={tick => tickLabels.has(tick.instant) ? <>{multiDay && (tick.tier === 'major' || tick === ticks[0]) && <small>{time.shortDate(tick.instant)} </small>}{time.minuteClock(tick.instant)}{tick.repeated ? <small>{focusUtcOffset(tick.offset)}</small> : null}</> : null}>
-            {position >= 0 && position <= 100 ? <span className="recent-focus__playhead recent-focus__playhead--ruler" data-now={now} style={{ left: `${position}%` }} aria-label={`Current time ${clock(now)}`} /> : null}
+            {playhead ? <span className="recent-focus__playhead recent-focus__playhead--ruler" data-now={now} style={playhead} aria-label={`Current time ${clock(now)}`} /> : null}
           </TimelineRuler>
         </div>
         <div className="recent-focus__tracks">
@@ -1712,7 +1726,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
           <FocusTimelineMatchContext.Provider value={find.match}>
           {documentVisible && <FocusTimelineConnections range={range} formatEventTime={formatEventTime} onFrame={zoomToWork} onRecipients={setTraceRecipients} />}
           <TraceRecipients.Provider value={traceRecipients}><TrackWindow.Provider value={projection}>
-            {projects.map(project => <FocusTimeProject key={project.key} creation={creation} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
+            <PlayheadStyle.Provider value={playhead}>
+              {projects.map(project => <FocusTimeProject key={project.key} creation={creation} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
+            </PlayheadStyle.Provider>
           </TrackWindow.Provider></TraceRecipients.Provider>
           </FocusTimelineMatchContext.Provider>
           </FocusTimelineMailProvider>
