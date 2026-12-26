@@ -36,11 +36,56 @@ export function cardEntities(value: string) {
   return node && 'value' in node ? node.value : value
 }
 
+// Validate the whole sequence before changing any span. Opaque runs
+// (native mentions, inline code etc.) retain their positions and content
+// but cannot supply a delimiter or stand outside the paragraph envelope.
+export function nativeParagraphs(runs: Iterable<string | undefined>, separator = '\n') {
+  const text: (string | undefined)[] = []
+  let count = 0, inside = false, code = ''
+  for (const value of runs) {
+    if (value === undefined) {
+      if (!inside) return
+      text.push(undefined)
+      continue
+    }
+    if (!count && !/^\s*<p>/iu.test(value) && value.trim()) return
+    const pieces: string[] = []
+    let cursor = 0
+    for (const match of value.matchAll(/(?<!\\)(?:<\/?p\b[^<>]*>|\x60+|~{3,})/giu)) {
+      const token = match[0]
+      if (token[0] !== '<') {
+        if (!code || token === code) code = code ? '' : token
+        continue
+      }
+      if (code) continue
+      const previous = value.slice(cursor, match.index)
+      if (inside) {
+        if (token.toLowerCase() !== '</p>') return
+        pieces.push(previous)
+      } else {
+        if (token.toLowerCase() !== '<p>' || previous.trim()) return
+        if (count) pieces.push(separator)
+        count++
+      }
+      cursor = match.index + token.length
+      inside = !inside
+    }
+    const tail = value.slice(cursor)
+    if (inside) pieces.push(tail)
+    else if (tail.trim()) return
+    text.push(pieces.join(''))
+  }
+  if (!inside && count) return { count, text }
+}
+
 /** A card can contain either Markdown source or an array of already parsed
  * inline runs. Never reinterpret Markdown punctuation in those literal runs. */
 export function projectFeishuMarkdown(value: string, out: FeishuProjection, style?: FeishuStyle, run = false) {
   if (!value || out.collecting) return
   if (style?.marks?.includes('code')) return out.text(run ? cardEntities(value) : value, style)
+  const unwrapped = nativeParagraphs([value], run ? '\n' : '\n\n')
+  if (run && unwrapped) out.separate()
+  value = unwrapped?.text[0] ?? value
   const placeholders = !out.rawMentions && out.labels.size > 0 && value.includes('@_')
   if (!placeholders && !/[<&]/u.test(value) && (out.rich || run || !value.includes(']('))) {
     if (run) out.text(value, style)

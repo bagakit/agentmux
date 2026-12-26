@@ -2,7 +2,7 @@ import { contextTableText, type ContextMessagePart, type ContextMessagePresentat
 import { mention, mentionRuns, projectMentionText, validName } from './feishu-mentions.js'
 import { shareBody, shareLabels, sharePresentation } from './feishu-shares.js'
 import { projectFeishuCard } from './feishu-card.js'
-import { cardEntities, projectFeishuMarkdown } from './feishu-markdown.js'
+import { cardEntities, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
 import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled, webLink,
   type ButtonAppearance, type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
@@ -75,12 +75,25 @@ function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
   if (kind === 'image' || kind === 'video') out.media(node.image_key ?? node.img_key, 'image')
 }
 
+function postCaption(run: Node) {
+  return typeof run.text === 'string' ? run.text : typeof run.content === 'string' ? run.content : ''
+}
+
+function* postRuns(row: unknown) {
+  for (const run of Array.isArray(row) ? row : [row]) {
+    if (typeof run === 'string') yield run
+    else if (object(run) && run.tag === 'text' && !(Array.isArray(run.style) && nativeMarks(run.style).has('code')))
+      yield postCaption(run)
+    else yield undefined
+  }
+}
+
 function projectPostContent(content: unknown, out: FeishuProjection, supplemental = true) {
-  function inline(value: unknown) {
-    if (typeof value === 'string') return projectMentionText(value, out)
+  function inline(value: unknown, paragraph?: string) {
+    if (typeof value === 'string') return projectMentionText(paragraph ?? value, out)
     if (!object(value)) return
     const style = !out.collecting && Array.isArray(value.style) ? postStyle(value.style) : undefined
-    const caption = typeof value.text === 'string' ? value.text : typeof value.content === 'string' ? value.content : ''
+    const caption = paragraph ?? postCaption(value)
     switch (value.tag) {
       case 'text': return projectMentionText(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, out, style)
       case 'table': return projectFeishuCard(value, out)
@@ -110,14 +123,21 @@ function projectPostContent(content: unknown, out: FeishuProjection, supplementa
       default: out.text(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, style)
     }
   }
-  if (!Array.isArray(content)) return inline(content)
-  for (const [index, row] of content.entries()) {
+  const rows = Array.isArray(content) ? content : [content]
+  let previousWrapped = false
+  for (const [index, row] of rows.entries()) {
     if (out.done) break
     if (index) out.text('\n')
-    if (!Array.isArray(row)) inline(row)
-    else for (const item of row) {
+    // A single example in post text is ambiguous. Require multiple
+    // complete paragraphs in the same row or across adjacent rows.
+    const wrapped = out.collecting ? undefined : nativeParagraphs(postRuns(row))
+    const text = wrapped && (wrapped.count > 1 || previousWrapped || nativeParagraphs(postRuns(rows[index + 1])))
+      ? wrapped.text : undefined
+    previousWrapped = !!wrapped
+    if (!Array.isArray(row)) inline(row, text?.[0])
+    else for (const [offset, item] of row.entries()) {
       if (out.done) break
-      inline(item)
+      inline(item, text?.[offset])
     }
   }
 }
