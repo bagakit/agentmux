@@ -75,7 +75,7 @@ async function setup(unrelated = 0, controlWatch = true) {
   await store.commit({ expectedRevision: 0, graph: layout(root, 'original draft', unrelated) })
   const saved = await store.commit({ expectedRevision: 1, graph: layout(root, 'next draft', unrelated) })
   const recovery = owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-runtime', [store.storageRecoverySource()])
-  recovery.start()
+  recovery.start({ automatic: true })
   return { store, saved, recovery }
 }
 
@@ -311,6 +311,7 @@ it.each([1, 18])('reuses %i idle journal databases and captures only a replaced 
   expect(initial.memberCount).toBe(count)
   expect(control.sqliteCopies).toBe(count)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  recovery.start({ automatic: true })
   const automatic = () => {
     recovery.changed(source.id)
     vi.advanceTimersByTime(30_001)

@@ -303,9 +303,13 @@ it('backs off repeatedly stalled SQLite while a newly dirty owner still captures
   await writeFile(independent, 'first draft')
   const writer = walOriginal(original), sqlite = recoveryFileSource('sqlite', original, 'sqlite')
   const capture = vi.fn(sqlite.capture), sibling = recoveryDirectorySource('independent', independentPath, { restoreInertFiles: true })
+  // Drive changes explicitly so the restored sibling cannot shorten the SQLite retry.
+  delete sqlite.subscribe
+  delete sibling.subscribe
   const recovery = owner(path, [{ ...sqlite, capture }, sibling], 2)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     const first = await recovery.capture()
     const pin = { operationId: 'original-restore-pin', generationId: first.generationId, manifestHash: first.manifestHash,
       selectors: [{ sourceId: 'independent', memberId: 'pin' }] }
@@ -486,7 +490,8 @@ it.each(['before', 'after'] as const)('admits a second Store write %s taking an 
     hostId: 'local', workspacePath: path, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
   await store.compareAndSwap(null, original)
   const qualified = await qualifiedSessionClone(store.path)
-  const recovery = owner(path, [sessionRecoverySource(store)])
+  const { subscribe: _watch, ...sessions } = sessionRecoverySource(store)
+  const recovery = owner(path, [sessions])
   const baseline = await recovery.capture()
   expect(baseline.gaps).toEqual([])
   const writer = new AgentMuxFileAgentSessionStore(store.path)
@@ -531,6 +536,7 @@ it.each(['before', 'after'] as const)('admits a second Store write %s taking an 
       expect(recovery.status().state).toBe('capturing')
       return recovery.capture({ changedOnly: true })
     }
+    recovery.start({ automatic: true })
     recovery.changed('core.sessions')
     const raced = await next()
     expect(failure).toBeUndefined()
@@ -597,7 +603,8 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
   } finally { db.close() }
 
   const qualified = await qualifiedSessionClone(store.path)
-  const recovery = owner(path, [sessionRecoverySource(store)])
+  const { subscribe: _watch, ...sessions } = sessionRecoverySource(store)
+  const recovery = owner(path, [sessions])
   const online = vi.fn(async () => {})
   control.beforeBackup = online
   let clones = 0, automaticCuts = 0, writesDuringVerification = 0
@@ -632,6 +639,7 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
       return recovery.capture({ changedOnly: true })
     }
     const checking = new Promise<import('node:worker_threads').Worker>(resolve => { control.holdCheck = resolve })
+    recovery.start({ automatic: true })
     recovery.changed('core.sessions')
     const capturing = automatic()
     const worker = await Promise.race([checking, capturing.then(() => null)])
@@ -718,7 +726,8 @@ it('keeps the automatic Session snapshot when another process commits during pri
   await store.compareAndSwap(null, original)
   if (!await qualifiedSessionClone(store.path)) return
   await unlink(join(path, 'probe'))
-  const recovery = owner(path, [sessionRecoverySource(store)])
+  const { subscribe: _watch, ...sessions } = sessionRecoverySource(store)
+  const recovery = owner(path, [sessions])
   const online = control.beforeBackup = vi.fn(async () => {})
   // A different process shares the Store lock but not the local split wait.
   control.splitWrite = async () => {
@@ -734,6 +743,7 @@ it('keeps the automatic Session snapshot when another process commits during pri
   }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     recovery.changed('core.sessions')
     for (const pending of [true, false]) {
       vi.advanceTimersByTime(30_000)
@@ -878,6 +888,7 @@ it('reclaims new links across repeated source failures without rotating history 
   }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     const retry = async (body: string) => {
       await writeFile(live, body)
       links.length = 0; historyReads.length = 0
@@ -947,7 +958,7 @@ it('runs cold automatic maintenance once even without new content and keeps unce
     cold.start({ automatic: false })
     await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(kept.generationId))
     expect(existsSync(abandoned)).toBe(true)
-    cold.start()
+    cold.start({ automatic: true })
     await run(cold)
     expect(existsSync(abandoned)).toBe(false)
     expect(existsSync(orphan)).toBe(true)
@@ -957,7 +968,7 @@ it('runs cold automatic maintenance once even without new content and keeps unce
     await unlink(unknown)
     const next = owner(path, [source])
     const deferred = await abandonedPreparation(next, source.id)
-    next.start()
+    next.start({ automatic: true })
     await vi.waitFor(() => expect(next.status().lastGeneration?.generationId).toBe(kept.generationId))
     control.backupIo = (op, target) => {
       if (op === 'lstat' && target === deferred) throw Object.assign(Error('busy'), { code: 'EIO' })
@@ -1000,6 +1011,7 @@ it('keeps the previous cut on a notification alone, but publishes changed covera
   control.backupIo = (op, target) => { if (op === 'sync' || op === 'copy' || op === 'clone') writes.push(target) }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     const automatic = async () => {
       recovery.changed('journal')
       vi.advanceTimersByTime(30_000)
@@ -1036,7 +1048,7 @@ it('paces expensive successful sources without delaying a changed draft or forge
       recovery.changed('large')
       return cut
     })
-    recovery.changed()
+    recovery.start({ automatic: true })
     vi.advanceTimersByTime(30_000)
     await recovery.capture({ changedOnly: true })
     await writeFile(small, 'latest draft')
@@ -1108,7 +1120,7 @@ it('coalesces large Session cuts while drafts, manual captures and the original 
   await store.compareAndSwap(null, original)
   const db = new DatabaseSync(store.path)
   try { db.exec('CREATE TABLE history AS SELECT zeroblob(64 * 1024 * 1024) AS body') } finally { db.close() }
-  const sessions = sessionRecoverySource(store), captures = vi.spyOn(store, 'captureRecovery')
+  const { subscribe: _watch, ...sessions } = sessionRecoverySource(store), captures = vi.spyOn(store, 'captureRecovery')
   const recovery = owner(path, [sessions, fileSource('draft', draft)], 1)
   let hashed = 0
   control.hashed = bytes => { hashed += bytes }
@@ -1124,7 +1136,7 @@ it('coalesces large Session cuts while drafts, manual captures and the original 
     return new AgentMuxFileAgentSessionStore(recovery.blobPath(database.sha256)).readMetadata(original.agentSessionId)
   }
   try {
-    recovery.changed()
+    recovery.start({ automatic: true })
     const first = await automatic(30_000)
     const initialBytes = hashed
     expect(initialBytes).toBeGreaterThanOrEqual(64 * 1024 * 1024)
@@ -1169,7 +1181,7 @@ it('coalesces message journal digests while preserving saved inputs, pending cov
   const db = new DatabaseSync(queue.path)
   try { db.exec('CREATE TABLE history (body BLOB); INSERT INTO history VALUES(zeroblob(31 * 1024 * 1024))') }
   finally { db.close() }
-  const journal = queue.storageRecoverySource(), captures = vi.spyOn(journal, 'capture')
+  const { subscribe: _watch, ...journal } = queue.storageRecoverySource(), captures = vi.spyOn(journal, 'capture')
   const recovery = owner(path, [journal, fileSource('draft', draft)], 1)
   const inputs = async (generationId: string) => {
     const { manifest } = await recovery.readManifest(generationId)
@@ -1190,7 +1202,7 @@ it('coalesces message journal digests while preserving saved inputs, pending cov
     return recovery.capture({ changedOnly: true })
   }
   try {
-    recovery.changed()
+    recovery.start({ automatic: true })
     const first = await automatic(30_000), initialBytes = hashed
     expect(first.gaps).toEqual([])
     expect(initialBytes).toBeGreaterThanOrEqual(31 * 1024 * 1024)
@@ -1320,7 +1332,7 @@ it('keeps the last racing Session receipt while a pending draft cut reuses its b
     return recovery.capture({ changedOnly: true })
   }
   try {
-    recovery.changed()
+    recovery.start({ automatic: true })
     await next()
     await writeFile(data, 'racing')
     const original = await next()
@@ -1456,7 +1468,7 @@ it('charges completed reads when generation publication loses its directory rece
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
     control.directoryFailure = join(recovery.directory, 'generations')
-    recovery.changed()
+    recovery.start({ automatic: true })
     vi.advanceTimersByTime(30_000)
     await expect(recovery.capture({ changedOnly: true })).rejects.toBeDefined()
     expect(hashed).toBeGreaterThanOrEqual(32 * 1024 * 1024)
@@ -1507,7 +1519,7 @@ it.for([false, true])('coalesces repeated native reads and preserves the origina
     return recovery.capture({ changedOnly: true })
   }
   try {
-    recovery.changed()
+    recovery.start({ automatic: true })
     const first = await automatic(30_000)
     const initialBytes = hashed
     expect(first.gaps).toEqual(gaps)
@@ -1652,7 +1664,7 @@ it('retries a changed native cohort without a second notification or a new draft
   history.capture.mockRejectedValueOnce(Object.assign(Error('capture raced a write'), { code }))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
-    recovery.changed()
+    recovery.start({ automatic: true })
     const first = await recovery.capture()
     expect(first.gaps).toEqual([{ sourceId: history.id, code }])
     expect(recovery.status().pending).toBe(true)
@@ -1681,7 +1693,7 @@ it('charges every completed digest once even when publication fails or a cold ow
       control.backupIo = operation => {
         if (fail && operation === 'link') throw Object.assign(Error('link refused'), { code: 'ENOSPC' })
       }
-      recovery.changed()
+      recovery.start({ automatic: true })
       hashed = 0
       const result = await recovery.capture()
       expect(result.gaps).toEqual(fail ? [{ sourceId: source.id, code: 'ENOSPC' }] : [])
@@ -1722,6 +1734,7 @@ it('automatic capture updates only changed owners and retains original cuts for 
   const path = await root(), first = join(path, 'draft.json'), second = join(path, 'native.jsonl')
   await writeFile(first, 'draft-1'); await writeFile(second, 'native-original')
   const draft = fileSource('draft', first), native = fileSource('native', second), recovery = owner(path, [draft, native])
+  recovery.start({ automatic: true })
   const before = await recovery.capture(), initial = (await recovery.readManifest(before.generationId)).manifest
   await writeFile(first, 'draft-2-with-edits'); recovery.changed('draft')
   const after = await recovery.capture({ changedOnly: true }), result = (await recovery.readManifest(after.generationId)).manifest
@@ -1800,7 +1813,7 @@ it('keeps fixed Unix RPC input responsive while automatic Core and Provider capt
         }
         // Run the production automatic timer, keeping real I/O and the independent Unix request live.
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-        try { recovery.changed(); vi.advanceTimersByTime(30_001) }
+        try { recovery.start({ automatic: true }); vi.advanceTimersByTime(30_001) }
         finally { vi.useRealTimers() }
         expect(recovery.status().state).toBe('capturing')
         const capturedAt = performance.now()
@@ -1872,7 +1885,7 @@ it('recreates a collected object, retries unconfirmed object publication and rej
     if (operation === 'read' && path.startsWith(objectDirectory + '/')) verifiedBytes += bytes!
   }
   try {
-    reopened.start()
+    reopened.start({ automatic: true })
     await vi.waitFor(() => expect(reopened.status().lastGeneration?.generationId).toBe(retry.generationId))
     syncs.length = 0
     expect(await reopened.capture({ changedOnly: true })).toMatchObject({ memberCount: 2, gaps: [] })
@@ -2272,7 +2285,7 @@ it('a failed source watch stays visible until that subscription actually recover
   let broken = true
   const failing = { ...fileSource('watch-failure', file), subscribe: vi.fn(() => { if (broken) throw Object.assign(Error('watch unavailable'), { code: 'ENOSPC' }); return () => {} }) }
   const healthy = { ...fileSource('healthy', healthyFile), subscribe: vi.fn(() => () => {}) }
-  const recovery = owner(path, [failing, healthy]); recovery.start()
+  const recovery = owner(path, [failing, healthy]); recovery.start({ automatic: true })
   expect(healthy.subscribe).toHaveBeenCalledTimes(1)
   expect(recovery.status().state).toBe('unavailable')
   const captured = await recovery.capture()
@@ -2310,7 +2323,7 @@ it('bounds subscription gaps across unrelated cuts and rechecks missed writes on
     return recovery.capture({ changedOnly: true })
   }
   try {
-    recovery.start()
+    recovery.start({ automatic: true })
     const first = await automatic()
     expect(first.gaps).toEqual([watchGap, memberGap])
     const initialGapBytes = Buffer.byteLength(JSON.stringify(first.gaps))
@@ -2373,7 +2386,7 @@ it('keeps asynchronous journal watch failures idle and retains the healthy sibli
     return recovery.capture({ changedOnly: true })
   }
   try {
-    recovery.start()
+    recovery.start({ automatic: true })
     await vi.waitFor(() => {
       expect(activeWatcherStarts).toBe(1)
       expect(recovery.status().issue).toBe('EIO')
@@ -2556,7 +2569,7 @@ it('reclaims stale staging before backup yields to low headroom and resumes on i
   control.availableBytes = 512n
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
-    recovery.start()
+    recovery.start({ automatic: true })
     await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
     expect(await readdir(join(recovery.directory, 'pending'))).toEqual([])
     expect(first.capture).toHaveBeenCalledTimes(1)
@@ -2585,6 +2598,7 @@ it('rechecks space after SQLite verification before digesting the Session copy',
   }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     recovery.changed(session.id)
     vi.advanceTimersByTime(30_000)
     const receipt = await recovery.capture({ changedOnly: true })
@@ -2680,7 +2694,7 @@ it('resumes a capacity-gapped original source while reusing its completed neighb
   const recovery = owner(path, [first, second])
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
-    recovery.start()
+    recovery.start({ automatic: true })
     const partial = await recovery.capture()
     expect(partial).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'second', code: 'RECOVERY_SPACE_UNAVAILABLE' }] })
     expect(second.capture).not.toHaveBeenCalled()
@@ -2816,7 +2830,58 @@ it('reclaims only unadmitted restore preparations after a failure or a cold retr
   }
 })
 
-it.each(['manual', 'offline'] as const)('keeps explicit backups and restores independent of timers in %s mode', async mode => {
+it('releases subscriptions that switch back to manual mode during registration', async () => {
+  const path = await root(), source = fileSource('first', join(path, 'original'))
+  const stopped = vi.fn(), later = vi.fn(() => () => {})
+  const service = owner(path, [
+    { ...source, subscribe(changed) {
+      changed()
+      service.start({ automatic: false })
+      return stopped
+    } },
+    { ...fileSource('later', join(path, 'original')), subscribe: later }
+  ])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    service.start({ automatic: true })
+    expect(stopped).toHaveBeenCalledOnce()
+    expect(later).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(30_001)
+    expect(service.status()).toMatchObject({ state: 'idle', pending: false })
+    expect(source.capture).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('clears the automatic timer and invalidates late subscriptions when returning to manual backups', async () => {
+  const path = await root(), target = join(path, 'draft')
+  await writeFile(target, 'original')
+  const source = fileSource('original', target), stopped = vi.fn()
+  let notify!: () => void
+  const service = owner(path, [{ ...source, subscribe(changed) { notify = changed; return stopped } }])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    service.start({ automatic: true })
+    expect(service.status().pending).toBe(true)
+    service.start()
+    expect(stopped).toHaveBeenCalledOnce()
+    notify()
+    service.changed(source.id)
+    vi.advanceTimersByTime(900_000)
+    expect(service.status()).toMatchObject({ state: 'idle', pending: false })
+    expect(source.capture).not.toHaveBeenCalled()
+    const manual = await service.capture()
+    expect(manual.gaps).toEqual([])
+    expect(source.capture).toHaveBeenCalledOnce()
+    service.start({ automatic: true })
+    vi.advanceTimersByTime(30_001)
+    expect(service.status().state).toBe('capturing')
+    await service.capture({ changedOnly: true })
+    expect(source.capture).toHaveBeenCalledTimes(2)
+    expect(service.status()).toMatchObject({ state: 'idle', pending: false })
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['manual', 'offline', 'default'] as const)('keeps explicit backups and restores independent of timers in %s mode', async mode => {
   const path = await root(), target = join(path, 'draft')
   await writeFile(target, 'durable')
   const source = fileSource('original', target), subscribe = vi.fn(() => () => {})
@@ -2826,11 +2891,13 @@ it.each(['manual', 'offline'] as const)('keeps explicit backups and restores ind
   const service = owner(path, [{ ...source, subscribe, restoreMissing: m => restoreMissingRecoveryFile(m.file, m.target, m.sha256) }])
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
-    if (mode === 'manual') {
-      service.start({ automatic: false })
+    if (mode !== 'offline') {
+      if (mode === 'manual') service.start({ automatic: false })
+      else service.start()
       await vi.waitFor(() => expect(service.status().lastGeneration?.generationId).toBe(previous.generationId))
-      service.changed()
     }
+    service.changed()
+    expect(service.status().pending).toBe(false)
     expect(subscribe).not.toHaveBeenCalled()
     source.capture.mockRejectedValueOnce(Object.assign(new Error('stalled'), { code: 'RECOVERY_SQLITE_STALLED' }))
     const failed = await service.capture()
@@ -2866,6 +2933,7 @@ it('does not republish a healthy cut because maintenance on an older object fail
   expect(recovery.status().state).toBe('unavailable')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
+    recovery.start({ automatic: true })
     recovery.changed('draft')
     vi.advanceTimersByTime(30_001)
     expect(recovery.status().state).toBe('capturing')
@@ -2897,6 +2965,7 @@ it('captures a first dirty notification even when its deadline falls inside a ma
     const manual = recovery.capture()
     await ready
     await writeFile(file, 'draft during backup')
+    recovery.start({ automatic: true })
     recovery.changed('draft')
     vi.advanceTimersByTime(30_000)
     resume()
@@ -2927,6 +2996,7 @@ it('reclaims abandoned preparations on the affected SQLite retry while unrelated
       expect(recovery.status().state).toBe('capturing')
       return recovery.capture({ changedOnly: true })
     }
+    recovery.start({ automatic: true })
     // The reserve probe passes, but the committed WAL snapshot cannot fit.
     control.availableBytes = reserve + 4096n
     recovery.changed('sqlite')

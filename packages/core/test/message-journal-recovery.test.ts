@@ -164,7 +164,7 @@ it('recaptures a committed message after cloning without a file notification', a
   if (process.platform !== 'darwin') return
   const { queue, root } = await fixture()
   await queue.append(input())
-  const source = queue.storageRecoverySource()
+  const { subscribe: _watch, ...source } = queue.storageRecoverySource()
   const recovery = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original', [source], 2)
   control.afterClone = async () => {
     control.afterClone = undefined
@@ -172,8 +172,8 @@ it('recaptures a committed message after cloning without a file notification', a
   }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
-    // An explicit invalidation enrolls just the scheduler, without a watcher.
-    recovery.changed(source.id)
+    // Exercise recapture without file watcher notifications.
+    recovery.start({ automatic: true })
     for (const expected of [['original-message'], ['original-message', 'second-process']]) {
       vi.advanceTimersByTime(30_000)
       expect(recovery.status().state).toBe('capturing')

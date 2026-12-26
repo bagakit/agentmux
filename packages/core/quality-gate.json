@@ -79,8 +79,8 @@
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
       "scenario": "Capture Session, message and native history while foreground writes, unrelated drafts and source watch failures overlap.",
-      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. Recheck original native sources on each capture, reading identity bytes only for changed or unconfirmed versions. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
-      "adversary": "Race snapshots and verification, rewrite cloned pages, fail publication after hashing, switch journals, lose a stream and distinguish an exhausted watch quota from a snapshot too large for the volume.",
+      "invariant": "Only explicitly enabled owners schedule backups. Returning to manual mode releases subscriptions and timers, including those still being registered. Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. Recheck original native sources on each capture, reading identity bytes only for changed or unconfirmed versions. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
+      "adversary": "Notify an unstarted owner, disable scheduling during subscription, race snapshots and verification, rewrite cloned pages, fail publication after hashing, switch journals, lose a stream and distinguish an exhausted watch quota from a snapshot too large for the volume.",
       "samples": {
         "largeBackupSchedule": [
           "sessionBytesPerCut",
@@ -992,5 +992,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "63efb9cf34a081f077c01618148234c56859b8a08b782b12c847e7af4a53d02b"
+  "revision": "ff2cbea1b1e5b01a0b1eb32e11f70e89ac9303f18079ce039c5ade8234f18aa0"
 }

@@ -90,6 +90,8 @@ try {
     ['restore-permission-bypass', 'serves real typed Unix SDK'], ['operation-without-lock', 'serializes two original owners']
   ] : [
     ['accept-unqualified-native-cut', 'rejects a foreign native snapshot'],
+    ['lose-registration-cleanup', 'switch back to manual mode during registration'],
+    ['default-automatic-capture', 'independent of timers'], ['arm-source-change', 'independent of timers'],
     ['arm-manual-capture', 'independent of timers'], ['republish-on-maintenance-error', 'does not republish a healthy'],
     ['recopy-idle-journals', 'idle journal databases'], ['journal-observation-as-version', 'idle journal databases'],
     ['ignore-journal-sidecars', 'idle journal databases'],

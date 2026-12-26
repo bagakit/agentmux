@@ -244,6 +244,7 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false, retentio
   const attempts = vi.spyOn(await import('node:child_process'), 'spawn')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   cleanups.push(async () => { attempts.mockRestore(); vi.useRealTimers() }, () => owner.dispose())
+  owner.start({ automatic: true })
   const automatic = async () => {
     owner.changed(native.id)
     vi.advanceTimersByTime(30_000)
@@ -691,7 +692,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await vi.advanceTimersByTimeAsync(60_000)
     expect(reads).not.toHaveBeenCalledWith(path)
     expect(fixture.attempts).not.toHaveBeenCalled()
-    cold.start()
+    cold.start({ automatic: true })
     vi.advanceTimersByTime(30_000)
     expect(cold.status().state).toBe('capturing')
     expect((await cold.capture({ changedOnly: true })).generationId).toBe(latest.generationId)
@@ -749,6 +750,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'session-owner', [{ id: 'core.sessions', capture: archive }], 2)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
     cleanups.push(async () => { await owner.dispose(); vi.useRealTimers() })
+    owner.start({ automatic: true })
     const cut = async () => {
       owner.changed()
       vi.advanceTimersByTime(30_000)
@@ -1235,6 +1237,7 @@ it.runIf(process.platform === 'darwin').each(['grok', 'claude'] as const)('share
     histories.push({ target: single.path, agentSessionId: single.session.agentSessionId, nativeSessionId: 'native-main' })
   }
   const members = async (id: string) => (await owner.readManifest(id)).manifest.sources.find(source => source.id === native.id)!.members
+  owner.start({ automatic: true })
   const first = await owner.capture()
   expect(first.gaps).toEqual([])
   const initial = await members(first.generationId)

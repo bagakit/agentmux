@@ -58,7 +58,12 @@ async function fixture(unrelatedBytes = 0, retention = 5, extra: snapshot.Recove
     try { return db.prepare('SELECT receipt FROM original_history').get()?.receipt }
     finally { db.close() }
   }
-  return { source, store, original, owner, makeOwner, captures, stagedBytes, sessionCut, database, retainedReceipt, mutate }
+  // Drive notifications explicitly to isolate changes detected by the snapshot itself.
+  const startWithoutWatcher = () => {
+    delete source.subscribe
+    owner.start({ automatic: true })
+  }
+  return { source, store, original, owner, makeOwner, startWithoutWatcher, captures, stagedBytes, sessionCut, database, retainedReceipt, mutate }
 }
 
 function enableAutomaticCapture() {
@@ -84,6 +89,7 @@ it.each(['carry', 'publication', 'failed publication'] as const)(
       ] }
     } }
     const f = await fixture(0, 5, [draft])
+    f.startWithoutWatcher()
     const first = await f.owner.capture()
     const member = await f.database(first), path = f.owner.blobPath(member.sha256)
     replace = async () => {
@@ -127,6 +133,7 @@ it.each(['RECOVERY_SPACE_UNAVAILABLE', 'EIO'])(
       return { revision: String(++revision), members: [], gaps: [] }
     } }
     const f = await fixture(31 * 1024 ** 2, 5, [draft])
+    f.startWithoutWatcher()
     const first = await f.owner.capture(), cut = await f.sessionCut(first)
     const database = cut.members.find(member => member.id === 'database')!
     const object = f.owner.blobPath(database.sha256)
@@ -168,6 +175,7 @@ it('keeps the pending Session retry deadline when a draft batch also has to fall
     return { revision: 'draft', members: [], gaps: [] }
   } }
   const f = await fixture(0, 5, [draft])
+  f.startWithoutWatcher()
   const first = await f.owner.capture(), cut = await f.sessionCut(first)
   const issue = { sourceId: f.source.id, code: 'RECOVERY_SPACE_UNAVAILABLE' }
   const read = f.source.captureIncremental!.bind(f.source)
@@ -226,7 +234,7 @@ it.each([0, 16])('charges cold retirement to the replacing Provider group with %
   const reads = vi.spyOn(snapshot, 'hashRecoveryFile')
   const published = vi.spyOn(BackupScheduler.prototype, 'published')
   enableAutomaticCapture()
-  owner.changed()
+  owner.start({ automatic: true })
   await nextAutomatic(owner)
   const expected = ['originalhistory2', 'originalsummary2']
   expect(reads.mock.calls.map(([path]) => path)).toEqual(expected.map(value => owner.blobPath(snapshot.recoveryDigest(value))))
@@ -324,7 +332,7 @@ it.runIf(process.platform === 'darwin')('does not reopen the database for versio
       return full(output)
     })
     enableAutomaticCapture()
-    f.owner.changed(f.source.id)
+    f.startWithoutWatcher()
     const captured = await nextAutomatic(f.owner)
     expect(probes).toEqual(['busy'])
     expect(captured.gaps).toEqual([])
@@ -352,7 +360,7 @@ it.each([0, 8 * 1024 * 1024])('reuses one verified Session cut after restart and
 
   enableAutomaticCapture()
   const reopened = f.makeOwner()
-  reopened.start()
+  reopened.start({ automatic: true })
   await vi.waitFor(() => expect(reopened.status().lastGeneration?.generationId).toBe(initial.generationId))
   expect((await nextAutomatic(reopened)).generationId).toBe(initial.generationId)
   const current = (await f.store.readMetadata(f.original.agentSessionId))!
@@ -404,7 +412,7 @@ it('takes a fresh cut when a real commit races retained-object verification', as
   }, automatic)
 
   enableAutomaticCapture()
-  f.owner.changed(f.source.id)
+  f.startWithoutWatcher()
   const captured = await nextAutomatic(f.owner)
   expect(committed).toBe(true)
   expect(captured.gaps).toEqual([])
@@ -430,7 +438,7 @@ it.each(['DELETE', 'WAL', 'WAL-only', 'explicit', 'manual-only'] as const)('keep
     // A dirty source without a subscription cannot notify on our second writer.
     const manualOnly = mode === 'manual-only'
     if (manualOnly) f.owner.start({ automatic: false })
-    else f.owner.changed(f.source.id)
+    else f.startWithoutWatcher()
     const original = manualOnly || mode === 'explicit' ? await f.owner.capture() : await nextAutomatic(f.owner)
     expect(original.gaps).toEqual([])
     expect((await f.database(original)).revision).toBeUndefined()
@@ -457,7 +465,7 @@ it('advances the last complete Session cut under continuous writes and releases 
   const full = f.captures.getMockImplementation()!
   const write = (value: number) => f.mutate(db => db.prepare('UPDATE original_history SET receipt = ?').run(String(value)))
   write(1)
-  f.owner.changed(f.source.id)
+  f.startWithoutWatcher()
   for (let n = 1; n <= 3; n++) {
     const old = await f.database(previous)
     f.captures.mockImplementationOnce(async output => {
@@ -499,7 +507,7 @@ it.each(['database', 'alias', 'missing', 'conflict', 'incarnation', 'unconfirmed
       return cut
     })
     enableAutomaticCapture()
-    f.owner.changed(f.source.id)
+    f.startWithoutWatcher()
     const raced = await nextAutomatic(f.owner)
     expect(raced.gaps).toContainEqual({ sourceId: f.source.id, code: 'RECOVERY_SOURCE_CHANGED' })
     expect(f.owner.status()).toMatchObject({ pending: true, issue: 'RECOVERY_COVERAGE_INCOMPLETE' })
@@ -515,7 +523,7 @@ it('observes a WAL-only commit and captures its original SQLite contents', async
   try {
     writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE original_history SET receipt = 'wal-before'")
     enableAutomaticCapture()
-    f.owner.start()
+    f.owner.start({ automatic: true })
     const baseline = await nextAutomatic(f.owner)
     expect((await f.database(baseline)).revision).toBeUndefined()
     expect(await f.retainedReceipt(baseline)).toBe('wal-before')
@@ -548,7 +556,7 @@ it('checks replacement aliases, changed incarnation materials and loss of the or
   await unlink(logical)
   await symlink(basename(physical), logical)
   enableAutomaticCapture()
-  f.owner.changed(f.source.id)
+  f.startWithoutWatcher()
   const recaptured = await nextAutomatic(f.owner)
   expect((await f.database(recaptured)).revision).not.toBe(before.revision)
   expect(await f.retainedReceipt(recaptured)).toBe('original-ack')
@@ -578,7 +586,7 @@ it.each(['missing', 'corrupt'] as const)('rechecks the original when the retaine
     try { await handle.write('BAD!', 0) } finally { await handle.close() }
   }
   enableAutomaticCapture()
-  f.owner.changed(f.source.id)
+  f.startWithoutWatcher()
   const result = await nextAutomatic(f.owner)
   expect(f.captures).toHaveBeenCalledTimes(2)
   if (fault === 'missing') {

@@ -67,6 +67,7 @@ it.each([true, false])('runs a queued full capture only while the owner remains 
     return cut
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  owner.start({ automatic: true })
   owner.changed(source.id)
   vi.advanceTimersByTime(30_000)
   expect(owner.status().state).toBe('capturing')
@@ -113,6 +114,7 @@ async function publish(cold: AgentMuxStorageRecovery, id: string, trigger: 'manu
   if (trigger === 'manual') return cold.capture()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
+    cold.start({ automatic: true })
     cold.changed(id)
     vi.advanceTimersByTime(30_001)
     expect(cold.status().state).toBe('capturing')

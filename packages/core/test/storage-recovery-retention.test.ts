@@ -110,7 +110,7 @@ it('retires the former default only on a new automatic publication, leaving conf
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   cold.start({ automatic: false })
   await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(second.generationId))
-  cold.start()
+  cold.start({ automatic: true })
   const automatic = async () => {
     vi.advanceTimersByTime(30_000)
     expect(cold.status().state).toBe('capturing')
@@ -292,6 +292,7 @@ it('keeps an offline import visible without using it as the live Session baselin
   const owner = open(f.directory, [sessions, f.source], 5)
   const database = async (id: string) => (await owner.readManifest(id)).manifest.sources
     .find(source => source.id === sessions.id)?.members.find(member => member.kind === 'session-database')?.sha256
+  owner.start({ automatic: true })
   const before = await f.capture('unchanged', owner)
   const original = await database(before.generationId)
   const imported = await owner.importSessionBackup({ sourcePath: offline.path, sha256: (await hashRecoveryFile(offline.path)).sha256 })
