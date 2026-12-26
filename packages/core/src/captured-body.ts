@@ -74,14 +74,17 @@ export function decodeCapturedFrame(body: Uint8Array, revision: string): Buffer 
   throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
 }
 
-export function parseCapturedBody(db: DatabaseSync, row: Record<string, unknown>, cache: ColdFrameCache): AgentTimelineItem {
+export function parseCapturedBody(db: DatabaseSync, row: Record<string, unknown>, cache: ColdFrameCache,
+  onInlineFrame?: (rawBytes: number) => void): AgentTimelineItem {
   const body = row.item_json
   if (typeof body === 'string') return JSON.parse(body)
   if (!(body instanceof Uint8Array) || typeof row.revision !== 'string')
     throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
-  const bytes = isColdFrame(body)
+  const cold = isColdFrame(body)
+  const bytes = cold
     ? resolveColdBody(db, body, row.revision, cache)
     : decodeCapturedFrame(body, row.revision)
+  if (!cold) onInlineFrame?.(bytes.length)
   try { return JSON.parse(bytes.toString('utf8')) }
   catch (cause) {
     throw new AgentMuxError('Cannot decode the selected captured version.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', String(cause))
