@@ -130,7 +130,7 @@ node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
 
 #### 共用笔记能否只交付一条规则
 
-在[原登记与撤回流程](../design/behavior/motes-and-coordination.md)中，完整条件能写成一行时，可用以下形式标出范围。把示例中的 `dispatch.east` 换成 `begin` 回执的准确 `scopeRef`。原文保留来源与限制，多行决定无需迁移。旧索引的文件名有空格时用 Markdown 链接或反引号标明路径，避免与格式说明混淆。一行含多个入口时先拆行再登记。引用式链接的定义可能在别处，拆行要保留引用与定义，不能把跨行定义的目标当成独立路径替换。
+在[原登记与撤回流程](../design/behavior/motes-and-coordination.md)中，完整条件能写成一行时，可用以下形式标出范围。把示例中的 `dispatch.east` 换成 `begin` 回执的准确 `scopeRef`。原文保留来源与限制，多行决定无需迁移。旧索引的文件名有空格时用 Markdown 链接或反引号标明路径，避免与格式说明混淆。一行含多个入口时先拆行再登记。拆行时保留完整链接、图片和引用定义。跨行标签里的路径也可能只是说明文字，不能单独替换。
 
 ~~~markdown
 - `memory:dispatch.east` 东区周五交接，节假日另议。见本月排班决定。
