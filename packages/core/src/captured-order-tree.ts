@@ -234,18 +234,19 @@ export class CapturedOrderTree {
 
   private persist(ref: Ref): CapturedOrderRoot {
     if (ref === null || typeof ref === 'number') return ref
-    // A left rotation can recreate an older subtree. Postorder writes its
-    // parent just after the right child. Treat adjacency only as a lookup
-    // hint: another writer, a different tree or a missing node is a miss.
+    // Either rotation can recreate an older subtree. A parent may follow
+    // its newer child in postorder, including the left child on backfill.
+    // Adjacency is only a hint. Match the entire node before reusing it.
     const { left, right, member, height } = ref
-    if (typeof left === 'number' && typeof right === 'number' && left < right) {
+    if (typeof left === 'number' && typeof right === 'number' && left !== right) {
+      const candidate = Math.max(left, right) + 1
       // Compare inside SQLite so a nonmatching historical integer outside
       // JavaScript's safe range cannot prevent publishing a healthy root.
       this.match ??= this.db.prepare(`SELECT 1 FROM captured_order_tree_nodes
         WHERE node_id=? AND session_id=? AND epoch=? AND left_id=? AND right_id=? AND height=?
           AND lane=? AND position=? AND first_sequence=? AND record_id=? AND recorded_at IS ?`)
-      if (this.match.get(right + 1, this.id, this.epoch, left, right, height, member.lane, member.position,
-        member.first_sequence, member.record_id, member.recorded_at)) return right + 1
+      if (Number.isSafeInteger(candidate) && this.match.get(candidate, this.id, this.epoch, left, right, height,
+        member.lane, member.position, member.first_sequence, member.record_id, member.recorded_at)) return candidate
     }
     return this.store(member, this.persist(left), this.persist(right), height)
   }
