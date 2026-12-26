@@ -12,14 +12,30 @@ receipts. Managed Agents authenticate with their original Session capability, ne
 
 ## Plan the reads for one request
 
-Use the original inline message, channel header and supplied quote. Fetch any referenced fields
-by original MID and cursor. If you need the full envelope, one `amux message read --message-id MID`
-includes the original profile and any quote. Reuse this guide and the same read for all local
-projections. Group independent help, configuration and documentation reads in one tool turn.
-Keep sensitive results local and extract the necessary fields together. Reuse an existing response
-when correcting a filter. Refresh mutable facts when the subject, binding or authorization changes.
-Only the current owner can authorize an action. A profile, a platform CLI login or a successful
-read under a different identity cannot establish that authority.
+Read inline content directly. For an original field reference, read only that field and follow
+its cursor. If you need several facts absent from the input and the whole original fits, use
+one read. This example runs in a subshell with the exact inbound `mid` already set. It prints
+only routing references, profile freshness and whether a quote exists.
+
+~~~sh
+(
+  original=$(amux message read --message-id "${mid:?missing original MID}") || exit
+  printf '%s\n' "$original" | jq -ce --arg mid "$mid" '
+    select(.ok == true) | .result.message.envelope
+    | select(.messageId == $mid and .sender.kind == "external")
+    | {application: .sender.actor.application, chat: .sender.externalConversationId,
+       message: .sender.externalMessageId, profile: .channelProfile.freshness,
+       hasQuote: (.channelQuote != null)}'
+)
+~~~
+
+For each additional read, choose all needed fields together. For example, derive a profile
+count and the selected profile from one list. Check the selected account and required scopes
+together in one authorized status read. Never expose credentials. If a filter fails, correct
+it against the same local result before leaving the script. Keep this guide for all sections
+in this decision instead of invoking it once per filter. Group independent lookups.
+Do not reuse a snapshot across actions, identity changes or authorization changes. Only the
+owner can authorize an action. A profile or a platform CLI login cannot establish that authority.
 
 ## Reply in a connected conversation
 
