@@ -139,14 +139,18 @@ export function publicationMaintenance(db: DatabaseSync, occupied: () => boolean
     timer = setTimeout(() => {
       timer = undefined
       const start = performance.now()
-      let result: Outcome = 'retry'
+      let result: Outcome | 'busy' = 'retry'
       try {
-        // Sample only around an already scheduled slice. Do not compete
-        // with a late event loop or one busy for most of that interval.
-        if (!occupied() && start - due < 50 && performance.eventLoopUtilization(initial).active < delay / 2)
-          result = maintainPublicationStorage(db)
+        if (!occupied()) {
+          const busy = start - due >= 50 || performance.eventLoopUtilization(initial).active >= delay / 2
+          result = busy ? 'busy' : maintainPublicationStorage(db)
+        }
       } catch { /* A failed observation never revokes storage or publication. */ }
-      if (result === 'retry') {
+      if (result === 'busy') {
+        // A brief foreground burst is cheap to recheck without touching
+        // storage. Preserve the separate backoff for backups and DB failures.
+        schedule(Math.min(15_000, Math.max(2_000, delay * 2)))
+      } else if (result === 'retry') {
         schedule(backoff)
         backoff = Math.min(3_600_000, backoff * 2)
       } else {
