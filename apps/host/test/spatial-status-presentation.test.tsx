@@ -234,6 +234,19 @@ it('a stalled or failed directory title read preserves live status and allows a 
   expect(h.timeline).not.toHaveBeenCalled()
 })
 
+it('shows the latest peer request over the full space RPC without promoting its sender to a result', async () => {
+  const h = await fixture(0)
+  const agentSessionId = 'selected', observedAt = Date.now()
+  await h.f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'peer-input', agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+    authorAgentSessionId: 'needs-you', publicContent: 'confirmed', title: 'Request', content: 'Check the new delivery',
+    createdAt: observedAt, updatedAt: observedAt } })
+  const { catalog } = await h.rpc.call('space.inspect', { target: { tabId: 'tab-selected' }, presentation: true })
+  const row = catalog.agentPresentation?.find(value => value.agentSessionId === agentSessionId)
+  expect(row?.recap).toEqual({ text: 'Check the new delivery', source: 'Last prompt' })
+  expect(row?.group).not.toBe('results')
+})
+
 it('the scoped public presentation keeps recorded Results and reports pending resume independently', async () => {
   const h = await fixture(12)
   const held = (await h.f.store.readMetadata('selected'))!

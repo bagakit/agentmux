@@ -67,12 +67,12 @@ it('keeps title emphasis tied to the original source even when the visible text 
   expect(title('b').getAttribute('data-agent-title-source')).toBe('')
   expect(title('c').getAttribute('data-agent-title-source')).toBe('')
 })
-it('invalidates a completed result on a new prompt and authoritative working state, while retaining the Run and original reply context', async () => {
+it('invalidates a completed result on a new prompt and authoritative working state, while retaining the Run and original reply', async () => {
   const run = useAppStore.getState().sessions[0]!.control.run
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, a: timeline('a', [...state.timelines.a!.items, event('4', 'user_message', 'Now inspect loading')]) } })))
-  // The last confirmed reply remains reading context. A newer prompt invalidates
-  // its current Results qualification; it does not rewrite the original excerpt.
-  expect(row('a').dataset.bucket).toBe('idle'); expect(row('a').textContent).toContain('Scrolling repaired and checked')
+  expect(row('a').dataset.bucket).toBe('idle')
+  expect(row('a').querySelector('.focus-context__recap')?.textContent).toBe('Now inspect loading')
+  expect(useAppStore.getState().timelines.a?.items[1]?.content).toBe('Scrolling repaired and checked')
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(s => s.id === 'a' ? { ...s, semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now() }, status: { ...s.status, state: 'working' } } : s) })))
   expect(row('a').dataset.bucket).toBe('working'); expect(useAppStore.getState().sessions[0]!.control.run).toBe(run)
 })

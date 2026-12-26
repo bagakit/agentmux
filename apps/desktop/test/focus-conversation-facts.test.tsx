@@ -2,12 +2,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
+import { focusConversationReading, launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
+import { retainAgentTimelineWindows } from '@agentmux/core/timeline'
 import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { conversationRevision, projectConversationSummary } from '@agentmux/core/conversation'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { useAppStore } from '../src/renderer/src/store'
-import { createFocusProjectionSelector, createWorkspaceAgentContextsSelector } from '../src/renderer/src/lib/focus-context'
+import { createFocusProjectionSelector, createWorkspaceAgentContextsSelector, focusRecordFacts } from '../src/renderer/src/lib/focus-context'
 import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import type { RendererAgentTimelineSnapshot } from '../src/renderer/src/lib/session-state'
@@ -18,7 +19,7 @@ vi.mock('@agentmux/core/conversation', async original => {
 })
 vi.mock('@agentmux/client-ui/conversation-recap', async original => {
   const actual = await original<typeof import('@agentmux/client-ui/conversation-recap')>()
-  return { ...actual, launcherTimelineRecap: vi.fn(actual.launcherTimelineRecap) }
+  return { ...actual, focusConversationReading: vi.fn(actual.focusConversationReading) }
 })
 // Keep the original Focus, Store, Core projection and card. Isolate unrelated native paint and IO.
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -51,18 +52,18 @@ afterEach(async () => {
 })
 
 it('reads only the newest reply when selecting the recap for the mounted Focus card', async () => {
-  const { launcherTimelineRecap: selectRecap } = await vi.importActual<typeof import('@agentmux/client-ui/conversation-recap')>('@agentmux/client-ui/conversation-recap')
+  const { focusConversationReading: selectRecap } = await vi.importActual<typeof import('@agentmux/client-ui/conversation-recap')>('@agentmux/client-ui/conversation-recap')
   const accepted = timeline(), reply = accepted.items[0]!
   const items = [...Array.from({ length: 199 }, (_, index) => ({ ...reply, id: `past-${index}`, content: 'Older reply' })), reply]
   const reads: number[] = []
-  const recap = vi.mocked(launcherTimelineRecap)
+  const recap = vi.mocked(focusConversationReading)
   recap.mockClear()
-  recap.mockImplementationOnce(records => selectRecap(new Proxy(records, {
+  recap.mockImplementationOnce((records, latestId) => selectRecap(new Proxy(records, {
     get(target, property, receiver) {
       if (typeof property === 'string' && /^\d+$/.test(property)) reads.push(Number(property))
       return Reflect.get(target, property, receiver)
     }
-  })))
+  }), latestId))
   const original = input({ ...accepted, items })
   original.sessions = [{ ...session, status: { ...session.status, state: 'done' } }]
   useAppStore.setState(original)
@@ -74,9 +75,36 @@ it('reads only the newest reply when selecting the recap for the mounted Focus c
   expect(reads[0]).toBe(items.length - 1)
 })
 
+it('keeps the latest request on the mounted card when tools displace replies and another Agent authored an older input', async () => {
+  const accepted = timeline(), reply = accepted.items[0]!
+  const message = { ...reply, kind: 'user_message' as const, source: 'user' as const, publicContent: 'confirmed' as const }
+  const peer = { ...message, id: 'peer', authorAgentSessionId: foreign.id, content: 'Earlier request from a peer' }
+  const request = { ...message, id: 'request', authorHuman: true as const, content: 'Check the current delivery' }
+  const activity = Array.from({ length: 250 }, (_, i) => ({ ...reply, id: `tool-${i}`, kind: 'tool_call' as const, content: 'Tool output' }))
+  const captured = (items: AgentTimelineSnapshot['items'], revision: number) =>
+    ({ ...accepted, revision, items: retainAgentTimelineWindows(items) })
+  const facts = focusRecordFacts(projectConversationSummary({ agentSessionId: session.id, timeline: captured([peer], 1) }), peer.id)
+  expect(facts.recap?.source).toBe('Last prompt')
+  expect(facts.latest).toMatchObject({ currentResult: false, matchesRecap: true, detail: 'Prompt · Earlier request from a peer' })
+  const items = [peer, reply, request]
+  useAppStore.setState(input(captured(items, 2)))
+  await act(async () => root.render(<GlobalFocusSurface />))
+  const card = () => container.querySelector('.focus-context__recap')?.textContent
+  expect(card()).toContain(request.content)
+  const busy = compactCapturedTimeline(captured([...items, ...activity], 3), workspace.path)
+  expect(busy.items.some(item => item.id === reply.id)).toBe(false)
+  await act(async () => useAppStore.setState({ timelines: { [session.id]: busy } }))
+  expect(card()).toContain(request.content)
+  expect(card()).not.toContain(peer.content)
+  expect(project.mock.calls.at(-1)?.[0].timeline?.items.map(item => item.id)).toEqual([peer.id, request.id])
+  const answer = { ...reply, id: 'answer', content: 'Delivery checked' }
+  await act(async () => useAppStore.setState(input(captured([...items, ...activity, answer], 4))))
+  expect(card()).toContain(answer.content)
+})
+
 it('preserves reply priority, blank-reply semantics and prompt excerpts', () => {
-  const entry = { role: 'message' as const, content: 'Original prompt' }
-  const reply = { role: 'observation' as const, content: 'Last delivered reply' }
+  const entry = { kind: 'user-message' as const, role: 'message' as const, content: 'Original prompt' }
+  const reply = { kind: 'assistant-message' as const, role: 'observation' as const, content: 'Last delivered reply' }
   const blank = { ...reply, content: ' \t' }
   expect(launcherTimelineRecap([reply, blank, entry])).toMatchObject({
     source: 'Last reply observation', reading: { text: reply.content }
@@ -139,7 +167,7 @@ it('keeps current classification and full recap while only presentation facts ch
   expect(project).toHaveBeenCalledTimes(1); expect(changed.bucket).toBe('idle')
   expect(project.mock.results[0]!.value.at(-1)?.content).toBe('Continue with this request')
   expect(changed.detailIsRecap).toBe(false)
-  expect(changed.recap?.reading?.text).toBe(body.trim())
+  expect(changed.recap?.reading?.text).toBe('Continue with this request')
 })
 
 it('reuses Core conversation facts when an admitted status clears only live tool provenance', async () => {
