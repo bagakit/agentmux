@@ -24,12 +24,17 @@ export function sameConversationReadingScope(original: ConversationWindowSnapsho
       allowUnboundCaptured && source.kind === 'captured' && source.epoch === undefined && next.kind === 'captured'))
 }
 
+// A refresh of the same native history must retain its confirmed
+// captured stream. Selecting a different native history is independent.
+export function reopensCapturedStream(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): boolean {
+  if (!sameConversationOwner(prior, next) || !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return false
+  const original = prior.scope.sources.find(source => source.kind === 'native')
+  return !!original && next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(original))
+}
+
 // A readable native head may still need its original captured epoch verified.
 export function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
-  if (!sameConversationOwner(prior, next)) return
-  const originalNative = prior.scope.sources.find(source => source.kind === 'native')
-  if (!originalNative || !next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(originalNative)) ||
-      !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return
+  if (!reopensCapturedStream(prior, next)) return
   const saved = next.coverage.find(row => row.source.kind === 'captured' && row.source.epoch === undefined && row.current === 'partial')
   return saved?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
 }

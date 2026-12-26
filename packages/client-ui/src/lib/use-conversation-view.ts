@@ -2,7 +2,7 @@ import { conversationGroupReader, type OpenConversationGroup } from './read-conv
 import { firstContentCursor, readConversationFrame, sourceOpeningCursor } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody, type ConversationWindowOwner } from './conversation-view-custody.js'
-import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope, sameLocatedRecordSource } from './conversation-latest-preparation.js'
+import { prepareConversationLatest, reopenedEpochCursor, reopensCapturedStream, sameConversationReadingScope, sameLocatedRecordSource } from './conversation-latest-preparation.js'
 import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 import { conversationOriginalAt, projectConversationWindowReading } from './conversation-records.js'
 import type { ConversationReadingPosition } from './conversation-reading-anchor.js'
@@ -553,15 +553,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
       })
       return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
     }
-    // A protected original can be on either side of the opening.
-    // When native arrives first, read the missing captured epoch with
-    // the new window's cursor and verify it against the displayed one.
+    // A protected native original may be missing from a nonempty captured
+    // page. Continue its opening even while presentation is held.
     const unpresentedOpening = (frame: ConversationWindowSnapshot | null) => {
       const displayed = committed.current.snapshot
-      if (current.held && frame && displayed && !current.historical) {
-        return sameConversationReadingScope(displayed, frame, true)
-          ? sourceOpeningCursor(frame) : reopenedEpochCursor(displayed, frame)
-      }
+      if (current.held && frame && displayed && !current.historical && sameConversationReadingScope(displayed, frame, true))
+        return sourceOpeningCursor(frame)
       return firstContentCursor(frame)
     }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
@@ -612,8 +609,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const openingCursor = kind === 'changes' && !liveSource ? unpresentedOpening(prior) : undefined
       const retainedLatest = latestOfAcceptedSource && latest ? prior?.window.navigation.latest : undefined
       const locatedFrame = kind === 'reopen' && selection.record ? committed.current.snapshot : null
-      const originalFrame = latestOfAcceptedSource || openingCursor && current.held
-        ? committed.current.snapshot : kind === 'reopen' && !selection.record ? prior : null
+      const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' && !selection.record ? prior : null
       const originalNative = (originalFrame ?? prior)?.scope.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
@@ -739,6 +735,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (source) request.nativeSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
             if (!isCurrent()) return
           }
+          const displayed = discoverCurrent ? committed.current.snapshot : null
+          let requiredSource = originalFrame
           let sourceCursor: string | undefined
           let base = prior
           let recovery: 'replay' | 'continue' | undefined
@@ -810,7 +808,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
               }
             }
             // A source can open across complete frames. Wire fragments have already been consumed.
-            let openingCursor = originalFrame ? reopenedEpochCursor(originalFrame, result.snapshot) : undefined
+            // Verify the stream within this read, before installing a watch or
+            // staging a page that a blur could release without its captured cut.
+            if (displayed && reopensCapturedStream(displayed, result.snapshot)) requiredSource = displayed
+            let openingCursor = requiredSource ? reopenedEpochCursor(requiredSource, result.snapshot) : undefined
             if (readOptions.sourceSupplement || kind === 'reopen' && prior && failedOpening(prior)) {
               openingCursor = sourceOpeningCursor(result.snapshot)
             } else if (kind === 'latest' && (prior || committed.current.snapshot || latestOfAcceptedSource)) {
@@ -837,7 +838,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // epoch, but cannot replace a confirmed one, even on a fresh view.
           const sameView = kind !== 'latest' && kind !== 'reopen' && base
           if (locatedFrame && selection.record && !sameLocatedRecordSource(locatedFrame, complete, selection.record) ||
-              originalFrame && !sameConversationReadingScope(originalFrame, complete, true) ||
+              requiredSource && !sameConversationReadingScope(requiredSource, complete, true) ||
               sameView && (complete.window.id !== sameView.window.id || !continuesOriginalScope(sameView, complete, kind === 'changes' || recovery === 'replay')))
             throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           if (sameView && (complete.window.revision < sameView.window.revision || recovery === 'continue' && complete.window.revision === sameView.window.revision))
