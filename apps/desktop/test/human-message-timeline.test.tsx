@@ -1295,7 +1295,7 @@ it('keeps located History references off the automatic image path while previewi
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumbnail')
   const reply = row('reply', 9, { parentId: picture.id })
   history.mockImplementation(async request => ({ source, events: request.referencesOf ? [reply, picture] : [reply], next: null }))
-  resource.mockImplementation(async request => ({ ...request, mimeType: 'image/png', base64: 'AQ==' }))
+  resource.mockImplementation(async ({ source, sequence, resourceId }) => ({ source, sequence, resourceId, mimeType: 'image/png', base64: 'AQ==' }))
   await dom.render(<MessageTimeline item={{ ...detailed, canPreviewImages: true }} collected={false} />)
   await dom.click('.hi-open-archive')
   await dom.click('.hi-archive-results .hi-show-chat')
