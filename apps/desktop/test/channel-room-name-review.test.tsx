@@ -47,14 +47,14 @@ it('native rename changes only the exact original group; a failed read preserves
   await f.changed({ ...original, externalConversationId: 'another-room' }); expect(f.call).toHaveBeenCalledTimes(before)
   await f.changed({ ...original, application: { ...application, appId: 'another-application' } }); expect(f.call).toHaveBeenCalledTimes(before)
   entry = result('Renamed original group'); await f.changed(); await f.settled('Renamed original group | ')
-  unavailable = true; await f.changed(); await f.settled('Renamed original group | Group name unconfirmed')
-  unavailable = false; entry = result(); await f.changed(); await f.settled('original-room | Group name unconfirmed')
+  unavailable = true; await f.changed(); await f.settled('Renamed original group | Controlled local metadata observation failure')
+  unavailable = false; entry = result(); await f.changed(); await f.settled('original-room | Profile update unconfirmed · Group name unconfirmed')
   expect(f.call.mock.calls.every(([method]) => method === 'connection.metadata.get')).toBe(true)
 })
 
 it('a changed application cannot turn the original group cache miss into a native refresh on a different issuer', async () => {
   const f = await fixture(async () => result(undefined, { ...original, application: { ...application, appId: 'changed-application' } }))
-  await f.render(); await f.settled('original-room | Group name unconfirmed')
+  await f.render(); await f.settled('original-room | Profile update unconfirmed')
   expect(f.call).toHaveBeenCalledExactlyOnceWith('connection.metadata.get', { connectionId: original.connectionId, subject: { kind: 'conversation', externalConversationId: original.externalConversationId } }, undefined)
 })
 
@@ -85,6 +85,6 @@ it('keeps the original preview card when neither native metadata reading nor wat
   const f = await fixture(async () => previewRead('connection.metadata.get', {
     connectionId: original.connectionId, subject: { kind: 'conversation', externalConversationId: original.externalConversationId }
   }), false)
-  await f.render(); await f.settled('original-room | Group name unconfirmed · Group name updates unconfirmed')
+  await f.render(); await f.settled('original-room | External connection administration requires the executing Desktop Host. · Group name updates unconfirmed')
   expect(container.querySelector('output')).not.toBeNull()
 })

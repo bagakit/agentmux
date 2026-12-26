@@ -561,14 +561,28 @@ it('moves live positions with an offset anchor without redrawing parked tracks',
     expect(buttons.every((node, index) => node === controls[index] && node.style.left === expected)).toBe(true)
   })
   expect(renders.TrackSurface).toBe(3 * 6)
-  // With a ten-minute offset "now" leaves the last quarter of the
-  // half-hour window, then comes back in the one-hour window.
-  for (let i = 0; i < 3; i++) await act(async () => zoom('in'))
-  expect(live()).toHaveLength(0)
-  expect(host.querySelector('.recent-focus__playhead')).toBeNull()
-  await act(async () => zoom('out'))
-  expect(live()).toHaveLength(24)
-  expect(live().every(node => node.style.left === left())).toBe(true)
+})
+
+it('updates parked running controls and the project point at both window edges', async () => {
+  const { now } = await zoomScene()
+  const hour = 3_600_000
+  const check = async (anchor: number, expected: number | null) => {
+    await act(async () => {
+      useAppStore.setState({ focusTimelineWindow: { hours: 4, anchor } })
+    })
+    const marks = [...host.querySelectorAll<HTMLElement>('.recent-focus__playhead, .recent-focus__live')]
+    expect(marks).toHaveLength(expected === null ? 0 : 49)
+    if (expected !== null) expect(marks.every(node => node.style.left === `${expected}%`)).toBe(true)
+    expect(host.querySelector('[data-band="online"]')?.getAttribute('d')).toBe(
+      expected === null ? '' : `M${expected} 4v.01`)
+  }
+  // Neither the work intervals nor the messages cross either one-ms step.
+  await check(now - hour, 100)
+  await check(now - hour - 1, null)
+  await check(now - hour, 100)
+  await check(now + 3 * hour, 0)
+  await check(now + 3 * hour + 1, null)
+  await check(now + 3 * hour, 0)
 })
 
 it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
