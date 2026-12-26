@@ -1150,7 +1150,7 @@ it('uses the original receipt to renew or stop a follow-up and rechecks activity
   const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
     if (method === 'automation.hooks') return { hooks: [privateSource], next: null }
     if (method === 'automation.history') return {
-      events: [hookRun(25, { event: 'command', following: 19, ...(until && { observingUntil: until }) })],
+      events: [hookRun(25, { event: 'command', status: 'completed', following: 19, ...(until && { observingUntil: until }) })],
       next: null, buckets: []
     }
     if (method === 'automation.hook' && 'followUp' in input && input.followUp) {
@@ -1161,6 +1161,7 @@ it('uses the original receipt to renew or stop a follow-up and rechecks activity
   })
   await open()
   await click('View activity')
+  expect(pane().querySelector('.hook-activity')?.textContent).toContain('My commands · Run completed')
   expect(pane().textContent).toContain('Following receipt #19')
   await action('Renew follow-up for receipt 25')
   expect(pane().textContent).toContain(new Date(until).toLocaleString())
@@ -1333,4 +1334,178 @@ it('limits a search-only connection to temporary discovery and preserves a pause
   expect(call.mock.calls[3]).toEqual(['automation.intake', {
     target: call.mock.calls[0]![1].target, ...discovery, policy: { ...policy, enabled: false }
   }])
+})
+
+it('opens a source editor at its prompt, returns focus on cancel and preserves the source when discovery is toggled', async () => {
+  discoveryDirectory()
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [privateSource], next: null }).mockResolvedValueOnce(intake)
+  await open()
+  const sourcePanel = pane().querySelector('[aria-label="Existing subscriptions"]')!
+  expect(sourcePanel.textContent).toContain('Sending replies requires separate permission')
+  const editor = () => sourcePanel.querySelector<HTMLButtonElement>('[aria-label="Set up Group messages"]')!
+  editor().focus()
+  await action('Set up Group messages')
+  const input = sourcePanel.querySelector<HTMLTextAreaElement>('[aria-label="Hook prompt"]')!
+  expect(document.activeElement).toBe(input)
+  await field('Hook prompt', 'Review changes only here')
+  const disclosure = [...pane().querySelectorAll('button')].find(item => item.textContent === 'Set up discovery')!
+  expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+  await click('Set up discovery')
+  const discoveryPanel = document.getElementById(disclosure.getAttribute('aria-controls')!)!
+  expect(disclosure.getAttribute('aria-expanded')).toBe('true')
+  expect(discoveryPanel.hidden).toBe(false)
+  expect(discoveryField('prompt')).toBe('')
+  await click('Hide discovery')
+  expect(discoveryPanel.hidden).toBe(true)
+  expect(input.value).toBe('Review changes only here')
+  await click('Cancel')
+  expect(document.activeElement).toBe(editor())
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+it('does not end ongoing follow-ups when a discovery draft is reverted to the saved settings', async () => {
+  discoveryDirectory()
+  const policy = { ...commandPolicy, revision: 7 }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce({ ...intake, policy, active: 3 })
+  await open()
+  await click('Set up discovery')
+  expect(pane().textContent).toContain('3 active chats')
+  expect(pane().textContent).toContain('ends these follow-ups')
+  await field('Discovery collection', 'snapshot')
+  await field('Discovery collection', policy.mode)
+  await field('Follow-up window (minutes)', '30.0')
+  await click('Save discovery changes')
+  expect(call).toHaveBeenCalledTimes(2)
+  await field('Template 1', 'This is an actual change')
+  expect([...pane().querySelectorAll('button')].find(button => button.textContent === 'Save discovery changes')?.disabled).toBe(false)
+})
+
+it('rejoins a pending account write after collapse without repeating it or reverting to the old revision', async () => {
+  const directory = discoveryDirectory()
+  directory.mockResolvedValueOnce({ connectors: [{ adapterId: 'private', identity: 'human', capabilities: ['automation', 'all-history'] }] })
+    .mockResolvedValueOnce({ adapterId: 'private', accountIds: ['me'], custom: false, hasDefault: false })
+  const result = { ...intake, policy: { ...commandPolicy, revision: 1 } }
+  let finish!: (value: typeof result) => void
+  const pending = new Promise<typeof result>(resolve => { finish = resolve })
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(intake).mockReturnValueOnce(pending)
+  await open()
+  await click('Set up discovery')
+  await field('Discovery prompt', commandPolicy.prompt)
+  await field('Template 1', commandPolicy.triage.shortcuts[0]!.prompt)
+  await click('Enable account discovery')
+  expect(pane().querySelector('[aria-label="Discovery settings"]')?.getAttribute('aria-busy')).toBe('true')
+  await click('Enable account discovery')
+  await click('Hide discovery')
+  await click('Set up discovery')
+  expect(pane().textContent).not.toContain('Enable account discovery')
+  expect(call).toHaveBeenCalledTimes(3)
+  await act(async () => finish(result))
+  expect(pane().textContent).toContain('My commands · On')
+  expect(discoveryField('prompt')).toBe(commandPolicy.prompt)
+  expect(pane().textContent).not.toContain('The saved policy changed')
+  await click('Save discovery changes')
+  expect(call).toHaveBeenCalledTimes(3)
+})
+
+it('keeps edits resumable on the confirmed new revision after pausing a discovery policy', async () => {
+  discoveryDirectory()
+  const policy = { ...commandPolicy, revision: 2 }
+  const paused = { ...policy, enabled: false, revision: 3 }
+  const prompt = 'New instructions for a future chat'
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce({ ...intake, policy })
+    .mockResolvedValueOnce({ ...intake, policy: paused }).mockResolvedValueOnce({ ...intake, policy: { ...policy, prompt, revision: 4 } })
+  await open()
+  await click('Set up discovery')
+  await field('Discovery prompt', prompt)
+  await click('Pause discovery')
+  expect(discoveryField('prompt')).toBe(prompt)
+  expect(pane().textContent).not.toContain('The saved policy changed')
+  await click('Enable account discovery')
+  expect(call.mock.calls[3]).toEqual(['automation.intake', {
+    target: call.mock.calls[0]![1].target, ...discovery, policy: { ...policy, prompt, revision: 3 }
+  }])
+})
+
+it('returns to the same personal account and event after hiding discovery and rechecks support before restoring the prompt', async () => {
+  const directory = discoveryDirectory(['me', 'other'])
+  directory.mockResolvedValueOnce({ connectors: [{ adapterId: 'private', identity: 'human', capabilities: ['automation'] }] })
+    .mockResolvedValueOnce({ adapterId: 'private', accountIds: ['me', 'other'], custom: false, hasDefault: false })
+  const other = { ...intake, accountId: 'other' }
+  const direct = { ...other, event: 'direct' as const }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(other)
+    .mockResolvedValueOnce(direct).mockResolvedValueOnce(direct)
+  await open()
+  await click('Set up discovery')
+  await field('Discovery account', other.accountId)
+  await field('Discovery event', 'direct')
+  await field('Discovery prompt', 'Only direct messages on this account')
+  await click('Hide discovery')
+  await click('Set up discovery')
+  expect(call.mock.calls[3]).toEqual(['automation.intake', {
+    target: call.mock.calls[0]![1].target, adapterId: 'private', accountId: 'other', event: 'direct'
+  }])
+  expect(discoveryField('account')).toBe('other')
+  expect(discoveryField('event')).toBe('direct')
+  expect(discoveryField('prompt')).toBe('Only direct messages on this account')
+})
+
+it('shows which group rules still handle mentions or broadcasts without a separate rule', async () => {
+  const ordinary = { ...group, enabled: true, revision: 1 }
+  const { thread: _, ...base } = ordinary
+  const triage = { ...base, destination: { kind: 'mote' as const }, triage: { followUpMs: 0 } }
+  vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [{ ...privateSource, rules: [ordinary] }], next: null })
+    .mockResolvedValueOnce({ hooks: [{ ...privateSource, rules: [triage] }], next: null })
+  await open()
+  const rule = (label: string) => pane().querySelector(`.hook-rule[aria-label="${label}"]`)!.textContent
+  expect(rule('Group @mentions of me')).toContain('Uses the Group messages rule')
+  expect(rule('Group @all')).toContain('Uses the Group messages rule')
+  await field('Example event', 'broadcast')
+  expect(preview()).toContain('regular group rule')
+  await click('Refresh')
+  expect(rule('Group @mentions of me')).toContain('Uses the Group messages rule')
+  expect(rule('Group @all')).not.toContain('Uses the Group messages rule')
+  expect(preview()).toContain('No run.')
+})
+
+it('shows a personal name first, distinguishes duplicates and keeps the exact subscription in edit, permissions and activity', async () => {
+  const named = { ...privateSource, displayName: 'Release planning' }
+  const duplicate = (channelId: string) => ({ ...named, subscriptionId: 'grant-' + channelId, displayName: 'Studio',
+    source: { ...source.source, channelId } })
+  const unnamed = { ...privateSource, subscriptionId: 'other', source: { ...source.source, channelId: 'fallback-name' } }
+  const grants = vi.spyOn(api.userContext, 'call')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({
+    hooks: [named, duplicate('alpha'), duplicate('beta'), unnamed], next: null
+  }).mockResolvedValueOnce({ events: [], next: null, buckets: [] })
+  await open()
+  const headings = [...pane().querySelectorAll('.hook-source h3')].map(node => node.textContent)
+  expect(headings[0]).toBe(named.displayName)
+  expect(headings[1]).toContain('Studio · alpha')
+  expect(headings[2]).toContain('Studio · beta')
+  expect(headings[3]).toContain('fallback-name')
+  await action('Set up My commands')
+  for (const selector of ['[data-hook-edit-context]', '[data-hook-edit-context-save]', '.hook-controls .context-grant-target']) {
+    const details = pane().querySelector(selector)!.textContent
+    expect(details).toContain(named.displayName)
+    expect(details).toContain(named.source.accountId)
+    expect(details).toContain(named.source.channelId)
+  }
+  await click('View activity')
+  expect(pane().querySelector('.hook-activity .context-grant-target')?.textContent).toContain(named.displayName)
+  expect(call).toHaveBeenLastCalledWith('automation.history', expect.objectContaining({
+    target: call.mock.calls[0]![1].target, subscriptionId: named.subscriptionId
+  }))
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('opens active follow-ups for the selected Mote without changing an event rule or granting access', async () => {
+  const directory = vi.spyOn(api.userContext, 'call')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce({ items: [], next: null })
+  await open(2)
+  await select(2)
+  const { target } = call.mock.calls[0]![1]
+  await click('Follow-ups')
+  expect(call.mock.calls).toEqual([
+    ['automation.hooks', { target }], ['automation.matters', { target, filter: 'active' }]
+  ])
+  expect(directory).not.toHaveBeenCalled()
 })

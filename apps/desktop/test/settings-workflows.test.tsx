@@ -61,7 +61,7 @@ it('Project and Topic share Infra / Space while keeping their own routes and edi
 it('Chinese search terms find the matching Attention Operations and Infra settings', () => {
   for (const [query, id] of [
     ['聚焦', 'focus'], ['网页调研', 'survey'], ['工作流模板', 'goals'], ['话题知识', 'topic'],
-    ['定时任务', 'automation'], ['消息触发', 'automation-hooks'], ['持续推进', 'automation-progress'],
+    ['定时任务', 'automation'], ['消息触发', 'automation-hooks'], ['承诺', 'automation-matters'], ['持续推进', 'automation-progress'],
     ['恢复后继续', 'automation-continuation'], ['自动跟进', 'automation-check-in'],
     ['跨设备工作', 'remote-execution'], ['网络拓扑', 'hosts'], ['远程视图', 'devices'], ['节点配置', 'network-node']
   ] as const) {
@@ -122,7 +122,7 @@ it('named management buttons consume original surface/floating owner without cha
   await section('space'); await dom.click('[data-workflows-manage=topics]')
   expect(useAppStore.getState().mainSurface).toBe('workbench')
   await section('mote'); await openSettingsDestination(dom.container, 'mote')
-  expect(readPmoTeamsTopicFloatingState().open).toBe(true)
+  expect(readPmoTeamsTopicFloatingState()?.open).toBe(true)
   requestPmoTeamsTopicFloatingClose()
   expect(close).toHaveBeenCalledTimes(3)
   expect(write).not.toHaveBeenCalled()

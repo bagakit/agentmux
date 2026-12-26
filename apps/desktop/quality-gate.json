@@ -1033,6 +1033,7 @@
     "focus-group-changes": "apps/desktop/test/focus-group-changes.test.tsx",
     "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs",
     "automation-hooks-settings": "apps/desktop/test/settings-automation-hooks.test.tsx",
+    "automation-matters-settings": "apps/desktop/test/settings-automation-matters.test.tsx",
     "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
     "automation-settings-control": "apps/desktop/test/automation-defaults-control.test.ts",
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
@@ -1449,6 +1450,7 @@
       "focus-source-isolation",
       "automation-calendar-cost",
       "automation-hooks-settings",
+      "automation-matters-settings",
       "schedule-observation",
       "schedule-occurrence-inspection",
       "published-settings",
@@ -1809,6 +1811,7 @@
       "focus-group-changes",
       "focus-project-bar-contrast",
       "automation-hooks-settings",
+      "automation-matters-settings",
       "automation-navigation",
       "automation-settings-control",
       "automation-fields",
@@ -2033,5 +2036,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "14ebff7c605a44df50b3dd410372af8572829b006110614f98bafe5dea7d6ef8"
+  "revision": "17764e99e1ee46711b012a34bba1d5eb65bd79d348453fccfcd93d57b453d921"
 }

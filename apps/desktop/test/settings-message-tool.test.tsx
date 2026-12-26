@@ -49,8 +49,8 @@ it('separates Messages from Automation across the real catalog, Overview, naviga
   expect(groups.find(group => group.id === 'agents')?.items.find(item => item.id === 'a2a'))
     .toMatchObject({ title: 'A2A', branch: 'Communication' })
   const automation = groups.find(group => group.id === 'toolkit')!.items.filter(item => 'branch' in item && item.branch === 'Automation')
-  expect(automation.map(item => item.title)).toEqual(['Schedules', 'Hooks', 'Continuous Progress', 'Continuation', 'Check-in'])
-  const automationIds = ['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in']
+  expect(automation.map(item => item.title)).toEqual(['Schedules', 'Hooks', 'Follow-ups', 'Continuous Progress', 'Continuation', 'Check-in'])
+  const automationIds = ['automation', 'automation-hooks', 'automation-matters', 'automation-progress', 'automation-continuation', 'automation-check-in']
   expect(automation.map(item => item.id)).toEqual(automationIds)
   expect(groups.filter(group => group.id !== 'messages').flatMap(group => group.items).some(item => item.id === 'prompts')).toBe(false)
   expect(groups.find(group => group.id === 'preferences')!.items.some(item => item.id === 'notifications')).toBe(true)
