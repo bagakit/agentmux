@@ -186,12 +186,101 @@ it('keeps successful lookups for 15 days, retries failed automatic checks after 
   expect((await owner.call('context.history', detailed, caller)).people).toEqual(original.people)
 })
 
+it('paces automatic batches and retries an abandoned claim without losing older authors', async () => {
+  vi.useFakeTimers()
+  const events = Array.from({ length: 18 }, (_, i) => message(i + 1, 'author-' + i))
+  const { owner, senderProfiles, open, close } = fixture(events)
+  const times: number[] = []
+  senderProfiles.mockImplementationOnce(async () => {
+    times.push(Date.now())
+    return new Promise(() => {})
+  }).mockImplementation(async (_, ids) => {
+    times.push(Date.now())
+    return ids.map(senderId => ({senderId,avatarDataUrl}))
+  })
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(times).toHaveLength(1)
+  const abandoned = senderProfiles.mock.calls[0]!
+  events.length = 0
+  close()
+  expect(abandoned[3].aborted).toBe(true)
+  const restored = open()
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(times.slice(1).every((time, i) => time - times[i]! >= 3_000)).toBe(true)
+  expect(senderProfiles.mock.calls.slice(1).flatMap(call => call[1]).sort()).toEqual(
+    Array.from({ length:18 }, (_, i) => 'author-' + i).sort())
+  expect((await restored.owner.call('context.history', { ...read, limit:20 }, caller)).people?.filter(row => row.avatarDataUrl)).toHaveLength(18)
+})
+
+it('moves past a repeatedly stalled automatic batch without skipping the following authors', async () => {
+  vi.useFakeTimers()
+  const { owner, senderProfiles, store } = fixture([])
+  const events = Array.from({length:17}, (_, i) => message(i + 1, 'author-' + i))
+  store.append(store.sources.access(source), null, { events, cursor:'earlier', more:false })
+  senderProfiles.mockImplementation(async (_, ids) => {
+    if (ids.includes('author-16')) return new Promise(() => {})
+    return ids.map(senderId => ({senderId,avatarDataUrl}))
+  })
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(120_000)
+  const calls = senderProfiles.mock.calls
+  expect(calls[0]![3].aborted).toBe(true)
+  expect(calls.flatMap(args => args[1]).sort()).toEqual(events.map(row => row.senderId).sort())
+  const page = await owner.call('context.history', { ...read, limit:20 }, caller)
+  expect(page.people?.filter(row => row.avatarDataUrl)).toHaveLength(9)
+})
+
+it('releases stalled workers at the deadline and merges waiting pages by identity', async () => {
+  vi.useFakeTimers()
+  const events = [message(1)]
+  const { owner, senderProfiles } = fixture(events)
+  senderProfiles.mockImplementationOnce(() => new Promise(() => {})).mockImplementationOnce(() => new Promise(() => {}))
+  for (const id of [1,2,3,4,5]) {
+    events[0] = message(id, 'writer' + Math.min(4,id))
+    await owner.call('context.collect', { source }, caller)
+  }
+  await vi.advanceTimersByTimeAsync(29_999)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(senderProfiles.mock.calls.slice(0,2).every(args => args[3].aborted)).toBe(true)
+  expect(senderProfiles.mock.calls.slice(2).map(args => [...args[1]].sort())).toEqual([['writer3','writer4']])
+  expect((await owner.call('context.history', read, caller)).people?.filter(row => row.avatarDataUrl)).toHaveLength(2)
+})
+
+it('honors profile backoff across chats and Host reopen, and cancels a revoked automatic sweep', async () => {
+  vi.useFakeTimers()
+  const events = [message(1,'first')]
+  const { owner, store, senderProfiles, open, close } = fixture(events)
+  const sibling = { ...source, channelId:'second' }
+  store.sources.configure({ ...automatic, source:sibling })
+  const until = Date.now() + 93_000
+  senderProfiles.mockRejectedValueOnce(Object.assign(Error('too fast'), { retryAt:until }))
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  close()
+  events[0] = message(2,'second')
+  const restored = open()
+  await vi.advanceTimersByTimeAsync(until - Date.now() - 1)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(75_000)
+  expect(senderProfiles.mock.calls.slice(1).flatMap(call => call[1]).sort()).toEqual(['first','second'])
+  events[0] = message(3,'third')
+  senderProfiles.mockImplementation(() => new Promise(() => {}))
+  await vi.advanceTimersByTimeAsync(60_000)
+  const hanging = senderProfiles.mock.calls.at(-1)!
+  expect(hanging[1]).toContain('third')
+  await restored.owner.call('context.source', { ...automatic, source:hanging[0], continuous:false }, caller)
+  expect(hanging[3].aborted).toBe(true)
+})
+
 it('bounds discovery on a large archive, protects recent speakers and cools evicted images across checks', async () => {
   vi.useFakeTimers()
   const { owner, store, senderProfiles, path } = fixture([])
   const db = new DatabaseSync(path)
   try {
-    // Seed more than the thumbnail budget, including a large unrelated source.
+    // Seed more than the former thumbnail budget, including a large unrelated source.
     const unrelated = { ...source, channelId: 'unrelated' }
     store.sources.configure({ source: unrelated, retention: 'full', enabled: true })
     const insert = db.prepare(`WITH RECURSIVE authors(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM authors WHERE i<?)
@@ -211,7 +300,7 @@ it('bounds discovery on a large archive, protects recent speakers and cools evic
     expect(requests.every(ids => ids.length <= 8)).toBe(true)
     expect(requests.flat()).toHaveLength(260)
     expect(new Set(requests.flat()).size).toBe(260)
-    expect(count.get()).toEqual({ profiles: 260, images: 256 })
+    expect(count.get()).toEqual({ profiles: 260, images: 260 })
     expect((await owner.call('context.history', latest, caller)).people?.[0]).toMatchObject({ senderId: 'author-260', avatarDataUrl })
     vi.setSystemTime(Date.now() + day)
     await vi.advanceTimersByTimeAsync(7 * 60_000)
@@ -688,8 +777,8 @@ it('evicts old thumbnails above the cache budget without dropping people or mess
   await owner.call('context.collect', { source }, caller)
   const db = new DatabaseSync(path)
   try {
-    // Fill the remaining slots with older images without issuing 255 provider reads.
-    db.prepare(`WITH RECURSIVE older(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM older WHERE i<255)
+    // Fill the remaining slots with older images without issuing 4095 provider reads.
+    db.prepare(`WITH RECURSIVE older(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM older WHERE i<4095)
       INSERT INTO personal_people(account,sender,name,observed,image,checked)
       SELECT 'archive','old-' || i,'Old',i,?,i FROM older`).run(avatarDataUrl)
     events[0] = message(2, 'second')
@@ -699,7 +788,7 @@ it('evicts old thumbnails above the cache budget without dropping people or mess
     await nextTurn()
     close()
     expect(db.prepare('SELECT count(*) AS profiles,count(image) AS images FROM personal_people').get())
-      .toEqual({ profiles: 257, images: 256 })
+      .toEqual({ profiles: 4097, images: 4096 })
     db.exec('DROP TRIGGER reject_trim')
     const retry = open()
     const local = await retry.owner.call('context.history', read, caller)
@@ -708,14 +797,14 @@ it('evicts old thumbnails above the cache budget without dropping people or mess
     expect((await retry.owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
     await nextTurn()
     expect(db.prepare('SELECT count(*) AS profiles,count(image) AS images FROM personal_people').get())
-      .toEqual({ profiles: 257, images: 256 })
+      .toEqual({ profiles: 4097, images: 3968 })
     const page = await retry.owner.call('context.history', read, caller)
     expect(page.events).toHaveLength(2)
     expect(page.people?.map(person => person.avatarDataUrl)).toEqual([avatarDataUrl, avatarDataUrl])
   } finally { db.close() }
 })
 
-it('does not wait or queue when contacts hang, and closes the two active batches with the Host', async () => {
+it('does not block message writes when contacts hang and discards waiting work on Host close', async () => {
   const events = [message(1)]
   const { owner, senderProfiles, close } = fixture(events)
   senderProfiles.mockImplementation(() => new Promise(() => {}))
