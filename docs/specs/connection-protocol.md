@@ -436,7 +436,7 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 | action | 除 identity 外的参数 | 行为 |
 |---|---|---|
-| join | number、operationId | 以机器人身份申请加入指定会议。accepted 表示拿到会议 ID，等候室放行和内容访问仍须分别确认 |
+| join | operationId 和二选一的 link 或 number | 指定一次参会。接入方按原机器人部署就地解析单条 HTTPS 会议分享链接，不访问链接。仅以标准会议号构造请求、判重和核对原回执。链接及查询不写入操作账本。不支持的链接、跨部署或目标歧义在提交前拒绝。accepted 表示拿到会议 ID，等候室放行和内容访问仍须分别确认 |
 | accept | operationId | 等待至多 20 秒，只接受已配对私聊账号在本次等待中发出的邀请。调用结束不继续监听。未收到匹配回执时 no-invite 不发起入会 |
 | events | joinOperationId、可选 cursor | 只读取原身份、原操作者已确认入会回执所指向的会议。page 含 entries、more 和可选 cursor、ended、partial。字幕和聊天仅随本次响应返回，不再写入操作日志 |
 | leave | joinOperationId、独立 operationId | 退出原会议并核对回执。结束 Agent 回合不会自动离会 |

@@ -141,8 +141,12 @@ the selected private Main bot to attend. A link, a chat message, a reaction
 or an invitation by itself does not authorize joining. Use the exact
 `identity` selector above with `moteSpaceId`. All actions use this selector.
 
-- `join` needs `number` and a new `operationId`. Copy the meeting number,
-  not the meeting ID. Do not send a password or try a different identity.
+- For `join`, provide a new `operationId` and exactly one target. When asked
+  to attend via a link, pass the single HTTPS share URL as `link`. The bot
+  adapter extracts the meeting number locally for its own service. Do not
+  open the link or follow redirects. If unsupported, ask for the meeting
+  number as a string in `number`, preserving leading zeros. The meeting ID
+  is separate. Never send passwords or switch identities.
 - `accept` needs a new `operationId`. Ask the paired owner to invite this
   bot while this call waits up to 20 seconds. Only a fresh matching invitation
   from the configured private account is eligible. `no-invite` ends this wait
