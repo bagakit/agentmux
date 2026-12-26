@@ -348,3 +348,32 @@ it('shows the full command and extra access before approval and separates foldin
       expect.objectContaining({ expectedRequest: expect.objectContaining({ id: 'next', toolInput }) }))
   } finally { await act(async () => root.unmount()) }
 })
+
+it('hands off only the original Hook without deciding and folds the written abstention on refresh', async () => {
+  const host = document.createElement('div'), root = createClientUiRoot(host)
+  const run = { runId: 'original' }, agentSessionId = 'agent'
+  const request = { kind: 'permission' as const, agentSessionId, id: 'review', title: 'Allow command?',
+    options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' as const }],
+    permissionHook: { receiptId: 'review' }, evidence: { source: 'native-hook' as const, observedAt: 1, run, hookReceiptId: 'review' } }
+  const response = { kind: 'permission' as const, requestId: request.id, decision: { outcome: 'cancelled' as const } }
+  const open = vi.fn()
+  const submit = vi.fn(async () => ({ agentSessionId, run, operationId: 'handoff', expectedRequest: request,
+    response, delivery: 'hook-written' as const, nativeAdoption: 'unknown' as const }))
+  const render = (closed: boolean) => act(async () => root.render(<AgentInteractionCard
+    request={closed ? { ...request, permissionHook: { ...request.permissionHook, closed: 'abstained',
+      response: { value: response, operationId: 'handoff', responseDigest: 'original', delivery: 'connection-written' } } } : request}
+    operationIdForResponse={() => 'handoff'} onOpenTerminal={open} onRespond={submit} />))
+  try {
+    await render(false)
+    const button = host.querySelector<HTMLButtonElement>('.agent-interaction__dismiss')!
+    expect(button.textContent).toBe('Review in terminal')
+    expect(button.title).toContain('if the Agent offers one')
+    await act(async () => button.click())
+    expect(submit).toHaveBeenCalledWith(response, { expectedRequest: request, operationId: 'handoff' })
+    expect(host.querySelector('.agent-interaction__review-toggle')).toBeNull()
+    await render(true)
+    expect(host.querySelector('.agent-interaction__review-toggle')?.getAttribute('aria-expanded')).toBe('false')
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledTimes(1)
+  } finally { await act(async () => root.unmount()) }
+})
