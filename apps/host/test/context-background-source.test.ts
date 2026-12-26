@@ -163,11 +163,18 @@ if (args[0] === 'whoami') {
     identitySource:'flag',available:true,onBehalfOf:{openId:id}}))
 } else if (args[2] === '/open-apis/authen/v1/user_info') {
   respond({open_id:id})
+} else if (args[2] === '/open-apis/contact/v3/users/batch') {
+  const query = JSON.parse(fs.readFileSync(0, 'utf8'))
+  if (query.user_id_type !== 'open_id' || JSON.stringify(query.user_ids) !== '["ou_author"]')
+    fs.appendFileSync(root + '/unexpected', 'other author')
+  respond({items:[]})
 } else if (args[2] === '/open-apis/im/v1/messages') {
   const query = JSON.parse(fs.readFileSync(0, 'utf8'))
-  const first = !fs.readFileSync(root + '/reads', 'utf8')
+  const reads = fs.readFileSync(root + '/reads', 'utf8')
+  const first = !reads
   fs.appendFileSync(root + '/reads', JSON.stringify(query) + '\\n')
-  const suffix = first ? 'first' : query.page_token ? 'next' : 'update'
+  const suffix = first ? 'first' : query.page_token ? 'next' :
+    query.start_time === JSON.parse(reads.split('\\n')[0]).end_time ? 'recent' : 'update'
   respond({has_more:first,...(first && {page_token:'second'}),items:[{
     chat_id:query.container_id,message_id:'om_' + suffix,create_time:String(query.end_time * 1000 - 500),
     msg_type:'text',sender:{id:'ou_author',id_type:'open_id',sender_type:'user'},body:{content:JSON.stringify({text:suffix})}
@@ -193,14 +200,19 @@ if (args[0] === 'whoami') {
   writeFileSync(account, 'ou_person')
   await vi.advanceTimersByTimeAsync(60_000)
   await vi.waitFor(async () => expect(await saved()).toMatchObject({ more: false, issue: null }), { timeout: 8000 })
-  expect(reads()[1]).toEqual({ ...first, page_token: 'second' })
+  // The recent window became due while the historical cursor was waiting for a retry.
+  const recent = reads()[1]
+  expect(recent).toMatchObject({ container_id: origin.channelId, start_time: first.end_time })
+  expect(Number(recent.end_time)).toBeGreaterThan(Number(first.end_time))
+  expect(recent).not.toHaveProperty('page_token')
+  expect(reads()[2]).toEqual({ ...first, page_token: 'second' })
   const through = (await saved()).collectedAt
   await vi.advanceTimersByTimeAsync(60_000)
   await vi.waitFor(async () => expect((await saved()).collectedAt).not.toBe(through), { timeout: 8000 })
-  expect(reads()[2]).toMatchObject({ container_id: origin.channelId, start_time: String(Number(first.end_time) - 1) })
-  expect(reads()[2]).not.toHaveProperty('page_token')
+  expect(reads()[3]).toMatchObject({ container_id: origin.channelId, start_time: String(Number(first.end_time) - 1) })
+  expect(reads()[3]).not.toHaveProperty('page_token')
   const history = await f.host.owner.call('context.history', { source: origin }, person)
-  expect(history.events.map(row => row.text)).toEqual(['first', 'next', 'update'])
+  expect(history.events.map(row => row.text)).toEqual(['first', 'recent', 'next', 'update'])
   expect((await f.host.owner.call('context.sources', {}, person)).sources.map(row => row.source)).toEqual([origin])
   expect((await f.host.owner.call('context.sharing', { source: origin }, person)).items).toEqual([])
   expect(fetch).not.toHaveBeenCalled()

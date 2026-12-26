@@ -576,7 +576,7 @@ else if (command==='im' && method==='+chat-search') {
   const cli = await startCli(f.root,owner)
   const catalog = (await cli('connectors',{})).connectors
   expect(catalog).toContainEqual({identity:'human',adapterId:account.adapterId,
-    capabilities:['account','discover','search-groups','search-direct','history','topic-history','range','edits','deletions','on-demand']})
+    capabilities:['account','discover','search-groups','search-direct','history','topic-history','range','edits','deletions','automation']})
   expect(await cli('accounts',{adapterId:account.adapterId})).toMatchObject({accountIds:[account.accountId]})
   expect(await cli('account',account)).toEqual(account)
   expect(await cli('discover',account)).toMatchObject({conversations:[{channelId:'oc_team',name:'Team'}]})
@@ -597,7 +597,7 @@ else if (command==='im' && method==='+chat-search') {
   const acceptCapabilities = ['scheduled-history']
   const supported = (await cli('connectors', { acceptCapabilities })).connectors
   expect(supported).toContainEqual({ identity: 'human', adapterId: source.adapterId,
-    capabilities: expect.arrayContaining(['history', 'on-demand', 'scheduled-history']) })
+    capabilities: expect.arrayContaining(['history', 'automation', 'scheduled-history']) })
   await expect(owner.call('context.source',{...policy,continuous:true},agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
   const originalPolicy = await cli('source',{...policy,createOnly:true,displayName:hit.conversations[0].name})
@@ -670,9 +670,14 @@ else if (command==='im' && method==='+chat-search') {
   const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
   f.authorize.mockResolvedValue('mote')
   const grant = {userId:'local' as const,subscriptionId:'share',source,target}
-  await expect(owner.call('context.subscribe',grant,person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(owner.supportsAutomation(source.adapterId)).toBe(false)
-  expect(() => owner.automationChannel(source.adapterId)).toThrow()
+  const live={...grant,subscriptionId:'live'}
+  await expect(owner.call('context.subscribe',live,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(await owner.call('context.subscribe',live,person)).toMatchObject({source,receiving:true})
+  expect(owner.supportsAutomation(source.adapterId)).toBe(true)
+  expect(owner.automationChannel(source.adapterId).automationEvents).toEqual(expect.arrayContaining(['command','direct']))
+  await expect(owner.call('context.approve',{subscriptionId:'live',operationId:'no-send',source,text:'blocked'},person))
+    .rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  await owner.call('context.revoke',{subscriptionId:'live'},person)
   const topic = await cli('collect', { ...proposed, topic: { anchor: 1 } })
   expect(topic).toMatchObject({ revision: archive!.revision, range, canCollectTopic: true,
     topicPage: { anchor: 1, received: 1, written: 1, more: false } })

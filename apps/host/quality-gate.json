@@ -43,6 +43,8 @@
     "automation-workspace": "apps/host/test/automation-workspace.test.ts",
     "automation-default-name": "apps/host/test/automation-default-name.test.ts",
     "automation-main": "apps/host/test/automation-main.test.ts",
+    "automation-intake": "apps/host/test/automation-intake.test.ts",
+    "automation-triage": "apps/host/test/automation-triage.test.ts",
     "hook-original-versions": "apps/host/test/automation-live.test.ts",
     "hook-wait-recovery": "apps/host/test/automation-wait.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
@@ -131,6 +133,8 @@
       "automation-delegation",
       "automation-workspace",
       "automation-main",
+      "automation-intake",
+      "automation-triage",
       "automation-execution",
       "hook-original-versions",
       "hook-wait-recovery",
@@ -179,5 +183,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "088ac4092f0f52cacc2309c4ee3c6f054f980476dd2fd90cea32a17c94fc2f1e"
+  "revision": "be1e1ff47cd579565bf7943add3919cf5fb9919f17b2c1476bc8cbb6cde0f278"
 }

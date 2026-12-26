@@ -190,6 +190,45 @@ it('does not offer chat rules for document observations or invent an undeclared 
   expect(adapter.collect).not.toHaveBeenCalled()
 })
 
+it('keeps declared document mentions without enabling chat discovery on a conflicting document mount', async () => {
+  const discoverAutomation = vi.fn<NonNullable<UserContextChannel['discoverAutomation']>>()
+  const adapter = { ...channel(documents), automationEvents: ['document-mention', 'command', 'direct', 'reaction'] as const,
+    openLiveWindow: () => 'live', discoverAutomation }
+  const f = fixture(false, undefined, undefined, [adapter])
+  await f.host.owner.call('context.subscribe', { ...grant, scope: { read: 'metadata' } }, person)
+  const { hooks } = await f.host.automationHooks.call('automation.hooks', { ...ref, target }, person)
+  expect(hooks[0]?.eventTypes).toEqual(['document-mention'])
+  const policy = await f.host.automationHooks.call('automation.intake',
+    { target, adapterId: source.adapterId, accountId: source.accountId, event: 'direct' }, person)
+  expect(policy.supported).toBe(false)
+  expect(discoverAutomation).not.toHaveBeenCalled()
+})
+
+it('retains a pending chat match without replaying it through a document-only remount', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const chat = channel()
+  const channels: UserContextChannel[] = [chat]
+  const f = fixture(true, undefined, undefined, channels)
+  await f.grant()
+  const rule = { event: 'group', thread: 'reuse', prompt: 'Review', debounceMs: 0, maxWaitMs: 30000, revision: 0 } as const
+  await f.host.automationHooks.call('automation.hook', { ...ref, target, rule, enabled: true }, person)
+  const dispatch = vi.fn()
+  const threads = { dispatch, isDispatching: () => false, inspectOccurrence: vi.fn(), reconcileOccurrence: vi.fn(), readHistory: vi.fn() }
+  const start = () => f.host.runner.start({ threads, resource: async () => ({ path: '/homes' }) })
+  start()
+  chat.collect.mockResolvedValueOnce({ cursor: 'chat', more: false, events: [{ ...note, at: Date.now(), automationEvent: 'group' }] })
+  await f.host.runner.poll()
+  const adapter = { ...channel(documents), automationEvents: ['document', 'group'] as const }
+  channels[0] = adapter
+  f.reopen()
+  start()
+  vi.setSystemTime(Date.now()+16_000)
+  await f.host.runner.poll()
+  expect((await f.history()).events).toMatchObject([{ execution: { event: 'group', status: 'unknown' } }])
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(adapter.collect).not.toHaveBeenCalled()
+})
+
 it('keeps old local rows after a document-only remount without asking it for chat attachments or avatars', async () => {
   const resource = vi.fn(async () => new Uint8Array([1]))
   const conversationAvatar = vi.fn(async () => undefined)

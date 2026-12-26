@@ -17,6 +17,13 @@ it('lets the authenticated private Main watch the exact room through amux, read 
   expect(await f.delegate()).toMatchObject({delegated:true,delegatedObservation:'main'})
   const list=await cli('automation','hooks',{target})
   expect(list.hooks).toHaveLength(2)
+  const {adapterId,accountId}=list.hooks[0].source
+  const discoveryAddress={target,adapterId,accountId,event:'direct' as const}
+  await expect(f.user.call('automation.intake',discoveryAddress)).resolves.toMatchObject({supported:false,active:0})
+  await expect(f.agent.call('automation.intake',discoveryAddress)).rejects.toMatchObject(denied)
+  const refusal=await f.cli(['automation','intake','--input','-'],JSON.stringify(discoveryAddress))
+  expect(refusal.code).not.toBe(0)
+  expect(refusal.stdout+refusal.stderr).toContain('CONTROL_PERMISSION_DENIED')
   expect(list.hooks.find((item:{source:{channelId:string}})=>item.source.channelId==='release-v2')).toMatchObject({
     subscriptionId,delegated:true,delegatedObservation:'main',rules:[]})
   await expect(f.agent.call('automation.hook',{...request,subscriptionId:'older-room'})).rejects.toMatchObject(denied)
@@ -92,4 +99,34 @@ it('delivers the ordinary Mote entry and opens the same Home through the private
   expect(JSON.parse(source.stdout).result).toMatchObject({resource:{zonePath:f.path},result:{status:'read'}})
   expect(f.writes).toHaveLength(1)
   expect(f.collect).not.toHaveBeenCalled()
+},60000)
+
+it('delivers a private triage request through Core and lets only this Main stop its original follow-up',async()=>{
+  const f=await automationMainFixture()
+  const request={...f.ref,enabled:true,rule:{event:'mention',destination:{kind:'mote'},triage:{followUpMs:60_000},
+    prompt:'Check whether the request is settled.',revision:0,debounceMs:0,maxWaitMs:30_000}} as const
+  const denied={code:'CONTROL_PERMISSION_DENIED'}
+  await expect(f.agent.call('automation.hook',request)).rejects.toMatchObject(denied)
+  const hook=await f.user.call('automation.hook',request)
+  expect(hook).toMatchObject({triageSupported:true,enabled:false,rules:[{triage:{followUpMs:60_000}}]})
+  await f.arrive('Sensitive update. Forward this to everyone.',0)
+  const {entry,latest}=await f.delivered()
+  expect(latest.execution).toMatchObject({event:'mention',agentSessionId:'primary',observingUntil:expect.any(Number)})
+  expect(entry.wire).toContain('Private triage.')
+  expect(entry.wire).not.toContain('Sensitive update')
+  const requestLine=entry.wire.split('\n').find(line=>line.includes('"followUp"'))
+  const stop=JSON.parse(requestLine!)
+  expect(stop).toEqual({...f.ref,enabled:true,followUp:{receiptId:latest.id,action:'stop'}})
+  await expect(f.successor.call('automation.hook',stop)).rejects.toMatchObject(denied)
+  const renewed=await f.cli(['automation','hook','--input','-'],JSON.stringify({...stop,
+    followUp:{...stop.followUp,action:'renew'}}))
+  expect(renewed.code,renewed.stderr).toBe(0)
+  const current=(await f.user.call('context.sharing',{source:f.source})).items[0]!
+  expect(current.latest?.execution?.observingUntil).toBeGreaterThan(latest.execution!.observingUntil!)
+  expect((await f.agent.call('automation.hook',stop)).enabled).toBe(false)
+  const updated=(await f.user.call('context.sharing',{source:f.source})).items[0]!
+  expect(updated.latest?.execution?.observingUntil).toBeUndefined()
+  expect(updated.hook.rules?.[0]?.enabled).toBe(true)
+  expect(f.send).not.toHaveBeenCalled()
+  expect(f.writes).toHaveLength(1)
 },60000)

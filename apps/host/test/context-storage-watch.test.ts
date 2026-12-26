@@ -24,7 +24,7 @@ it('recovers Host Context after an asynchronous watch failure without restarting
   const sibling = { id: 'sibling', subscribe: vi.fn(() => () => {}), capture: async () => ({ revision: 'stable', members: [], gaps: [] }) }
   const recovery = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original', [context, sibling])
   try {
-    recovery.start()
+    recovery.start({ automatic: true })
     await recovery.capture()
     const original = watches.get(directory)!
     const released = vi.fn()

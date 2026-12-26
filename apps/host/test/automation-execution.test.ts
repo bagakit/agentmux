@@ -61,7 +61,7 @@ it('keeps approved native hits independent of history, Main heartbeat and review
   page([message('old',{at:1}),message('mine',{senderId:privateFields.accountId}),first,first,
     message('native',{automationEvent:'mention'}),{id:'ignored',senderId:'other',text:'',kind:'text',at:Date.now()}],true)
   await poll()
-  expect(f.collect.mock.calls[0]![4]).toEqual({automation:true})
+  expect(f.collect.mock.calls[0]![4]).toEqual({automation:true,automationEvents:['group','mention']})
   const initial = (await f.history()).events
   expect(initial.map(e=>e.execution?.count)).toEqual([1,1])
   expect(threads.dispatch).not.toHaveBeenCalled()
