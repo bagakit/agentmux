@@ -155,3 +155,31 @@ it('requires the reviewed live context on both sides of a conditional rule creat
     expect(() => receipt('automation.hook', { ...saved, context:{ ...context, ...change } }, input)).toThrow()
   expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('expectedContext')
 })
+
+it('round-trips user-owned shortcuts, refuses implicit or ambiguous routes and verifies the saved policy',()=>{
+  const triage={followUpMs:60000,shortcuts:[{key:'!',prompt:'private'},{key:'!swarm',prompt:'compare'}]}
+  const settings={event:'command',prompt:'report',debounceMs:0,maxWaitMs:1000,revision:0,destination:{kind:'mote'},triage}
+  const input=request('automation.hook',{...rule,rule:settings})
+  const saved={...applied,triageSupported:true,eventTypes:['command'],rules:[{...settings,revision:1,enabled:true}]}
+  expect(receipt('automation.hook',saved,input)).toEqual(saved)
+  for (const invalid of [{followUpMs:0},{...triage,followUpMs:1},{...triage,excludedSenderIds:['a']},
+    {...triage,shortcuts:[...triage.shortcuts,...triage.shortcuts]},
+    {...triage,shortcuts:[{key:'!swarm more',prompt:'ok'}]}]) {
+    expect(()=>request('automation.hook',{...rule,rule:{...settings,triage:invalid}})).toThrow()
+  }
+  expect(()=>request('automation.hook',{...rule,rule:{...settings,destination:{kind:'agent',agentId:'other'}}})).toThrow()
+  expect(()=>receipt('automation.hook',{...saved,rules:[{...saved.rules[0],triage:{...triage,followUpMs:0}}]},input)).toThrow()
+  const followUp={receiptId:2,action:'stop'}
+  expect(()=>request('automation.hook',{...input,followUp})).toThrow()
+  const stop=request('automation.hook',{...rule,followUp})
+  expect(receipt('automation.hook',{...applied,enabled:false},stop).enabled).toBe(false)
+  const account={adapterId:'chat',accountId:'a',event:'command'}
+  const policy={mode:'continuous',revision:0,enabled:true,triage,prompt:'private'}
+  const intake=request('automation.intake',{target,...account,policy})
+  const result={...account,policy:{...policy,revision:1},supported:true,active:0}
+  expect(receipt('automation.intake',result,intake)).toEqual(result)
+  expect(()=>receipt('automation.intake',{...result,accountId:'other'},intake)).toThrow()
+  expect(()=>request('automation.intake',{target,...account,event:'broadcast',policy})).toThrow()
+  expect(()=>request('automation.intake',{target,...account,policy:{...policy,triage:{...triage,followUpMs:0}}})).toThrow()
+  expect(agentMuxCommandHelp('automation.intake','full')).toContain('temporary')
+})
