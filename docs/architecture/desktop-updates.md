@@ -32,9 +32,11 @@ The App and standalone runtime Core reuse the dependency graph owner in `scripts
 
 ### Host startup
 
-The [Desktop payload](../../apps/desktop/scripts/runtime-application-payload.mjs) and [portable Host](../../apps/host/scripts/portable-host.mjs) keep the same executable, argument list and entry path. During assembly the [Host file plan](../../apps/host/scripts/host-startup.mjs) places the original compiled program beside that entry and compresses Core JavaScript sources from the selected delivery into one file. All three files participate in the delivered artifact identity. The standalone Core, CLI and developer checkout retain their original files.
+The [Desktop payload](../../apps/desktop/scripts/runtime-application-payload.mjs) and [portable Host](../../apps/host/scripts/portable-host.mjs) keep the same executable, argument list and entry path. [Rollup](../../apps/desktop/electron.vite.config.ts) emits the Desktop program at its final URL, `host-program.mjs`. Lazy consumers can import live bindings from this file long after startup. Only the separate process launcher `agentmux-host.js` is replaced during packaging. The [Host file plan](../../apps/host/scripts/host-startup.mjs) copies the single-file portable program beside its launcher and compresses the selected Core sources for each distribution. All three files participate in the delivered artifact identity. The standalone Core, CLI and developer checkout retain their original files.
 
 The [entry loader](../../apps/host/scripts/host-startup-loader.mjs) verifies the selected Core location and compressed file digest. Node resolves each module normally. A temporary load hook supplies source only for matching ESM URLs, retaining module identity and relative resource paths. CommonJS, JSON and native modules keep their normal loaders. If acceleration is unavailable, Node loads the original files. The hook is removed when the program import settles. A program failure propagates without a second launch.
+
+The [payload verification](../../apps/desktop/scripts/verify-update-payload-identity.mjs) uses the build graph to identify lazy consumers that import the Host. Load each one from the copied application in an isolated process. A normal startup alone misses broken imports in deferred modules.
 
 For cold starts compare the same build with an isolated Store and Runtime. Record synchronous file opens, CPU time, first endpoint publication and the original owner reply. Distinguish direct Core files from nested dependencies. A process ID alone cannot confirm readiness.
 
