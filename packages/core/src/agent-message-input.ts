@@ -52,7 +52,7 @@ function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepr
     quote === 'reference' ? renderAmuxProtocol('channel-input', 'reference', {
       field: 'channelQuote', purpose: getAmuxProtocolTemplate('channel-input', 'quote-optional')
     }) : undefined,
-    body === 'reference' || quote === 'reference' ? getAmuxProtocolTemplate('channel-input', 'read-entry') : undefined,
+    body === 'reference' || quote === 'reference' ? renderAmuxProtocol('channel-input', 'read-entry', { mid: envelope.messageId }) : undefined,
     note,
     note !== undefined || moteReply ? AGENTMUX_CHANNEL_INSTANT_REPLY : undefined,
     moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })
@@ -77,13 +77,22 @@ export function renderMessageInputRepresentation(envelope: AgentMuxMessageEnvelo
 export function prepareMessageInputRepresentation(envelope: AgentMuxMessageEnvelope, conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference, moteGroup?: MoteGroupInputGuidance): { promptWire: string; representation: AgentMessageInputRepresentation } {
   let body: AgentMessageInputRepresentation['body'] = 'inline'
   let quote: AgentMessageInputRepresentation['quote'] = envelope.channelQuote ? moteGroup?.readGroupContext ? 'reference' : 'inline' : 'absent'
-  const selected = () => {
+  const selected = (includeHint: boolean) => {
     const representation = { body, quote, reminder: reminder(envelope, body, quote, conversationKind, moteReply, moteGroup) }
+    if (includeHint) {
+      const profile = envelope.channelProfile
+      representation.reminder += '\n' + renderAmuxProtocol('channel-input', 'available-context', {
+        quote, profile: profile ? [profile.state, profile.freshness, profile.reason].filter(Boolean).join('/') : 'not recorded'
+      })
+    }
     return { representation, promptWire: renderMessageInputRepresentation(envelope, representation) }
   }
-  let value = selected()
-  if (bytes(value.promptWire) > INLINE_MESSAGE_BYTES && quote === 'inline') { quote = 'reference'; value = selected() }
-  if (bytes(value.promptWire) > INLINE_MESSAGE_BYTES) { body = 'reference'; value = selected() }
+  // Prefer the original inline content over any optional reading shortcut.
+  const hint = envelope.sender.kind === 'external' && !!(conversationKind || moteReply)
+  let value = selected(hint)
+  if (hint && bytes(value.promptWire) > INLINE_MESSAGE_BYTES) value = selected(false)
+  if (bytes(value.promptWire) > INLINE_MESSAGE_BYTES && quote === 'inline') { quote = 'reference'; value = selected(false) }
+  if (bytes(value.promptWire) > INLINE_MESSAGE_BYTES) { body = 'reference'; value = selected(false) }
   return value
 }
 

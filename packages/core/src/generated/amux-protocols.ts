@@ -295,9 +295,10 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "reference": "Original retained field: {{field}}. {{purpose}}",
     "body-needed": "Read it before acting.",
     "quote-optional": "Read it when earlier context is relevant.",
-    "read-entry": "Use amux message read --help to read the retained fields by original MID and follow the original cursor.",
+    "available-context": "Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Reuse each read for all needed fields in this decision and group independent lookups.",
+    "read-entry": "Read retained fields with amux message read --message-id {{mid}} --field FIELD. Follow each original cursor.",
     "mid": "Original message MID: {{mid}}.",
-    "private-reply": "Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.",
+    "private-reply": "Send once with amux connection reply --source {{mid}} --operation-id ID --text TEXT --wait-ms 3000. Delivery requires a confirmed receipt for every original part. For missing or pending receipts, check amux connection reply inspect --source {{mid}} --operation-id ID with the same ID. Never resend on timeout.",
     "shared-mention": "To @ the requester before answering here, run amux connection reply --source {{mid}} --operation-id ID --mention-back. Use --mention USER_ID for another member. The Connector needs the exact native turn to attach the mention.",
     "reply-style": "Reply like a colleague in chat. Lead with the conclusion or ask one direct question. Aim for at most 100 words (about 180 Chinese characters) unless the person asks for the full text. Skip standalone progress and acknowledgments. In a group, answer the requester. Keep reasoning, tool output and logs out unless asked. Say what is done and what is still needed.",
     "shared-reply": "Answer in this conversation. The Host publishes eligible replies to its shared audience. For independent deliverables or reactions, use amux connection --skill."
@@ -693,7 +694,13 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "body-needed": [],
     "quote-optional": [],
-    "read-entry": [],
+    "available-context": [
+      "quote",
+      "profile"
+    ],
+    "read-entry": [
+      "mid"
+    ],
     "mid": [
       "mid"
     ],

@@ -84,10 +84,16 @@ Read it before acting.
 Read it when earlier context is relevant.
 ~~~
 
+## available-context
+
+~~~text
+Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Reuse each read for all needed fields in this decision and group independent lookups.
+~~~
+
 ## read-entry
 
 ~~~text
-Use amux message read --help to read the retained fields by original MID and follow the original cursor.
+Read retained fields with amux message read --message-id {{mid}} --field FIELD. Follow each original cursor.
 ~~~
 
 ## mid
@@ -99,7 +105,7 @@ Original message MID: {{mid}}.
 ## private-reply
 
 ~~~text
-Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.
+Send once with amux connection reply --source {{mid}} --operation-id ID --text TEXT --wait-ms 3000. Delivery requires a confirmed receipt for every original part. For missing or pending receipts, check amux connection reply inspect --source {{mid}} --operation-id ID with the same ID. Never resend on timeout.
 ~~~
 
 ## shared-mention
