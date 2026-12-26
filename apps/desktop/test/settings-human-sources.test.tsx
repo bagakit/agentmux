@@ -501,6 +501,29 @@ it('connects a personal account inside Human Context, then discovers and saves a
   expect(navigate).not.toHaveBeenCalled()
 })
 
+it.each([['account', 'work'], ['schedule', 'on-call'], ['both', 'prod$(true)']])('exposes the original profile next to a failed %s without switching identity or starting collection', async (kind, profile) => {
+  const original = { adapterId: 'feishu-cli', accountId: 'feishu:' + profile + ':cli_demo:ou_original', channelId: 'oc_room' }
+  const issue = 'The original credential could not be confirmed.'
+  items = [timingRow(original.channelId, {
+    source: original, continuous: true, issue: kind === 'schedule' ? null : issue,
+    checkStatus: kind === 'account' ? {} : { issue }
+  })]
+  await render()
+  const buttons = [...dom.container.querySelectorAll('button')].filter(node => node.textContent === 'Review account')
+  expect(buttons).toHaveLength(1)
+  expect(buttons[0]!.closest('[hidden]')).toBeNull()
+  expect(dom.container.querySelectorAll('[data-personal-source] [role=alert]')).toHaveLength(1)
+  expect(calls).toEqual([listSources])
+  await act(async () => buttons[0]!.click())
+  const editor = dom.container.querySelector('[data-account-editor]')!
+  expect(editor.textContent).toContain('Original profile ' + profile)
+  expect(editor.querySelector('.human-scope-check')!.textContent).toBe('lark-cli auth status --json --profile ' + (kind === 'both' ? 'NAME' : profile))
+  expect(calls).toEqual([listSources])
+  await click('Check account')
+  expect(calls.at(-1)).toEqual(['context.account', { adapterId: original.adapterId, accountId: original.accountId }])
+  expect(calls.some(([method]) => method === 'context.collect' || method === 'context.source')).toBe(false)
+})
+
 it('locks a new token to the existing source on account repair', async () => {
   items = [row({ issue: 'Expired token' })]
   const save = vi.spyOn(api.userContext, 'configureAccount').mockRejectedValue(new Error('Different identity'))
