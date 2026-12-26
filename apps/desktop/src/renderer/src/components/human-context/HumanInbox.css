@@ -106,7 +106,8 @@
 .hi-source-keys summary:hover { color: var(--text); }
 .hi-source-keys p { padding-top: var(--sp-3); }
 .hi-rows > p button { margin-top: var(--sp-4); }
-.hi-retry-mark { color: var(--amber-text); font-weight: 600; }
+.hi-retry-mark, .hi-timing[data-warning] { color: var(--amber-text); font-weight: 600; }
+.hi-timing { font-variant-numeric: tabular-nums; }
 .human-inbox button.hi-row:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 .hi-source-keys bdi { color: var(--text); }
 .hi-import .hi-notice { padding: var(--sp-4) var(--sp-5); background: var(--green-bg); border-radius: var(--radius); }

@@ -23,8 +23,9 @@ function savedDates(span: NonNullable<HumanSource['savedSpan']>): RangeDraft {
 }
 
 /** Returning from another chat may restore dates, but never approval of a different source revision. */
-export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
+export function ConversationCollection({ item, busy, collect, draft, onEdit, automaticDetails }: {
   item: Conversation; busy: boolean; collect(choice: CollectionChoice): void
+  automaticDetails?: string | undefined
   draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
   const { enabled, source, revision, retention, range, savedSpan } = item
@@ -45,6 +46,7 @@ export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
       <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
         pending ? 'Unfinished collection' : !canBackfill ? 'Collection settings' : keepText ? 'Save message text' : 'Collect by date'}</h3>
     </div>
+    {automaticDetails && <p className="hi-checked">{automaticDetails}</p>}
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
       {enabled && (pending || canBackfill) && keepText && <p className="hi-notice">This chat currently saves details only. Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
@@ -85,6 +87,7 @@ export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
       <p>Account · <bdi>{source.accountId}</bdi></p>
       <p>{document ? 'Document' : 'Chat'} · <bdi>{source.channelId}</bdi></p>
     </details>
-    {item.collectedAt !== null && <p className="hi-checked">Last successful check {new Date(item.collectedAt).toLocaleString()}</p>}
+    {item.collectedAt !== null && item.collectedAt > (item.checkStatus?.lastSuccessAt ?? -1) &&
+      <p className="hi-checked">Last successful check {new Date(item.collectedAt).toLocaleString()}</p>}
   </div>
 }

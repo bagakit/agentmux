@@ -6,8 +6,9 @@ import type { HumanSource } from '@agentmux/core'
 import reader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsNavigation } from '../SettingsNavigation'
 import { HumanConnectorIcon, humanConnectorName, sourceCapabilities } from '../settings/context/HumanConnectorCatalog'
-import { observeContext } from '../../lib/context-observation'
+import { observeContext, useContextSyncUnavailable } from '../../lib/context-observation'
 import { ContextSyncStatus } from '../ContextSyncStatus'
+import { checkDetails, shortCheck } from '../settings/context/SourceCheck'
 import { collectionTiming, hasPendingBackfill, sourceKey } from '../../lib/context-source'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
@@ -67,7 +68,8 @@ function ConversationRow({ row, selected, disambiguate, account, choose, collect
       {disambiguate && <small>{adapter} · <bdi>{account}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
       <span className="hi-preview">
         {collecting ? 'Collecting…' : <>
-          {row.issue ? <strong className="hi-retry-mark" title={row.issue}>Retry · </strong> :
+          {row.checkStatus?.issue ? <strong className="hi-retry-mark" title={row.checkStatus.issue}>Auto check failed · </strong> :
+            row.issue ? <strong className="hi-retry-mark" title={row.issue}>Retry · </strong> :
             author && author !== row.displayName && <><bdi title={author}>{author}</bdi> · </>}
           <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
         </>}
@@ -83,6 +85,14 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const returning = active && !wasActive.current
   const hidden = !active || returning || find
   const list = useInboxPages(readSources, hidden)
+  // Reattaching the local watch requests a read. Its initial frame alone
+  // cannot make the old Host snapshot's running or scheduled state current.
+  const interrupted = useContextSyncUnavailable()
+  const [stale, retire] = useState<Conversation[]>()
+  useLayoutEffect(() => {
+    if (interrupted) retire(list.items)
+    else if (stale && stale !== list.items) retire(undefined)
+  }, [interrupted, list.items, stale])
   const [filter, search] = useState('')
   const [selected, choose] = useState<Conversation>()
   const [link, setLink] = useState<HumanLinkReading>()
@@ -248,8 +258,15 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const mode = current && collectionTiming(current)
   const pendingDates = current && hasPendingBackfill(current)
   const timingId = useId()
+  const progress = mode === 'background' ? current?.checkStatus : undefined
+  const outdated = interrupted || stale === list.items || !!list.error || !!lookup && lookup.row === current || status?.refreshed === null
+  const automaticDetails = mode !== 'background' ? undefined : progress ? checkDetails(progress, outdated)
+    : 'Automatic checks are configured. Current status unavailable.'
+  const automatic = outdated ? 'Status unknown' : !progress ? undefined :
+    progress.startedAt !== undefined ? 'Checking…' : progress.issue ? 'Check failed' :
+    progress.lastSuccessAt !== undefined ? 'Checked ' + shortCheck(progress.lastSuccessAt) : 'Scheduled'
   const timing = mode === 'off' ? 'Collection off' : mode === 'on' ? 'On demand'
-    : failedPage ? 'Check source' : 'Background'
+    : automatic ? 'Background · ' + automatic : failedPage ? 'Check source' : 'Background'
   const canImport = current?.enabled && canBackfill && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
 
@@ -331,7 +348,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </header>
-      <ContextSyncStatus />
+      {(!current || across) && <ContextSyncStatus />}
       <SearchInput aria-label="Search saved conversations" clearLabel="Clear conversation search"
         placeholder="Search saved chats" value={filter} onValueChange={search} />
       <div className="hi-filters">
@@ -405,12 +422,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
               <CopyContextLink source={current.source} />
             </div>
             <button className="hi-identity" aria-label="Conversation information and collection settings" aria-describedby={timingId}
-              title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
+              title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, automaticDetails, !progress && current.collectedAt !== null &&
                 'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
               onClick={() => settings(manage === key ? undefined : key)}>
               <span className="hi-scope">
                 <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
-                <span id={timingId} className="hi-timing">{timing}</span>
+                <span id={timingId} className="hi-timing" data-warning={outdated || !!progress?.issue || undefined}>{timing}</span>
                 <span>{isDocument ? 'Latest edit only' :
                   current.retention === 'metadata' ? 'Text saving off' : 'Text saving on'}</span>
                 {(manage !== key || isDocument) && current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
@@ -439,6 +456,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           </Button>}
         </div>}
       </div>
+      {interrupted && <p className="hi-receipt" role="status">Reconnecting to local history. This view may be out of date.</p>}
+      {progress?.issue && progress.issue !== current.issue && <div className="hi-collection-error">
+        <p className="hi-receipt" role="alert"><strong>Automatic check · </strong>{progress.issue}</p>
+      </div>}
       {(lookup?.failed && lookup.row === current || status?.refreshed === null && current !== linkedPreview) && <p className="hi-receipt" role="alert">
         Could not refresh this conversation’s settings. <Button onClick={() => {
           if (status?.item) remember({ ...status, item: status.item })
@@ -451,11 +472,11 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         {(status?.state === 'failed' || current.issue) && <div className="hi-collection-error">
           <p className="hi-receipt" role="alert">{status?.state === 'failed'
             ? policyNote + status.message
-            : <>{!current.range && <strong>Regular check · </strong>}{current.issue}</>}</p>
+            : <><strong>{current.range ? 'Date backfill' : progress?.issue === current.issue ? 'Automatic check' : 'Regular check'} · </strong>{current.issue}</>}</p>
           {failedPage && manage !== key && <Button onClick={() => void collectPage(current)}>Retry page</Button>}
         </div>}
       </>}
-      {manage === key && <ConversationCollection key={key} item={current} busy={collecting}
+      {manage === key && <ConversationCollection key={key} item={current} busy={collecting} automaticDetails={automaticDetails}
         draft={drafts.current.get(key)} onEdit={draft => drafts.current.set(key, draft)}
         collect={choice => {
           const draft = drafts.current.get(key)

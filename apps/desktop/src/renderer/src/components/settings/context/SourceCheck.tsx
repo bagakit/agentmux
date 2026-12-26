@@ -1,6 +1,6 @@
 import type { HumanCheckStatus } from '@agentmux/core'
 
-function shortCheck(at: number, abbreviated = false) {
+export function shortCheck(at: number, abbreviated = false) {
   const date = new Date(at)
   if (Number.isNaN(date.getTime())) return 'Unknown'
   const pair = (n: number) => String(n).padStart(2, '0')

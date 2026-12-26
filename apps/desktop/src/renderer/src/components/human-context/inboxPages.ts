@@ -81,8 +81,9 @@ export async function readHistory(request: HistoryRequest, rich?: ContextHistory
   return { ...page, events }
 }
 
-const directoryOptions = { rich: 'structured', includeCapabilities: true } as const
-type DirectoryFormat = ContextHistoryFormat | false | typeof directoryOptions
+const capabilityOptions = { rich: 'structured', includeCapabilities: true } as const
+const directoryOptions = { ...capabilityOptions, includeCheckStatus: true } as const
+type DirectoryFormat = ContextHistoryFormat | false | typeof directoryOptions | typeof capabilityOptions
 type CursorOptions = { beforeAt?: number; legacy?: boolean; directoryFormat?: DirectoryFormat }
 type Page<T, Cursor> = CursorOptions & Revision & { items: T[]; next: Cursor | null; newer?: Newer | null }
 type Depth = { older: number; newer: number }
@@ -108,7 +109,7 @@ async function conversations(filter: { source: ContextSource; after?: never } | 
     return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
     if (legacy || filter.after || !invalidRequest(error)) throw error
-    if (typeof rich === 'object') return conversations(filter, false, rich.rich)
+    if (typeof rich === 'object') return conversations(filter, false, 'includeCheckStatus' in rich ? capabilityOptions : rich.rich)
     if (rich === 'structured') return conversations(filter, false, 'detailed')
     if (rich === 'detailed') return conversations(filter, false, 'styled')
     if (rich) return conversations(filter, false, rich === 'styled')
