@@ -709,7 +709,10 @@
     "response-timing-wire": "packages/core/test/turn-timing-cli.test.ts",
     "creator-main-intake": "packages/connectors/test/mote-creator-main.integration.test.ts",
     "channel-profile-retry": "packages/core/test/channel-profile.test.ts",
-    "channel-profile-source": "packages/core/test/channel-metadata-contract.test.ts"
+    "channel-profile-source": "packages/core/test/channel-metadata-contract.test.ts",
+    "session-lifecycle-continuity": "packages/core/test/session-continuity.test.ts",
+    "session-lifecycle-restore": "packages/core/test/session-continuity-restore.test.ts",
+    "local-dispatch-receipt": "packages/core/test/spatial-agent-local-dispatch.test.ts"
   },
   "coverage": {
     "performance": [
@@ -854,7 +857,8 @@
       "response-timing-wire",
       "creator-main-intake",
       "channel-profile-retry",
-      "channel-profile-source"
+      "channel-profile-source",
+      "session-lifecycle-continuity"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -1024,7 +1028,10 @@
       "agent-authority-history",
       "signing-owner-continuity",
       "authority-history-public",
-      "storage-recovery-rpc"
+      "storage-recovery-rpc",
+      "session-lifecycle-continuity",
+      "session-lifecycle-restore",
+      "local-dispatch-receipt"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -1060,5 +1067,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "f98a3159e888c757cb2524eaaeeda80e53ac2d94b80d0a3074e7d4d1cdd1ac9b"
+  "revision": "d0e1822963132919575eeb8facb59f536a551314fb152ddda8ac04bd3ee1a926"
 }
