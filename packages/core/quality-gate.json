@@ -466,6 +466,7 @@
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
+    "mounted-terminal-review": "apps/desktop/test/mounted-terminal-review.test.ts",
     "projected-agent-open": "apps/desktop/test/projected-agent-open.test.ts",
     "projected-inbox-send": "apps/desktop/test/projected-inbox-send.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
@@ -733,6 +734,7 @@
       "independent-live-conversation",
       "conversation-opening-under-load",
       "original-runtime-access",
+      "mounted-terminal-review",
       "projected-agent-open",
       "projected-inbox-send",
       "native-mesh-space-directory",
@@ -918,6 +920,7 @@
       "upgrade-authority"
     ],
     "disk": [
+      "mounted-terminal-review",
       "projected-agent-open",
       "projected-inbox-send",
       "control-listener-recovery",
@@ -1052,5 +1055,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "5f1b221a18fbf1f074735bb01be33d02718aa271f286c5ad09a0c40d49db8154"
+  "revision": "f5b227fa3e7ed607d9a6e98fbeb99778768e80587caeecb152f87e589f80a51e"
 }

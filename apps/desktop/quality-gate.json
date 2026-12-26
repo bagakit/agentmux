@@ -751,6 +751,7 @@
     "project-rail-tree": "apps/desktop/test/workspace-projects.test.ts",
     "project-navigation-cost": "apps/desktop/test/project-navigation-cost.test.tsx",
     "space-device-path": "apps/desktop/test/space-device-path.test.tsx",
+    "mounted-terminal-review": "apps/desktop/test/mounted-terminal-review.test.ts",
     "projected-agent-open": "apps/desktop/test/projected-agent-open.test.ts",
     "projected-inbox-send": "apps/desktop/test/projected-inbox-send.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
@@ -981,6 +982,7 @@
     "member-reader-release": "apps/desktop/test/space-mount.test.ts",
     "launcher-execution-target": "apps/desktop/test/launcher-source-ui.test.tsx",
     "launcher-project-terminal": "apps/desktop/test/launcher-project-terminal.test.tsx",
+    "project-terminal-program": "apps/desktop/test/project-terminal-program.test.ts",
     "project-terminal-recovery": "apps/desktop/test/launcher-project-terminal.native.ts",
     "launcher-projected-controls": "apps/desktop/scripts/fixtures/space-context-clarity/main.cjs",
     "source-launcher-tabs": "apps/desktop/test/space-mount-view.test.tsx",
@@ -1308,6 +1310,7 @@
       "signing-settings-consumer",
       "ssh-native-history-access",
       "original-runtime-access",
+      "mounted-terminal-review",
       "projected-agent-open",
       "projected-inbox-send",
       "native-mesh-space-directory",
@@ -1793,6 +1796,7 @@
       "member-reader-release",
       "launcher-execution-target",
       "launcher-projected-controls",
+      "project-terminal-program",
       "project-terminal-recovery",
       "source-launcher-tabs",
       "source-project-menu",
@@ -2017,6 +2021,7 @@
       "member-event-dispatch",
       "member-reader-release",
       "launcher-project-terminal",
+      "project-terminal-program",
       "project-terminal-recovery",
       "workbench-chrome-cost",
       "terminal-viewport-cost",
@@ -2049,5 +2054,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "ae5d29bb3d76c8ce1b5700e4e44943cd16e6c7e64ee2472878bfab08757145f7"
+  "revision": "0ab9b1c366f59f94a00a896167435341b1559ced308cddfa49285cdad9ab5dd5"
 }
