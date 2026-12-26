@@ -1,6 +1,6 @@
 import { createTimelineKeyframeCapture } from './timeline-keyframe.js'
 import { CaptureSequenceOwner } from './capture-sequence.js'
-import { parseAgentProgressParams, parseMoteDirectParams, parseSpaceLinkParams, parseSpaceLinkResult } from '@agentmux/core'
+import { MountedTerminalOwner, parseAgentProgressParams, parseMoteDirectParams, parseSpaceLinkParams, parseSpaceLinkResult } from '@agentmux/core'
 import { registerAgentTakeoverIpc } from './agent-takeover-ipc.js'
 import { registerMeshNetworkIpc } from './mesh-network-ipc.js'
 import type { localMeshIdentity } from './local-identity-setup.js'
@@ -3270,6 +3270,9 @@ export async function registerIpc(args: {
     notesStorage: notesStorageOwner,
     coreClients: hostId => args.runtime.rpcClients(hostId),
     messageProjection: projectedMessagePort(controlBridge, args.runtime),
+    mountedTerminal: new MountedTerminalOwner(join(app.getPath('userData'), 'mounted-terminal-requests'),
+      (plan, signal) => args.runtime.openReviewedProjectTerminal(plan, signal),
+      (plan, signal) => args.runtime.inspectReviewedProjectTerminal(plan, signal)),
     callOriginalCore: (hostId, method, params, context) => args.runtime.callOriginalCore(hostId, method, params, context),
     snapshot: params => observeClientRpcSnapshot(config, args.scratchTopics, params),
     nativeAgentSessions: params => args.runtime.nativeAgentSessions({ hostId: params.hostId, executorId: params.executorId,

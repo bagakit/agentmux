@@ -1,4 +1,5 @@
-import { openProjectTerminal } from './project-terminal.js'
+import type { MountedTerminalProposal } from '@agentmux/core'
+import { inspectReviewedProjectTerminal, openProjectTerminal, openReviewedProjectTerminal } from './project-terminal.js'
 import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
 import { runtimeReadInterrupted, selectRuntimeRead } from '@agentmux/core/observation-read'
@@ -3452,6 +3453,21 @@ export class RuntimeController {
   }
   async openProjectTerminal(intent: import('../shared/project-terminal.js').ProjectTerminalIntent, signal: AbortSignal) {
     return await openProjectTerminal(await this.originalPort(intent.hostId, intent.reference.runtimeId, signal), intent, signal)
+  }
+  private async reviewedProject({ target, terminal, request }: MountedTerminalProposal, signal: AbortSignal) {
+    const { hostId, spaceId, workspaceId, zoneId, workspacePath } = target
+    const reference = { runtimeId: request.expectedRuntimeId, spaceId }
+    const ports = await this.originalPort(hostId, reference.runtimeId, signal)
+    return { ports, intent: { hostId, reference, workspaceId, zoneId, workspacePath,
+      tabId: terminal.tabId, regionId: terminal.regionId, operationId: terminal.createOperationId } }
+  }
+  async openReviewedProjectTerminal(plan: MountedTerminalProposal, signal: AbortSignal) {
+    const { ports, intent } = await this.reviewedProject(plan, signal)
+    return await openReviewedProjectTerminal(ports, intent, plan.request.program, signal, plan.target.ownerInstanceId, plan.target)
+  }
+  async inspectReviewedProjectTerminal(plan: MountedTerminalProposal, signal: AbortSignal) {
+    const { ports, intent } = await this.reviewedProject(plan, signal)
+    return await inspectReviewedProjectTerminal(ports, intent, signal, plan.target.ownerInstanceId)
   }
   async openProjectTerminalSurface(input: import('../shared/project-terminal.js').ProjectTerminalMember, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
