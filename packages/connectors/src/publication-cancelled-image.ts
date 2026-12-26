@@ -80,23 +80,30 @@ export function readPublication(db: DatabaseSync, json: string, state: Publicati
   return op
 }
 
-/** Run inside the owner's write transaction. Never mutate an attempted operation. */
-export function rewriteCancelledImage(db: DatabaseSync, id: string, format: 'shared-v1' | 'inline') {
+// Offline copies must qualify against the complete original, including attempts
+// that may not have been copied to the new database yet.
+export function cancelledImageReplacement(db: DatabaseSync, id: string, format: 'shared-v1' | 'inline') {
   const row = db.prepare(`SELECT operation_json, projection_id, fragment_ordinal, binding_id, binding_revision
     FROM connector_publication_operation AS o WHERE operation_id=? AND state='cancelled'
     AND NOT EXISTS (SELECT 1 FROM connector_publication_attempt a WHERE a.operation_id=o.operation_id)`).get(id)
-  if (!row) return false
+  if (!row) return
   const raw = String(row.operation_json)
   const op: Stored = JSON.parse(raw)
   if (op.operationId !== id || op.projectionId !== row.projection_id || op.fragment.ordinal !== row.fragment_ordinal
-    || op.bindingId !== row.binding_id || op.bindingRevision !== row.binding_revision) return false
-  let next: string
-  if (format === 'inline' && op.cancelledImageV1 !== undefined) {
-    next = JSON.stringify(readPublication(db, raw, 'cancelled'))
-  } else if (format === 'shared-v1') {
-    const shared = sharedImage(db, op)
-    if (!shared || JSON.stringify(op) !== raw) return false
-    next = JSON.stringify(shared)
-  } else return false
+    || op.bindingId !== row.binding_id || op.bindingRevision !== row.binding_revision) return
+  // Only byte-stable JSON can be round-tripped through a JavaScript object.
+  // Unknown fields may contain numbers outside the safe integer range.
+  if (format === 'inline') {
+    if (op.cancelledImageV1 === undefined || JSON.stringify(op) !== raw) return
+    return JSON.stringify(readPublication(db, raw, 'cancelled'))
+  }
+  const shared = sharedImage(db, op)
+  if (shared && JSON.stringify(op) === raw) return JSON.stringify(shared)
+}
+
+/** Run inside the owner's write transaction. Never mutate an attempted operation. */
+export function rewriteCancelledImage(db: DatabaseSync, id: string, format: 'shared-v1' | 'inline') {
+  const next = cancelledImageReplacement(db, id, format)
+  if (next === undefined) return false
   return db.prepare('UPDATE connector_publication_operation SET operation_json=? WHERE operation_id=?').run(next, id).changes === 1
 }
