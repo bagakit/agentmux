@@ -68,6 +68,38 @@ it('withholds ambiguous or out-of-window observations without changing other mea
   expect(partial.responses[0]).not.toHaveProperty('toolDispatchMs')
 })
 
+it('separates reasoning intervals from final-event receive waits, preserving original item identities and gaps', async () => {
+  const rows = [start, usage(30), row(100, 'response_item', { type: 'reasoning', id: 'r1' }),
+    row(130, 'response_item', { type: 'reasoning', id: 'r2' }), reply, usage(215), end]
+  const observations: events.CodexResponseEvent[] = [
+    { at: epoch + 35, kind: 'first', itemId: 'r1', itemType: 'reasoning' },
+    { at: epoch + 87, kind: 'done', itemId: 'r1', itemType: 'reasoning', receiveWaitMs: 27.5 },
+    { at: epoch + 103, kind: 'first', itemId: 'r2', itemType: 'reasoning' },
+    { at: epoch + 126, kind: 'done', itemId: 'r2', itemType: 'reasoning', receiveWaitMs: 20.25 },
+    { at: epoch + 140, kind: 'first', itemId: 'reply', itemType: 'message' },
+    { at: epoch + 199, kind: 'done', itemId: 'reply', itemType: 'message', receiveWaitMs: 41.25 }
+  ]
+  stub(observations)
+  expect(parseTurnTiming(await observe(rows, 1), 1)).toMatchObject({ truncated: true, responses: [{
+    ordinal: 2, reasoningObservedMs: 75, reasoningReceiveWaitMs: 47.75, messageReceiveWaitMs: 41.25
+  }] })
+  for (const change of [{ at: epoch + 29 }, { itemType: 'message' as const }, { itemId: 'foreign' }, { at: epoch + 89 }]) {
+    stub([{ ...observations[0]!, ...change }, ...observations.slice(1)])
+    const report = (await observe(rows, 1)).responses[0]!
+    expect(report).not.toHaveProperty('reasoningObservedMs')
+    expect(report).not.toHaveProperty('reasoningReceiveWaitMs')
+    expect(report.messageReceiveWaitMs).toBe(41.25)
+  }
+  stub([{ at: epoch + 35, kind: 'done', itemId: 'r1', itemType: 'reasoning' }, observations[0]!, ...observations.slice(2)])
+  expect((await observe(rows, 1)).responses[0]).not.toHaveProperty('reasoningObservedMs')
+  stub([...observations, observations[1]!])
+  expect((await observe(rows, 1)).responses[0]).not.toHaveProperty('reasoningObservedMs')
+  stub(observations.with(1, { at: epoch + 87, kind: 'done', itemId: 'r1', itemType: 'reasoning', receiveWaitMs: 54 }))
+  const partial = parseTurnTiming(await observe(rows, 1), 1).responses[0]!
+  expect(partial.reasoningObservedMs).toBe(75)
+  expect(partial).not.toHaveProperty('reasoningReceiveWaitMs')
+})
+
 it('cannot join through malformed, foreign, duplicate or post-terminal evidence', async () => {
   const invalid = [
     [start, call(50, 'a'), null, usage(65)], [start, call(50, 'a'), { type: 'token_usage_record' }, usage(65)],
@@ -95,11 +127,34 @@ it('reads clocks for the requested suffix only, bounded even inside one very lar
 it('rejects unsafe wire clocks and prevents ordinary history side effects on unsupported owners', async () => {
   const item = { ordinal: 1, turnStartedAt: epoch, reportedAt: epoch + 50, outputTokens: 4, toolCalls: 0 }
   for (const bad of [{ body: 'hidden' }, { connectMs: 10 }, { engineMs: 5, generationMs: 6 },
-    { outputWindowMs: Infinity }, { toolDispatchMs: 5 }, { localResumeMs: -1 }, { firstTokenMs: 51 }]) {
+    { outputWindowMs: Infinity }, { toolDispatchMs: 5 }, { localResumeMs: -1 }, { firstTokenMs: 51 },
+    { reasoningReceiveWaitMs: 4 }, { reasoningObservedMs: 51 }, { reasoningObservedMs: 3, reasoningReceiveWaitMs: 5 },
+    { messageReceiveWaitMs: 52 }]) {
     expect(() => parseTurnTiming({ truncated: false, responses: [{ ...item, ...bad }] }, 1)).toThrow()
   }
   const client = { sessionHistoryPage: vi.fn(), sessionHistorySources: vi.fn(), sessionTimeline: vi.fn() }
   await expect(readAgentSessionHistory(client, { hostId: 'local', agentSessionId: 'original', source: 'native', kind: 'turn-timing' }))
     .rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_UNSUPPORTED' })
   expect(client.sessionHistoryPage).not.toHaveBeenCalled()
+})
+
+it('selects optional timing fields before the page budget and keeps legacy responses stable', async () => {
+  const agentSessionId = 'original', hostId = 'local', providerId = 'codex'
+  const input = { hostId, agentSessionId, source: 'native', kind: 'turn-timing', maxBytes: 4096 } as const
+  const history = { providerId, nativeHandle: { kind: 'provider', providerId, sessionId: thread } }
+  const client = { sessionHistorySources: vi.fn().mockResolvedValue([{ hostId, agentSessionId, history }]),
+    sessionTimeline: vi.fn(), sessionHistoryPage: vi.fn() }
+  const responses = Array.from({ length: 20 }, (_, i) => ({
+    turnStartedAt: epoch, reportedAt: epoch + i + 3, ordinal: i + 1, toolCalls: 1, outputTokens: 5,
+    reasoningObservedMs: 2, reasoningReceiveWaitMs: 1, messageReceiveWaitMs: 1, repeatedToolCalls: 0
+  }))
+  const readPinnedNativeHistory = vi.fn().mockResolvedValue({ agentSessionId, source: { providerId, nativeSessionId: thread },
+    turnTiming: { truncated: false, responses } })
+  const basic = await readAgentSessionHistory(client, input, { readPinnedNativeHistory })
+  const details = await readAgentSessionHistory(client, { ...input, timingDetails: true }, { readPinnedNativeHistory })
+  expect(basic.turnTiming!.responses.length).toBeGreaterThan(details.turnTiming!.responses.length)
+  expect(basic.turnTiming!.responses.at(-1)).toEqual({
+    turnStartedAt: epoch, reportedAt: epoch + 22, ordinal: 20, toolCalls: 1, outputTokens: 5
+  })
+  expect(details.turnTiming!.responses.at(-1)).toEqual(responses.at(-1))
 })

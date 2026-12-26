@@ -48,7 +48,7 @@ it('reads only the original Codex response clocks through the compiled history C
       '--endpoint', `unix:${server.path}`, 'agent', 'history', '--host', 'local', '--session', f.session.agentSessionId,
       '--source', source, '--kind', 'turn-timing', ...options
     ], objectCliEnvironment(f.root, { NODE_NO_WARNINGS: '1' }))
-    const full = await run('native')
+    const full = await run('native', '--timing-details')
     expect(full.code, full.stderr).toBe(0)
     expect(full.stderr).toBe('')
     const page = JSON.parse(full.stdout)
@@ -56,11 +56,16 @@ it('reads only the original Codex response clocks through the compiled history C
       nativeSource: { providerId: 'codex', nativeSessionId: thread }, kind: 'turn-timing', items: [], nextCursor: null } })
     const latest = { turnStartedAt, ordinal: 2, reportedAt: turnStartedAt + 340, outputTokens: 23, toolCalls: 0 }
     expect(page.result.turnTiming).toEqual({ truncated: false, responses: [
-      { turnStartedAt, ordinal: 1, reportedAt: turnStartedAt + 130, outputTokens: 17, toolCalls: 1,
+      { turnStartedAt, ordinal: 1, reportedAt: turnStartedAt + 130, outputTokens: 17, toolCalls: 1, repeatedToolCalls: 0,
         firstTokenMs: 40, toolWallMs: 60, generationMs: 45, engineMs: 68 }, latest
     ] })
     expect(full.stdout).not.toContain('private-')
     expect(full.stdout).not.toContain(key)
+    const original = await run('native')
+    expect(original.code, original.stderr).toBe(0)
+    const basic = JSON.parse(original.stdout).result.turnTiming
+    expect(basic.responses[0]).not.toHaveProperty('repeatedToolCalls')
+    expect(basic.responses[0]).toMatchObject({ ordinal: 1, generationMs: 45, engineMs: 68 })
     const tail = await run('native', '--limit', '1')
     expect(tail.code, tail.stderr).toBe(0)
     expect(JSON.parse(tail.stdout).result.turnTiming).toEqual({ truncated: true, responses: [latest] })
@@ -72,9 +77,11 @@ it('reads only the original Codex response clocks through the compiled history C
     const remote = new AgentMuxRpcService({ coreClients: () => [
       { hostId: 'remote', client: Object.assign(Object.create(f.client), { forwardRpc }) }
     ] })
-    const request = { ...f.reference, hostId: 'remote', source: 'native', kind: 'turn-timing' } as const
+    const request = { ...f.reference, hostId: 'remote', source: 'native', kind: 'turn-timing', timingDetails: true } as const
     expect(await remote.call('agent.history', request)).toEqual({ ...page.result, hostId: 'remote' })
     expect(forwardRpc.mock.calls[0]?.[1]).toMatchObject({ ...request, hostId: 'local' })
+    const { timingDetails: _details, ...legacy } = request
+    await expect(remote.call('agent.history', legacy)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
     for (const wrong of [{ hostId: 'foreign' }, { agentSessionId: 'different' }, { turnTiming: { ...page.result.turnTiming, raw: 'private' } }]) {
       forwardRpc.mockResolvedValueOnce({ ...page.result, ...wrong })
       await expect(remote.call('agent.history', request)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })

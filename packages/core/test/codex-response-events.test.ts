@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readCodexResponseEvents } from '../../providers/src/codex/response-events.js'
+import { codexTurnTiming } from '../../providers/src/codex/turn-timing.js'
 import { fixtureEpoch } from './helpers/fixture-values.js'
 
 const start = fixtureEpoch(20000), thread = 'original', turnId = 'turn-a'
@@ -64,9 +65,45 @@ it('reads only the original thread and turn, in native time order including nano
   expect(read()).toEqual([
     { at: start + 1, kind: 'prepare', resumedMs: 1.034 },
     { at: start + 2, kind: 'connect' }, { at: start + 3, kind: 'connected' },
-    { at: start + 20, kind: 'first', itemId: 'output-1' }, { at: start + 20, kind: 'done', itemId: 'output-1' },
+    { at: start + 20, kind: 'first', itemId: 'output-1', itemType: 'message' },
+    { at: start + 20, kind: 'done', itemId: 'output-1', itemType: 'message', receiveWaitMs: 0.001 },
     { at: start + 99, kind: 'tool', callId: 'call-1', dispatchMs: 0, handlerMs: 316 }
   ])
+})
+
+it('reads only the response completion span clock, never a parent, item body or ambiguous clock', () => {
+  using f = fixture()
+  const reasoning = item.replace('message', 'reasoning')
+  f.record(1, stream, sample + reasoning)
+  f.record(2, stream, completed.replace('0.001', '0.008125') + reasoning)
+  for (const bad of ['-1', 'Infinity', '0.23ms', '12=bad', '0.2 codex.response.receive_wait_ms=0.2']) {
+    f.record(3, stream, completed.replace('0.001', bad) + reasoning)
+  }
+  f.record(4, stream, completed.replace('codex.response.receive_wait_ms=0.001 ', '')
+    .replace('cwd=private', 'cwd=private codex.response.receive_wait_ms=4') + reasoning + ' codex.response.receive_wait_ms=42')
+  const observations = read()!
+  expect(observations).toHaveLength(8)
+  expect(observations[0]).toMatchObject({ kind: 'first', itemType: 'reasoning' })
+  expect(observations[1]).toMatchObject({ kind: 'done', itemType: 'reasoning', receiveWaitMs: 0.008125 })
+  for (const entry of observations.slice(2)) expect(entry).not.toHaveProperty('receiveWaitMs')
+})
+
+it('projects the same response item through indexed native events without including the history write delay', async () => {
+  using f = fixture()
+  const reasoning = item.replace('message', 'reasoning')
+  f.record(8, stream, sample + reasoning)
+  f.record(36, stream, completed.replace('0.001', '10.625') + reasoning)
+  const row = (offset: number, type: string, payload: object) => ({ timestamp: new Date(start + offset).toISOString(), type, payload })
+  async function* records() {
+    yield row(90, 'token_usage_record', { turn_id: turnId, thread_id: thread, response_id: 'response', usage: { output_tokens: 7 } })
+    yield row(68, 'response_item', { type: 'reasoning', id: 'output-1' })
+    yield row(2, 'event_msg', { type: 'task_started', turn_id: turnId })
+  }
+  const report = await codexTurnTiming(records(), { nativeSessionId: thread, usage: { sessionId: thread, firstOrdinal: undefined } },
+    { env: { CODEX_HOME: root }, transcriptPath: join(root, 'sessions', 'rollout.jsonl'), limit: 1, signal: new AbortController().signal },
+    () => undefined)
+  expect(report.responses).toEqual([{ turnStartedAt: start + 2, reportedAt: start + 90, ordinal: 1, outputTokens: 7, toolCalls: 0,
+    streamMs: 28, outputWindowMs: 60, reasoningObservedMs: 28, reasoningReceiveWaitMs: 10.625 }])
 })
 
 it('keeps independent turns separate even in intersecting windows and withholds conflicting identities', () => {
@@ -74,7 +111,7 @@ it('keeps independent turns separate even in intersecting windows and withholds 
   f.record(6, session, preparation)
   f.record(7, stream, (sample + item).replaceAll(turnId, 'other-turn'))
   const other = { ...window, turnId: 'other-turn' }
-  const expected = [{ at: start + 7, kind: 'first', itemId: 'output-1' }]
+  const expected = [{ at: start + 7, kind: 'first', itemId: 'output-1', itemType: 'message' }]
   expect(readCodexResponseEvents(path, thread, [window, other]).events.get(other.turnId)).toEqual(expected)
   expect(readCodexResponseEvents(path, thread, [window, other, { ...window, to: start + 20 }]).events).toEqual(new Map([[other.turnId, expected]]))
 })
@@ -116,7 +153,7 @@ it('keeps the same indexed read when other threads and time ranges grow and disc
     return undefined
   })
   const baseline = read()
-  expect(baseline).toEqual([{ at: start + 9, kind: 'first', itemId: 'output-1' }])
+  expect(baseline).toEqual([{ at: start + 9, kind: 'first', itemId: 'output-1', itemType: 'message' }])
   expect(rows).toBe(1)
   const one = Buffer.byteLength(sample + item)
   expect(bytes).toBe(one)
