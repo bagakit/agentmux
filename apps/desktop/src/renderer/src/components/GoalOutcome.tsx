@@ -73,11 +73,12 @@ export function GoalOutcome({ goal, embedded, primary, reportAction, onReport, o
   }, [goal.activities])
   const note = previous?.message ?? goal.closures?.at(-1)?.reason
   const evidence = current && firstEvidence(grounding)
+  const reportName = goal.workRound ? '成果报告' : '本轮报告'
   const label = !current ? zh ? '本轮暂无报告' : 'No report for this round'
-    : !accepted ? zh ? '本轮报告 · 尚未验收' : 'Current report · Not accepted'
+    : !accepted ? zh ? `${reportName} · 尚未验收` : 'Current report · Not accepted'
     : grounding.unknownDecision ? zh ? '已结案 · 部分结果未核实' : 'Closed with unverified results'
     : grounding.checks.some(check => check.outcome === 'gap') ? zh ? '已验收 · 有缺口' : 'Accepted with gaps'
-    : zh ? '本轮已验收' : 'Accepted results'
+    : zh ? goal.workRound ? '已验收' : '本轮已验收' : 'Accepted results'
   return <section className="goal-outcome" aria-label={zh ? '成果' : 'Results'}>
     <div className="goal-outcome__result">
       <div className="goal-outcome__line">
@@ -91,7 +92,7 @@ export function GoalOutcome({ goal, embedded, primary, reportAction, onReport, o
         </Button>}
       </div>
       {!embedded && current && <p className="goal-outcome__excerpt">{grounding.summary}</p>}
-      {grounding && evidence && <GoalEvidence key={grounding.submissionId} evidence={[evidence]} criterion={zh ? '本轮报告' : 'current report'} />}
+      {grounding && evidence && <GoalEvidence key={grounding.submissionId} evidence={[evidence]} criterion={zh ? reportName : 'current report'} />}
       {goal.acceptedResults?.length ? <PreviousReports reports={goal.acceptedResults} /> : null}
       {!current && note && <div className="goal-outcome__record">
         <span>{zh ? '历史结案记录 · 本轮未核实' : 'Earlier closure · Unverified this round'}</span>

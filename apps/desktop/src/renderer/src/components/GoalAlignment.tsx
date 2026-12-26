@@ -138,7 +138,9 @@ export function GoalAlignment({ demand, renderReportTools, findings, onRevealAtt
   const delegatedResult = accepted && demand.closures?.some(closure => closure.by.kind === 'agent' &&
     closure.result?.submissionId === grounding?.submissionId && closure.result?.acceptedAt === grounding?.acceptedAt)
   const zh = goalLanguage() === 'zh'
-  const reportCaption = zh && accepted ? unknownDecision ? '已结案，部分结果未核实' : hasGaps ? '已验收，仍有缺口' : delegatedResult ? 'Mote 已核验' : '本轮已验收'
+  // A reopened goal can retain an accepted report without exposing its submission round.
+  const reportHeading = !currentReport ? '以往成果' : workRound ? '目标成果' : '本轮成果'
+  const reportCaption = zh && accepted ? unknownDecision ? '已结案，部分结果未核实' : hasGaps ? '已验收，仍有缺口' : delegatedResult ? 'Mote 已核验' : workRound ? '已验收' : '本轮已验收'
     : accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
     delegatedResult ? 'Verified by Mote' : 'Accepted by you'
     : stale ? goalText('Report needs updating', '报告需要更新') : step === 'awaiting-decision' ? goalText('Decision needed', '等待决定')
@@ -238,7 +240,7 @@ export function GoalAlignment({ demand, renderReportTools, findings, onRevealAtt
         <img src={companions} alt="" />
       </div>
       <div className="goal-review__lead">
-        <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />{zh ? stale ? '以往成果' : '本轮成果' : 'Goal result'}</h2><span className="goal-review__status">{reportCaption}</span></div>
+        <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />{zh ? reportHeading : 'Goal result'}</h2><span className="goal-review__status">{reportCaption}</span></div>
         {stale ? <p className="goals-condition">{goalText(`This report checked goal v${grounding.alignmentRevision}. The previous acceptance does not apply to goal v${alignment!.revision}.`, `这份报告核验的是目标 v${grounding.alignmentRevision}，原验收不适用于当前版本 v${alignment!.revision}。`)}</p>
           : checkScope ? <>
             <h3>{goalText('Check the full goal', '核对完整目标')}</h3>
