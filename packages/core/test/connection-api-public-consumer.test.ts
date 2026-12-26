@@ -21,6 +21,7 @@ async function fixture() {
   const owner: ConnectionPort = { list: async () => ({ connections: [] }), inspect: async () => ({ connection: null, operation: null }),
     configure: async () => { throw Error('Native API does not grant configuration') }, test: async () => { throw Error('Not used') },
     api: {
+      image: async () => { throw Error('Image read not used by this fixture') },
       identities: vi.fn(async (input, context) => { await context.assertCurrent?.(); calls.push({ kind: 'identities', context }); return { identities: [{ ...apiIdentity, agentSessionId: input.agentSessionId }] } }),
       request: vi.fn(async (input, context) => { await context.assertCurrent?.(); calls.push({ kind: 'request', context }); const result = apiOperation(input); saved.set(input.operationId, result); return result }),
       inspect: vi.fn(async (input, context) => { calls.push({ kind: 'inspect', context }); return { operation: saved.get(input.operationId) ?? null } })
@@ -116,4 +117,20 @@ it('actual compiled CLI discovers identities, consumes literal stdin/file reques
   const help = await runCompiledObjectCli(['connection', 'api', 'request', '--help'], env)
   expect(help.code, help.stdout + help.stderr).toBe(0); expect(help.stdout).toContain('256 KiB'); expect(help.stdout).toContain('4 MiB'); expect(help.stdout).toContain('operationId')
   facts({ phase: 'compiled-cli-core', methods: f.calls.map(c => c.kind), stdinLiteral: true, fileRequest: true, originalInspect: true })
+})
+
+it('uses the private Main selector for a meeting through the compiled CLI, SDK and authenticated owner', async () => {
+  const f = await fixture()
+  const identity = {...apiInput.identity, moteSpaceId:'main-bot'}
+  f.owner.api!.meeting = async (input, context) => {
+    await context.assertCurrent?.()
+    expect(context.session?.agentSessionId).toBe(f.credentials.agentSessionId)
+    if (input.action !== 'join' || input.number !== '123456789') throw Error('Unexpected request')
+    return {identity:input.identity, action:input.action, operationId:input.operationId,status:'accepted',meetingId:'999'}
+  }
+  const input = {identity, action:'join' as const, operationId:'join-cli',number:'123456789'}
+  const env = objectCliEnvironment(f.root, {AGENTMUX_AGENT_SESSION_ID:f.credentials.agentSessionId,AGENTMUX_AGENT_CAPABILITY:f.credentials.capability})
+  const out = await runCompiledObjectCli(['--endpoint','unix:'+f.server.path,'connection','api','meeting','--input','-'], env, JSON.stringify(input))
+  expect(out.code, out.stdout+out.stderr).toBe(0)
+  expect(JSON.parse(out.stdout).result).toEqual({identity,action:'join',operationId:'join-cli',status:'accepted',meetingId:'999'})
 })

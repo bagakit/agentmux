@@ -76,3 +76,19 @@ it('bounds original identity discovery and strict response unions and relationsh
   expect(parseConnectionApiResult('connection.api.request', { ...base, response: { status: 204, body: { format: 'empty' }, redacted: false } }, apiInput)).toMatchObject({ state: 'responded' })
   expect(() => parseConnectionApiResult('connection.api.request', { ...base, state: 'unknown', code: 'EFFECT_UNCONFIRMED' }, apiInput)).toThrow()
 })
+
+it('pins meeting participation to the private Main, explicit join and the exact original receipt', () => {
+  const identity = { ...apiInput.identity, moteSpaceId:'space-id' }
+  const input = { action:'join' as const, identity, operationId:'join-1', number:'123456789' }
+  const saved = parseConnectionApiParams('connection.api.meeting',input)
+  expect(saved).toEqual(input)
+  for (const item of [{...input, identity:apiInput.identity},{...input,callId:'untrusted'},{...input,number:' '},
+    {...input,action:'accept'}, {...input,action:'leave'}, {...input,action:'events'}]) {
+    expect(()=>parseConnectionApiParams('connection.api.meeting',item)).toThrow()
+  }
+  const result = { identity, action:'join', operationId:'join-1', status:'accepted', meetingId:'meet-1' }
+  expect(parseConnectionApiResult('connection.api.meeting',result,saved)).toEqual(result)
+  for (const change of [{meetingId:''},{status:'joined'},{operationId:'other'},{identity:{...identity,bindingRevision:99}}]) {
+    expect(()=>parseConnectionApiResult('connection.api.meeting',{...result,...change},saved)).toThrow()
+  }
+})
