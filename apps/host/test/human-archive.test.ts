@@ -61,6 +61,30 @@ it.each(['personal','shared'])('retains only version facts on first and later %s
   } finally { db.close() }
 })
 
+it('archives observed edits once across restarts and exposes only the current message in the chat', async () => {
+  const sample = fixture()
+  const original = row('report',10)
+  const change = (updatedAt: number, text: string) => ({ ...original, updatedAt, text })
+  await sample.host.owner.call('context.source',{source:chat,enabled:true,retention:'full'},person)
+  async function collect(cursor:string,...events:ContextSignal[]) {
+    sample.collect.mockResolvedValueOnce({cursor,events,more:false})
+    await sample.host.owner.call('context.collect',{source:chat},person)
+  }
+  await collect('first',original,change(20,'second'))
+  sample.reopen()
+  await collect('replay',change(20,'second'),change(40,'last'),change(30,'late'))
+  sample.reopen()
+  const page = await sample.host.owner.call('context.history',{...read,source:chat},person)
+  expect(page.events.map(({sequence,text}) => [sequence,text])).toEqual([[3,'last']])
+  const db = new DatabaseSync(sample.path,{readOnly:true})
+  try {
+    const past = db.prepare('SELECT seq,data FROM past_signals ORDER BY seq').all()
+    expect(past.map(record => [record.seq,JSON.parse(String(record.data))])).toEqual([
+      [1,original],[2,change(20,'second')]
+    ])
+  } finally { db.close() }
+})
+
 it('keeps full reply evidence when retention changes and archives the original on withdrawal', async () => {
   const sample = fixture()
   const original = { ...row('reply',10,'root'),parentId:'parent' }

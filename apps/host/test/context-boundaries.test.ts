@@ -315,9 +315,9 @@ it('exposes only plain text in restricted summaries from both production user ad
   const root=mkdtempSync(join(tmpdir(),'summary-'))
   const owner=new ContextMux({path:join(root,'local.sqlite'),profile:vi.fn(),authorize:async()=>target.spaceId})
   close.push(()=>rmSync(root,{recursive:true,force:true}),()=>owner.close(),()=>{vi.unstubAllEnvs();vi.unstubAllGlobals()})
-  for (const platform of ['feishu','slack']) {
+  for (const [platform, credential] of Object.entries({feishu:'fixture-user',slack:'xoxp-virtual'})) {
     vi.stubEnv('AGENTMUX_'+platform.toUpperCase()+'_USER_TOKEN_FILE',undefined)
-    writeFileSync(join(root,platform+'-user-token'),'xoxp-virtual',{mode:0o600})
+    writeFileSync(join(root,platform+'-user-token'),credential,{mode:0o600})
   }
   const start=historySecond * 1000
   const range={from:start,to:start+1000}

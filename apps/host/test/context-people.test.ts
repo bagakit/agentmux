@@ -52,7 +52,10 @@ function fixture(events: ContextSignal[], quota?: number, capabilities?: UserCon
   return {...first,path,open,senderProfiles,channel}
 }
 
-it.each([false, true])('keeps scheduled checks out of the directory, including empty pages (empty=%s)', async empty => {
+const day = 86_400_000
+const automatic = { source, enabled: true, retention: 'full', continuous: true } as const
+
+it.each([false, true])('fills only the avatar of a saved author on automatic collection (empty=%s)', async empty => {
   vi.useFakeTimers()
   const events = [{ ...message(1), senderName: 'Local' }]
   const { owner, store, channel, senderProfiles } = fixture(events)
@@ -62,13 +65,15 @@ it.each([false, true])('keeps scheduled checks out of the directory, including e
     store.append(store.sources.access(source), null, { cursor: 'initial', events, more: false })
     events.length = 0
   }
-  await owner.call('context.source', { source, enabled: true, retention: 'full', continuous: true }, caller)
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', avatarDataUrl, name: 'Private',
+    alternateName: 'Other', jobTitle: 'Title' }])
+  await owner.call('context.source', automatic, caller)
   await vi.advanceTimersByTimeAsync(1000)
   expect(collect).toHaveBeenCalledOnce()
-  expect(senderProfiles).not.toHaveBeenCalled()
+  expect(senderProfiles.mock.calls.map(call => call[1])).toEqual([['same']])
   expect(channel.conversationAvatar).not.toHaveBeenCalled()
-  const local = [{ senderId: 'same', observedAt: 1, name: 'Local' }]
-  expect((await owner.call('context.history', read, caller)).people).toEqual(local)
+  const local = [{ senderId: 'same', observedAt: expect.any(Number), name: 'Local', avatarDataUrl }]
+  expect((await owner.call('context.history', detailed, caller)).people).toEqual(local)
   if (!empty) {
     const chat = { ...source, channelId: 'second' }
     store.sources.configure({ source: chat, enabled: true, retention: 'full' })
@@ -76,11 +81,203 @@ it.each([false, true])('keeps scheduled checks out of the directory, including e
     expect((await owner.call('context.history', { ...read, source: chat }, caller)).people).toEqual(local)
   }
 
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Manual', alternateName: 'Alias', jobTitle: 'Editor' }])
   const saved = await owner.call('context.collect', { source }, caller)
   expect(saved.page?.received).toBe(events.length)
-  expect(senderProfiles).toHaveBeenCalledOnce()
+  expect(senderProfiles.mock.calls.map(args => args[4])).toEqual([undefined, { skipAvatarFor: ['same'] }])
   expect(channel.conversationAvatar).toHaveBeenCalledOnce()
-  expect((await owner.call('context.history', read, caller)).people?.[0]).toMatchObject({ name: 'Ada', avatarDataUrl })
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+  expect((await owner.call('context.history', detailed, caller)).people).toEqual([
+    { senderId: 'same', name: 'Manual', alternateName: 'Alias', jobTitle: 'Editor', observedAt: expect.any(Number), avatarDataUrl }
+  ])
+})
+
+it('shares in-flight reservations and separates the manual card from a same-time automatic thumbnail', async () => {
+  vi.useFakeTimers()
+  const events = [message(1)]
+  const { owner, senderProfiles } = fixture(events)
+  const automaticRead = Promise.withResolvers<void>()
+  const manualRead = Promise.withResolvers<void>()
+  const otherAvatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  senderProfiles.mockImplementationOnce(async () => {
+    await automaticRead.promise
+    return [{ senderId: 'same', name: 'Automatic', avatarDataUrl }]
+  }).mockImplementationOnce(async () => {
+    await manualRead.promise
+    return [{ senderId: 'same', name: 'Manual', avatarDataUrl: otherAvatar },
+      { senderId: 'new', name: 'New', avatarDataUrl: otherAvatar }]
+  })
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1_000)
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  automaticRead.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  events.push(message(2, 'new'))
+  await owner.call('context.collect', { source }, caller)
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles.mock.calls.map(args => args[4])).toEqual([undefined, { skipAvatarFor: ['same'] }])
+  manualRead.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await owner.call('context.history', detailed, caller)).people).toMatchObject([
+    { senderId: 'new', name: 'New', avatarDataUrl: otherAvatar }, { senderId: 'same', name: 'Manual', avatarDataUrl }
+  ])
+})
+
+it('resumes older authors without repeating the first batch, even across chats and a Host reopen', async () => {
+  vi.useFakeTimers()
+  const { owner, store, open, close, senderProfiles } = fixture([])
+  const older = Array.from({ length: 12 }, (_, i) => message(i + 1, 'writer-' + i))
+  const repeats = Array.from({ length: 46 }, (_, i) => message(100 + i, 'active'))
+  store.append(store.sources.access(source), null, { events: older, cursor: 'older', more: false })
+  store.append(store.sources.access(source), 'older', {
+    events: [...repeats, message(200, 'system'), { ...message(201, 'gone'), deleted: true, text: '' },
+      { ...message(202, 'doc'), kind: 'document', text: '' }, message(203, 'active')], cursor: 'latest', more: false
+  })
+  const sibling = { ...source, channelId: 'sibling' }
+  store.sources.configure({ ...automatic, source: sibling })
+  store.append(store.sources.access(sibling), null, { events: [message(204, 'active')], cursor: 'other', more: false })
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(senderProfiles.mock.calls.flatMap(call => call[1])).toEqual(['active'])
+  close()
+  const restored = open()
+  await vi.advanceTimersByTimeAsync(120_000)
+  const requests = senderProfiles.mock.calls.map(call => call[1])
+  expect(requests.map(ids => ids.length)).toEqual([1, 8, 4])
+  expect(requests.flat().sort()).toEqual(['active', ...older.map(row => row.senderId)].sort())
+  expect((await restored.owner.call('context.history', { ...read, source: sibling }, caller)).people?.[0])
+    .toMatchObject({ senderId: 'active', avatarDataUrl })
+  expect((await restored.owner.call('context.history', { ...read, limit: 20 }, caller)).events).toHaveLength(20)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(3)
+})
+
+it('keeps successful lookups for 15 days, retries failed automatic checks after a day and permits manual repair', async () => {
+  vi.useFakeTimers()
+  const events = [message(1)]
+  const { owner, senderProfiles } = fixture(events)
+  senderProfiles.mockResolvedValueOnce([]).mockRejectedValueOnce(Error('offline'))
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1_000)
+  events.length = 0
+  const first = Date.now()
+  async function checkAt(at: number) {
+    vi.setSystemTime(at - 60_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+  }
+  await checkAt(first + day - 1)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  await checkAt(first + day + 60_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(310_000)
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(3)
+  const success = Date.now()
+  const original = await owner.call('context.history', detailed, caller)
+  expect(original.people?.[0]).toMatchObject({ name: 'Ada', avatarDataUrl })
+  await checkAt(success + 15 * day - 1)
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(3)
+  senderProfiles.mockRejectedValueOnce(Error('offline'))
+  await checkAt(success + 15 * day + 60_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(4)
+  expect((await owner.call('context.history', detailed, caller)).people).toEqual(original.people)
+})
+
+it('bounds discovery on a large archive, protects recent speakers and cools evicted images across checks', async () => {
+  vi.useFakeTimers()
+  const { owner, store, senderProfiles, path } = fixture([])
+  const db = new DatabaseSync(path)
+  try {
+    // Seed more than the thumbnail budget, including a large unrelated source.
+    const unrelated = { ...source, channelId: 'unrelated' }
+    store.sources.configure({ source: unrelated, retention: 'full', enabled: true })
+    const insert = db.prepare(`WITH RECURSIVE authors(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM authors WHERE i<?)
+      INSERT INTO personal_signals(seq,source,native,data)
+      SELECT i+?, ?, CAST(i AS TEXT),
+        json_object('kind','text','text','content','senderId',? || i,'at',i,'id',CAST(i AS TEXT)) FROM authors`)
+    insert.run(260, 0, JSON.stringify(source), 'author-')
+    insert.run(2048, 260, JSON.stringify(unrelated), 'other-')
+    await owner.call('context.source', automatic, caller)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const count = db.prepare('SELECT count(*) AS profiles, count(image) AS images FROM personal_people')
+    expect(count.get()).toEqual({ profiles: 50, images: 8 })
+    const latest = { ...read, limit: 1 }
+    expect((await owner.call('context.history', latest, caller)).people?.[0]).toMatchObject({ senderId: 'author-260', avatarDataUrl })
+    await vi.advanceTimersByTimeAsync(32 * 60_000)
+    const requests = senderProfiles.mock.calls.map(call => call[1])
+    expect(requests.every(ids => ids.length <= 8)).toBe(true)
+    expect(requests.flat()).toHaveLength(260)
+    expect(new Set(requests.flat()).size).toBe(260)
+    expect(count.get()).toEqual({ profiles: 260, images: 256 })
+    expect((await owner.call('context.history', latest, caller)).people?.[0]).toMatchObject({ senderId: 'author-260', avatarDataUrl })
+    vi.setSystemTime(Date.now() + day)
+    await vi.advanceTimersByTimeAsync(7 * 60_000)
+    expect(senderProfiles).toHaveBeenCalledTimes(requests.length)
+  } finally { db.close() }
+})
+
+it.each(['disabled', 'manual', 'metadata'] as const)('rejects an automatic response after a change to %s', async policy => {
+  vi.useFakeTimers()
+  const { owner, store, senderProfiles } = fixture([message(1)])
+  const reply = Promise.withResolvers<void>()
+  senderProfiles.mockImplementation(async () => {
+    await reply.promise
+    return [{ senderId: 'same', avatarDataUrl }]
+  })
+  await owner.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  expect((await owner.call('context.history', read, caller)).events).toHaveLength(1)
+  store.sources.configure({ source, enabled: policy !== 'disabled', continuous: policy === 'metadata',
+    retention: policy === 'metadata' ? 'metadata' : 'full' })
+  store.sources.configure(automatic)
+  reply.resolve()
+  await vi.advanceTimersByTimeAsync(10)
+  expect((await owner.call('context.history', read, caller)).people?.[0]).not.toHaveProperty('avatarDataUrl')
+})
+
+it.each(['offline-directory', 'metadata', 'quota'] as const)('keeps scheduled checks local under %s', async mode => {
+  vi.useFakeTimers()
+  const events = [{ ...message(8), senderName: 'Only a signature' }]
+  const { owner, senderProfiles, channel, path } = fixture(events, mode === 'quota' ? 10_000_000 : undefined)
+  if (mode === 'offline-directory') delete channel.senderProfiles
+  await owner.call('context.source', { ...automatic, retention: mode === 'metadata' ? 'metadata' : 'full' }, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  const page = await owner.call('context.history', detailed, caller)
+  expect(page.events).toHaveLength(1)
+  if (mode === 'metadata') expect(page.people).toBeUndefined()
+  else expect(page.people).toEqual([{ senderId: 'same', name: 'Only a signature', observedAt: 8 }])
+  expect(senderProfiles).not.toHaveBeenCalled()
+  const db = new DatabaseSync(path)
+  try {
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='personal_people_sweeps'").get()).toBeUndefined()
+  } finally { db.close() }
+})
+
+it('honors pre-upgrade check times and never replaces manual profile fields on an automatic refresh', async () => {
+  vi.useFakeTimers()
+  const events = [message(1)]
+  const { owner, path, close, open, senderProfiles } = fixture(events)
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Original', jobTitle: 'Writer', avatarDataUrl }])
+  await owner.call('context.collect', { source }, caller)
+  const original = (await owner.call('context.history', detailed, caller)).people
+  close()
+  const db = new DatabaseSync(path)
+  try { db.exec('DROP TABLE personal_avatar_activity') } finally { db.close() }
+  events.length = 0
+  const first = Date.now()
+  vi.setSystemTime(first + 2 * day)
+  const restored = open().owner
+  await restored.call('context.source', automatic, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  vi.setSystemTime(first + 15 * day)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+  expect((await restored.call('context.history', detailed, caller)).people).toEqual(original)
 })
 
 it('deduplicates authors and stores a thumbnail once; ordinary history and another account never receive it',async () => {
@@ -346,7 +543,7 @@ it('keeps names and images available with a missing or unusable optional table',
     expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([expected])
     db.exec('CREATE TABLE personal_people_details (unavailable TEXT)')
     expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([expected])
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 90_000_000)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 15 * day)
     senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Updated', jobTitle: 'Writer' }])
     await restored.owner.call('context.collect', { source }, caller)
     expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([{ ...expected, name: 'Updated' }])
