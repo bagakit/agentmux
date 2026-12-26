@@ -46,8 +46,7 @@ import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, s
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
-import { restoreMeshSources } from './lib/restore-mesh-sources'
-import { createRetiredSourceReview } from './lib/retired-source-projections'
+import { createSourceBindingLifecycle } from './lib/source-binding-lifecycle'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
@@ -8695,7 +8694,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       store.setState(getState())
     }
   }
-  let mirrors: ReturnType<typeof createRetiredSourceReview> | undefined
+  let bindings: ReturnType<typeof createSourceBindingLifecycle> | undefined
   return persist<AppState, [], [], PersistedAppState>((set, get) => ({
   restoredWorkbench: null,
   mountedSpaceInputs: {},
@@ -8704,10 +8703,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   mountedSpaceSessions: {},
   observeSpaceMountSessions(target, update) {
     const key = spaceMountKey(target.reference)
+    if (update.begin) bindings?.readerStarted(key)
     publishRuntimeObservation(state => { const before = state.mountedSpaceSessions[key], next = observeMountedSessions(target, before, update)
       return before === next ? state : { mountedSpaceSessions: { ...state.mountedSpaceSessions, [key]: next } }
     })
-    if (update.opening) mirrors?.readerReady(key)
+    if (update.opening) bindings?.readerReady(key)
   },
   mountSpace(target, reveal = true) {
     if (reveal) { get().openOriginalSpaceLocation({ target }); return }
@@ -8857,6 +8857,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   observeSpaceMount(target, observation, position) {
     const key = spaceMountKey(target.reference)
+    if (observation.reading) bindings?.readerStarted(key)
     if (observation.snapshot && !acceptsMountedSnapshot(target, observation.snapshot)) throw new Error('The Space observation belongs to another original source. Existing work is retained.')
     set(state => {
       const before = state.mountedSpaceObservations[key], snapshot = observation.snapshot
@@ -8866,10 +8867,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const projection = ordinaryLocalOccurrence ? { mountedSpaceInputs: reconciled.mountedSpaceInputs ?? state.mountedSpaceInputs } : reconciled
       const readings = state.focusSourceDirectoryReadings
       const retained = snapshot && snapshot !== before?.snapshot ? retainFocusSourceReadings(readings, snapshot, state.mountedSpaceSessions[key]) : readings
-      return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation, recovery: undefined,
+      return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation, ...(snapshot ? { recovery: undefined } : {}),
         ...(snapshot?.scope.space ? { lastPresentSnapshot: snapshot } : {}) } } }
     })
-    if (observation.snapshot) mirrors?.readerReady(key)
+    if (observation.snapshot) bindings?.readerReady(key)
   },
   sourceFilesInputs: emptySourceFilesInputs(),
   sshFileTargets: {},
@@ -9464,7 +9465,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const owner = coreSpatialPersistence
     if (!owner) throw new Error('The original Core spatial owner is unavailable. Existing workfaces remain available; restore storage and refresh.')
     await owner.refresh()
-    if (coreSpatialPersistence === owner) mirrors?.check()
+    if (coreSpatialPersistence === owner) bindings?.refresh()
   },
   async initialize() {
     if (!api.control || typeof api.control.onRequest !== 'function') {
@@ -9493,7 +9494,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       disposeOwnedSpatialObservation = null
       dispose?.()
       if (disposeCoreSpatial === dispose) disposeCoreSpatial = null
-      if (ownedSpatial && coreSpatialPersistence === ownedSpatial) mirrors = undefined
       ownedSpatial?.dispose()
     }
     const visibleA2ARecipients = createVisibleSessionIdsSelector()
@@ -9595,11 +9595,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       void get().invalidateScratchTopicPaths(event.workspaceId, [event.path])
     })
     runtimeSubscriptionCount += 4
-    const meshRestore = new AbortController()
+    bindings?.dispose()
+    const lifecycle = createSourceBindingLifecycle(get, publishRuntimeObservation)
+    bindings = lifecycle
     const disposeRuntimeSubscriptions = (): void => {
       if (!observing) return
       observing = false
-      meshRestore.abort()
+      lifecycle.dispose()
+      if (bindings === lifecycle) bindings = undefined
       a2aNotifications.dispose()
       disposeStartupProgress()
       runtimeSubscriptionCount -= 4
@@ -9670,8 +9673,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         ownedSpatial = spatialOwner
         coreSpatialPersistence = spatialOwner
-        mirrors = createRetiredSourceReview(spatialOwner, () => observing && coreSpatialPersistence === spatialOwner,
-          get, update => store.setState(update))
+        lifecycle.attach(spatialOwner, () => observing && coreSpatialPersistence === spatialOwner, update => store.setState(update))
         try {
           const spatial=await spatialOwner.open()
           const durableWorkbench = get().restoredWorkbench ?? projectPersistedWorkbench({ tabs: get().tabs, layouts: get().layouts })
@@ -9965,9 +9967,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Agent recovery candidates remain protected by the same reducer used for event-driven resync.
       // Incoming links need the restored layout. The independent label handoff can finish while they open.
       void api.ui.spatialLinksReady().catch(error => get().reportError(new Error('Spatial link startup is unconfirmed. Your workface is kept; retry its exact link. ' + presentError(error))))
-      void restoreMeshSources(get, publishRuntimeObservation, meshRestore.signal).catch(error => get().reportError(error))
+      void lifecycle.start()?.catch(error => get().reportError(error))
       await finishSpatialNames?.()
-      if (!persistWarning && ownedSpatial?.ready && coreSpatialPersistence === ownedSpatial) mirrors?.check()
+      if (!persistWarning && ownedSpatial?.ready && coreSpatialPersistence === ownedSpatial) lifecycle.reviewLocal()
       return () => {
         disposeRuntimeSubscriptions()
         disposeOwnedSpatial()
@@ -18609,7 +18611,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { ...next, sessions: projectRuntimeEndpointSessions(state.sessions, next.runtimeEndpointWarnings) }
     })
     if (event.hostId === 'local' && (core.type === 'connection-state' && core.state === 'restored' ||
-        core.type === 'session-observation-state' && core.observation.state === 'ready')) mirrors?.connected()
+        core.type === 'session-observation-state' && core.observation.state === 'ready')) bindings?.connected()
     if (core.type === 'connection-state' && core.state === 'restored') {
       sessionTimelineDemand.invalidateHost(event.hostId)
       // Reconcile already requested diagnostics on this exact Host. Reconnection

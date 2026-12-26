@@ -35,7 +35,7 @@ const desktopSelectionSchema = z.object({ surface: z.enum(['space', 'focus', 'go
 // These positions qualify already observed projections for diagnostics only.
 // Older installers treat desktop as auxiliary and retain their strict projection schema.
 const mountedRunMatch = z.object({ tabId: id, regionId: id }).strict()
-const mountedCheck = mountedRunMatch.extend({ check: z.enum(['matchedAtRestore', 'noRun', 'creationUnknown', 'creationOpened', 'creationRetired', 'runUnconfirmed', 'sourceUnavailable', 'sourceTimeout']) })
+const mountedCheck = mountedRunMatch.extend({ check: z.enum(['matchedAtRestore', 'lastMatched', 'sessionMissing', 'otherRun', 'priorRun', 'accessDenied', 'noRun', 'creationUnknown', 'creationOpened', 'creationRetired', 'runUnconfirmed', 'sourceUnavailable', 'sourceTimeout']) })
 export type MountedRecovery = z.infer<typeof mountedCheck>['check']
 export const desktopObservationSchema: z.ZodType<AgentMuxDesktopObservation & {
   mountedChecks?: z.infer<typeof mountedCheck>[] | undefined

@@ -1,3 +1,4 @@
+import { retiredSessionBinding, sameSessionAuthority } from '@agentmux/core/space-sessions'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { AppState } from '../store'
@@ -164,16 +165,17 @@ async function reconcile({ spatial, active, get, publish, waiting, pending, unav
     const checkedRuns = new Map<string, boolean>()
     for (const tab of tabs) {
       const { runId } = candidates.get(tab)!
-      if (runId !== first && !checkedRuns.has(runId)) {
+      const binding = { agentSessionId, runId }
+      const proof = retiredSessionBinding(binding, source)
+      if (proof === 'inspectStop' && !checkedRuns.has(runId)) {
         // A retained Session need not have creation history. Ask Core whether
         // this exact Run retired, without issuing or continuing a Stop.
         if (!active()) return
         const last = await api.sessions.inspectStop({ kind: 'agent', hostId: 'local', agentSessionId, run: { runId } }).catch(() => null)
         if (!last) unavailable()
-        checkedRuns.set(runId, last?.phase === 'retired' && last.agentSessionId === agentSessionId &&
-          last.expectedRun.runId === runId && last.retiredAt === source.retiredAt)
+        checkedRuns.set(runId, retiredSessionBinding(binding, source, last) === 'finalRun')
       }
-      if (runId === first || checkedRuns.get(runId)) retired.set(tab, { at: source.retiredAt!, first })
+      if (proof === 'createdRun' || checkedRuns.get(runId)) retired.set(tab, { at: source.retiredAt!, first })
     }
   }
   if (!retired.size || !active()) return
@@ -193,7 +195,7 @@ async function reconcile({ spatial, active, get, publish, waiting, pending, unav
   }
   if (!active()) return
   const current = await api.spatial.owner(owner.runtimeId).then(result => result.owner, () => null)
-  if (current?.availability !== 'connected' || current.runtimeId !== owner.runtimeId || current.ownerInstanceId !== owner.ownerInstanceId) return unavailable()
+  if (current?.availability !== 'connected' || !sameSessionAuthority(owner, current)) return unavailable()
   if (!active()) return
   // Never wait on a save between the final identity check and publication.
   // A reopen or owner change during that write would invalidate this proof.

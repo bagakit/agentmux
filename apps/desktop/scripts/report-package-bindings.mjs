@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { catalogSessionRun, sessionRunAtSource } from '../../../packages/core/src/session-binding.ts'
 import { unconfirmedBindings } from './package-binding-diagnostics.mjs'
 
 const exec = promisify(execFile)
@@ -51,9 +52,8 @@ async function sessionCatalog(query, wanted) {
         const key = sessionKey(routeHostId, id)
         if (!wanted.has(key)) continue
         // Forwarded catalog entries name the Session on the original Host as local.
-        const state = session.hostId === 'local' && run?.agentSessionId === id &&
-          run.runId && run.runId === session.run?.runId ? run.state : undefined
-        found.push({ key, state })
+        const state = catalogSessionRun(session, run) ? run.state : undefined
+        found.push({ key, state, session })
       }
       for (const record of page.retired) {
         const key = sessionKey(record.routeHostId, record.agentSessionId)
@@ -70,7 +70,7 @@ async function sessionCatalog(query, wanted) {
   return (hostId, id) => {
     const key = sessionKey(hostId, id)
     const confirmed = complete && !incompleteHosts.has(hostId) && !uncertain.has(key)
-    return { state: entries.get(key)?.state, confirmed, missing: confirmed && !entries.has(key) }
+    return { state: entries.get(key)?.state, session: entries.get(key)?.session, confirmed, missing: confirmed && !entries.has(key) }
   }
 }
 
@@ -93,9 +93,9 @@ function nextAction(outcome, reason, check) {
   if (outcome === 'retiredProjection') return 'verifyDetachedView'
   if (outcome === 'connectionFailure') return 'reconnectOriginalHost'
   if (outcome !== 'unknown') return 'keepOriginalSession'
-  if (check === 'matchedAtRestore') return 'openOriginalSpaceForLiveCheck'
-  if (check === 'sourceUnavailable' || check === 'sourceTimeout') return 'checkOriginalSpace'
-  if (check === 'runUnconfirmed') return 'verifyOriginalRun'
+  if (check === 'matchedAtRestore' || check === 'lastMatched' || check === 'priorRun') return 'openOriginalSpaceForLiveCheck'
+  if (check === 'accessDenied' || check === 'sourceUnavailable' || check === 'sourceTimeout') return 'checkOriginalSpace'
+  if (check === 'runUnconfirmed' || check === 'otherRun' || check === 'sessionMissing') return 'verifyOriginalRun'
   if (check || reason === 'missingExecution') return 'inspectOriginalCreation'
   if (reason === 'localCatalogMiss') return 'inspectOriginalHistory'
   if (reason === 'projectionWithoutConfiguredHost' || reason === 'projectionWithoutCurrentReceipt') return 'checkOriginalSpace'
@@ -186,7 +186,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
     if (!execution) return execution === null ? { reason: 'missingExecution' } : {}
     const runtimeId = execution.hostId === 'local' ? localId : byHost.get(execution.hostId)?.runtimeId
     if (execution.runtimeId && execution.runtimeId !== runtimeId) return {}
-    if (execution.hostId === 'local' && localId) return { id }
+    if (execution.hostId === 'local' && localId) return { id, expectedRun: region.runId }
     const host = byHost.get(execution.hostId)
     if (host?.runtimeId && host.id !== 'local') return { target: targetFor(host) }
     return {}
@@ -230,14 +230,21 @@ export async function reportBindings(query = read, { details = false } = {}) {
     const { tabId, regionId, projection } = rows[index]
     const receipt = sourceReceipt(rows[index])
     const saved = restored?.get(position(tabId, regionId))?.check
-    const failed = saved === 'sourceTimeout' || saved === 'sourceUnavailable'
+    const failed = (saved === 'accessDenied' && !receipt) || saved === 'sourceTimeout' || saved === 'sourceUnavailable'
     const check = (failed ? projection && observedTabs && !observedTabs.has(tabId) : receipt === 'position') ? saved : undefined
-    const action = nextAction(outcome, unknownReason, check)
+    // A valid Session can now have a different Run. Preserve its state while
+    // keeping the saved binding separate, including when no Run was assigned.
+    const expected = evidence[index].expectedRun
+    const runCheck = outcome === 'localSession' && expected !== undefined
+      ? sessionRunAtSource({ agentSessionId: id, runId: expected }, current.session) : undefined
+    const action = runCheck === 'otherRun' ? 'verifyOriginalRun' : runCheck === 'sessionOnly'
+      ? 'inspectOriginalCreation' : nextAction(outcome, unknownReason, check)
     report.actions[action] = (report.actions[action] ?? 0) + 1
     if (details) {
       report.regions.push({ tabId, regionId, projected: !!projection, outcome, action,
         cleanup: outcome === 'retiredProjection' ? 'desktopRecheck' : 'keep',
         ...(check && { restoreCheck: check }),
+        ...(runCheck && { runCheck }),
         ...(receipt && { sourceReceipt: receipt }),
         ...(unknownReason && { unknownReason }),
         ...((outcome === 'localSession' || outcome === 'remoteSession') && { state: current.state }),

@@ -1,7 +1,7 @@
-import { spaceSessionExecutionRuntime, spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionState, type SpaceSessionsObservation, type SpaceSessionsOpening, type SpaceSessionOccurrence } from '@agentmux/core/space-sessions'
+import { sameSessionAuthority, sessionRunBinding, spaceSessionExecutionRuntime, spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionState, type SpaceSessionsObservation, type SpaceSessionsOpening, type SpaceSessionOccurrence } from '@agentmux/core/space-sessions'
 import type { SpaceSnapshot } from '@agentmux/core'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
-import { mountedRegionKey } from './space-mount-view'
+import { mountedRegionKey, type MountedSpaceRegion } from './space-mount-view'
 
 /** An ended reader can leave a useful descriptor, never a current diagnostic. */
 type ReaderLifetime = { isCurrent?: () => boolean }
@@ -120,4 +120,26 @@ export function mountedSessionFacts(snapshot: SpaceSnapshot | undefined, observa
     if (fact) result.set(mountedRegionKey(snapshot.reference, region.tabId, region.regionId), fact)
   }
   return result
+}
+
+
+/** One join for the cold check and the foreground reader. A closed reader
+ * may attest to a past match but cannot lend authority to a later reader. */
+export function mountedRunEvidence(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined, item: MountedSpaceRegion) {
+  const { region } = item, authority = snapshot.source
+  const opening = metadata?.opening
+  if (!opening || metadata?.reading || metadata?.error !== undefined || opening.revision !== snapshot.revision ||
+      !sameSessionAuthority(authority, opening.source) || opening.reference.spaceId !== snapshot.reference.spaceId ||
+      opening.reference.runtimeId !== snapshot.reference.runtimeId || region.execution?.hostId !== 'local' ||
+      spaceSessionExecutionRuntime(authority.runtimeId, region.execution) !== authority.runtimeId ||
+      region.association || !region.agentSessionId || !region.runId) return
+  const fact = mountedSessionFact(snapshot, metadata, item.key), current = fact?.current
+  if (fact?.occurrence?.agentRuntimeId !== authority.runtimeId || !current?.isCurrent) return
+  const live = current.isCurrent(), state = current.state
+  if (live && 'issue' in state && state.issue.code === 'CONTROL_PERMISSION_DENIED') return 'accessDenied'
+  if (state.status === 'missing' && live && sameSessionAuthority(authority, state.authority)) return 'sessionMissing'
+  if (state.status !== 'observed') return
+  const result = sessionRunBinding({ authority, agentSessionId: region.agentSessionId, runId: region.runId }, state)
+  if (result === 'matched') return live ? 'matched' : 'lastMatched'
+  if (live && (result === 'priorRun' || result === 'otherRun')) return result
 }

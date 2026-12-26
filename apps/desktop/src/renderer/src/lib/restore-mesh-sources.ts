@@ -1,32 +1,40 @@
+import { sameSessionAuthority } from '@agentmux/core/space-sessions'
 import type { SpaceSnapshot } from '@agentmux/core'
 import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 import { spaceMountKey, type SpaceMountRecord } from '../../../shared/space-mount'
 import type { AppState } from '../store'
 import { api } from './api'
-import { matchesMountedRun } from './mounted-space-observation'
 import { originalSourceProjectionAt, originalSourceSessionId } from './original-space-navigation'
-import { observeMountedSessions } from './space-mount-sessions'
+import { mountedRunEvidence, observeMountedSessions } from './space-mount-sessions'
 import { acceptsMountedSnapshot, mountedSpaceRegions, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
 
-type Saved = { target: SpaceMountRecord; regions: Map<string, { tabId: string; sessionId: string; runId?: string }> }
+type Saved = { target: SpaceMountRecord; before: MountedSpaceObservation | undefined; tabs: Set<AppState['tabs'][string]>; regions: Map<string, { tabId: string; sessionId: string; runId?: string }> }
 type Checks = NonNullable<MountedSpaceObservation['recovery']>
+function permissionDenied(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
+}
 function targetAt(state: AppState, key: string) {
   try { return mountedSpaceTarget(state.mountedSpaceInputs, key) } catch { return undefined }
 }
-function savedSources(state: AppState) {
+export type DeferredMeshSource = { hostId: string; tabIds: string[] }
+export function savedMeshSources(state: AppState, retry?: ReadonlyMap<string, DeferredMeshSource>) {
   const sources = new Map<string, Saved>()
-  for (const tab of Object.values(state.tabs)) {
-    if (!tab.source) continue
+  // On recovery only revisit mirrors deferred on that original route.
+  const tabs = retry ? [...retry.values()].flatMap(({ tabIds }) => tabIds.map(id => state.tabs[id])) : Object.values(state.tabs)
+  for (const tab of tabs) {
+    if (!tab?.source) continue
     const key = spaceMountKey(tab.source.reference)
-    if (state.mountedSpaceObservations[key] || state.mountedSpaceSessions[key]) continue
+    const before = state.mountedSpaceObservations[key]
+    if (state.mountedSpaceSessions[key] || (retry ? !retry.has(key) || !before?.recovery : !!before)) continue
     const target = targetAt(state, key)
-    if (!target?.hostId.startsWith(meshSpaceSourcePrefix)) continue
+    if (!target?.hostId.startsWith(meshSpaceSourcePrefix) || retry && retry.get(key)?.hostId !== target.hostId) continue
     for (const surface of Object.values(tab.regions)) {
       if (surface.kind !== 'agent' || surface.phase !== 'attached') continue
       const ref = originalSourceProjectionAt(tab, tab.workspaceId, tab.id, surface.regionId)
       if (!ref?.agentSessionId || surface.sessionId !== originalSourceSessionId(tab.source, ref.tabId, ref.regionId, ref.agentSessionId)) continue
       let source = sources.get(key)
-      if (!source) sources.set(key, source = { target, regions: new Map() })
+      if (!source) sources.set(key, source = { target, before, tabs: new Set(), regions: new Map() })
+      source.tabs.add(tab)
       source.regions.set(ref.regionId, { tabId: ref.tabId, sessionId: ref.agentSessionId, ...(ref.runId && { runId: ref.runId }) })
     }
   }
@@ -39,7 +47,8 @@ async function admission(target: SpaceMountRecord, { region }: MountedSpaceRegio
   const operationId = region.creationOperationId
   if (!operationId || region.association) return 'noRun'
   const { hostId, reference } = target
-  const result = await api.spaceMounts.call('inspect', { hostId, reference, requestId: operationId }, signal).catch(() => undefined)
+  const result = await api.spaceMounts.call('inspect', { hostId, reference, requestId: operationId }, signal).catch(error => permissionDenied(error) ? 'accessDenied' as const : undefined)
+  if (result === 'accessDenied') return result
   const request = result?.request, report = request?.report, agent = report?.agent
   if (!request?.known || request.operationId !== operationId || report?.operationId !== operationId ||
       agent?.createOperationId !== operationId || agent.agentSessionId !== region.agentSessionId) return 'creationUnknown'
@@ -54,8 +63,13 @@ async function members(target: SpaceMountRecord, snapshot: SpaceSnapshot, items:
   const done = new Promise<void>(resolve => { finish = resolve })
   signal.addEventListener('abort', finish, { once: true })
   const source = { hostId: target.hostId, reference: target.reference }
+  const failed = (error: unknown) => {
+    if (permissionDenied(error)) for (const id of pending.keys()) checks.set(id, 'accessDenied')
+    finish()
+  }
   const reader = await api.spaceMounts.sessions(source, event => {
-    if (signal.aborted || event.type === 'error') return finish()
+    if (signal.aborted) return finish()
+    if (event.type === 'error') return failed(event.error)
     const observation = event.observation
     if (observation.type !== 'member' || observation.state.status === 'pending') return
     try {
@@ -63,16 +77,17 @@ async function members(target: SpaceMountRecord, snapshot: SpaceSnapshot, items:
       for (const occurrence of observation.occurrences ?? []) {
         const item = pending.get(occurrence.regionId)
         if (!item || observation.member.agentSessionId !== item.region.agentSessionId) continue
-        if (matchesMountedRun(snapshot, meta, item)) checks.set(item.region.regionId, 'matchedAtRestore')
+        const proof = mountedRunEvidence(snapshot, meta, item)
+        if (proof) checks.set(item.region.regionId, proof === 'matched' ? 'matchedAtRestore' : proof)
         pending.delete(item.region.regionId)
       }
       if (!pending.size) finish()
     } catch { finish() }
-  }, signal)
-  try { if (!signal.aborted) await done } finally { reader.dispose() }
+  }, signal).catch(failed)
+  try { if (reader && !signal.aborted) await done } finally { reader?.dispose() }
 }
 
-async function readSaved({ target, regions }: Saved, signal: AbortSignal, needed: () => boolean) {
+async function readSaved({ target, regions, before }: Saved, signal: AbortSignal, needed: () => boolean) {
   const { hostId, reference } = target
   const read = () => api.spaceMounts.call('snapshot', { hostId, reference }, signal)
   // Route publication may follow Workbench hydration. Only a failed opening
@@ -89,7 +104,13 @@ async function readSaved({ target, regions }: Saved, signal: AbortSignal, needed
     const { region } = item, saved = regions.get(region.regionId)
     if (!saved || region.tabId !== saved.tabId || region.kind !== 'agent' || region.agentSessionId !== saved.sessionId ||
         (region.runId ?? undefined) !== saved.runId) continue
-    if (region.runId) {
+    const prior = before?.recovery?.get(region.regionId)
+    // An unresolved sibling does not reopen a denied read or renew a
+    // historical proof. Revalidate the latter if the source has changed.
+    if (prior === 'accessDenied' || (prior === 'matchedAtRestore' && before?.snapshot &&
+        before.snapshot.revision === snapshot.revision && sameSessionAuthority(snapshot.source, before.snapshot.source))) {
+      recovery.set(region.regionId, prior)
+    } else if (region.runId) {
       recovery.set(region.regionId, 'runUnconfirmed')
       runs.push(item)
     } else {
@@ -109,26 +130,34 @@ async function readSaved({ target, regions }: Saved, signal: AbortSignal, needed
   return { snapshot, lastPresentSnapshot: snapshot, reading: false, recovery }
 }
 
-/** One bounded read per dormant original Space. Main validates the full Mesh
- * locator. No navigation, private layout rewrite or retained Session reader. */
-export async function restoreMeshSources(get: () => AppState, publish: (patch: Pick<AppState, 'mountedSpaceObservations'>) => void, signal: AbortSignal) {
-  const pending = savedSources(get()).entries()
-  async function worker() {
-    for (const [key, source] of pending) {
-      if (signal.aborted) return
-      const needed = () => {
-        const state = get()
-        return !state.mountedSpaceObservations[key] && !state.mountedSpaceSessions[key] &&
-          targetAt(state, key)?.hostId === source.target.hostId
-      }
-      if (!needed()) continue
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)])
-      const result = await readSaved(source, deadline, needed).catch(() => undefined)
-      if (signal.aborted || !needed()) continue
-      const recovery: Checks = new Map()
-      if (!result) for (const id of source.regions.keys()) recovery.set(id, deadline.aborted ? 'sourceTimeout' : 'sourceUnavailable')
-      publish({ mountedSpaceObservations: { ...get().mountedSpaceObservations, [key]: result ?? { reading: false, recovery } } })
-    }
+// Do not consume an old result after a foreground read, route replacement,
+// Tab reassignment or shutdown. Neither inspection nor retry edits the layout.
+export async function readSavedMeshSource(key: string, source: Saved, get: () => AppState,
+  publish: (patch: Pick<AppState, 'mountedSpaceObservations'>) => void, signal: AbortSignal) {
+  const needed = () => {
+    const state = get()
+    if (signal.aborted || state.mountedSpaceObservations[key] !== source.before || state.mountedSpaceSessions[key] ||
+        targetAt(state, key) !== source.target) return false
+    for (const tab of source.tabs) if (state.tabs[tab.id] !== tab) return false
+    return true
   }
-  await Promise.all([worker(), worker()])
+  if (!needed()) return false
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)])
+  let denied = false
+  const result = await readSaved(source, deadline, needed).catch(error => {
+    denied = permissionDenied(error)
+    return undefined
+  })
+  if (!needed()) return false
+  const recovery: Checks = result?.recovery ?? new Map()
+  if (!result) for (const id of source.regions.keys()) {
+    const blocked = denied || source.before?.recovery?.get(id) === 'accessDenied'
+    recovery.set(id, blocked ? 'accessDenied' : deadline.aborted ? 'sourceTimeout' : 'sourceUnavailable')
+  }
+  const previous = source.before?.lastPresentSnapshot
+  const missing = { reading: false, recovery, ...(previous && { lastPresentSnapshot: previous }) }
+  publish({ mountedSpaceObservations: { ...get().mountedSpaceObservations, [key]: result ?? missing } })
+  if (!result) return !denied
+  return [...recovery.values()].some(check => check === 'runUnconfirmed' || check === 'creationUnknown' ||
+    check === 'noRun' || check === 'sessionMissing')
 }
