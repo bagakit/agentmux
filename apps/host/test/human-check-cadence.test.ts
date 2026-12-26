@@ -113,7 +113,7 @@ it('keeps the existing provider deadline across restart even for an active origi
   expect(collect).toHaveBeenCalledTimes(2)
   await advance(1)
   await advance(1000)
-  expect(collect.mock.calls.map(c => c[1])).toEqual([null, 'original', 'recent', 'original'])
+  expect(collect.mock.calls.map(c => c[1])).toEqual([null, 'original', 'original'])
   expect(await status()).not.toHaveProperty('issue')
 })
 

@@ -7,6 +7,7 @@ import { defineConfig } from 'vitest/config'
 const root = resolve(import.meta.dirname, '../../..')
 const connectorRequire = createRequire(resolve(root, 'packages/connectors/package.json'))
 const variants = {
+  'ignore-conversation-activity': ['apps/host/src/host.ts', 'activity: hint => userContext?.owner.conversationActivity(hint)', 'activity: () => undefined'],
   'desktop-required-for-local-input': ['apps/host/src/connections.ts', "hostId === 'local' ? runtime!.client : remoteIngress(hostId, executionRuntimeId)", "hostId === 'local' ? undefined : remoteIngress(hostId, executionRuntimeId)"],
   'client-connection-guard-lost': ['apps/host/src/host.ts', 'if (isConnectionMethod(method) || isMoteConnectionMethod(method) || isMoteChatMethod(method) ||', 'if (false || false || false ||'],
   'publication-loses-original-core': ['apps/host/src/connections.ts', 'const publication = createPublicationConversationPort(clients)', 'const publication = createPublicationConversationPort(() => [])'],
