@@ -285,6 +285,8 @@ Tailcat 依赖缺失、密钥准备或入站监听失败时，就地说明下一
 
 独立 Host 和 Desktop 共用原生设备身份、[已保存的绑定](persistence.md#本机草稿与可恢复的引用)与 Core 选路规则，各自持有自己的连接。退出 Desktop 后，后台仍可独立接回。默认 CLI 的 `settings hosts inspect --host HOST` 观察独立 Host，桌面设置观察当前 Desktop。两端的建连时间、实际通道可能不同，分别以[原服务的回执](../../architecture/system-ownership.md#当前接入边界)为准。显式指定 SSH 端点的命令保持原路径。
 
+主机诊断按当次连接返回原 Runtime 的身份、资源和实际通道。Tailcat 监听状态需要原管理通道。已知远端尚未连接、已断开或由 Mesh 接替时，诊断将这项标为未知，不为它重连 SSH，也不经 Mesh 读取监听地址。SSH 或 Tailcat 恢复后，下次诊断即可读取。本机监听检查保持独立。
+
 已配置 Host 的实际通信方式在设备／Host 身份入口可发现，hover 与键盘聚焦可阅读同一事实。当前 SSH、Tailcat 或 Mesh 只来自观察端维护的原 Host Runtime RPC 通道：真实建连确认、SSH 建连失败后选中 Tailcat、原通道关闭及路由正式采用分别由原传输 owner 提供。已保存偏好与实际采用方式分别标注；候选尚未采用不改变当前投影，断线后最后确认的方式不能继续标为当前已连接。尚未取得事实保持未知，其他独立命令通道、Agent 健康、Tailcat 直连或 DERP 中继路径不由这项观察代签。通道已建立但远端 Core 的 owner 协议明确早于当前合同，须明确提示协议更新要求，不能把它表述成 SSH 不通或 Agent 死亡，也不据此自动升级、重启或降级原 Runtime。
 
 展示消费已有被动状态，不因 hover、focus、节点绘制或筛选发起新连接、探测、诊断／资源读取或轮询。事实附准确 Host／来源与确认时间，经原 SDK、Host inspect RPC／CLI 和 Desktop 状态投影复用；缺失／失败只影响本项观察，原 Host、Session、Run、工作面和恢复动作继续保留。正常提示仅含安全的方式、状态、是否采用备选及来源时间，不回显私有地址、key 路径、命令或原始标准错误。

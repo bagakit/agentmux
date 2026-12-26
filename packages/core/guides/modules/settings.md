@@ -247,6 +247,11 @@ is retained as history, never relabeled currently connected.
 An unopened or unavailable observation remains unknown. The carrier fact does not
 prove Agent health or a measured Tailcat direct/relay path.
 
+When Mesh carries the workface or the observed remote channel is disconnected
+or still opening, Host inspection returns available Runtime facts without
+reopening SSH for Tailcat listener status. That field stays unknown until a
+refresh over a connected management channel. Local listener reads are unchanged.
+
 Desktop shows current communication, confirmation time and saved preference when the
 person hovers or focuses the exact device/Host identity. This reads existing transient
 state and does not connect, probe, scan Sessions or start a polling loop. The device title's
