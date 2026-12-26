@@ -1,5 +1,5 @@
 import { contextTableText, type ContextMessagePart, type ContextMessagePresentation, type ContextSignal } from '@agentmux/core'
-import { mention, mentionRuns, projectMentionText, validName } from './feishu-mentions.js'
+import { mention, mentionRuns, mentionStyle, projectMentionText, validName } from './feishu-mentions.js'
 import { shareBody, shareLabels, sharePresentation } from './feishu-shares.js'
 import { projectSchedule, scheduleLabels } from './feishu-schedule.js'
 import { projectFeishuCard } from './feishu-card.js'
@@ -114,7 +114,7 @@ function includesMention(text: (string | undefined)[], labels: FeishuProjection[
   return text.some(value => {
     if (!value?.includes('@_')) return false
     let found = false
-    mentionRuns(value, labels, (_, matched) => { found ||= matched })
+    mentionRuns(value, labels, (_, key) => { found ||= !!key })
     return found
   })
 }
@@ -143,7 +143,7 @@ function projectPostContent(content: unknown, out: FeishuProjection, supplementa
         const key = line(value.user_id ?? value.id)
         const label = line(value.user_name ?? value.name)
         const name = out.labels.get(label) || label || out.labels.get(key) || key
-        if (name) out.text(mention(name), styled(out) ? { ...style, role: 'mention' } : undefined)
+        if (name) out.text(mention(name), styled(out) ? mentionStyle(out,key,mention(name),style,label) : undefined)
         return
       }
       case 'md': case 'markdown': case 'lark_md': return projectFeishuMarkdown(caption, out, style)
@@ -240,6 +240,15 @@ function projectOther(type: string, body: Node, out: FeishuProjection) {
     out.text(otherLabels.get(type)!, {role:'title'})
   for (const value of [body.title, body.text, body.content, body.description]) detail(value)
   switch (type) {
+    case 'sticker': {
+      // The message resource APIs do not serve sticker file keys. Preserve
+      // the sender's description without requesting remote thumbnails.
+      if (![body.title, body.text, body.content, body.description].some(nonblank))
+        detail([body.name,body.alt,body.label].find(nonblank))
+      out.separate()
+      out.text('Sticker image unavailable from this source', {role:'note'})
+      break
+    }
     case 'folder': detail(body.file_name); break
     case 'location': {
       detail(body.name)
@@ -309,14 +318,20 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
 function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], card?: Card): ContextMessagePart[] | undefined {
   if (!event.text || event.retained || event.deleted) return
   const labels = displayLabels(event.mentionLabels)
+  const identities = new Map<string,string>()
+  if (rich === 'structured' && event.mentionLabels) {
+    const recipients = new Set(event.mentions)
+    for (const {key,senderId} of event.mentionLabels)
+      if (senderId && recipients.has(senderId)) identities.set(key,senderId)
+  }
   if (event.kind === 'text') {
     if (!labels.size) return
     const runs: ContextMessagePart[] = []
     let value = ''
-    mentionRuns(event.text, labels, (text, matched) => {
+    mentionRuns(event.text, labels, (text, key) => {
       value += text
-      if (rich === 'structured' && runs.length <= 1024) runs.push(matched
-        ? {kind:'text', text, style:{role:'mention'}} : {kind:'text', text})
+      if (rich === 'structured' && runs.length <= 1024) runs.push(key
+        ? {kind:'text', text, style:mentionStyle({identities,labels},key,text)} : {kind:'text', text})
     })
     if (value === event.text) return
     return boundedParts(runs) ?? boundedParts([{kind:'text', text:value}])
@@ -395,7 +410,7 @@ function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], ca
   // Resolve indices from surviving parts only, once all groups are closed.
   const buttons = card && new Map<ContextMessagePart, ButtonAppearance>()
   const projection: FeishuProjection = {
-    rich, labels, text, ...(withStyles && {beginDisclosure}), ...(rich === 'structured' && { columns }),
+    rich, labels, identities, text, ...(withStyles && {beginDisclosure}), ...(rich === 'structured' && { columns }),
     separate() {
       if (parts.length === columnStart) return
       const last = parts.at(-1)

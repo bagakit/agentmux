@@ -45,13 +45,15 @@ export function editedMessage(event: Message) {
 
 export const ReadingVisible = createContext(true)
 
-function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
+function MessageText({ source, event, revision, self, findSender }: SenderSearch & {
+  source: ContextSource; event: Message; revision: string; self: string | undefined
+}) {
   const [expanded, expand] = useConversationDisclosure('full', false)
   const visible = useContext(ReadingVisible)
   const wantsFull = expanded && event.truncated
   const { page, error, reload } = useContextRead(visible && wantsFull, 'context.item', {
     source, sequence: event.sequence, ...(event.rich && { rich: event.rich }),
-    ...(event.rich === 'structured' && { presentation: 'expanded' as const })
+    ...(event.rich === 'structured' && { presentation: 'identified' as const })
   })
   const full = wantsFull ? page : undefined
   const item = full?.event ?? event
@@ -69,7 +71,12 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
     : parts?.length ? projectedText(parts) : !original && item.text)
   const identity = JSON.stringify([revision, event.sequence])
   const content = reference ? <MessageReference key={identity} item={reference} />
-    : <MessageContent key={identity} source={source} sequence={event.sequence} text={preview(item)} parts={parts} cardReading={cardReading} />
+    : <MessageContent key={identity} source={source} sequence={event.sequence} text={preview(item)} parts={parts} cardReading={cardReading}
+        renderMention={(senderId, label, caption) => {
+          if (!item.mentions?.includes(senderId)) return caption
+          const mentioned = { senderId, senderName: label.replace(/^@/u,''), person: event.mentionPeople?.get(senderId) }
+          return <Profile event={mentioned} self={self} source={source} findSender={findSender} caption={caption} mention />
+        }} />
   return <>
     {!original || projected ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
@@ -106,29 +113,34 @@ function HookActivity({ event }: { event: Message }) {
   </>
 }
 
-function recordedName({ senderName, person }: Message) {
-  return senderName?.trim() || person?.name || person?.alternateName
+type Person = Pick<Message, 'senderName' | 'senderId' | 'person' | 'deleted'>
+
+function recordedName({ senderName, senderId, person }: Person) {
+  const name = senderName?.trim()
+  if (name && name !== senderId) return name
+  if (person?.name && person.name !== senderId) return person.name
+  return person?.alternateName !== senderId ? person?.alternateName : undefined
 }
 
-function senderLabel(event: Message, self: string | undefined) {
+function senderLabel(event: Person, self: string | undefined) {
   const { senderId } = event
   if (senderId === self) return 'You'
   const name = recordedName(event)
   if (name) return name
-  const chars = Array.from(senderId)
-  return chars.length <= 16 ? senderId : chars.slice(0, 5).join('') + '…' + chars.slice(-5).join('')
+  return !event.deleted && Array.from(senderId).length <= 16 ? senderId : 'Unknown sender'
 }
 
-function Avatar({ event, self }: { event: Message; self: string | undefined }) {
-  const name = recordedName(event)
-  const sender = name || event.senderId.trim()
+function Avatar({ event, self }: { event: Person; self: string | undefined }) {
+  const sender = recordedName(event) ?? ''
   const chars = Array.from(sender)
   const words = sender.split(/\s+/u, 2)
   const initials = event.senderId === self ? 'Me' : words.length > 1 ? words.map(word => Array.from(word)[0]).join('')
-    : !name && /[_\d]/u.test(sender) ? chars.slice(-2).join('') : chars.slice(0, 2).join('')
+    : chars.slice(0, 2).join('')
   const hash = Array.from(event.senderId).reduce((value, char) => (value * 31 + char.codePointAt(0)!) | 0, 0)
   return <span className="hi-sender-avatar" aria-hidden="true" data-tone={event.senderId === self ? 'own' : Math.abs(hash) % 5}>
-    <ChannelProfileAvatar url={event.person?.avatarDataUrl} size={28}>{initials.toUpperCase()}</ChannelProfileAvatar>
+    <ChannelProfileAvatar url={event.person?.avatarDataUrl} size={28}>
+      {initials ? initials.toUpperCase() : <SemanticIcon name="object.user" size={16} aria-hidden="true" />}
+    </ChannelProfileAvatar>
   </span>
 }
 
@@ -141,17 +153,26 @@ function Sender({ event, self, source, findSender, avatar }: SenderSearch & { ev
     <MatchText text={label} />
   </bdi>
   if (!event.person && (!findSender || !event.rich || !hasContextAuthor(event))) return caption
+  return <Profile event={event} self={self} source={source} findSender={findSender} avatar={avatar} caption={caption} />
+}
+
+function Profile({ event, self, source, findSender, avatar, caption, mention }: SenderSearch & {
+  event: Person; self: string | undefined; source: ContextSource; avatar?: boolean | undefined; caption: React.ReactNode; mention?: boolean
+}) {
+  const label = senderLabel(event,self)
   const signature = event.senderName?.trim()
   const { name, alternateName, jobTitle, avatarDataUrl, observedAt } = event.person ?? {}
   const heading = name || signature || alternateName
-  const origin = signature && heading === signature ? 'On this message' : !name && alternateName ? 'Alias' : undefined
+  const signatureLabel = mention ? 'Mentioned here' : 'On this message'
+  const origin = signature && heading === signature ? signatureLabel : !name && alternateName ? 'Alias' : undefined
   const profile = !!(name || alternateName || jobTitle || avatarDataUrl)
   const details = name && name !== signature || alternateName || jobTitle || avatarDataUrl
-  return <ConversationProfileTrigger className={avatar ? 'hi-avatar-trigger' : 'hi-profile-trigger'} label={(avatar ? 'Sender avatar · ' : profile ? 'View profile · ' : 'View sender · ') + label}
-    title={profile ? 'Sender profile' : 'Message sender'}
+  return <ConversationProfileTrigger className={avatar ? 'hi-avatar-trigger' : mention ? 'hi-profile-trigger hi-mention-trigger' : 'hi-profile-trigger'}
+    label={(mention ? 'Mentioned person · ' : avatar ? 'Sender avatar · ' : profile ? 'View profile · ' : 'View sender · ') + label}
+    title={mention ? 'Mentioned person' : profile ? 'Sender profile' : 'Message sender'}
     profile={close => <div className="hi-profile-card">
       <div className="hi-profile-heading">
-        <Avatar event={event} self={self} />
+        <Avatar event={heading ? { ...event, senderName: heading } : event} self={self} />
         <div>
           <strong><bdi>{heading || (event.senderId === self ? 'You' : 'Sender')}</bdi></strong>
           {origin && <span>{origin}</span>}
@@ -159,7 +180,7 @@ function Sender({ event, self, source, findSender, avatar }: SenderSearch & { ev
         </div>
       </div>
       {alternateName && alternateName !== heading && <span>Alias · <bdi>{alternateName}</bdi></span>}
-      {signature && signature !== heading && <span>On this message · <bdi>{signature}</bdi></span>}
+      {signature && signature !== heading && <span>{signatureLabel} · <bdi>{signature}</bdi></span>}
       {!heading && !details && <span>No profile details available</span>}
       <span><bdi>{source.adapterId}</bdi> · <code dir="auto">{event.senderId}</code></span>
       {details && observedAt !== undefined && <span>Last observed · {new Date(observedAt).toLocaleString()}</span>}
@@ -243,7 +264,7 @@ export function HumanMessage({ event, source, revision, canReadEdits, self, pare
   const system = event.senderId === contextSystemSender
   const identity = JSON.stringify([revision, event.id, event.sequence])
   const body = children ?? (!missing && <ConversationDisclosureVersion.Provider value={identity}>
-    <MessageText key={identity} source={source} event={event} revision={revision} />
+    <MessageText key={identity} source={source} event={event} revision={revision} self={self} findSender={findSender} />
   </ConversationDisclosureVersion.Provider>)
   const badges = <>
     {showEdits ? <button type="button" className="hi-edit-trigger" ref={trigger} aria-expanded={expanded}

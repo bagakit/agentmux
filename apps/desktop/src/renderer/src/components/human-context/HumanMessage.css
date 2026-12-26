@@ -56,6 +56,10 @@
   text-decoration: underline dotted var(--neutral-2); text-underline-offset: 3px;
 }
 .hi-profile-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--green); text-decoration: underline; }
+.hi-profile-trigger.hi-mention-trigger {
+  display: inline; max-width: 100%; vertical-align: baseline;
+  white-space: pre-wrap; overflow-wrap: anywhere; text-decoration-color: currentColor;
+}
 .hi-profile-card {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1);
   color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; overflow-wrap: anywhere;

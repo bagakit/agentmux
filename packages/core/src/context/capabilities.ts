@@ -1,11 +1,34 @@
 import type { ContextSignal } from './human.js'
+import type { ContextMessagePart } from './message-content.js'
 
 /** Reserved wire identity for a system notice without a native actor. */
 export const contextSystemSender = 'system'
 
-/** Personal profiles are projected for authors of original messages only. */
+/** Only original authors are eligible for profile collection. */
 export function hasContextAuthor(event: Pick<ContextSignal, 'senderId' | 'kind' | 'deleted' | 'retained'>) {
   return !event.deleted && !event.retained && event.kind !== 'document' && event.senderId !== contextSystemSender
+}
+
+/** Additional IDs eligible for local display only on an identified personal page.
+ * No profile requests. Bound mention fan-out independently of the number of runs. */
+export function contextCachedProfileIds(rows: readonly (Pick<ContextSignal,'senderId'|'kind'|'deleted'|'retained'|'mentions'> &
+  {parts?: readonly ContextMessagePart[]})[]) {
+  const ids = new Set<string>()
+  for (const row of rows) {
+    if (row.retained || row.kind === 'document') continue
+    if (row.deleted && row.senderId !== contextSystemSender) ids.add(row.senderId)
+  }
+  const limit = ids.size + 50
+  for (const row of rows) {
+    if (!hasContextAuthor(row) || !row.mentions?.length || !row.parts) continue
+    const recipients = new Set(row.mentions)
+    for (const part of row.parts) {
+      const id = part.kind === 'text' && part.style?.role === 'mention' && part.style.mentionId
+      if (id && id !== contextSystemSender && recipients.has(id)) ids.add(id)
+      if (ids.size >= limit) return ids
+    }
+  }
+  return ids
 }
 
 const originalCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation', 'document', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const

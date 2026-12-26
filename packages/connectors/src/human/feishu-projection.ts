@@ -13,6 +13,7 @@ export type FeishuProjection = {
   probe?: { mode: 'any' | 'text'; found(): void }
   readonly done?: boolean
   labels: ReadonlyMap<string, string>
+  identities?: ReadonlyMap<string, string>
   text(value: string, style?: FeishuStyle): void
   separate(): void
   beginDisclosure?(title: () => void, expanded: boolean): () => void

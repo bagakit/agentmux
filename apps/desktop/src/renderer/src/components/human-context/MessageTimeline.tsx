@@ -9,7 +9,7 @@ import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { hasPendingCollection, sourceKey } from '../../lib/context-source'
 import { HumanMessage, ThreadLink, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
-import { type Message, autoImages, readMessages, timeLabel, useInboxPages } from './inboxPages'
+import { type Message, autoImages, readMessages, repairMessages, timeLabel, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
 import { ArchiveBrowser, type ArchiveSearch, type Location } from './ArchiveBrowser'
@@ -157,9 +157,10 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   // Negotiate once for the original location. A rejected recheck of an
   // already verified page must not reopen an expired version in another mode.
   const supportsNewer = useRef(initial && initial.newer !== undefined)
-  const load = useCallback(async (after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean, newer?: NonNullable<LocatedPage['newer']>) => {
+  const load = useCallback(async (after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean,
+    newer?: NonNullable<LocatedPage['newer']>, checkpoint?: string | false) => {
     const result = await readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
-      (initial || anchor?.hitTerm !== undefined) && current ? () => visible.current && current() : undefined, expectedVersion, newer, supportsNewer.current)
+      (initial || anchor?.hitTerm !== undefined) && current ? () => visible.current && current() : undefined, expectedVersion, newer, supportsNewer.current, checkpoint)
     if (anchor && !newer && after === undefined && current?.()) supportsNewer.current = result.newer !== undefined
     return result
   }, [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
@@ -175,7 +176,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const changed = !hidden && (last.liveKey !== liveKey || last.canReadRichHistory !== canReadRichHistory ||
     !initial && (!!anchor || !!last.hidden) && progressed)
   // Schedule a replacement before releasing a suspended first page.
-  const page = useInboxPages(load, hidden || requested && !anchor, initial)
+  const page = useInboxPages(load, hidden || requested && !anchor, initial, repairMessages)
   const { refresh, recheck } = page
   const resuming = !!last.hidden && page.readingFirst
   const refreshing = requested || !!last.hidden && changed || last.refreshing && (page.busy || page.checking)

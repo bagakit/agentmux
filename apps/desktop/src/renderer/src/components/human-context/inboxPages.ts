@@ -1,5 +1,5 @@
 import { hasContextAuthor } from '@agentmux/core/context-capabilities'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import type { ContextHistoryFormat, ContextReaction, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
@@ -12,6 +12,7 @@ type History = UserContextResultMap['context.history']
 export type Message = History['events'][number] & {
   rich?: ContextHistoryFormat
   person?: NonNullable<History['people']>[number] | undefined
+  mentionPeople?: ReadonlyMap<string, NonNullable<History['people']>[number]>
   reactions?: ContextReaction[]
 }
 
@@ -25,7 +26,7 @@ function mismatchedVersion() {
 
 export async function readFullMessage(source: ContextSource, row: Message, expectedVersion?: string): Promise<Message> {
   const request = { source, sequence: row.sequence, ...(expectedVersion && { expectedVersion }), ...(row.rich && { rich: row.rich }) }
-  const full = await readContextPage('context.item', row.rich === 'structured' ? { ...request, presentation: 'expanded' } : request, () => true)
+  const full = await readContextPage('context.item', row.rich === 'structured' ? { ...request, presentation: 'identified' } : request, () => true)
   if (sourceKey(full.source) !== sourceKey(source) || full.sequence !== row.sequence || full.event.id !== row.id) {
     throw mismatchedVersion()
   }
@@ -37,15 +38,26 @@ export async function readFullMessage(source: ContextSource, row: Message, expec
 type HistoryRequest = Omit<UserContextParamsMap['context.history'], 'rich' | 'reactions' | 'presentation'>
 
 type Newer = NonNullable<History['newer']>
+const chatPageSize = 20
 
-export async function readHistory(request: HistoryRequest, rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null; newer?: Newer | null }> {
-  const original = { ...request, ...(rich && { rich }) }
+type Revision = Pick<History, 'checkpoint' | 'changed'>
+
+export async function readHistory(request: HistoryRequest, rich?: ContextHistoryFormat): Promise<Revision & { events: Message[]; next: number | null; newer?: Newer | null }> {
+  const { checkpoint, ...base } = request
+  const original = { ...base, ...(rich && { rich }) }
   const includeReactions = rich === 'structured' && request.recent && request.bodies
   async function fetchPage(): Promise<History> {
+    if (checkpoint) {
+      try {
+        return await api.userContext.call('context.history', { ...original, checkpoint,
+          ...(includeReactions && { reactions: true, presentation: 'identified' }) })
+      } catch (error) { if (!invalidRequest(error)) throw error }
+    }
     // Preserve the exact source and cursors. Only a protocol refusal may
     // remove one optional display capability from the same local read.
     if (includeReactions) for (const projection of [
-      { reactions: true, presentation: 'expanded' }, { reactions: true, presentation: true }, { reactions: true }
+      { reactions: true, presentation: 'identified' }, { reactions: true, presentation: 'expanded' },
+      { reactions: true, presentation: true }, { reactions: true }
     ] as const) {
       try { return await api.userContext.call('context.history', { ...original, ...projection }) }
       catch (error) { if (!invalidRequest(error)) throw error }
@@ -61,9 +73,10 @@ export async function readHistory(request: HistoryRequest, rich?: ContextHistory
   const people = new Map(page.people?.map(person => [person.senderId, person]))
   const groups = includeReactions && page.reactions ? new Map(page.reactions.map(row => [row.messageId, row.reactions])) : undefined
   const events: Message[] = page.events.map(event => {
-    if (!hasContextAuthor(event)) return { ...event, rich }
+    if (!hasContextAuthor(event)) return { ...event, rich, ...(event.deleted && !event.retained && {person:people.get(event.senderId)}) }
     const reactions = groups?.get(event.id)
-    return { ...event, rich, person: people.get(event.senderId), ...(reactions && { reactions }) }
+    return { ...event, rich, person: people.get(event.senderId), ...(reactions && { reactions }),
+      ...((event.mentions?.length || event.truncated) && people.size && {mentionPeople:people}) }
   })
   return { ...page, events }
 }
@@ -71,7 +84,12 @@ export async function readHistory(request: HistoryRequest, rich?: ContextHistory
 const directoryOptions = { rich: 'structured', includeCapabilities: true } as const
 type DirectoryFormat = ContextHistoryFormat | false | typeof directoryOptions
 type CursorOptions = { beforeAt?: number; legacy?: boolean; directoryFormat?: DirectoryFormat }
-type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null; newer?: Newer | null }
+type Page<T, Cursor> = CursorOptions & Revision & { items: T[]; next: Cursor | null; newer?: Newer | null }
+type Depth = { older: number; newer: number }
+type Load<T, Cursor> = (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat,
+  current?: () => boolean, newer?: Newer, checkpoint?: string | false) => Promise<Page<T, Cursor>>
+type Repair<T, Cursor> = (saved: Page<T, Cursor>, first: Page<T, Cursor>, depth: Depth,
+  load: Load<T, Cursor>) => Promise<Page<T, Cursor> | undefined>
 
 export { invalidRequest }
 
@@ -111,17 +129,19 @@ export async function readConversation(source: ContextSource) {
 // the first read. A continuation always uses the order and cursor of that page.
 export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number,
   rich?: ContextHistoryFormat, completeAnchor?: () => boolean, expectedVersion?: string, towards?: Newer,
-  supportsNewer?: boolean): Promise<Page<Message, number>> {
+  supportsNewer?: boolean, previous?: string | false): Promise<Page<Message, number>> {
   try {
     const located = anchor !== undefined && after === undefined
     const request: HistoryRequest = {
-      source, recent: true, limit: 20, ...(located && {anchor, ...(expectedVersion && { expectedVersion })}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
+      source, recent: true, limit: chatPageSize, ...(located && {anchor, ...(expectedVersion && { expectedVersion })}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
+      ...(!legacy && previous !== false && (previous || after === undefined && !towards) && {checkpoint:previous ?? true}),
       ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
     }
-    const {events,next,newer} = await readHistory(located && supportsNewer !== false ? {...request,newer:towards ?? true} : request, rich).catch(error => {
+    const {events,next,newer,checkpoint,changed} = await readHistory(located && supportsNewer !== false ? {...request,newer:towards ?? true} : request, rich).catch(error => {
       if (!located || towards || supportsNewer !== undefined || !invalidRequest(error)) throw error
       // A previous Host can still open this exact version and page backwards.
-      return readHistory(request,rich)
+      const {checkpoint:_, ...original} = request
+      return readHistory(original,rich)
     })
     if (towards && (newer === undefined || next !== null || events.some(row => row.at < towards.at ||
         row.at === towards.at && row.sequence <= towards.sequence))) throw mismatchedVersion()
@@ -132,22 +152,81 @@ export async function readMessages(source: ContextSource, after?: number, before
       if (row?.truncated) events[index] = await readFullMessage(source, row, expectedVersion)
     }
     const last = events.at(-1)
-    return { items: events, next, legacy, ...(newer !== undefined && {newer}), ...(!legacy && last && { beforeAt: last.at }) }
+    return { items: events, next, legacy, ...(newer !== undefined && {newer}), ...(!legacy && last && { beforeAt: last.at }),
+      ...(checkpoint && {checkpoint}), ...(changed !== undefined && {changed}) }
   } catch (error) {
     if (anchor !== undefined || legacy || after !== undefined || !invalidRequest(error)) throw error
     return readMessages(source, undefined, undefined, true)
   }
 }
 
+// The Host includes all ties in an affected interval. Only join a replacement
+// to an unchanged suffix at the exact same saved version. If the interval is
+// wider than one page, or an edge moved in flight, rebuild from fresh cursors.
+export const repairMessages: Repair<Message, number> = async (saved, first, depth, load) => {
+  const {items:old} = saved
+  const {changed,checkpoint} = first
+  if (!old.length || !first.items.length || !checkpoint || changed === undefined) return
+  const stable = { ...saved, checkpoint }
+  if (!changed) return stable
+  const {from,to} = changed
+  const head = old[0]!
+  if (from > head.at && saved.newer || to < old.at(-1)!.at && saved.next !== null) return stable
+
+  let merged: Message[]
+  let earlier = saved.next !== null
+  let later = depth.newer ? !!saved.newer : !!first.newer
+  if (from > head.at && depth.newer) {
+    const page = await load(undefined,undefined,false,undefined,undefined,{at:head.at,sequence:head.sequence},checkpoint)
+    if (page.changed !== null) throw mismatchedVersion()
+    later = !!page.newer
+    merged = page.items.concat(old)
+  } else {
+    const boundary = old.findIndex(row => row.at <= to)
+    const start = boundary < 0 ? old.length : boundary
+    const previous = old[start-1]
+    if (!previous && depth.newer) return
+    const page = previous ? await load(previous.sequence,previous.at,false,undefined,undefined,undefined,checkpoint) : first
+    if (previous && page.changed !== null) throw mismatchedVersion()
+    const suffix = old.findIndex(row => row.at < from)
+    if (suffix < 0) {
+      merged = old.slice(0,start).concat(page.items)
+      earlier = page.next !== null
+    } else {
+      const join = page.items.findIndex(row => row.at < from)
+      if (join < 0 || page.items[join]!.sequence !== old[suffix]!.sequence) return
+      merged = old.slice(0,start).concat(page.items.slice(0,join),old.slice(suffix))
+    }
+  }
+
+  // Keep the original two page budgets around the newly verified center.
+  // Its freshly expanded anchor and cursors take precedence over cached rows.
+  const center = merged.findIndex(row => row.sequence === first.items[0]!.sequence)
+  if (center < 0 || first.items.some((row,i) => row.sequence !== merged[center+i]?.sequence)) return
+  const start = Math.max(0,center - depth.newer * chatPageSize)
+  const end = center + first.items.length + (depth.older - 1) * chatPageSize
+  if (earlier && merged.length < end || later && center < depth.newer * chatPageSize) return
+  merged.splice(center,first.items.length,...first.items)
+  const items = merged.slice(start,end)
+  const newest = items[0]!
+  const oldest = items.at(-1)!
+  const newer = start || later ? {at:newest.at,sequence:newest.sequence} : null
+  return { items, checkpoint, next:earlier || end < merged.length ? oldest.sequence : null,
+    beforeAt:oldest.at, ...(saved.newer !== undefined && {newer}) }
+}
+
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
 export function useInboxPages<T, Cursor>(
-  load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat, current?: () => boolean, newer?: Newer) => Promise<Page<T, Cursor>>,
-  hidden = false, initial?: Page<T, Cursor>
+  load: Load<T, Cursor>,
+  hidden = false, initial?: Page<T, Cursor>, repair?: Repair<T, Cursor>
 ) {
-  type Request = CursorOptions & { after?: Cursor; newer?: Newer; opened?: { older: number; newer: number } }
+  type Request = CursorOptions & { after?: Cursor; newer?: Newer; opened?: Depth }
   const [request, setRequest] = useState<Request>({})
   const [page, show] = useState<Page<T, Cursor>>(initial ?? { items: [], next: null })
+  // Publishing rows and settling the same read can occupy separate commits.
+  // Snapshot the current page once. Publication must never restart the read.
+  const snapshot = useEffectEvent(() => page)
   const [depth, setDepth] = useState({ older: 1, newer: 0 })
   const [invalidated, invalidate] = useState(false)
   const [busy, wait] = useState(!initial)
@@ -172,12 +251,14 @@ export function useInboxPages<T, Cursor>(
   const suspended = hidden && readingFirst
   useEffect(() => {
     if (!busy || suspended) return
+    const saved = snapshot()
     // A fresh first page covers all notifications received before it starts.
     if (request.after === undefined && !request.newer) invalidate(false)
     let current = true
     let opened = 0
     async function read() {
-      let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat, () => current, request.newer)
+      let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat, () => current, request.newer,
+        request.opened && repair ? saved.checkpoint ?? false : undefined)
       if (!current) return
       if (request.newer) {
         setDepth(last => ({...last, newer:last.newer + 1}))
@@ -190,6 +271,13 @@ export function useInboxPages<T, Cursor>(
         return
       }
       opened = 1
+      const checkpoint = result.checkpoint
+      if (repair && request.opened && checkpoint && saved.checkpoint && result.changed !== undefined &&
+          request.opened.older + request.opened.newer > 1) {
+        const updated = await repair(saved,result,request.opened,load)
+        if (!current) return
+        if (updated) { show(updated); return }
+      }
       let newer = result.newer
       const items = [...result.items]
       while (current && opened < (request.opened?.older ?? 1) && result.next !== null) {
@@ -207,7 +295,7 @@ export function useInboxPages<T, Cursor>(
       }
       if (!current) return
       setDepth({older:opened,newer:later.length})
-      show({...result, ...(newer !== undefined && {newer}), items:later.length ? [...later.reverse(),items].flat(1) as T[] : items})
+      show({...result, ...(checkpoint && {checkpoint}), ...(newer !== undefined && {newer}), items:later.length ? [...later.reverse(),items].flat(1) as T[] : items})
     }
     void read().catch(cause => {
       if (!current) return
@@ -215,7 +303,7 @@ export function useInboxPages<T, Cursor>(
         invalid: !opened && request.after === undefined && rejectedRead(cause) })
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
-  }, [request, load, busy, suspended])
+  }, [request, load, busy, suspended, repair])
   const refresh = useCallback(() => start({}), [start])
   const recheck = useCallback(() => invalidate(true), [])
   const background = busy && !!request.opened

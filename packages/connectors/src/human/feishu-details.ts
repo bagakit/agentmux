@@ -59,6 +59,10 @@ function richEntry(child: ContextSignal, clipped: boolean) {
   // The supplemental GET grants no resource handles. Keep each slot in
   // place so column, disclosure and action indices still match the card.
   const visible = parts.map(part => {
+    if (part.kind === 'text' && part.style?.mentionId) {
+      const {mentionId:_, ...style} = part.style
+      return {...part,style}
+    }
     if (!('resourceId' in part)) return part
     const type = {image:'Image',file:'File',video:'Video',audio:'Audio'}[part.kind]
     const text = type + ' not saved' + (part.name && part.name !== part.resourceId ? ' · ' + part.name : '')

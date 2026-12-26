@@ -3,7 +3,7 @@ import { withoutLabels } from '../human/signals.js'
 import { MessageDownloads } from '../human/message-downloads.js'
 import { LinkGrants } from '../human/link-grants.js'
 import { messageResource } from '../human/message-resource.js'
-import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type ContextMessagePart,
+import { CONTEXT_PRESENTATION_PAGE_BYTES, contextCachedProfileIds, parseContextMessagePresentation, type ContextMessagePart,
   type ContextSource, type ContextMessagePresentation, AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
@@ -26,14 +26,15 @@ type Options = {
   authorize(target: MotePreferencesTarget, caller: UserContextCaller): Promise<string>
 }
 
-// Keep the original compact wire format until the reader explicitly
-// accepts child layouts. Never mutate the archive or connector output.
-function readerParts(parts: ContextMessagePart[] | undefined, expanded: boolean) {
-  if (expanded || !parts?.some(part => 'style' in part && part.style?.glyph)) return parts
+// Expanded readers understand emoji and child layouts, but only identified
+// readers accept a profile binding. Never mutate the archive or connector.
+function readerParts(parts: ContextMessagePart[] | undefined, presentation: UserContextParamsMap['context.item']['presentation']) {
+  if (presentation === 'identified' || !parts?.some(part => 'style' in part &&
+      (part.style?.mentionId || part.style?.glyph && presentation !== 'expanded'))) return parts
   return parts.map(part => {
-    if (!('style' in part) || !part.style?.glyph) return part
-    const { glyph: _, ...style } = part.style
-    return { ...part, style }
+    if (!('style' in part) || !part.style) return part
+    const { glyph, mentionId: _, ...style } = part.style
+    return { ...part, style: glyph && presentation === 'expanded' ? { ...style, glyph } : style }
   })
 }
 
@@ -265,16 +266,17 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.history']
         const page = this.store.history(request)
         if (!request.bodies) return page
-        const expanded = request.presentation === 'expanded'
+        const expanded = request.presentation === 'expanded' || request.presentation === 'identified'
         const describe = request.presentation ? this.presentations(page.source, page.events.filter(row => !row.truncated), expanded) : undefined
         const events = page.events.map(event => {
           if (event.truncated) return withoutLabels(event)
           const projected = this.adapters.messageParts(page.source.adapterId, event, request.rich)
           const presentation = describe?.(event, projected)
-          const parts = readerParts(projected, expanded)
+          const parts = readerParts(projected, request.presentation)
           return { ...withoutLabels(event), ...(parts && { parts }), ...(presentation && { presentation }) }
         })
-        const people = request.rich ? this.store.people.read(page.source, page.events, request.rich) : undefined
+        const people = request.rich ? this.store.people.read(page.source, page.events, request.rich,
+          request.presentation === 'identified' ? contextCachedProfileIds(events) : undefined) : undefined
         return { ...page, events, ...(people?.length && { people }) }
       }
       case 'context.versions':
@@ -282,11 +284,11 @@ export class ContextMux implements UserContextPort {
       case 'context.item': {
         const request = input as UserContextParamsMap['context.item']
         const item = this.store.item(request)
-        const expanded = request.presentation === 'expanded'
+        const expanded = request.presentation === 'expanded' || request.presentation === 'identified'
         const projected = this.adapters.messageParts(item.source.adapterId, item.event, request.rich)
         const presentation = request.presentation &&
           this.presentations(item.source, [{ ...item.event, sequence: item.sequence }], expanded)(item.event, projected)
-        const parts = readerParts(projected, expanded)
+        const parts = readerParts(projected, request.presentation)
         return { ...item, event: withoutLabels(item.event), ...(parts && { parts }), ...(presentation && { presentation }) }
       }
       case 'context.resource': {

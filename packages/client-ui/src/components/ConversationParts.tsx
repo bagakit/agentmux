@@ -7,9 +7,9 @@ import { readingQuery } from '../lib/reading-find.js'
 import { ConversationFormattedText } from './AgentMarkdown.js'
 import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
-import { ConversationWords, highlightWords, styledWords, withMessageRole } from './ConversationWords.js'
+import { ConversationWords, highlightWords, styledWords, withMessageRole, type RenderMention } from './ConversationWords.js'
 
-export { conversationPreviewText, highlightConversationText } from './ConversationWords.js'
+export { conversationPreviewText, highlightConversationText, type RenderMention } from './ConversationWords.js'
 
 /** Keep only manual choices, never a message, resource, or search reveal.
  * The reader owns this memory and supplies an immutable original version. */
@@ -57,7 +57,7 @@ export function createConversationReader(httpLinkText?: (token: string) => strin
 }
 
 function ConversationSection({ section, matching, render, disclosureKey }: {
-  section: MessageSection; matching: boolean; disclosureKey: string; render(part: MessageSegment, index: number): ReactNode
+  section: MessageSection; matching: boolean; disclosureKey: string; render(part: MessageSegment, index: number, heading?: true): ReactNode
 }) {
   const [expanded, setExpanded] = useConversationDisclosure(disclosureKey + ':' + section.index, section.expanded)
   const open = matching || expanded
@@ -66,9 +66,9 @@ function ConversationSection({ section, matching, render, disclosureKey }: {
   }}>
     <summary>
       <SemanticIcon name="navigation.disclosure" size={14} aria-hidden="true" />
-      <div>{section.title.map(render)}</div>
+      <div>{section.title.map((part,index) => render(part,index,true))}</div>
     </summary>
-    {open && section.body.map(render)}
+    {open && section.body.map((part,index) => render(part,index))}
   </details>
 }
 
@@ -78,7 +78,8 @@ function matchCounts<Value>(items: Value[], matches: (value: Value) => boolean) 
   return counts
 }
 
-export function ConversationParts({ reading, term = '', openLink, renderResource, disclosureKey = 'body' }: {
+export function ConversationParts({ reading, term = '', openLink, renderResource, renderMention, disclosureKey = 'body' }: {
+  renderMention?: RenderMention | undefined
   reading: ConversationReading
   term?: string
   disclosureKey?: string
@@ -95,6 +96,9 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
     return (part: MessageSection) => links[part.firstLink] !== links[part.afterLink] || pieces?.[part.firstPiece] !== pieces?.[part.afterPiece]
   }, [reading, term, highlighted])
   function render(part: MessageSegment, index: number): ReactNode {
+    return renderPart(part,index)
+  }
+  function renderPart(part: MessageSegment, index: number, heading?: true): ReactNode {
     if (part.kind === 'actions') return <div key={index} className="conversation-actions">
       {part.items.map(({ part: item, appearance }, i) => {
         const active = item.kind === 'link' && conversationLinkTarget(item.href)
@@ -110,8 +114,9 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
       {part.columns.map(({ weight, body }, column) =>
         <div className="conversation-column" key={column} style={{ flexGrow: weight }}>{body.map(render)}</div>)}
     </div>
-    if (part.kind === 'section') return <ConversationSection key={index} section={part} disclosureKey={disclosureKey} matching={!!hits?.(part)} render={render} />
-    if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted} openLink={openLink} />
+    if (part.kind === 'section') return <ConversationSection key={index} section={part} disclosureKey={disclosureKey} matching={!!hits?.(part)} render={renderPart} />
+    if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted}
+      openLink={openLink} renderMention={heading === true ? undefined : renderMention} />
     if (part.kind === 'table' || part.kind === 'text') return <ConversationFormattedText key={index} part={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'link') {
       const label = part.text || part.href

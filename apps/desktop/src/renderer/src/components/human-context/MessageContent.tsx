@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo } from 'react'
 import type { ContextMessagePart, ContextMessagePresentation, ContextSource } from '@agentmux/core'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
-import { ConversationParts, createConversationReader, highlightConversationText } from '@agentmux/client-ui/components/ConversationParts'
+import { ConversationParts, createConversationReader, highlightConversationText, type RenderMention } from '@agentmux/client-ui/components/ConversationParts'
 import { api } from '../../lib/api'
 import { MessageResource } from './MessageAttachments'
 import type { Message } from './inboxPages'
@@ -70,12 +70,13 @@ export function useCardReading(parts: ContextMessagePart[] | undefined, card: Ca
     : undefined, [parts, card])
 }
 
-export function MessageContent({ source, sequence, text, parts, cardReading }: MessageRef & {
+export function MessageContent({ source, sequence, text, parts, cardReading, renderMention }: MessageRef & {
+  renderMention?: RenderMention | undefined
   text: string; parts: ContextMessagePart[] | undefined; cardReading?: ReturnType<typeof useCardReading>
 }) {
   const term = useContext(MatchTerm)
   const reading = useMemo(() => cardReading ?? readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts, cardReading])
-  return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={(part, label, index) =>
+  return <ConversationParts reading={reading} term={term} openLink={openLink} renderMention={renderMention} renderResource={(part, label, index) =>
     <MessageResource source={source} sequence={sequence} part={part} index={index}>{label}</MessageResource>
   } />
 }

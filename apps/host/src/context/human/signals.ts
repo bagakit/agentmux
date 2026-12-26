@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
+import { bindMentions, mentionBindingsSchema, unboundSignal, withMentionBindings } from './mention-bindings.js'
 import { noteArchivedVersion } from './message-versions-index.js'
 import type { Collection } from './sources.js'
 
@@ -58,6 +59,7 @@ export const signalSchema = `
   CREATE INDEX IF NOT EXISTS by_channel_topic ON signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
   CREATE TABLE IF NOT EXISTS personal_signal_hints (
     seq INTEGER PRIMARY KEY REFERENCES signals(seq) ON DELETE CASCADE, hints TEXT NOT NULL);
+  ${mentionBindingsSchema}
   CREATE TABLE IF NOT EXISTS signal_summary_limits (seq INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
@@ -177,7 +179,7 @@ function displayHints(base: ContextSignal, extra: Hints): Hints {
   return hints
 }
 
-export function personalDisplay(db: DatabaseSync, sequence: number, event: ContextSignal): ContextSignal {
+export function personalDisplay(db: DatabaseSync, sequence: number, event: ContextSignal, identified = false): ContextSignal {
   if (event.retained || event.deleted || event.kind === 'document') return event
   let reader = hintReaders.get(db)
   if (!reader) {
@@ -185,7 +187,8 @@ export function personalDisplay(db: DatabaseSync, sequence: number, event: Conte
     hintReaders.set(db,reader)
   }
   const saved = reader.get(sequence)
-  return withPersonalHints(event, saved && String(saved.hints))
+  const display = withPersonalHints(event, saved && String(saved.hints))
+  return identified ? withMentionBindings(db,sequence,display) : display
 }
 
 export function withPersonalHints(event: ContextSignal, encoded?: string): ContextSignal {
@@ -240,7 +243,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   let moveMedia: StatementSync | null | undefined
   for (const original of events) {
     let withheld = !allowsSummaryText(original)
-    const item = personalSignal(original)
+    const item = unboundSignal(personalSignal(original))
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
     let promoted: ContextSignal | undefined
@@ -268,8 +271,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
           const same = saved.id === item.id && saved.at === item.at && saved.senderId === item.senderId && saved.kind === item.kind
           if (!share && !restore) {
             if (!same) continue
-            if (personal && !prior.personal && !limited && saved.text === item.text &&
-                rememberDisplay(db,Number(prior.seq),saved,item)) completed++
+            const enriched = personal && !prior.personal && !limited && saved.text === item.text &&
+              rememberDisplay(db,Number(prior.seq),saved,item)
             // A personal reread must not add private details to an ordinary subscription.
             const combined = personal === !!prior.personal && !limited && !saved.retained && !event.retained
               ? completeDetails(saved,item,personal,resourceKeys) : undefined
@@ -278,15 +281,18 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
               update.run(JSON.stringify(combined),prior.seq!)
               if (!saved.threadId && combined.threadId && combined.kind !== 'document')
                 addedTopics?.push({ sequence: Number(prior.seq), threadId: combined.threadId, at: combined.at })
-              completed++
             }
+            const bound = personal && !limited && saved.text === item.text && original.mentionLabels?.some(label => label.senderId) &&
+              bindMentions(db,key,Number(prior.seq),personalDisplay(db,Number(prior.seq),combined ?? saved,true),original)
+            if (combined || enriched || bound) completed++
             if (withheld && allowsSummaryText(saved)) {
               if (combined && !allowsSummaryText(combined)) forget.run(prior.seq!)
               else withhold.run(prior.seq!)
             }
             continue
           }
-          if (share && same && saved.text === event.text) promoted = saved
+          if (share && same && saved.text === event.text)
+            promoted = saved.mentionLabels ? personalDisplay(db,Number(prior.seq),saved,true) : saved
           if (same && allowsSummaryText(event)) withheld ||= !allowsSummaryText(saved) || restricted(Number(prior.seq))
         }
       }
@@ -320,7 +326,11 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
       ? privateInsert ??= db.prepare('INSERT INTO personal_signals(seq,source,native,data) VALUES (?,?,?,?)')
       : insert
     writer.run(++next,key,event.id,JSON.stringify(event))
-    if (promoted) rememberDisplay(db,next,event,promoted)
+    if (promoted) {
+      rememberDisplay(db,next,event,unboundSignal(promoted))
+      if (promoted.mentionLabels?.some(label => label.senderId))
+        bindMentions(db,key,next,personalDisplay(db,next,event),promoted)
+    } else if (personal && !limited) bindMentions(db,key,next,event,original)
     if (withheld && !event.deleted && allowsSummaryText(event)) withhold.run(next)
   }
   return next - initial + completed
@@ -491,7 +501,7 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
     const {event,withheld} = decode(row)
     const sequence = Number(row.seq)
     if (personal?.recent && personal.bodies) {
-      const display = personalDisplay(db,sequence,event)
+      const display = personalDisplay(db,sequence,event,personal.presentation === 'identified')
       remaining -= Buffer.byteLength(display === event ? String(row.data) : JSON.stringify(display))
       // A short preview already contains the complete body. Keep its display
       // hints until the channel projects the text, then strip them at the port.

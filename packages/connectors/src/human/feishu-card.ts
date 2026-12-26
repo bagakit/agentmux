@@ -1,7 +1,7 @@
 import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, oversizedTable, resourceKey, styled,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
-import { projectMentionText } from './feishu-mentions.js'
+import { mentionStyle, projectMentionText } from './feishu-mentions.js'
 import { projectChart } from './feishu-chart.js'
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
@@ -289,7 +289,9 @@ export function projectFeishuCard(body: Node, target: FeishuProjection, includeT
         const name = out.labels.get(caption) || caption || (key && listName({id:key}, out)) || out.labels.get(key) ||
           (tag === 'at_all' ? 'all' : key)
         const at = tag.startsWith('at')
-        if (name) out.text(at && !name.startsWith('@') ? '@' + name : name, { ...style, role:structured && !at ? 'person' : 'mention' })
+        const display = at && !name.startsWith('@') ? '@' + name : name
+        if (name) out.text(display, tag === 'at' ? mentionStyle(out,key,display,style,caption)
+          : { ...style, role:structured && !at ? 'person' : 'mention' })
         return
       }
       case 'emotion': case 'emoji': return emoji(node, out, style, label(node))

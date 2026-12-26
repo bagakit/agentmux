@@ -86,9 +86,14 @@ export function projectFeishuMessage(row: Record<string, unknown>, at: number): 
   // body, IDs, resource references and page must still pass full validation.
   if (mentionLabels?.length) {
     const placeholders = mentionLabels.filter(label => label.key.startsWith('@_'))
-    for (const labels of [mentionLabels, ...(placeholders.length && placeholders.length < mentionLabels.length ? [placeholders] : [])]) {
-      const labeled = withResources({ ...event, mentionLabels:labels }, body)
-      try { return parseContextSignal(labeled) } catch { /* Retry without display hints only. */ }
+    const groups = [mentionLabels]
+    if (placeholders.length && placeholders.length < mentionLabels.length) groups.push(placeholders)
+    for (const group of groups) {
+      const labeled = withResources({ ...event, mentionLabels:group }, body)
+      try { return parseContextSignal(labeled) } catch { /* Retry without optional identity hints. */ }
+      if (!group.some(row => row.senderId)) continue
+      const names = group.map(({key,name}) => ({key,name}))
+      try { return parseContextSignal({...labeled,mentionLabels:names}) } catch { /* Retry with fewer labels. */ }
     }
   }
   return parseContextSignal(withResources(event, body))

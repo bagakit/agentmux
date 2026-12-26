@@ -90,14 +90,20 @@ export class PersonalPeople {
     this.queue = new ProfileQueue(stopped, (job,signal) => this.dispatch(job,signal))
   }
 
-  read(source: ContextSource, events: readonly Evidence[], rich?: ContextHistoryFormat): People {
+  read(source: ContextSource, events: readonly Evidence[], rich?: ContextHistoryFormat, cached?: ReadonlySet<string>): People {
     const people = authors(events)
-    if (!people.size) return []
+    if (!people.size && !cached?.size) return []
     // Old archives and quota-limited Hosts can still show the evidence already
     // on the page. Never open a connector or write to the database on a read.
     const account = accountKey(source)
-    const ids = [...people.keys()]
     try {
+      // Withdrawals and mentions may reuse an observed profile, never create
+      // one or change which authors are eligible for remote collection.
+      const allowed = new Set(people.keys())
+      if (cached?.size && this.sources.find(source)?.retention === 'full')
+        for (const id of cached) allowed.add(id)
+      if (!allowed.size) return []
+      const ids = [...allowed]
       const tables = new Set(this.db.prepare(`SELECT name FROM sqlite_master WHERE name IN
         ('personal_signatures','personal_people','personal_people_details')`).all().map(row => row.name))
       if (tables.has('personal_signatures')) {
@@ -109,7 +115,7 @@ export class PersonalPeople {
             const prior = people.get(senderId)
             const name = profileText(row.name)
             const sent = Number(row.sent)
-            if (prior && name && Number.isSafeInteger(sent) && sent >= 0 && (!prior.name || sent >= prior.observedAt))
+            if (allowed.has(senderId) && name && Number.isSafeInteger(sent) && sent >= 0 && (!prior?.name || sent >= prior.observedAt))
               people.set(senderId, { senderId, name, observedAt: sent })
           }
         } catch {}
@@ -121,14 +127,15 @@ export class PersonalPeople {
         const senderId = String(row.sender)
         const signature = people.get(senderId)
         const observed = Number(row.observed)
-        if (!signature || !Number.isSafeInteger(observed) || observed < 0) continue
+        if (!allowed.has(senderId) || !Number.isSafeInteger(observed) || observed < 0) continue
         const label = profileText(row.name)
-        const useSignature = signature.name && (!label || row.named === 0 || row.named !== 1 && signature.observedAt > observed)
+        const useSignature = signature && signature.name && (!label || row.named === 0 || row.named !== 1 && signature.observedAt > observed)
         const name = useSignature ? signature.name : label
         const observedAt = useSignature ? Math.max(observed, signature.observedAt) : observed
         const alternateName = profileText(row.alternate_name)
         const jobTitle = profileText(row.job_title)
         const avatarDataUrl = image(row.image) && row.image.length <= budget ? row.image : undefined
+        if (!signature && !name && !avatarDataUrl && !alternateName && !jobTitle) continue
         if (avatarDataUrl) budget -= avatarDataUrl.length
         people.set(senderId, { senderId, observedAt, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }),
           ...(alternateName && { alternateName }), ...(jobTitle && { jobTitle }) })

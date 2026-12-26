@@ -22,7 +22,7 @@ export type ContextSignal = {
   automationKey?: string
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
   /** Personal full-text display only. Native placeholders are never identities or automation evidence. */
-  mentionLabels?: { key: string; name: string }[]
+  mentionLabels?: { key: string; name: string; senderId?: string }[]
   /** Adapter discriminator for personal display of an otherwise untyped original. */
   nativeType?: string
 }
@@ -187,7 +187,9 @@ export function parseContextSignal(value: unknown): ContextSignal {
         labels.length > 256 || JSON.stringify(labels).length > 16384) invalid()
     const keys = new Set<string>()
     for (const item of labels) {
-      const { key, name } = rpcRecord(item, ['key','name'], protocol)
+      const label = rpcRecord(item, ['key','name','senderId'], protocol)
+      const { key, name } = label
+      if ('senderId' in label && !p.mentions.includes(id(label.senderId))) invalid()
       const token = id(key)
       if (token.length > 64 || keys.has(token) || id(name).length > 256) invalid()
       keys.add(token)

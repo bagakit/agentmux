@@ -78,7 +78,10 @@ export function withMessageRole(content: ReactNode, style?: ContextMessageStyle,
     aria-level={role === 'title' ? level ?? 4 : undefined}>{content}</Element>
 }
 
-export function ConversationWords({ prose, highlighted, openLink }: {
+export type RenderMention = (senderId: string, label: string, children: ReactNode) => ReactNode
+
+export function ConversationWords({ prose, highlighted, openLink, renderMention }: {
+  renderMention?: RenderMention | undefined
   prose: MessageProse; highlighted: ReadonlyMap<object, ReactNode> | undefined; openLink(url: string): Promise<void>
 }) {
   // Alignment belongs to the whole phrase even if its words have different
@@ -95,7 +98,9 @@ export function ConversationWords({ prose, highlighted, openLink }: {
         const { align: _, ...inline } = style
         style = inline
       }
-      return <Fragment key={position}>{prose.style ? words : withMessageRole(words, style)}</Fragment>
+      const mention = !link && style?.role === 'mention' && style.mentionId
+      const content = mention && renderMention ? renderMention(mention,piece.text,words) : words
+      return <Fragment key={position}>{prose.style ? content : withMessageRole(content, style)}</Fragment>
     })
     return link ? <ConversationLink key={index} href={link.href} label={link.text} open={openLink}>{content}</ConversationLink>
       : <Fragment key={index}>{content}</Fragment>

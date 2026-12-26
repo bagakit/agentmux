@@ -1,5 +1,6 @@
 import { setImmediate as yieldToHost } from 'node:timers/promises'
 import { indexVersions } from './human/message-versions-index.js'
+import { historyChanges } from './human/history-changes.js'
 import { messageVersions } from './human/message-versions.js'
 import { advanceScan, scanPosition, scanReceipt } from './mote/scan.js'
 import { ContextChanges } from './changes.js'
@@ -147,6 +148,10 @@ export class ContextStore {
         ${personalSchema}
         ${intakeSchema}
         ${signalSchema}
+        CREATE TRIGGER IF NOT EXISTS retire_mention_bindings AFTER UPDATE OF enabled,retention ON personal_sources
+          WHEN new.enabled=0 OR new.retention!='full' BEGIN
+            DELETE FROM personal_mention_bindings WHERE source=new.source;
+          END;
         CREATE TABLE IF NOT EXISTS actions (
           id TEXT PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id), body TEXT NOT NULL,
           status TEXT NOT NULL, message TEXT);
@@ -574,6 +579,8 @@ export class ContextStore {
     }, 'read')
   }
   history(request: UserContextParamsMap['context.history']) {
+    if (request.checkpoint && request.expectedVersion === undefined)
+      return this.transaction(() => this.historyWindow(request),'read')
     return this.readHit(request.source,request.anchor,request.expectedVersion,() => this.historyWindow(request))
   }
   private historyWindow(request: UserContextParamsMap['context.history']) {
@@ -584,7 +591,7 @@ export class ContextStore {
     if (recent) describeRecordedHooks(this.db, key, page.events)
     const reactions = request.reactions && recent && request.bodies && request.rich === 'structured'
       ? this.extras.readReactions(key, page.events) : undefined
-    return { source, ...page, ...(reactions?.length && { reactions }) }
+    return { source, ...page, ...(reactions?.length && { reactions }), ...historyChanges(this.db,key,request) }
   }
   async versions(request: UserContextParamsMap['context.versions'], project: Project, caller: UserContextCaller) {
     const { source, sequence } = request
@@ -607,10 +614,10 @@ export class ContextStore {
       await caller.assertCurrent()
     }
   }
-  item({ source, sequence, expectedVersion }: UserContextParamsMap['context.item']) {
+  item({ source, sequence, expectedVersion, presentation }: UserContextParamsMap['context.item']) {
     return this.readHit(source,sequence,expectedVersion,() => {
       this.sources.info(source)
-      return { source, sequence, event: this.currentSignal(source, sequence) }
+      return { source, sequence, event: this.currentSignal(source, sequence, presentation === 'identified') }
     })
   }
   // Policy and the exact message version must exist in the same snapshot.
@@ -624,11 +631,11 @@ export class ContextStore {
     }
     return this.db.isTransaction ? read() : this.transaction(read, 'read')
   }
-  private currentSignal(source: ContextSource, sequence: number) {
+  private currentSignal(source: ContextSource, sequence: number, identified = false) {
     const { table } = visibility(undefined,true)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
-    return personalSignal(personalDisplay(this.db, sequence, JSON.parse(String(row.data))))
+    return personalSignal(personalDisplay(this.db, sequence, JSON.parse(String(row.data)), identified))
   }
   nextScheduledTopic(source: ContextSource, generation: number, hints: Set<string>) {
     return this.transaction(db => {

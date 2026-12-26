@@ -2,7 +2,7 @@ import type { Nodes } from 'mdast'
 import { parseFragment } from 'parse5'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import { mentionRuns } from './feishu-mentions.js'
+import { mentionRuns, mentionStyle } from './feishu-mentions.js'
 import { line, styled, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 
 const parser = unified().use(remarkParse)
@@ -110,10 +110,10 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
   }
   function prose(text: string) {
     if (!placeholders) return emit(source ? text : cardEntities(text))
-    mentionRuns(text, out.labels, (part, matched) => {
-      if (!matched) emit(source ? part : cardEntities(part))
+    mentionRuns(text, out.labels, (part, key) => {
+      if (!key) emit(source ? part : cardEntities(part))
       else if (source) markdown += escape(part)
-      else out.text(part, { ...style, role:'mention' })
+      else out.text(part, mentionStyle(out,key,part,style))
     })
   }
   function extensions(text: string) {
@@ -137,7 +137,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
         const name = out.labels.get(line(label)) || line(label) || out.labels.get(id) || id
         const display = name.startsWith('@') ? name : '@' + name
         if (source) markdown += escape(display)
-        else out.text(display, { ...style, role:'mention' })
+        else out.text(display, mentionStyle(out,id,display,style,line(label)))
       } else if (node.tagName === 'a') {
         const href = attr('href')
         if (!href) { prose(raw); continue }

@@ -68,7 +68,11 @@ function readProse(parts: TextPart[], links: AuthoredLink[], pieces: ReadingPiec
     }
     tokens.push({ link, fragments })
   }
-  visitProseLinks(text, (href, start) => {
+  // A name can look like a URL. Keep the whole native mention together
+  // while preserving offsets for adjacent ordinary links and search.
+  const scan = parts.some(part => part.style?.mentionId)
+    ? parts.map(part => part.style?.mentionId ? ' '.repeat(part.text.length) : part.text).join('') : text
+  visitProseLinks(scan, (href, start) => {
     const link: AuthoredLink = { kind: 'link', text: href, href }
     links.push(link)
     take(start)
