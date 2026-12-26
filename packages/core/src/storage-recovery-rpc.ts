@@ -227,9 +227,11 @@ function generation(value: unknown): RecoveryGeneration {
       }) })() }) }
 }
 function status(value: unknown): RecoveryStatus {
-  const p = rpcRecord(value, ['state', 'lastGeneration', 'pending', 'issue'], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, ['state', 'lastGeneration', 'pending', 'issue', 'scope'], 'CONTROL_PROTOCOL_ERROR')
   if (!['idle', 'capturing', 'unavailable'].includes(p.state as string) || typeof p.pending !== 'boolean' || p.issue !== null && typeof p.issue !== 'string') return invalid()
-  return { state: p.state as RecoveryStatus['state'], lastGeneration: p.lastGeneration === null ? null : generation(p.lastGeneration), pending: p.pending, issue: p.issue as string | null }
+  if (p.scope !== undefined && (p.scope !== 'summary' || p.lastGeneration !== null ||
+      p.issue !== null && p.issue !== 'Review storage recovery as the local user.')) return invalid()
+  return { ...(p.scope === 'summary' ? { scope: 'summary' as const } : {}), state: p.state as RecoveryStatus['state'], lastGeneration: p.lastGeneration === null ? null : generation(p.lastGeneration), pending: p.pending, issue: p.issue as string | null }
 }
 function retentionPolicy(value: unknown): RecoveryRetentionPolicy {
   const policy = rpcRecord(value, ['ordinaryGenerations', 'defaultOrdinaryGenerations', 'configuration'], 'CONTROL_PROTOCOL_ERROR')

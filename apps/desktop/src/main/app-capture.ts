@@ -1,3 +1,4 @@
+import { showCaptureNotice } from './app-capture-notice.js'
 import { nativeImage, type BrowserWindow, type WebContentsView } from 'electron'
 import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, requiresAppPagePermission, parseAppScrollRequest, parseAppCaptureFrame, parseAppCaptureTarget,
   type AppScrollRequest, type AppScrollResult, type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
@@ -23,9 +24,12 @@ export class AppCaptureSource {
 
   private layers(window: BrowserWindow): Layer[] {
     const browsers = new Map(this.browsers.captureWorkbenchViews(window).map(entry => [entry.view, entry]))
+    // The Browser's own input barrier is a hit-test surface, not a page.
+    // It may have no composited frame. Keep it attached and exclude only its exact native identity.
+    const shields = new Set([...browsers.values()].flatMap(entry => entry.inputShield ? [entry.inputShield] : []))
     return window.contentView.children.flatMap(child => {
       const view = child as WebContentsView
-      if (!('webContents' in view) || view.webContents === window.webContents || view.webContents.isDestroyed() || !view.getVisible()) return []
+      if (shields.has(view) || !('webContents' in view) || view.webContents === window.webContents || view.webContents.isDestroyed() || !view.getVisible()) return []
       const bounds = view.getBounds()
       if (bounds.width <= 0 || bounds.height <= 0) return []
       const browser = browsers.get(view)
@@ -141,8 +145,11 @@ export class AppCaptureSource {
       ? { title: 'AgentMux · 截图', body: context.authorizedPage
         ? `Agent ${context.actor.id} 即将截取 ${context.authorizedPage.surface} 页面。` : '即将截取指定的应用画面。' }
       : { title: 'AgentMux · 录制', body: `即将录制指定的应用画面，最长 ${durationMs / 1000} 秒。` })
-    if (delivery.status !== 'shown') {
-      throw new AgentMuxError('System notification display was not confirmed. No pixels were read. Check notification access and request a new observation.', 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED')
+    context.signal?.throwIfAborted()
+    if (delivery.status !== 'shown' && (durationMs !== undefined ||
+        this.windows.windowForDocument(target) !== window ||
+        !await showCaptureNotice(window, context.actor.kind === 'agent', context.signal))) {
+      throw new AgentMuxError('Capture notice could not be shown. No pixels were read. Show the original window or check system notifications and retry.', 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED')
     }
     context.signal?.throwIfAborted()
     if (!equal(original, await this.presentation(window, target, context))) unavailable('The active page changed during the notification.')

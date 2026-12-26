@@ -664,7 +664,7 @@ export type AgentMuxControlBrowserTargetsRequest = RequestBase & { operation: 'b
 export type AgentMuxControlBrowserRunRequest = RequestBase & {
   operation: 'browser.run'
   browserId: string
-  code: string
+  code: string | import('./browser-screenshot.js').BrowserScreenshot
   /**
    * 这次操作的 identity，**由调用方给**。
    *
@@ -1429,6 +1429,7 @@ export * from './public-rpc-image.js'
 export { parsePngImage, pngImageDimensions } from './png-image.js'
 
 export * from './app-permission.js'
+export * from './browser-screenshot.js'
 export * from './app-capture.js'
 
 export * from './browser-proxy-library.js'

@@ -118,6 +118,7 @@ function effective(path: string, value: unknown): unknown {
   if (path === 'moteDirectoryView') return value ?? MOTE_DIRECTORY_VIEW_DEFAULT
   if (path === 'topicDirectoryInitialView') return value ?? TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT
   if (path === 'moteDirectoryAvatarSize') return value ?? MOTE_DIRECTORY_AVATAR_SIZE_DEFAULT
+  if (path === 'browser.agentScreenshots') return value ?? true
   if (path === 'copyPathsAsAbsolute' || path === 'browser.agentAutomation') return value ?? false
   if (path === 'appearance.customThemes') return value ?? {}
   if (path === 'appearance.themeId') return value ?? DEFAULT_THEME_ID

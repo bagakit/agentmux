@@ -48,10 +48,16 @@ export type BrowserAutomationGatePorts = {
 }
 
 /** One gate for every entry that starts page work: run, replay, task run, batch and outcome checks. */
-export function createBrowserAutomationGate(ports: BrowserAutomationGatePorts) {
+export function createBrowserAutomationGate(ports: BrowserAutomationGatePorts, action: 'capture' | 'script' = 'script') {
+  function allowed() {
+    const enabled = ports.automation()
+    if (!enabled && action === 'capture') throw new AgentMuxError(
+      'Browser screenshots are off. Review Screenshots in Settings › Browser › Pages & Resources.', 'BROWSER_AUTOMATION_DISABLED')
+    return enabled
+  }
   return async (browserId: string, rawCaller: { agentSessionId?: string } | undefined | null, expectedProfileId?: string): Promise<void> => {
     const caller = browserAutomationCaller(rawCaller)
-    if (!ports.automation() || caller.kind !== 'agent') return assertBrowserAutomation(caller, { automation: ports.automation(), profile: null })
+    if (!allowed() || caller.kind !== 'agent') return assertBrowserAutomation(caller, { automation: allowed(), profile: null })
     // Only an Agent asks for the Profile, so a person's run does no extra reads.
     let profile: BrowserAutomationFacts['profile'], observedProfileId: string | null | undefined
     try {
@@ -64,7 +70,7 @@ export function createBrowserAutomationGate(ports: BrowserAutomationGatePorts) {
       }
     } catch { profile = 'unknown' }
     if (expectedProfileId !== undefined && observedProfileId !== undefined && observedProfileId !== expectedProfileId) throw new AgentMuxError('The original task target Profile changed. No native page or action was admitted for a replacement Profile.', 'CONTROL_REQUEST_CONFLICT')
-    assertBrowserAutomation(caller, { automation: ports.automation(), profile })
+    assertBrowserAutomation(caller, { automation: allowed(), profile })
   }
 }
 export type BrowserAutomationGate = ReturnType<typeof createBrowserAutomationGate>

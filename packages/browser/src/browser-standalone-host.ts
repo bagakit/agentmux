@@ -8,6 +8,7 @@ import puppeteer, { type Browser, type Target, type CDPSession } from 'puppeteer
 import { z } from 'zod'
 import { durableWriteFile, BROWSER_PAGE_CAPABILITY_NAMES, projectBrowserTargetTitle, type AgentMuxBrowserTarget, type AgentMuxBrowserTargetsResult,
   type AgentMuxBrowserLifecycleIntent, type AgentMuxBrowserLifecycleReceipt, type AgentMuxControlRequest, type AgentMuxControlResult } from '@agentmux/core'
+import { browserRunProgram } from '@agentmux/core/control'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { BrowserOperationJournal, BrowserOperationFileStore, browserOperationAlreadyExistsError } from './browser-operation-journal.js'
 import { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
@@ -323,7 +324,11 @@ export class StandaloneBrowserHost {
       case 'browser.create': return await this.create(request.operationId, request.url)
       case 'browser.close': return await this.close(request.operationId, request.browserId, request.navigationId)
       case 'browser.targets': return { operation: request.operation, ...await this.targets(), ...(request.workspaceId ? { targets: [] } : {}) }
-      case 'browser.run': if (!this.browser && this.engine) await this.reobserveOriginalEngine(); return { operation: request.operation, ...await this.programs.runScript(request.browserId, request.code, undefined, request.operationId) }
+      case 'browser.run': {
+        const code = browserRunProgram(request.code)
+        if (!this.browser && this.engine) await this.reobserveOriginalEngine()
+        return { operation: request.operation, ...await this.programs.runScript(request.browserId, code, undefined, request.operationId) }
+      }
       case 'browser.stop': return { operation: request.operation, runOperation: await this.programs.stopOperationById(request.operationId) ?? await this.journal.get(request.operationId) }
       case 'browser.history': {
         const operations = await this.journal.list(request.browserId), warning = this.journal.getPersistenceWarning()

@@ -30,6 +30,7 @@ export const browserSettingsModule = {
     { id: 'new-page-space', title: 'New webpages in Space', keywords: 'website new page window tab region destination' },
     { id: 'new-page-focus', title: 'New webpages in Focus', keywords: 'website new page window tab region destination' },
     { id: 'new-page-survey', title: 'New webpages in Survey', keywords: 'website new page window tab region destination' },
+    { id: 'agent-screenshots', title: 'Allow page screenshots', onThisPage: true, keywords: 'browser capture PNG page images 浏览器截图 网页截图' },
     { id: 'agent-automation', title: 'Browser Use', onThisPage: true, description: 'Allow agents to interact with browser pages.', keywords: 'agent automation browser automation browser script page permission enable disable 浏览器使用 浏览器自动化 浏览器操作权限 网页操作权限' },
     { id: 'automatic-memory-release', title: 'Automatically release safe idle pages', keywords: 'browser resources memory release restore idle pages 内存回收 自动释放闲置页面' },
     { id: 'default-browser', title: 'Default browser', onThisPage: true, keywords: 'http https system settings 默认浏览器', kind: 'action' },

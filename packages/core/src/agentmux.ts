@@ -408,6 +408,13 @@ async function main(): Promise<number> {
       catch { throw new AgentMuxError('A spatial graph JSON object is required on stdin.', 'INVALID_CLI_ARGUMENT') }
     }
     if (method === 'browser.run' && invocation.params.code === undefined) invocation.params.code = await readStdin()
+    // Only a local endpoint may use the dedicated screenshot permission. Preserve the
+    // existing full-script flow and its authorization for an explicitly remote Browser.
+    if (method === 'browser.run' && (endpoint.transport !== 'unix' || invocation.sourceHost !== undefined) &&
+        typeof invocation.params.code === 'object') {
+      const { browserRunProgram } = await import('./browser-screenshot.js')
+      invocation.params.code = browserRunProgram(invocation.params.code as import('./browser-screenshot.js').BrowserScreenshot)
+    }
     if (method === 'file.write') invocation.params = parseFileWriteParams({ ...invocation.params, content: await readStdin() }) as unknown as Record<string, unknown>
     if (method === 'browser.task.run' && invocation.params.parameters === undefined) {
       const text = await readStdin(65_536)

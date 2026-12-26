@@ -70,6 +70,8 @@ export const goalsSettings = [
       let value: unknown
       try { value = JSON.parse(text) } catch { throw invalid('goals.loop', text) }
       if (!isGoalLoopDefaults(value)) throw invalid('goals.loop', text)
+      const current = config.goals?.loop ?? DEFAULT_GOAL_LOOP
+      if (current.intervalMs === value.intervalMs && current.instruction === value.instruction) return config
       return { ...config, goals: { ...config.goals, loop: value } }
     }
   },

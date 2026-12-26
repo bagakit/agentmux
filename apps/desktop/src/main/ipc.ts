@@ -180,7 +180,8 @@ import { projectAppearance } from './project-appearance.js'
 import { readBrowserOperationResult, type BrowserResultReadOptions } from '@agentmux/browser/model'
 import { executeBrowserTaskControl } from './browser-task-control.js'
 import { automationRuntimeFence, callAutomationWorkspace } from './automation-workspace-ipc.js'
-import { createBrowserAutomationGate } from './browser-automation-gate.js'
+import { browserScreenshotAccess } from './browser-screenshot.js'
+import { createBrowserAutomationGate, type BrowserAutomationGatePorts } from './browser-automation-gate.js'
 import { mintAgentSessionId, runProcess } from '@agentmux/core'
 import { readCliCatalog, readCliHelp } from './cli-reference.js'
 import { registerNativeDesktopIpc } from './native-desktop-ipc.js'
@@ -790,7 +791,7 @@ export async function registerIpc(args: {
     return browsers.recoveryPreviewScope(id) ?? savedRecoveryPreviewScope(savedState?.graph ?? null, id)
   }
   // One automation gate: decided by who asks (an Agent caller or a person), not by which handler runs.
-  const browserAutomation = createBrowserAutomationGate({
+  const browserAccess: BrowserAutomationGatePorts = {
     automation: () => config.browser.agentAutomation === true,
     profileOf: async id => {
       // An external tab and a private page have no saved Profile; a Capsule has its own container.
@@ -808,6 +809,13 @@ export async function registerIpc(args: {
       const profile = browserProfiles.listProfiles().find(candidate => candidate.id === profileId)
       return profile === undefined ? undefined : profile.agentAccess !== false
     }
+  }
+  const browserAutomation = createBrowserAutomationGate(browserAccess)
+  const screenshots = browserScreenshotAccess(createBrowserAutomationGate({ ...browserAccess,
+    automation: () => config.browser.agentScreenshots ?? config.browser.agentAutomation !== false
+  }, 'capture'))
+  const releaseScreenshotAccess = configOwner.subscribe((saved, previous) => {
+    if (saved.browser.agentScreenshots !== previous.browser.agentScreenshots) screenshots.invalidate()
   })
   const openProfileBookmark = createBrowserProfileBookmarkOpener({ browsers,
     scope: id => resolveRecoveryPreviewScope(id), prepare: id => ensureBrowser(id), authorize: browserAutomation })
@@ -1054,9 +1062,8 @@ export async function registerIpc(args: {
     if (request.operation === 'settings.browser.default.inspect' || request.operation === 'settings.browser.default.open-settings') return executeBrowserDefaultControl(request)
     if (request.operation === 'diagnostics.crash-log.get' || request.operation === 'diagnostics.crash-log.reveal') return await executeCrashLogControl(request)
     if (request.operation === 'settings.get' || request.operation === 'settings.set') {
-      if (request.operation === 'settings.set' && request.value === 'true')
-        await confirmPageDefault(args.workbenchWindows, request.key, signal)
-      return executeSettingsControl(request, configOwner, notesStorageOwner)
+      return executeSettingsControl(request, configOwner, notesStorageOwner,
+        key => confirmPageDefault(args.workbenchWindows, key, signal))
     }
     if (request.operation === 'settings.workspaces.migrate') return { operation: request.operation, ...await migrateProjects(request.input) }
     if (request.operation === 'settings.workspaces.add') return await executeSettingsWorkspaceAddControl(request, configOwner, id => args.runtime.executionHost(id))
@@ -2943,7 +2950,7 @@ export async function registerIpc(args: {
   handleWithEvent('browser:runScript', async (
     event,
     id: string,
-    code: string,
+    program: string | import('@agentmux/core/control').BrowserScreenshot,
     operator?: import('@agentmux/browser/model').BrowserOperator,
     operationId?: string,
     caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>
@@ -2951,7 +2958,9 @@ export async function registerIpc(args: {
     return browserRunResult(async () => {
       // The refusal carries its code (BROWSER_AUTOMATION_DISABLED, or a Profile's Agent switch): control-host
       // reads error.code, and CONTROL_FAILED would read as "retry", which never helps here.
-      await browserAutomation(id, caller)
+      const capture = typeof program === 'string' ? undefined : await screenshots.prepare(id, program, caller)
+      if (!capture) await browserAutomation(id, caller)
+      const code = typeof program === 'string' ? program : capture!.code
       // 第四个位置是 `replayOf`，这条路上永远没有（回放走 `browser:runReplay`）。这个 undefined 洞
       // 必须显式留着：少写一个位置就是把 operationId 喂进 replayOf，于是这次操作被记成"某个操作的
       // 回放"，而调用方拿着的 id 谁也不认识——两边各自看起来都正常。
@@ -2960,10 +2969,13 @@ export async function registerIpc(args: {
       if (operationId !== undefined && await browsers.getOperation(operationId)) throw browserOperationAlreadyExistsError()
       if (externalBrowsers.has(id)) {
         workspace(config, externalBridge.require(id).workspaceId)
-        return await externalBrowsers.runScript(id, code, operator, operationId)
+        await capture?.check()
+        const result = await externalBrowsers.runScript(id, code, operator, operationId)
+        return capture ? capture.deliver(result) : result
       }
       await ensureBrowser(id)
-      return await browsers.runScript(id, code, operator, undefined, operationId, undefined, false, undefined, caller)
+      const result = await browsers.runScript(id, code, operator, undefined, operationId, undefined, false, undefined, caller, capture?.check)
+      return capture ? capture.deliver(result) : result
     })
   })
   handleWithEvent('browser:setOperatorAvatar', async (event, input: Parameters<import('../shared/contracts.js').AgentMuxDesktopApi['browser']['setOperatorAvatar']>[0]) => {
@@ -3380,6 +3392,7 @@ export async function registerIpc(args: {
       { owner: 'external-browsers', dispose: () => externalBrowsers.dispose() },
       { owner: 'workbench-native-window-port', dispose: releaseNativeWindowOwner },
       { owner: 'browsers', dispose: async () => { try { browsers.dispose() } finally { await browsers.flushProfileActivity(true) } } },
+      { owner: 'browser-screenshot-access', dispose: releaseScreenshotAccess },
       { owner: 'browser-feedback-preferences', dispose: disposeBrowserFeedbackPreferences },
       { owner: 'browser-agent-retirement', dispose: releaseRetiredBrowserAgents },
       { owner: 'capsule-appearance', dispose: () => { disposeCapsuleAppearance(); nativeTheme.removeListener('updated', updateCapsuleThemes); browsers.capsuleDocumentReady = undefined } },

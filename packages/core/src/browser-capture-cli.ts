@@ -5,14 +5,11 @@ import { mintObjectId } from './object-id.js'
 import { pngImageDimensions } from './png-image.js'
 import { writeNewCliFile } from './cli-atomic-file.js'
 
-/** A CLI projection of browser.run, not a second screenshot business service. */
-export function browserCaptureProgram(options: { within?: string; clip?: unknown; pixelRatio?: number }): string {
-  return `return await captureScreenshot(${JSON.stringify(options)})`
-}
+import { parseBrowserScreenshot, type BrowserScreenshot } from './browser-screenshot.js'
 
 type CaptureTarget = { browserId: string; operationId: string }
 type CaptureReport = { runOperation: { browserId: string; id: string }; outcome: { kind: string }; result?: unknown }
-type ReadResult = (params: CaptureTarget & { code: string }) => Promise<CaptureReport>
+type ReadResult = (params: CaptureTarget & { code: string | BrowserScreenshot }) => Promise<CaptureReport>
 
 function captureOf(report: unknown, kind = 'screenshot', readOperationId?: string): Record<string, unknown> {
   const r = report as { outcome?: { kind?: string }; result?: unknown }
@@ -48,8 +45,9 @@ export async function resolveBrowserCaptureReport(report: CaptureReport, target:
 
 /** Each read has its own receipt, but every chunk must reference the original operation. */
 async function readRetainedResult(report: CaptureReport, target: CaptureTarget, read: ReadResult, kind: string) {
-  const reference = captureOf(report, kind)
-  if (reference.kind !== 'browser-result-artifact') return report
+  const original = captureOf(report, kind)
+  if (original.kind !== 'browser-result-artifact') return report
+  const { captureProof, ...reference } = original
   const total = reference.byteLength
   if (reference.browserId !== target.browserId || reference.operationId !== target.operationId ||
       reference.format !== 'json' || typeof total !== 'number' || !Number.isSafeInteger(total) ||
@@ -59,7 +57,9 @@ async function readRetainedResult(report: CaptureReport, target: CaptureTarget, 
   const chunks: Buffer[] = []
   for (let offset = 0; offset < total;) {
     const request = { browserId: target.browserId, operationId: mintObjectId(),
-      code: `return await readResult(${JSON.stringify(reference)},{offset:${offset},maxBytes:${reference.maxReadBytes}})` }
+      code: kind === 'screenshot' && captureProof !== undefined
+        ? parseBrowserScreenshot({ kind: 'capture-read', reference, offset, proof: captureProof })
+        : `return await readResult(${JSON.stringify(reference)},{offset:${offset},maxBytes:${reference.maxReadBytes}})` }
     let continued: CaptureReport
     try {
       continued = await read(request)

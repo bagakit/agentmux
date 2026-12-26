@@ -66,6 +66,9 @@ export const browserSettings = [
       const { exitCheckUrl: _old, ...browser } = config.browser
       return { ...config, browser: value ? { ...browser, exitCheckUrl: value } : browser }
     }, validBrowserProfileExitCheckUrl),
+  booleanSetting('browser.agentScreenshots', true,
+    config => config.browser.agentScreenshots ?? config.browser.agentAutomation !== false,
+    (config, agentScreenshots) => ({ ...config, browser: { ...config.browser, agentScreenshots } })),
   booleanSetting('browser.agentAutomation', DEFAULT_CONFIG.browser.agentAutomation === true,
     (config) => config.browser.agentAutomation === true,
     (config, agentAutomation) => ({ ...config, browser: { ...config.browser, agentAutomation } })),

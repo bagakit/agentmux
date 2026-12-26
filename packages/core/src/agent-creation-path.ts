@@ -48,8 +48,7 @@ export function parseAgentCreationPathResult(value: unknown, query: AgentMuxCrea
   const end = p.end
   if (!isDeepStrictEqual(p.query, query) || !Array.isArray(p.path) || p.hops !== p.path.length || p.path.length > pageSize(query) ||
       end !== 'ancestor' && end !== 'root' && end !== 'more' && end !== 'scope' && end !== 'unknown') return invalid()
-  if (managedSessionId !== undefined && (managedSessionId !== query.agentSessionId || p.path.length > 1 ||
-      p.path.length === 1 && end !== 'scope' && end !== 'ancestor')) return invalid()
+  if (managedSessionId !== undefined && (managedSessionId !== query.agentSessionId || end === 'more')) return invalid()
   const path = p.path.map(item => {
     const row = rpcRecord(item, ['childSessionId', 'parent'], 'CONTROL_PROTOCOL_ERROR')
     return { childSessionId: rpcString(row.childSessionId, 'Child Session'), parent: parseAgentCreationParent(row.parent) }
@@ -97,11 +96,11 @@ export async function readAgentCreationPath(query: AgentMuxCreationPathQuery, se
     if (one.status(key) === 'unknown') break
     const direct = one.direct.get(key)
     if (!direct) { end = 'root'; break }
-    if (sources.length > pageSize(query)) { end = 'more'; break }
+    if (sources.length > pageSize(query)) { end = selfOnly ? 'scope' : 'more'; break }
     const parent = one.subject(direct.parent)!
-    if (selfOnly || parent.runtimeId !== expectedRuntimeId) {
+    if (parent.runtimeId !== expectedRuntimeId) {
       last = direct.parent
-      end = parent.runtimeId === expectedRuntimeId && parent.agentSessionId === query.ancestorSessionId ? 'ancestor' : 'scope'
+      end = 'scope'
       break
     }
     id = parent.agentSessionId

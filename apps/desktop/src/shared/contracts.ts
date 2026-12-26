@@ -437,6 +437,7 @@ export type BrowserConfig = {
    * 这是一个总开关，不是权限分级：开了就是全套页面能力可用。
    */
   agentAutomation?: boolean
+  agentScreenshots?: boolean
   /**
    * 用户对「把某个 scheme 的应用链接交给系统」记住的答案，按 scheme 名存（不带冒号，如 `alphaapp`）。
    *
@@ -2663,7 +2664,7 @@ export type AgentMuxDesktopApi = {
      * 这是 Main 侧唯一对外暴露的驱动入口——页面能力（snapshot/click/...）是注入给那段程序的内部函数库，
      * 不在这个契约上，所以改它们不动这里。
      */
-    runScript(id: string, code: string, operator?: BrowserOperator, operationId?: string, caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>): Promise<BrowserScriptRunReport>
+    runScript(id: string, code: string | import('@agentmux/core/control').BrowserScreenshot, operator?: BrowserOperator, operationId?: string, caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>): Promise<BrowserScriptRunReport>
     /** Private cosmetic update for an already accepted operation; never an execution or identity grant. */
     setOperatorAvatar(input: { browserId: string; operationId: string; operatorId: string; png: string }): Promise<boolean>
     checkOutcomeFields(id: string, input: BrowserOutcomeFieldRunInput): Promise<BrowserOutcomeEvaluation>

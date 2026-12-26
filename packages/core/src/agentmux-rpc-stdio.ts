@@ -45,6 +45,7 @@ export function createAgentMuxRpcFrameStream(consume: (value: unknown, raw: Buff
 
 function localPageOperation({ method, params }: ReturnType<typeof parseRpcRequest>): boolean {
   if (isAppPermissionMethod(method) || method === 'app.scroll' || isPageDefaultWrite(method, (params as { key?: unknown })?.key)) return true
+  if (method === 'browser.run' && typeof (params as {code?: unknown})?.code === 'object') return true
   const target = (params as { target?: { surface?: unknown } } | undefined)?.target
   if (method === 'app.focus' || method === 'space.focus') return requiresAppPagePermission(appFocusPage(target))
   const surface = target?.surface

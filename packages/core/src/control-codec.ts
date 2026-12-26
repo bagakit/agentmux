@@ -1,3 +1,4 @@
+import { parseBrowserScreenshot } from './browser-screenshot.js'
 import { parseProjectMigrationInput, parseProjectMigrationResult } from './project-migration.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { parseFocusParams, parseFocusResult, parseFocusSource } from './focus-control.js'
@@ -939,12 +940,12 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     const owner = optionalCaller(source.caller)
     // 走 text 而不是 id：程序是多行的，`id` 会因为换行直接拒掉。上限同样是 MAX_MESSAGE_BYTES——
     // 一段 256KB 的调试程序已经远超任何合理规模，再大应该写成文件。
-    const code = text(source.code, 'Browser script')
+    const code = typeof source.code === 'string' ? text(source.code, 'Browser script') : parseBrowserScreenshot(source.code)
     // **空程序在协议层就拒，不在 CLI 里。** 放它过去的话，回执是一份「跑完了、什么都没发生」的成功，
     // 与真的跑完一段什么都不做的程序在回执上完全无法区分（AGENTS.md《健康能力与未知状态》）。
     // 规则住在这一层，CLI、编辑器、将来任何直连客户端就都经同一条；写在 CLI 里的话，只有走 CLI
     // 那一条路被拦住，别的客户端照旧拿到那次不确定的成功。空白不算内容，所以判的是 trim 之后。
-    if (code.trim() === '') {
+    if (typeof code === 'string' && code.trim() === '') {
       // 文案要对**两种调用方**都可执行，因为这一层两种都服务：走 CLI 的人忘了接管道，直连协议的
       // 客户端把 `code` 设成了空串。给一种人看得懂的话，另一种人就只能猜——所以一句话点两条路。
       throw new AgentMuxError(

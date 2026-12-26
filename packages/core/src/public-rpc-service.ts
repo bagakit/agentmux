@@ -296,6 +296,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     remoteTransportObservation?: import('./hosted-client-contract.js').AgentMuxHostedClient['remoteTransportObservation']
     agentSessionResourceSnapshot?: AgentMuxClient['agentSessionResourceSnapshot']
     runningSavedAgentResourceSnapshot?: AgentMuxClient['runningSavedAgentResourceSnapshot']
+    readAgentIdentityForSession?: AgentMuxClient['readAgentIdentityForSession']
     readRecoveryActivity?: AgentMuxClient['readRecoveryActivity']
     forwardRpc?: import('./hosted-client-contract.js').AgentMuxHostedForwardRpc
     subscribeRpc?: import('./hosted-client-contract.js').AgentMuxHostedSubscribeRpc
@@ -1374,6 +1375,32 @@ export class AgentMuxRpcService {
       throw error
     }
   }
+  /** The original local Session may observe its own work. Never promote an Agent to the Unix user. */
+  private async localObserver(context: AgentMuxRpcCallContext) {
+    if (!context.caller || !isLocalUnixPrincipal(context)) throw new AgentMuxError(
+      'Use your original local Agent Session on this Host.', 'CONTROL_PERMISSION_DENIED')
+    const original = this.requireCaller(await this.authenticated(context, 'local'))
+    const assertCurrent = async () => {
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      await this.assertRuntimeFence(context)
+      const fresh = await this.authenticated(context, 'local')
+      if (!fresh || fresh.agentSessionId !== original.agentSessionId || fresh.session.run.runId !== original.session.run.runId)
+        throw new AgentMuxError('The original local Session changed. Check your identity and retry.', 'CONTROL_PERMISSION_DENIED')
+    }
+    return { ...original, assertCurrent }
+  }
+
+  private async recheckParticipant(context: AgentMuxRpcCallContext, subject: { agentSessionId: string; runtimeId: string }, runId: string) {
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    await this.assertRuntimeFence(context)
+    const current = await this.authenticated(context, true)
+    if (!current || current.agentSessionId !== subject.agentSessionId || current.session.run.runId !== runId ||
+        (await current.client.agentCreationAuthority()).runtimeId !== subject.runtimeId)
+      throw new AgentMuxError('The original participant changed. Check your Session and retry.', 'CONTROL_PERMISSION_DENIED')
+  }
+
   private async confirmPageOwner(scope: Pick<AppPageGrantRequest, 'agentSessionId' | 'runId'>, context: AgentMuxRpcCallContext) {
     context.signal?.throwIfAborted()
     await context.assertCurrent?.()
@@ -1806,6 +1833,26 @@ export class AgentMuxRpcService {
       await context.assertCurrent?.(); await this.assertRuntimeFence(context)
       signal?.throwIfAborted()
       return await this.ports.meshDiagnostics({ ...context, ...(signal ? { signal } : {}) }) as AgentMuxRpcResult<M>
+    }
+    if (context.caller && (method === 'storage.source.inspect' || method === 'storage.recovery.status')) {
+      const viewer = await this.localObserver(context)
+      parseStorageRecoveryParams(method, params)
+      await viewer.assertCurrent()
+      if (method === 'storage.source.inspect') {
+        const source = this.ports.storageRecoveryExports
+        const raw = source ? await source.inspect() : await this.ports.forwardControl?.('storage.source.inspect', {}, context)
+        if (!raw) throw new AgentMuxError('Reconnect to the original Desktop for its revision.', 'CONTROL_UNAVAILABLE')
+        await viewer.assertCurrent()
+        return parseStorageRecoveryResult('storage.source.inspect', raw, {}) as AgentMuxRpcResult<M>
+      }
+      const status = this.ports.storageRecovery?.status() ??
+        (await this.ports.callOriginalCore?.('local', 'storage.recovery.status', {}, context))?.status
+      if (!status) throw new AgentMuxError('The local recovery observer is unavailable.', 'CONTROL_UNAVAILABLE')
+      await viewer.assertCurrent()
+      return parseStorageRecoveryResult('storage.recovery.status', { status: {
+        scope: 'summary', state: status.state, pending: status.pending, lastGeneration: null,
+        issue: status.issue === null ? null : 'Review storage recovery as the local user.'
+      } }, {}) as AgentMuxRpcResult<M>
     }
     if (isStorageRecoveryMethod(method)) {
       if (context.transport !== 'unix' || context.principal?.kind !== 'user' || !context.principal.id || context.caller !== undefined || context.routeDelegation !== undefined)
@@ -2357,6 +2404,34 @@ export class AgentMuxRpcService {
       return parseMoteGroupResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
     if (isAutomationMethod(method)) {
+      if (method === 'automation.list' && context.caller) {
+        const query = parseAutomationParams('automation.list', params)
+        const scope = query.scope
+        if (scope.kind !== 'agent') throw new AgentMuxError('Use your own persistent Agent ID as the scope.', 'CONTROL_PERMISSION_DENIED')
+        const viewer = await this.localObserver(context)
+        if (!this.ports.automation && this.ports.callOriginalCore)
+          return await this.ports.callOriginalCore('local', method, params, context)
+        const authorize = async () => {
+          await viewer.assertCurrent()
+          const identity = await viewer.client.readAgentIdentityForSession?.(viewer.agentSessionId)
+          if (!identity || identity.agentId !== scope.id || identity.currentSessionId !== viewer.agentSessionId ||
+            identity.currentTarget?.hostId !== 'local' || identity.currentTarget.agentSessionId !== viewer.agentSessionId)
+            throw new AgentMuxError('Only the current Session may list this Agent’s arrangements.', 'CONTROL_PERMISSION_DENIED')
+        }
+        await authorize()
+        if (!this.ports.automation) throw new AgentMuxError('The local Automation inventory is unavailable.', 'CONTROL_UNAVAILABLE')
+        const result = await this.ports.automation.call('automation.list', query, { ...context, assertCurrent: authorize })
+        await authorize()
+        const page = parseAutomationResult('automation.list', result, query)
+        for (const row of page.rows) {
+          if (row.target.kind !== 'agent' || row.target.id !== scope.id || row.ref.hostId !== 'local' ||
+              row.targetHostId !== undefined && row.targetHostId !== 'local' ||
+              row.currentAgentSessionId !== undefined && row.currentAgentSessionId !== viewer.agentSessionId)
+            throw new AgentMuxError('The returned rule does not belong to the original local Agent.', 'CONTROL_PERMISSION_DENIED')
+          row.actions = []
+        }
+        return page as AgentMuxRpcResult<M>
+      }
       if (!isOriginalLocalUser(context))
         throw new AgentMuxError('Reading or managing Automation rules requires the original local user.', 'CONTROL_PERMISSION_DENIED')
       const input = parseAutomationParams(method, params)
@@ -2884,9 +2959,10 @@ export class AgentMuxRpcService {
       return parseAgentSessionTierResult(result, input) as AgentMuxRpcResult<M>
     }
     if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect' || method === 'agent.takeover.deliver.ls') {
+      const viewer = method === 'agent.takeover.deliver.ls' && context.caller ? await this.authenticated(context, true) : undefined
       const actor = delegatedHostRouteActor(context) ?? context.principal
-      if (context.caller !== undefined || !context.principal || !['user','device'].includes(context.principal.kind) ||
-          !actor || !['user','device'].includes(actor.kind))
+      if (!viewer && (context.caller !== undefined || !context.principal || !['user','device'].includes(context.principal.kind) ||
+          !actor || !['user','device'].includes(actor.kind)))
         throw new AgentMuxError('Takeover delivery requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
       const assertCurrent = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
       const endpoint = async (hostId: string) => {
@@ -2899,10 +2975,24 @@ export class AgentMuxRpcService {
       await assertCurrent()
       if (method === 'agent.takeover.deliver.ls') {
         const query = parseAgentTakeoverQuery(params)
+        if (viewer && (query.subject.agentSessionId !== viewer.agentSessionId ||
+            query.subject.runtimeId !== (await viewer.client.agentCreationAuthority()).runtimeId))
+          throw new AgentMuxError('Only the original participant can read its own handoffs.', 'CONTROL_PERMISSION_DENIED')
+        const deliverPage = async (raw: unknown) => {
+          const page = parseAgentTakeoverDeliveryPage(raw, query)
+          if (viewer) {
+            await this.recheckParticipant(context, query.subject, viewer.session.run.runId)
+            for (const record of page.records) {
+              delete record.source.automationOperationId
+              delete record.source.closeOperationId
+            }
+          }
+          return page as AgentMuxRpcResult<M>
+        }
         if (this.ports.callOriginalCore) {
           const page = await this.ports.callOriginalCore('local', 'agent.takeover.deliver.ls', query, context)
           await assertCurrent()
-          return parseAgentTakeoverDeliveryPage(page, query) as AgentMuxRpcResult<M>
+          return await deliverPage(page)
         }
         const local = await this.ports.hostedRuntime?.()
         if (!local) throw new AgentMuxError('The original Takeover ingress is unavailable.', 'CONTROL_UNAVAILABLE')
@@ -2912,7 +3002,7 @@ export class AgentMuxRpcService {
         const page = await listAgentTakeoverDeliveries(query, { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, { assertCurrent, journal, endpoint, inspect })
         await assertCurrent()
         if (context.runtimeFence) local.assertFence(context.runtimeFence)
-        return parseAgentTakeoverDeliveryPage(page, query) as AgentMuxRpcResult<M>
+        return await deliverPage(page)
       }
       const original = parseAgentTakeoverDelivery(params)
       if (this.ports.callOriginalCore && original.source.hostId === 'local' && original.recipient.hostId === 'local') {
@@ -3014,7 +3104,7 @@ export class AgentMuxRpcService {
       const caller = await this.authenticated(context, true)
       if (caller ? caller.agentSessionId !== query.agentSessionId || caller.hostId !== query.hostId
         : !context.principal || !['user', 'device'].includes(context.principal.kind)) {
-        throw new AgentMuxError('Read your own direct creation parent or use an authorized user or device for a path.', 'CONTROL_PERMISSION_DENIED')
+        throw new AgentMuxError('Trace your own creation path from your exact Host and Session.', 'CONTROL_PERMISSION_DENIED')
       }
       const check = this.inputCallContext(context).assertCurrent
       context.signal?.throwIfAborted()
@@ -3338,12 +3428,14 @@ export class AgentMuxRpcService {
     }
     if (method === 'agent.recovery.activity') {
       const input = parseRecoveryActivityQuery(params)
-      if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind)) {
+      const viewer = context.caller ? await this.localObserver(context) : undefined
+      if (viewer && input.hostId !== 'local' || !context.principal || !['user', 'device'].includes(context.principal.kind)) {
         throw new AgentMuxError('Recovery activity requires an authenticated user or device.', 'CONTROL_PERMISSION_DENIED')
       }
       if (!this.ports.coreClients && !this.local) {
         throw new AgentMuxError('The original recovery observer is unavailable. No Runtime was started.', 'CONTROL_UNAVAILABLE')
       }
+      await viewer?.assertCurrent()
       const targets = async () => (await this.clients(input.hostId, { signal: context.signal })).filter(entry => entry.hostId === input.hostId)
       const original = await targets()
       const client = original.length === 1 ? original[0]!.client : undefined
@@ -3360,7 +3452,11 @@ export class AgentMuxRpcService {
       if (current.length !== 1 || current[0]?.client !== client) {
         throw new AgentMuxError('The recovery observation Host changed. Refresh the exact Host.', 'HOST_CONFIGURATION_CHANGED')
       }
-      return { ...parseRecoveryActivitySnapshot(observed, 'local'), hostId: input.hostId } as AgentMuxRpcResult<M>
+      const snapshot = parseRecoveryActivitySnapshot(observed, 'local')
+      await viewer?.assertCurrent()
+      return { ...snapshot, hostId: input.hostId, ...(viewer ? {
+        events: snapshot.events.filter(event => event.agentSessionId === viewer.agentSessionId)
+      } : {}) } as AgentMuxRpcResult<M>
     }
     if (method === 'agent.provider.ls') {
       const query = parseProviderCatalogQuery(params)
@@ -4467,7 +4563,7 @@ export class AgentMuxRpcService {
         await context.assertCurrent?.()
       }
       if (isPageDefaultWrite(method, p.key) && !isOriginalLocalUser(context))
-        throw new AgentMuxError('Only the original local user can change Human Context page access in Access & Permissions.', 'CONTROL_PERMISSION_DENIED')
+        throw new AgentMuxError('Only the original local user can change Agent page access in Browser or Human Context settings.', 'CONTROL_PERMISSION_DENIED')
       if (method === 'settings.set' && p.key === SURVEY_SITE_NOTES_KEY &&
           (context.caller || context.routeDelegation || !context.principal?.id.trim() ||
             (context.principal.kind !== 'user' && context.principal.kind !== 'device'))) {
@@ -4494,6 +4590,9 @@ export class AgentMuxRpcService {
           context.routeDelegation || caller && caller.hostId !== 'local')) {
         throw new AgentMuxError('Migrate projects from the original local configuration owner.', 'CONTROL_PERMISSION_DENIED')
       }
+      if (method === 'browser.run' && typeof p.code !== 'string' && p.code !== undefined &&
+          (!isLocalUnixPrincipal(context) || caller && caller.hostId !== 'local'))
+        throw new AgentMuxError('Use the original local Browser for a screenshot.', 'CONTROL_PERMISSION_DENIED')
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
@@ -5610,11 +5709,11 @@ export class AgentMuxRpcService {
         if (this.ports.callOriginalCore) { result = await this.ports.callOriginalCore('local', method, params, context); break }
         const input = parseAgentTakeoverQuery(p)
         if (caller) {
-          if (input.direction !== 'incoming' || input.subject.agentSessionId !== caller.agentSessionId || input.subject.runtimeId !== (await caller.client.agentCreationAuthority()).runtimeId) {
-            throw new AgentMuxError('The authenticated Agent can only read original Takeovers addressed to its exact Session and Runtime.', 'CONTROL_PERMISSION_DENIED')
+          if (input.subject.agentSessionId !== caller.agentSessionId || input.subject.runtimeId !== (await caller.client.agentCreationAuthority()).runtimeId) {
+            throw new AgentMuxError('The authenticated Agent can only read Takeovers involving its exact Session and Runtime.', 'CONTROL_PERMISSION_DENIED')
           }
         } else if (!context.principal || !['user', 'device'].includes(context.principal.kind)) {
-          throw new AgentMuxError('Original Takeover relation reading requires its authenticated recipient, person or device.', 'CONTROL_PERMISSION_DENIED')
+          throw new AgentMuxError('Original Takeover relation reading requires its authenticated participant, person or device.', 'CONTROL_PERMISSION_DENIED')
         }
         const local = await this.ports.hostedRuntime?.()
         if (!local) throw new AgentMuxError('The original Takeover admission owner is unavailable.', 'CONTROL_UNAVAILABLE')
@@ -5661,7 +5760,8 @@ export class AgentMuxRpcService {
         }
         const page: AgentTakeoverPage = { owner: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, direction: input.direction, subject: input.subject, records,
           nextCursor: selected.hasMore && records.length ? Buffer.from(JSON.stringify({ scope, after: records.at(-1)!.requestId })).toString('base64url') : null,
-          coverage: { scope: 'selected-owner', history: 'recorded-takeovers', ...(caller ? { audience: 'recipient' } : {}) } }
+          coverage: { scope: 'selected-owner', history: 'recorded-takeovers', ...(caller ? { audience: input.direction === 'incoming' ? 'recipient' : 'source' } : {}) } }
+        if (caller) await this.recheckParticipant(context, input.subject, caller.session.run.runId)
         result = parseAgentTakeoverPage(page, input); break
       }
       case 'agent.spawn.ls': {

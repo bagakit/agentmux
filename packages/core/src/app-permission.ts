@@ -7,7 +7,7 @@ export type AppPageAction = typeof APP_PAGE_ACTIONS[number]
 export type HumanContextPageDefaults = Partial<Record<AppPageAction, boolean>>
 export const HUMAN_CONTEXT_PAGE_KEY = 'humanContext.agentPage'
 export function isPageDefaultWrite(method: string, key: unknown) {
-  return method === 'settings.set' && typeof key === 'string' && key.startsWith(HUMAN_CONTEXT_PAGE_KEY + '.')
+  return method === 'settings.set' && typeof key === 'string' && (key.startsWith(HUMAN_CONTEXT_PAGE_KEY + '.') || key === 'browser.agentAutomation' || key === 'browser.agentScreenshots')
 }
 export type AppPageGrantRequest = {
   operationId: string; agentSessionId: string; runId: string

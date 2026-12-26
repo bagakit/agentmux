@@ -38,11 +38,17 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
 
   return {
     async call<M extends AutomationMethod>(method: M, params: AutomationParamsMap[M], context: AgentMuxRpcCallContext) {
-      // The public Core boundary fences the original local user and supplies
-      // assertCurrent for authority changes while a batch is in flight.
-      if (context.caller || context.routeDelegation || context.principal?.kind !== 'user')
+      // Core authenticates the Session. Recheck its persistent binding here before reading the catalog.
+      const caller = context.caller
+      if (context.routeDelegation || context.principal?.kind !== 'user')
         throw new AgentMuxError('The original local user is required.', 'CONTROL_PERMISSION_DENIED')
-      const actor = context.principal.id
+      if (caller) {
+        const scope = method === 'automation.list' && 'scope' in params ? params.scope : undefined
+        if (context.transport !== 'unix' || !context.assertCurrent || scope?.kind !== 'agent' ||
+            (await readAgentIdentity?.(scope.id))?.currentSessionId !== caller.agentSessionId)
+          throw new AgentMuxError('Only your own current local Agent may read its rules.', 'CONTROL_PERMISSION_DENIED')
+      }
+      const actor = caller ? JSON.stringify(['agent',caller.agentSessionId]) : context.principal.id
       const authorize = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
       await authorize()
       const run = async () => {
@@ -52,7 +58,7 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
             query.scope.kind === 'thread' ? undefined : readSessionNames(query.kind)])
           const page = catalog.list(actor, query, now(), titles, sessionName)
           if (!titles) page.coverage.push({ source: 'titles', state: 'partial', issue: 'automation-titles-unconfirmed' })
-          else if (store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename', 'naming']
+          else if (!caller && store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename', 'naming']
           const sessions = new Map<string, string | undefined>()
           if (readAgentIdentity) for (const row of page.rows) {
             if (row.target.kind !== 'agent' || row.goalId) continue

@@ -1,3 +1,4 @@
+import { AgentMuxError, isPageDefaultWrite } from '@agentmux/core/control'
 import type { NotesStorageOwner } from './notes-storage-owner.js'
 import type { AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core'
 import type { ConfigOwner } from './config-owner.js'
@@ -10,7 +11,8 @@ function unsupported(key: string): Error {
 export async function executeSettingsControl(
   request: Extract<AgentMuxControlRequest, { operation: 'settings.get' | 'settings.set' }>,
   owner: ConfigOwner,
-  notes?: Pick<NotesStorageOwner, 'inspect' | 'change'>
+  notes?: Pick<NotesStorageOwner, 'inspect' | 'change'>,
+  confirmAccess?: (key: string) => Promise<void>
 ): Promise<Extract<AgentMuxControlResult, { operation: 'settings.get' | 'settings.set' }>> {
   const owned = ownedSettings(notes)
   if (request.operation === 'settings.get') {
@@ -34,11 +36,33 @@ export async function executeSettingsControl(
   }
   const ownedSetting = owned.find(candidate => candidate.key === request.key)
   if (ownedSetting) return { operation: request.operation, requestId: request.requestId, entry: await ownedSetting.apply(request.value, request.requestId) }
-  const saved = await owner.update(current => {
-    const settings = scalarSettings(current), setting = settings.find(candidate => candidate.key === request.key)
+  const granting = request.value === 'true' && isPageDefaultWrite(request.operation, request.key)
+  const lookup = (current: ConfigOwner['current']) => {
+    const setting = scalarSettings(current).find(candidate => candidate.key === request.key)
     if (!setting) throw unsupported(request.key)
-    return setting.apply(current, request.value)
-  })
+    return setting
+  }
+  // A no-op must never enqueue an enable after a later revocation. Do not hold the save queue during the dialog.
+  let changed = false
+  const release = granting ? owner.subscribe((saved, previous) => {
+    const setting = lookup(saved)
+    if (setting.entry(saved).value !== setting.entry(previous).value) changed = true
+  }) : undefined
+  let saved: ConfigOwner['current']
+  try {
+    if (granting) {
+      const current = await owner.update(value => value)
+      const entry = lookup(current).entry(current)
+      if (entry.value === true) return { operation: 'settings.set', entry }
+      if (!confirmAccess) throw new AgentMuxError('Restore access in the original Desktop settings.', 'CONTROL_PERMISSION_DENIED')
+      changed = false
+      await confirmAccess(request.key)
+    }
+    saved = await owner.update(current => {
+      if (changed) throw new AgentMuxError('Access changed during confirmation. Review the saved setting.', 'CONTROL_PERMISSION_DENIED')
+      return lookup(current).apply(current, request.value)
+    })
+  } finally { release?.() }
   const settings = scalarSettings(saved), setting = settings.find(candidate => candidate.key === request.key)!
   return { operation: request.operation, entry: setting.entry(saved) }
 }

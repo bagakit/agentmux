@@ -264,10 +264,7 @@ const browserSchema = z.object({
     interactiveBackground: z.boolean().optional()
   }).strict().optional(),
   /**
-   * Agent 驱动页面的总授权位。默认关。
-   *
-   * 为什么是**一个布尔**而不是分级：分级最终会变成一堆没人看得懂的勾选框，而每一档都要永远解释
-   * 「这档到底准我做什么」。开了就是全套页面能力可用——不要顺手加只读模式、白名单域名或第二档。
+   * 完整脚本可修改已登录的网页。指定网页截图使用单独的可关闭权限。
    *
    * 为什么 `.optional()`：既有磁盘上的 config 没有这个字段，schema 里写成必需会让它们**整块**
    * 判失败（见 :328 那段——一个损坏的 browser 不该连累别的节）。缺省由 `withBrowserAutomationDefault`
@@ -275,6 +272,7 @@ const browserSchema = z.object({
    * （同 :284 withNotificationDefault），不是 migration。
    */
   agentAutomation: z.boolean().optional(),
+  agentScreenshots: z.boolean().optional(),
   automaticMemoryRelease: z.boolean().optional(),
   /** An https address a person chose to check where a Profile's route reaches; absent means no check is offered. */
   exitCheckUrl: z.string().max(BROWSER_PROFILE_EXIT_CHECK_URL_LIMIT).optional(),
@@ -577,6 +575,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   appearance: { appAppearance: APP_APPEARANCE_DEFAULT, terminalTheme: 'graphite' },
   browser: {
     agentAutomation: false,
+    agentScreenshots: true,
     automaticMemoryRelease: true,
     toolbar: {
       selectElement: true,
@@ -633,21 +632,13 @@ function withScratchWorkspace(config: AppConfig): { config: AppConfig; added: bo
   }
 }
 
-/**
- * Agent 浏览器自动化授权的 back-fill：缺席补成具体的 `false` 并落盘一次，此后每次读到的都是确定值。
- *
- * 为什么要落盘而不是在读处兜底成 `?? false`：授权位是安全判据，`undefined` 与 `false` 在读处等价
- * 只是**今天**如此——任何一个新读点写成 `!== false` 或 `?? true` 就静默放行了。让磁盘上是个具体的
- * `false`，判据就只有一种形状。与下面的通知默认补齐同族。
- *
- * `browser` 整节缺席时不补：那是另一件事（整节缺省由 DEFAULT_CONFIG 负责），这里只补自己这一位。
- */
+/** Preserve a saved off switch, including older versions that wrote it as a default. */
 function withBrowserAutomationDefault(config: AppConfig): { config: AppConfig; added: boolean } {
-  if (!config.browser || config.browser.agentAutomation !== undefined) return { config, added: false }
-  return {
-    config: { ...config, browser: { ...config.browser, agentAutomation: false } },
-    added: true
-  }
+  const browser = config.browser
+  if (!browser || browser.agentAutomation !== undefined && browser.agentScreenshots !== undefined)
+    return { config, added: false }
+  return { config: { ...config, browser: { ...browser, agentAutomation: browser.agentAutomation ?? false,
+    agentScreenshots: browser.agentScreenshots ?? browser.agentAutomation !== false } }, added: true }
 }
 
 /**

@@ -34,7 +34,7 @@ import { createHash } from 'node:crypto'
 import type { BrowserTaskParallelHost } from './browser-task-parallel.js'
 import type { BrowserTaskParallelExecution } from '../shared/browser-task-parallel.js'
 import { browserUploadPort, browserDownloadPort } from './browser-page-files.js'
-import { BROWSER_TASK_SUBFLOW_MAX_DEPTH, parseBrowserTaskImportInput, type BrowserTaskImportInput, type BrowserTaskPortableBundle } from '@agentmux/core/control'
+import { browserRunProgram, type BrowserScreenshot, BROWSER_TASK_SUBFLOW_MAX_DEPTH, parseBrowserTaskImportInput, type BrowserTaskImportInput, type BrowserTaskPortableBundle } from '@agentmux/core/control'
 import { mintObjectId, mintCapabilityToken, isObjectId } from '@agentmux/core/object-id'
 import type { CapsuleInspection, CapsuleRecord } from '@agentmux/core/capsule'
 import { BrowserProfileActivity, type BrowserProfileActivityPorts } from './browser-profile-observation.js'
@@ -1645,13 +1645,15 @@ export class BrowserViewManager {
   }
 
   /** Exact native Browser layers for the workface pixel owner; no new page is created. */
-  captureWorkbenchViews(window: BrowserWindow): { browserId: string; navigationId: string; view: WebContentsView }[] {
+  captureWorkbenchViews(window: BrowserWindow): { browserId: string; navigationId: string; view: WebContentsView; inputShield?: WebContentsView }[] {
     return window.contentView.children.flatMap(child => {
       const view = child as WebContentsView, browserId = this.browserIdsByView.get(view)
       const entry = browserId ? this.entries.get(browserId) : undefined
-      return entry && entry.view === view && entry.visible && entry.bounds && this.windowForView(view) === window &&
-        this.owns(entry, view) && !view.webContents.isDestroyed() && view.getVisible()
-        ? [{ browserId: entry.id, navigationId: entry.navigationId, view }] : []
+      if (!entry) return []
+      const owner = this.nativeOwner(entry.id, window)
+      return owner && owner.view === view
+        ? [{ browserId: owner.browserId, navigationId: entry.navigationId, view, ...(owner.inputShield && { inputShield: owner.inputShield }) }]
+        : []
     })
   }
 
@@ -3113,8 +3115,9 @@ export class BrowserViewManager {
    *   这里绝不再补一个 `mintObjectId()` 兜底：两个铸造点会让查询用的 id 与记录里的 id 分岔，
    *   而分岔时两边各自看起来都正常（MEMORY：读的 key 与写的 key 必须只判一次）。
    */
-  async runScript(id: string, code: string, operator?: BrowserOperator, replayOf?: string, operationId?: string, onOperationStarted?: (operation: BrowserOperation) => void | Promise<void>, privateTaskParameters = false, taskPage?: BrowserTaskPageExecution,
+  async runScript(id: string, program: string | BrowserScreenshot, operator?: BrowserOperator, replayOf?: string, operationId?: string, onOperationStarted?: (operation: BrowserOperation) => void | Promise<void>, privateTaskParameters = false, taskPage?: BrowserTaskPageExecution,
     caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>, authorizeDispatch?: () => Promise<void>): Promise<BrowserScriptRunReport> {
+    const code = browserRunProgram(program)
     const originalView = this.entries.get(id)?.view
     if (this.entries.get(id)?.releaseAttempt?.pending) await this.prepareForConsumption(id)
     if (originalView && this.entries.get(id)?.view !== originalView) throw new Error('Browser native page changed during release. Refresh this original Browser snapshot before running the program; it has not been dispatched.')

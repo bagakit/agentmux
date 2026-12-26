@@ -63,7 +63,7 @@ export type RecoveryManifest = {
 }
 export type RecoveryGeneration = { generationId: string; namespace: string; createdAt: number; memberCount: number; gaps: RecoveryGap[]; manifestHash: string;
   verification?: 'members' | 'manifest-only'; coverage?: Array<{ sourceId: string; memberId: string; kind: RecoverySourceMember['kind'] }> }
-export type RecoveryStatus = { state: 'idle' | 'capturing' | 'unavailable'; lastGeneration: RecoveryGeneration | null; pending: boolean; issue: string | null }
+export type RecoveryStatus = { scope?: 'summary'; state: 'idle' | 'capturing' | 'unavailable'; lastGeneration: RecoveryGeneration | null; pending: boolean; issue: string | null }
 const importedCoverageGap = 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE'
 const defaultOrdinaryGenerations = 1
 // A v1 reader on rollback accepts only its own count for 'default' over RPC.

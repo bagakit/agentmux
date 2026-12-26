@@ -24,7 +24,7 @@ import { hasRecallLinkLibrary, parseAmuxObjectLink, parseGoalLink, RECALL_LINK_L
 import { SPACE_LINK_CLI_COMMANDS } from './space-link-cli.js'
 import { parseAgentPromotionParams } from './agent-promotion.js'
 import { parseTopicKnowledgeResource } from './public-rpc-topics.js'
-import { browserCaptureProgram } from './browser-capture-cli.js'
+import { parseBrowserScreenshot } from './browser-screenshot.js'
 import { isBrowserViewport } from './browser-viewport.js'
 import { MESH_NETWORK_CLI_COMMANDS } from './mesh-network-cli.js'
 import { NAME_CONTROL_CLI_COMMANDS } from './name-control-cli.js'
@@ -501,7 +501,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     { '--require-idle': 'boolean' }, f => f.booleans.has('--require-idle') ? { requireIdle: true } : {}),
   command('storage.backup.inspect', '--generation ID', 'Verify one exact retained generation without restoring it. Accepts no source path, target path or backup body.',
     { '--generation': 'data' }, f => parseStorageRecoveryParams('storage.backup.inspect', { generationId: id(f, '--generation', true) })),
-  empty('storage.recovery.status', 'Read this original storage recovery owner state and coverage gap without preparing a restore or touching an Agent.'),
+  empty('storage.recovery.status', 'Read this original storage recovery owner state and coverage gap without preparing a restore or touching an Agent. Local managed Agents receive only a summary.'),
   command('storage.authority.history', '[--limit N] [--before SEQUENCE]', 'Compare current identities and source approvals with retained evidence on this original Core. No repair or approval.',
     { '--limit': 'value', '--before': 'value' }, f => parseStorageRecoveryParams('storage.authority.history', numbers(f, { '--limit': 'limit', '--before': 'before' })),
     'Events are newest first. Pass nextBefore unchanged to --before on the same Runtime. An observation is not approval. Missing evidence does not establish revocation.'),
@@ -553,7 +553,7 @@ Review result.operation.state and each item before applying. An unknown result r
     { '--capture': 'data' }, f => parseStorageRecoveryParams('storage.source.capture', { captureId: id(f, '--capture', true) })),
   command('storage.source.release', '--capture ID --lease ID', 'Release the private export named by the exact capture and its returned lease ID.',
     { '--capture': 'data', '--lease': 'data' }, f => parseStorageRecoveryParams('storage.source.release', { captureId: id(f, '--capture', true), leaseId: id(f, '--lease', true) })),
-  empty('storage.source.inspect', 'Observe the original local source revision without exporting members or copying their bytes. Only the original local Unix user may call.'),
+  empty('storage.source.inspect', 'Observe the original local source revision without exporting members or copying their bytes. Available to local managed Agents and the original local Unix user.'),
   command('storage.source.prepare', '--input FILE|-', 'Prepare the exact frozen original source members from Core. The original Desktop owner validates member identity, target, protected original bytes and digest. Returned private paths are leased for up to five minutes.',
     { '--input': 'data' }, async f => parseStorageRecoveryParams('storage.source.prepare', await readControlJsonInput(value(f, '--input', true)!, 'Original source preparation')),
     `JSON {captureId,members:[${RESTORE_MEMBER}]}. Keep the frozen absolute paths and digests. Select each member once under the same operationId.`),
@@ -789,7 +789,7 @@ No Session is created, Run started or Skill executed.`),
     { '--host': 'data', '--since-ms': 'value' }, f => {
       const since = value(f, '--since-ms')
       return parseRecoveryActivityQuery({ hostId: id(f, '--host', true), ...(since === undefined ? {} : { since: /^\d+$/u.test(since) ? Number(since) : NaN }) })
-    }, 'Requires an authenticated person or device. The retained coverage starts at this Core recovery observer or at the oldest retained event after truncation. Queue or Start slots do not prove native recovery. Use agent inspect with the event’s original Session for its full receipt. Reads never start, retry or send input.'),
+    }, 'Local managed Agents see shared queue counts and their own Session events. Authenticated people and devices can observe the Host. The retained coverage starts at this Core recovery observer or at the oldest retained event after truncation. Queue or Start slots do not prove native recovery. Use agent inspect with the event’s original Session for its full receipt. Reads never start, retry or send input.'),
   command('agent.inspect', '(--session ID [--host ID]|--run ID|--provider-native ID --provider ID|--acp-native ID --adapter ID)', 'Inspect the service routeHostId, original Core identity and Desktop display facts separately.',
     { '--session': 'data', '--host': 'data', '--run': 'data', '--provider-native': 'data', '--provider': 'data', '--acp-native': 'data', '--adapter': 'data' }, f => ({ target: inspectTarget(f) }),
     'With a complete Session ID use --host ROUTE_HOST_ID from agent ls on this endpoint to read only that route. Omit --host for self, prefix or cross-Host discovery. status.observation.semantic aggregates original main and child activity; mainSession and subagentSessions retain separate native observations. status.session.semanticStatus.failure carries code, message, recovery, nativeTurnId and available nativeCode/httpStatusCode. Failed turns retain their original healthy Run; observation errors are reported separately.'),
@@ -1041,7 +1041,7 @@ ${SAVE_NOTICE}`),
     { '--host': 'data', '--runtime': 'data', '--session': 'data', '--ancestor': 'data', '--limit': 'value' },
     f => parseAgentCreationPathQuery({ hostId: id(f, '--host', true), expectedRuntimeId: id(f, '--runtime', true),
       agentSessionId: id(f, '--session', true), ...fields(f, { '--ancestor': 'ancestorSessionId' }), ...numbers(f, { '--limit': 'limit' }) }),
-    'Use the original execution Host and Runtime (runtime owner identity). A user or device can trace toward an optional exact ancestor on that Runtime. A managed Agent can read only its own direct parent. The path lists original edges from ancestor to child. hops counts this page only. Use next as the next query when end is more (default 32, maximum 100 per page). ancestor confirms the requested endpoint, root confirms no parent, scope stops at an authorization or Runtime boundary, and unknown means incomplete evidence. No message bodies or new permissions.'),
+    'Use the original execution Host and Runtime (runtime owner identity). A user or device can trace toward an optional exact ancestor on that Runtime. A managed Agent can trace its own ancestry on this Runtime. At a page boundary retry from the same Session with a higher limit (up to 100). The path lists original edges from ancestor to child. hops counts this page only. Use next as the next query when end is more (default 32, maximum 100 per page). ancestor confirms the requested endpoint, root confirms no parent, scope stops at an authorization or Runtime boundary, and unknown means incomplete evidence. No message bodies or new permissions.'),
   command('agent.creation.inspect', '--host HOST --operation-id ORIGINAL_CID [--session EXACT_SID]', 'Inspect the original creation and exact recovery receipt without replaying Start or input.',
     { '--host': 'data', '--operation-id': 'data', '--session': 'data' }, f => parseCreationInspectParams({ hostId: id(f, '--host', true),
       createOperationId: id(f, '--operation-id', true), ...fields(f, { '--session': 'agentSessionId' }) }),
@@ -1150,7 +1150,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     'JSON {operationId, source, recipient}. Use the agent open --takeover-source object for source. recipient requires hostId, agentSessionId, expectedRun:{runId}, and the original inputEpoch when present. Pin expectedRuntimeId on both endpoints. Only an authenticated user or device may submit. Reuse the complete unchanged request to continue. Only confirmed delivery permits the selected Automation transfer (same local owner) then Stop of the original Run.'),
   command('agent.takeover.deliver.ls', '--input FILE|-', 'Find recorded handoffs to existing Agents by exact source or recipient. Read only.',
     { '--input': 'data' }, async f => parseAgentTakeoverQuery(await readControlJsonInput(value(f, '--input', true)!, 'Existing Agent handoffs')),
-    'Use expectedRuntimeId for the original ingress, direction incoming|outgoing and subject {runtimeId,agentSessionId}. Optional cursor and limit. Requires an authorized person or device. Only confirmed handoff proves delivery. Check coverage.unindexed for incomplete history.'),
+    'Use expectedRuntimeId for the original ingress, direction incoming|outgoing and subject {runtimeId,agentSessionId}. Optional cursor and limit. A managed Agent may query its own exact Runtime and Session. Other subjects require an authorized person or device. Only confirmed handoff proves delivery. Check coverage.unindexed for incomplete history.'),
   command('agent.takeover.deliver.inspect', '--input FILE|-', 'Inspect the exact existing-Agent handoff without sending input, moving Automation or closing the original.',
     { '--input': 'data' }, async f => parseAgentTakeoverDelivery(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover delivery')),
     'Pass the complete original agent takeover deliver request, including the same operationId. Check handoff, automationTransfer, sourceStop and issues separately. This input does not change creation history or appear in agent takeover ls.'),
@@ -1163,7 +1163,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     'JSON {expectedRuntimeId,operationId,request}. Copy the entire original cancel input. Use its cancellation operationId outside the unchanged Takeover request. A current read preserves unknown effects and cannot acknowledge a lost disk-write response. Host names in created results belong to the original spatial owner. Reading never retries cancellation or resumes the original Takeover.'),
   command('agent.takeover.ls', '--input FILE|-', 'Read incoming or outgoing recorded Takeovers at one exact admission Core, without starting or sending input.',
     { '--input': 'data' }, async f => parseAgentTakeoverQuery(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover relation query')),
-    'Input requires expectedRuntimeId, direction incoming|outgoing and subject {runtimeId,agentSessionId}; cursor and limit are optional. A managed Agent can read incoming relations for its own exact Runtime and Session. Recipient pages omit private source locators and diagnostics and grant no further access or Stop authority. The original user/device can inspect both directions. Coverage is this original admission owner and recorded facts only. Missing records never prove no other takeovers exist. Follow nextCursor with the same complete query.'),
+    'Input requires expectedRuntimeId, direction incoming|outgoing and subject {runtimeId,agentSessionId}; cursor and limit are optional. A managed Agent can read incoming and outgoing relations for its own exact Runtime and Session. Participant pages omit private source locators and diagnostics and grant no further access or Stop authority. The original user/device can inspect both directions. Coverage is this original admission owner and recorded facts only. Missing records never prove no other takeovers exist. Follow nextCursor with the same complete query.'),
   command('agent.spawn.mounted', '--region REGION --runtime RUNTIME --executor ID --operation-id ID [--prompt TEXT]',
     'Create a background Agent in the local directory of a mounted original Zone, without changing its layout.',
     { '--region': 'data', '--runtime': 'data', '--executor': 'data', '--prompt': 'data', ...OP },
@@ -1261,7 +1261,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     } satisfies Record<AutomationMethod, [string, string]>)[method]
     return command(method, '--input FILE|-', summary, { '--input': 'data' },
       async flags => parseAutomationParams(method, await readControlJsonInput(value(flags, '--input', true)!, 'Automation input')),
-      'Original local user only. ' + details)
+      (method === 'automation.list' ? 'Local managed Agents can list their own persistent Agent ID with scope {kind:agent,id}. Original local user only for other scopes. ' : 'Original local user only. ') + details)
   }),
   ...([
     ['matters','List private follow-ups and commitments for a Mote.', 'Original local user only. Filter by active (default), all, review, open, working, waiting, closed, promises or overdue. Default 20, maximum 50. Reuse next as before with the same target and filter. A delivery receipt is not a completed task.', 'filter?,before?,limit?'],
@@ -1642,9 +1642,9 @@ Keep operationId. After an unknown result use space mote chat inspect --input FI
       const output = value(f, '--output', true)
       if (!output || output === '-') invalid('--output requires a named new PNG file.')
       const clip = rawClip === undefined ? undefined : jsonValue(rawClip, '--clip')
-      return { ...operation(f), browserId: id(f, '--browser', true), code: browserCaptureProgram({
+      return { ...operation(f), browserId: id(f, '--browser', true), code: parseBrowserScreenshot({ kind: 'capture',
         ...(within === undefined ? {} : { within }), ...(clip === undefined ? {} : { clip }), ...(pixelRatio === undefined ? {} : { pixelRatio }) }) }
-    }, 'Uses the original browser.run operation journal and captureScreenshot API. within is one unique CSS selector in the main document; clip is {x,y,width,height} in current viewport CSS pixels and must fit entirely. Ref/frame selectors and full-page scrolling are unsupported. Pixel ratio is output pixels per CSS pixel, at most 4; omitted keeps native density. Capture never scrolls, resizes, changes zoom, selects a page or transfers control. Desktop excludes its owned Agent display overlays while preserving isolation; other hosts report source.hostOverlays=unconfirmed. The first native document is awaited, not business data/network completion; wait for application content in browser run before capture. Output is a new caller-local PNG, never an overwrite or upload. Read operation/report/source.region/viewportWarning and actual pixel dimensions. Unknown or output failure never recaptures; recover retained result through browser inspect/history.'), rpcMethod: 'browser.run' },
+    }, 'Uses the typed browser.run capture operation. Local Agents can capture by default. Browser Profile restrictions and human control apply. This does not grant script access. within is one unique CSS selector in the main document; clip is {x,y,width,height} in current viewport CSS pixels and must fit entirely. Ref/frame selectors and full-page scrolling are unsupported. Pixel ratio is output pixels per CSS pixel, at most 4; omitted keeps native density. Capture never scrolls, resizes, changes zoom, selects a page or transfers control. Desktop excludes its owned Agent display overlays while preserving isolation; other hosts report source.hostOverlays=unconfirmed. The first native document is awaited, not business data/network completion; wait for application content in browser run before capture. Output is a new caller-local PNG, never an overwrite or upload. Read operation/report/source.region/viewportWarning and actual pixel dimensions. Unknown or output failure never recaptures; recover retained result through browser inspect/history.'), rpcMethod: 'browser.run' },
   command('browser.task.export', '--browser ID --asset ID --expected-revision N [--version N]', 'Export one saved definition and parameter declarations without execution, credentials or approvals.',
     { '--browser': 'data', '--asset': 'data', '--expected-revision': 'value', '--version': 'value' }, f => {
       const expectedRevision = Number(value(f, '--expected-revision', true))

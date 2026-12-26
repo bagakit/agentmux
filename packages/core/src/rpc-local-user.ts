@@ -26,6 +26,9 @@ export function isLocalMessageLinkCall(method: string) {
 /** A remote stdio connection terminates on a local Unix socket. Block both spellings
  * before they could acquire its authority, without decoding unrelated SDK payloads. */
 export function isLocalStorageCall(method: string, params: unknown): boolean {
+  if (method === 'storage.source.inspect' || method === 'storage.recovery.status' ||
+      method === 'agent.recovery.activity' && Object.hasOwn(params ?? {}, 'caller') ||
+      method === 'automation.list' && Object.hasOwn(params ?? {}, 'caller')) return true
   if (method === 'system.metrics.storage.inspect' || method === 'agent.history.record.tier') return true
   if (method !== 'runtime.invoke') return false
   const invocation = (params as { invocation?: unknown } | undefined)?.invocation

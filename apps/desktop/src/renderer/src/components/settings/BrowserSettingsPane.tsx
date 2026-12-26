@@ -18,7 +18,7 @@ import { api } from '../../lib/api'
 import { SettingsDisclosure } from './SettingsDisclosure'
 import './browser-settings.css'
 
-export type BrowserPreferences = { agentAutomation: boolean; automaticMemoryRelease: boolean; exitCheckUrl: string;
+export type BrowserPreferences = { agentAutomation: boolean; agentScreenshots: boolean; automaticMemoryRelease: boolean; exitCheckUrl: string;
   newPageSpace: BrowserNewPageDestination; newPageFocus: BrowserNewPageDestination; newPageSurvey: BrowserNewPageDestination }
 
 const newPageFields = [
@@ -36,7 +36,7 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
   onForget: (scheme: string, expected: AppLinkSchemeChoice) => Promise<void>
 }) {
   const exitCheckHintId = useId()
-  const saved: BrowserPreferences = { agentAutomation: browser.agentAutomation === true, automaticMemoryRelease: browser.automaticMemoryRelease !== false, exitCheckUrl: browser.exitCheckUrl ?? '',
+  const saved: BrowserPreferences = { agentAutomation: browser.agentAutomation === true, agentScreenshots: browser.agentScreenshots ?? browser.agentAutomation !== false, automaticMemoryRelease: browser.automaticMemoryRelease !== false, exitCheckUrl: browser.exitCheckUrl ?? '',
     newPageSpace: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'space'),
     newPageFocus: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'focus'),
     newPageSurvey: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'survey') }
@@ -93,13 +93,23 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
         <details className="settings-browser__help"><summary>What happens when I return?</summary><p>The page reloads in place. Forms and page state can be lost. Protected pages stay in use, and saving this preference does not release a page immediately.</p></details>
       </section>
       <section className="settings-group" data-settings-reveal-scope>
-        <header><span>Browser Use</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}
-          {access.value !== saved.agentAutomation && <strong> → {access.value ? 'On' : 'Off'} on save</strong>}
-        </small></header>
+        <header><span>Browser Use</span></header>
+        <label className="settings-browser__toggle" data-settings-field="agent-screenshots">
+          <span><strong>Allow page screenshots</strong>
+            <small>Local Agents can capture visible content, including signed-in pages. Profile restrictions still apply.</small>
+            <small>Saved: {saved.agentScreenshots ? 'On' : 'Off'}
+              {draft.value.agentScreenshots !== saved.agentScreenshots && <strong> → {draft.value.agentScreenshots ? 'On' : 'Off'} on save</strong>}
+            </small></span>
+          <Switch aria-label="Allow page screenshots" checked={draft.value.agentScreenshots}
+            onChange={event => draft.setField('agentScreenshots', event.target.checked)} />
+        </label>
         <label className="settings-browser__toggle" data-settings-field="agent-automation">
           <span><strong>Let agents interact with browser pages</strong>
             <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money.</small>
-            <small>{access.value ? 'Only Profiles that allow Agent access can be used.' : 'Off blocks Agent access across all Profiles. Individual Profile choices are kept.'}</small></span>
+            <small>{access.value ? 'Scripts can also capture page content. Only Profiles that allow Agent access can be used.' : 'Scripts are off. The screenshot setting above works independently.'}</small>
+            <small>Saved: {saved.agentAutomation ? 'On' : 'Off'}
+              {access.value !== saved.agentAutomation && <strong> → {access.value ? 'On' : 'Off'} on save</strong>}
+            </small></span>
           <Switch aria-label="Let agents interact with browser pages" checked={access.value}
             onChange={event => access.setValue(event.target.checked)} />
         </label>
