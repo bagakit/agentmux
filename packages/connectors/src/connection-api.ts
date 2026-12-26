@@ -215,8 +215,10 @@ export class ConnectionApiHost implements ConnectionApiPort {
         expected = invite
         request = meetings.join(invite.number,invite)
       } else {
-        expected = {number:input.number}
-        request = meetings.join(input.number)
+        const number = input.link === undefined ? input.number : meetings.numberFromLink?.(input.link,exact.application)
+        if (!number) return fail('INVALID_CONNECTION_API_DATA','Use a direct meeting link for this bot or provide the meeting number.')
+        expected = {number}
+        request = meetings.join(number)
       }
       const operation = await this.submit({identity,operationId,request},context,{
         ...(guard && {guard}), valid: receipt => meetings.joined(receipt,expected).status !== 'unknown'

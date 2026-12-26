@@ -1,10 +1,12 @@
 import { AgentMuxError } from '@agentmux/core'
 import { sameConnectionApplication } from '@agentmux/core/connections'
-import type { ConnectionActor, ConnectionApiOperation, ConnectionApiRequest, ConnectionApiResponse, MeetingPage } from '@agentmux/core/connections'
+import type { ConnectionActor, ConnectionApplication, ConnectionApiOperation, ConnectionApiRequest, ConnectionApiResponse, MeetingPage } from '@agentmux/core/connections'
 
 export type MeetingInvitation = { eventId:string; number:string; meetingId?:string; callId:string; inviter:ConnectionActor; at:number }
 type Refusal = {status:'refused'; code:number} | {status:'unknown'}
 export interface MeetingAdapter {
+  /** Parse locally for this exact bot. Never follow the link or forward its query. */
+  numberFromLink?(link:string, application:ConnectionApplication): string | undefined
   join(number:string, invitation?:MeetingInvitation): ConnectionApiRequest
   leave(meetingId:string): ConnectionApiRequest
   events(meetingId:string, cursor?:string): ConnectionApiRequest

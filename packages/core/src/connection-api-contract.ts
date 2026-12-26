@@ -85,7 +85,7 @@ export type ConnectionApiResultMap = {
 export type ConnectionApiRpcMethod = keyof ConnectionApiParamsMap
 
 export type MeetingInput = { identity: ConnectionApiSelector } & (
-  | { action: 'join'; number: string; operationId: string }
+  | ({ action: 'join'; operationId: string } & ({ number: string; link?: never } | { link: string; number?: never }))
   | { action: 'accept'; operationId: string }
   | { action: 'events'; joinOperationId: string; cursor?: string }
   | { action: 'leave'; joinOperationId: string; operationId: string }

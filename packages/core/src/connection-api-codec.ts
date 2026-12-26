@@ -213,11 +213,19 @@ function meetingInput(value: unknown): ConnectionApiParamsMap['connection.api.me
   const {action} = object(value)
   const keys = ['identity','action']
   const p = object(value,[...keys, ...(
-    action === 'join' ? ['number','operationId'] : action === 'accept' ? ['operationId']
+    action === 'join' ? ['number','link','operationId'] : action === 'accept' ? ['operationId']
       : action === 'events' ? ['joinOperationId','cursor'] : ['operationId','joinOperationId'])])
   const identity = parseConnectionApiSelector(p.identity)
   if (!identity.moteSpaceId) return fail()
   if (action === 'join') {
+    if (Object.hasOwn(p,'link')) {
+      if (Object.hasOwn(p,'number')) return fail()
+      const link = text(p.link,4096)
+      const url = URL.parse(link)
+      if (!url || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/iu.test(link) || /[\s\\]/u.test(link) ||
+          url.port || url.username || url.password) return fail()
+      return { action, identity, operationId:id(p.operationId), link }
+    }
     const number = text(p.number,128)
     if (/\s/.test(number)) return fail()
     return { action, identity, operationId:id(p.operationId), number }

@@ -24,6 +24,14 @@ function result(response:ConnectionApiResponse) {
   return {status:'ok' as const,body:row(data.data)}
 }
 export const meetings:MeetingAdapter = {
+  numberFromLink(link, {domain,issuer}) {
+    // Match the original path so dot segments and escaped separators cannot change the target.
+    if (issuer !== undefined || link.indexOf('://', 8) !== -1) return
+    const match = /^https:\/\/vc(?:-[a-z]{2,8})?\.(feishu\.cn|larkoffice\.com|larksuite\.com)(?=\/)/i.exec(link)
+    if (!match) return
+    const deployment = match[1]!.toLowerCase() === 'larksuite.com' ? 'open.larksuite.com' : 'open.feishu.cn'
+    if (domain === deployment) return /^\/j\/([0-9]{9})\/?(?:[?#]|$)/u.exec(link.slice(match[0].length))?.[1]
+  },
   join(number, invitation) {
     if (!validNumber(number)) throw new AgentMuxError('Use the nine digit meeting number.', 'INVALID_CONNECTION_API_DATA')
     return {method:'POST',path:base+'join',body:{join_type:1,join_identify:{meeting_no:number},...(invitation && {call_id:invitation.callId})}}
