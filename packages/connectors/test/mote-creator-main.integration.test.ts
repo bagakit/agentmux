@@ -14,14 +14,21 @@ import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.
 
 const fixture = (bound = true) => journey(4, 60_000, 'headless', false, 'grok', undefined, bound ? 'bound' : 'unbound')
 
-it('bounds creator intake through first Core submission for an active Main', async ({ task }) => {
-  const f = await fixture()
-  const location = join(f.topic.physicalDirectoryPath!, 'MOTE.md')
+// A bound Main need not have a preference for *future* launches. Without it,
+// the planner cannot incidentally warm the execution route before admission.
+async function setLaunchPreference(directory: string, choice: 'none' | 'with-fallback') {
+  const location = join(directory, 'MOTE.md')
   const document = (await readFile(location, 'utf8')).split('\n')
   const settings = JSON.parse(document[1]!)
-  settings.defaults.fallbackExecutorIds = ['alternate']
+  if (choice === 'none') delete settings.defaults.executorId
+  else settings.defaults.fallbackExecutorIds = ['alternate']
   document[1] = JSON.stringify(settings)
   await writeFile(location, document.join('\n'))
+}
+
+it('bounds creator intake through first Core submission for an active Main', async ({ task }) => {
+  const f = await fixture()
+  await setLaunchPreference(f.topic.physicalDirectoryPath!, 'with-fallback')
   const probes = {
     graph: vi.spyOn(f.spatial, 'read'),
     point: vi.spyOn(f.spatial, 'readSpaceZone'),
@@ -330,6 +337,7 @@ it('freezes old Main inputs through an unknown Core result, role replacement and
 
 it('revalidates the exact role before freezing a creator input and preserves the received message on conflict', async () => {
   const f = await fixture(), read = f.client.readAgentSession.bind(f.client)
+  await setLaunchPreference(f.topic.physicalDirectoryPath!, 'none')
   let changed = false
   const location = join(f.topic.physicalDirectoryPath!, 'MOTE.md')
   vi.spyOn(f.client, 'readAgentSession').mockImplementation(async (...args) => {
@@ -581,12 +589,24 @@ it.each(['local', 'remote'] as const)('revalidates this owner’s audience at th
 
 it('discovers the readable exact remote Session before requiring cached Runtime owner metadata', async () => {
   const f = await journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'remote')
+  await setLaunchPreference(f.topic.physicalDirectoryPath!, 'none')
   const observation = f.coldExecutionOwnerObservation()
+  const admission = vi.spyOn(MoteChatStore.prototype, 'saveAdmission')
   expect(observation.owner()).toBeNull()
   expect(await f.wire.post(f.message('cold-owner-main'))).toBe(202)
   const record = await f.claimed('cold-owner-main')
   await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
-  expect(observation.read).toHaveBeenCalled()
+  expect(observation.read).toHaveBeenCalledWith('original-main')
+  const { forward } = observation
+  const invoke = forward.mock.calls.findIndex(([method]) => method === 'runtime.invoke')
+  expect(invoke).toBeGreaterThanOrEqual(0)
+  expect(forward.mock.calls[invoke]![1]).toMatchObject({
+    fence: { runtimeId: 'fixture-execution-runtime', ownerInstanceId: 'fixture-execution-owner' },
+    invocation: { method: 'readAgentSession', args: ['original-main'] }
+  })
+  expect(forward.mock.invocationCallOrder[invoke]).toBeGreaterThan(observation.read.mock.invocationCallOrder[0]!)
+  expect(forward.mock.invocationCallOrder[invoke]).toBeLessThan(admission.mock.invocationCallOrder[0]!)
+  admission.mockRestore()
   expect(observation.owner()).toMatchObject({ runtimeId: 'fixture-execution-runtime' })
   expect(new MoteChatStore(f.services.database!).admissionByIngress(record.ingressId)).toMatchObject({ kind: 'main', binding: { executionRuntimeId: 'fixture-execution-runtime' } })
   expect(f.inner.kernel.input).toHaveBeenCalledOnce(); expect(f.start).toHaveBeenCalledOnce(); expect(f.prepare).not.toHaveBeenCalled()
