@@ -536,6 +536,41 @@ it('updates the visible record total without rebuilding the track identity', asy
   expect(renders.FocusTrackIdentity ?? 0).toBe(0)
 })
 
+it('moves live positions with an offset anchor without redrawing parked tracks', async () => {
+  const { now } = await zoomScene()
+  await act(async () => {
+    useAppStore.setState({ focusTimelineWindow: { hours: 4, anchor: now - 10 * 60_000 } })
+  })
+  const live = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__live')]
+  const controls = live()
+  expect(controls).toHaveLength(24)
+  const left = () => host.querySelector<HTMLElement>('.recent-focus__playhead--ruler')!.style.left
+  const start = left()
+  const zoom = (direction: 'in' | 'out') =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${direction} Focus timeline"]`)!.click()
+  await act(async () => controls[0]!.focus())
+  await updates(i => zoom(i % 2 ? 'in' : 'out'), 6, i => {
+    expect(document.activeElement).toBe(controls[0])
+    const expected = left()
+    expect(expected === start).toBe(i % 2 === 1)
+    const guides = [...host.querySelectorAll<HTMLElement>('.recent-focus__lane .recent-focus__playhead')]
+    expect(guides).toHaveLength(24)
+    expect(guides.every(node => node.style.left === expected)).toBe(true)
+    const buttons = live()
+    expect(buttons).toHaveLength(24)
+    expect(buttons.every((node, index) => node === controls[index] && node.style.left === expected)).toBe(true)
+  })
+  expect(renders.TrackSurface).toBe(3 * 6)
+  // With a ten-minute offset "now" leaves the last quarter of the
+  // half-hour window, then comes back in the one-hour window.
+  for (let i = 0; i < 3; i++) await act(async () => zoom('in'))
+  expect(live()).toHaveLength(0)
+  expect(host.querySelector('.recent-focus__playhead')).toBeNull()
+  await act(async () => zoom('out'))
+  expect(live()).toHaveLength(24)
+  expect(live().every(node => node.style.left === left())).toBe(true)
+})
+
 it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
   const { now, port, roots, measure, mark, clips } = await zoomScene()
   const before = clips()
