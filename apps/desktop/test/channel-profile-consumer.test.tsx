@@ -697,6 +697,31 @@ it('released profile watch callbacks cannot start hidden reads or overwrite the 
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+it('a missing person recovers on retry through Settings, IPC and the original contact lookup', async () => {
+  const connectionId = f.config.connectionId
+  const connection = (await f.sdk.call('connection.inspect', { connectionId })).connection!
+  const input = { connectionId, expectedConnectionRevision: connection.revision, subject: actorSubject }
+  await f.sdk.call('connection.metadata.clear', { ...input, expectedCacheRevision: (await f.get()).entry.cacheRevision })
+  f.source('Unconfirmed', 'Group', true)
+  const failed = await f.sdk.call('connection.metadata.refresh', input)
+  expect(failed.entry.observation).toMatchObject({ reason: 'source-unconfirmed', profile: null })
+  await dom.render(<ChannelMetadataPanel connection={connection} active />)
+  const panel = dom.container.querySelector('details')!
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')) })
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Retry missing (1)'))
+  expect(dom.container.textContent).not.toContain('Private lookup failure')
+  expect(dom.container.textContent).not.toContain('Clear saved profile')
+  const checks = () => calls.filter(call => call.method === 'connection.metadata.refresh').map(call => call.input)
+  expect(checks()).toEqual([input])
+  f.source('Recovered person', 'Group')
+  await click('Retry missing (1)')
+  await vi.waitFor(() => expect(dom.container.querySelector('.connector-entity__name')?.textContent).toBe('Recovered person'))
+  expect(dom.container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
+  expect(dom.container.querySelector('.channel-metadata__retry')).toBeNull()
+  expect(checks()).toEqual([input, input])
+  expect((await f.get()).entry.observation.profile?.name).toBe('Recovered person')
+})
+
 it('mounted cache management refreshes and clears exact metadata through IPC while preserving original records and bindings', async () => {
   vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   const connection = (await f.sdk.call('connection.inspect', { connectionId: f.config.connectionId })).connection!

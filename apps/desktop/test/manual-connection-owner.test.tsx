@@ -15,15 +15,16 @@ const bridge = await vi.hoisted(async () => {
   for (const key of ['window','document','navigator','HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Node','Event','PointerEvent','MutationObserver','CustomEvent','NodeFilter','HTMLButtonElement','HTMLTextAreaElement'] as const) vi.stubGlobal(key, key === 'window' ? window : window[key])
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('getComputedStyle', window.getComputedStyle.bind(window))
-  return { window, directory, profile: directory, api: null as AgentMuxPreloadApi | null, events: new EventEmitter(), invoke: vi.fn(), handlers: new Map<string, (...args: any[]) => Promise<any>>() }
+  return { window, directory, profile: directory, api: null as AgentMuxPreloadApi | null, events: new EventEmitter(), app: new EventEmitter(), invoke: vi.fn(), handlers: new Map<string, (...args: any[]) => Promise<any>>() }
 })
 vi.mock('node:os', async load => ({ ...await load<typeof import('node:os')>(), homedir: () => bridge.directory }))
 vi.mock('electron', () => ({ contextBridge: { exposeInMainWorld: (key: string, api: AgentMuxPreloadApi) => {
   bridge.api = api; Object.defineProperty(window, key, { configurable: true, value: api })
 } }, ipcRenderer: { invoke: bridge.invoke, on: (channel: string, listener: (...args: any[]) => void) => bridge.events.on(channel, listener), removeListener: (channel: string, listener: (...args: any[]) => void) => bridge.events.off(channel, listener), off: (channel: string, listener: (...args: any[]) => void) => bridge.events.off(channel, listener) }, webFrame: { getZoomFactor: () => 1 },
   ipcMain: { handle: (channel: string, fn: (...args: any[]) => Promise<any>) => bridge.handlers.set(channel, fn), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+  globalShortcut: { register: () => true, unregister: vi.fn(), isRegistered: () => false },
   nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-  app: { getPath: () => bridge.profile, getAppPath: () => bridge.profile }, clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, session: {}
+  app: Object.assign(bridge.app, { getPath: () => bridge.profile, getAppPath: () => bridge.profile }), clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, session: {}
 }))
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], snapshot: async () => ({ demands: [] }), subscribe: () => () => {} }) }))
 vi.mock('../src/main/agent-notifier.js', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
@@ -117,7 +118,8 @@ async function fixture() {
   const { EventEmitter } = await import('node:events')
   const sender = Object.assign(new EventEmitter(), { id: 752, isDestroyed: () => false, send: (channel: string, ...values: unknown[]) => { bridge.events.emit(channel, {}, ...values) }, mainFrame: { framesInSubtree: [] } })
   const applicationAccess = createDesktopApplicationAccessOwner(runtime, join(bridge.profile, 'application-access.sqlite')); closes.push(() => applicationAccess.dispose())
-  const releaseMain = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, applicationAccess,
+  const workbenchUserState = testWorkbenchUserState()
+  const releaseMain = await registerIpc({ workbenchUserState, appDocumentSources: testAppDocumentSources(sender), initialConfig: config, applicationAccess,
     window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow, runtime,
     workbenchWindows: { setNativeOwner: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['workbenchWindows'],
     configStore: { get: async () => config, validate: (value: AppConfig) => value, save: async (value: AppConfig) => value } as never,
@@ -162,14 +164,17 @@ async function fixture() {
   const select = async (id: string) => { await act(async () => {
     const select = container.querySelector<HTMLSelectElement>('[aria-label="Connector hosting Host"]')!; select.value = 'host:' + id; select.dispatchEvent(new Event('change', { bubbles: true }))
   }); await vi.waitFor(async () => { await act(async () => {}); expect(container.textContent).not.toContain('Reading the original Host identity…'); expect(container.querySelector('[data-connection-hosting]')?.textContent).toContain(id) }) }
-  return {  a, b, runtime, sender, targets, config, mount, select, mainFallback, nativeCalls, loseSave: () => { lostSave = true }, loseCredential: () => { lostCredential = true }, holdMetadata: () => { heldMetadata = true }, metadataStarted: () => metadataStarted, releaseMetadata, holdList: () => { heldList = true }, listStarted: () => listStarted, releaseList, nativeName: (value: string) => { nativeName = value }, replaceAfterOwnerInspection: () => { replaceAfterOwnerInspection = true } }
+  return { a, b, workbenchUserState, runtime, sender, targets, config, mount, select, mainFallback, nativeCalls, loseSave: () => { lostSave = true }, loseCredential: () => { lostCredential = true }, holdMetadata: () => { heldMetadata = true }, metadataStarted: () => metadataStarted, releaseMetadata, holdList: () => { heldList = true }, listStarted: () => listStarted, releaseList, nativeName: (value: string) => { nativeName = value }, replaceAfterOwnerInspection: () => { replaceAfterOwnerInspection = true } }
 }
 async function click(selector: string) { await vi.waitFor(async () => { await act(async () => {}); const button = container.querySelector<HTMLButtonElement>(selector); expect(button).toBeDefined(); expect(button).not.toBeNull(); expect(button!.disabled).not.toBe(true) }); await act(async () => container.querySelector<HTMLElement>(selector)!.click()) }
 async function clickText(text: string) { await vi.waitFor(async () => { await act(async () => {}); const button = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === text); expect(button).toBeDefined(); expect(button!.disabled).not.toBe(true) }); await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === text)!.click()) }
 async function fill(label: string, value: string) { const input = container.querySelector<HTMLInputElement>('[aria-label="' + label + '"]'); expect(input).not.toBeNull(); await act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input!.dispatchEvent(new Event('input', { bubbles: true }))
 }) }
-async function settle(text: string) { await vi.waitFor(async () => { await act(async () => {}); expect(container.textContent).toContain(text) }) }
+// A visible result can require a durable Workbench write and multiple original Host round trips.
+async function settle(text: string) {
+  await vi.waitFor(async () => { await act(async () => {}); expect(container.textContent).toContain(text) }, { timeout: 5_000 })
+}
 async function seed(f: Awaited<ReturnType<typeof fixture>>, target: ConnectionHostingTarget, label: string) {
   const original = target.hostId === 'owner-a' ? f.a : f.b, runtimeFence = { runtimeId: original.owner.runtimeId, ownerInstanceId: original.owner.ownerInstanceId }
   const credential = await original.rpc.call('connection.credential.store', { operationId: 'same-credential', secret: 'synthetic-' + label }, { runtimeFence })
@@ -403,16 +408,21 @@ it('identity removal keeps same-ID requests on each original Host and checks the
 })
 
 
-it.each(['before-credential', 'before-configuration'] as const)('the manual save retains its original input before effects when local storage fails %s', async failure => {
+// Refuse the actual Main writer after the request passed through the original preload and IPC.
+function refuseWorkbenchWrites(f: Awaited<ReturnType<typeof fixture>>, refuse: () => boolean) {
+  const write = f.workbenchUserState.writeFromRenderer.bind(f.workbenchUserState)
+  return vi.spyOn(f.workbenchUserState, 'writeFromRenderer').mockImplementation(async (...args) => {
+    if (refuse()) throw Error('Controlled original storage write refusal')
+    return await write(...args)
+  })
+}
+
+it.each(['before-credential', 'before-configuration'] as const)('the manual save retains its original input before effects when the workbench write fails %s', async failure => {
   const f = await fixture()
   await f.select('owner-a'); await click('[data-enrollment-existing]')
   await fill('Connection app ID', 'storage-bound-application'); await fill('Connection app secret', 'synthetic-storage-input')
   let rejectWrite = failure === 'before-credential'
-  const originalSet = window.localStorage.setItem.bind(window.localStorage)
-  const storage = vi.spyOn(window.localStorage, 'setItem').mockImplementation((key, value) => {
-    if (key === 'agentmux-workbench-v1' && rejectWrite) throw Error('Controlled original storage write refusal')
-    originalSet(key, value)
-  })
+  const storage = refuseWorkbenchWrites(f, () => rejectWrite)
   const store = api.connections.storeCredential, credential = vi.spyOn(api.connections, 'storeCredential').mockImplementation(async (input, target) => {
     const result = await store(input, target)
     if (failure === 'before-configuration') rejectWrite = true
@@ -449,11 +459,7 @@ it('a refused original workbench write prevents a new identity removal while ret
   const readings = { items: [], reading: false, issue: '', complete: true, refresh: () => {} }
   await act(async () => root!.render(<ConnectionIdentityRemoval hostingTarget={f.targets.a} record={seeded.connection} readings={readings} active onDeleted={() => {}} />))
   await click('[data-identity-remove]')
-  const originalSet = window.localStorage.setItem.bind(window.localStorage)
-  const storage = vi.spyOn(window.localStorage, 'setItem').mockImplementation((key, value) => {
-    if (key === 'agentmux-workbench-v1') throw Error('Controlled original storage write refusal')
-    originalSet(key, value)
-  })
+  const storage = refuseWorkbenchWrites(f, () => true)
   await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Remove identity"]')!.click())
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-confirm-label]')?.disabled ?? false).toBe(false))
   const pending = retainedIdentityRemovalTasks(useAppStore.getState().botTaskSelections)[0]

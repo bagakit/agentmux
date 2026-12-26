@@ -159,7 +159,7 @@ it('distinguishes the same App ID by service instance and keeps single, unavaila
   })
   const first = bot('north.example'), second = bot('south.example')
   const show = async (records: ConnectionRecord[], issue = '') => act(async () => {
-    root.render(<ConnectionBotList records={records} readings={null} listIssue={issue} onManage={onManage} />)
+    root.render(<ConnectionBotList bots={records.map(record => ({ record, title: record.config.label, detail: '', avatar: undefined }))} readings={null} listIssue={issue} onManage={onManage} />)
   })
   try {
     await show([], 'Unknown')

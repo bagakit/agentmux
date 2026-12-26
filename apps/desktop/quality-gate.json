@@ -1228,7 +1228,9 @@
     "mesh-local-diagnostics": "apps/desktop/test/mesh-local-diagnostics.test.ts",
     "connector-local-locator": "apps/desktop/test/generic-setup-hosting.test.tsx",
     "connector-setup-read-source": "apps/desktop/test/connector-setup-continuation.test.tsx",
-    "connector-management-recovery": "apps/desktop/test/connector-management-authentication.test.tsx"
+    "connector-management-recovery": "apps/desktop/test/connector-management-authentication.test.tsx",
+    "connector-settings-recovery": "apps/desktop/test/connection-settings-recovery.test.ts",
+    "connector-profile-page": "apps/desktop/test/channel-metadata-panel.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1504,7 +1506,9 @@
       "settings-connector-identity",
       "connector-local-locator",
       "connector-setup-read-source",
-      "connector-management-recovery"
+      "connector-management-recovery",
+      "connector-settings-recovery",
+      "connector-profile-page"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1950,7 +1954,9 @@
       "recall-timeline",
       "connector-local-locator",
       "connector-setup-read-source",
-      "connector-management-recovery"
+      "connector-management-recovery",
+      "connector-settings-recovery",
+      "connector-profile-page"
     ],
     "disk": {
       "gap": "performance-storage 与 performance-storage-bridge 核对了按需读数、缺测、应用级复用和结束观察，磁盘共享块计量由 Core 的 storage-scan 验证。project-workface-migration 核对了工作面备份先行、损坏保护、重复执行复用和丢回执恢复。app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -2027,5 +2033,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "f47d285268a4ad01c7767fb7e77928ee54d4eaf0d9acd1361b9942f77913b6cf"
+  "revision": "14ebff7c605a44df50b3dd410372af8572829b006110614f98bafe5dea7d6ef8"
 }

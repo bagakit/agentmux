@@ -419,7 +419,7 @@ it.each(['local', 'remote'])('does not reopen an Agent application on a replacem
   expect(calls.mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
 })
 
-it.each(['new', 'edit'])('keeps the %s draft when an Agent requests another application on the same Host', async mode => {
+it.each(['new', 'edit', 'Mote'])('keeps the %s draft when another application is requested on the same Host', async mode => {
   const record = bot('requested')
   const route = agentChannelRequest(record)
   const target = route.channelOrigin!.hostingTarget!
@@ -437,7 +437,7 @@ it.each(['new', 'edit'])('keeps the %s draft when an Agent requests another appl
     await dom.click('[data-connection-editor] .connector-editor-actions .small-button')
   }
   await searchFor('Connection name', 'Unsubmitted label')
-  await show(route)
+  await show(mode === 'Mote' ? { section: 'lark', moteConnectionOrigin: { hostingTarget: target, topicId: 'topic', target: null, moteName: 'Workspace', connection: route.channelOrigin!.connection } } : route)
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection name"]')?.value).toBe('Unsubmitted label')
   expect(dom.container.querySelector('[data-channel-target-issue]')?.textContent).toContain('Your draft is kept')
   expect(dom.container.querySelector('[data-connection-editor]')?.textContent).not.toContain('cli_requested')
@@ -563,7 +563,7 @@ it('checks only the current saved bots when returning to a platform, and filters
     if (method === 'connection.ls') return { connections: structuredClone(records) }
     if (method !== 'connection.profile.get') throw Error('Unexpected operation')
     const record = records.find(item => item.config.connectionId === (params as { connectionId: string }).connectionId)!
-    return online(record, 'Public ' + record.config.connectionId)
+    return online(record, 'Public ' + record.config.connectionId, 'https://cdn.example.invalid/current.png')
   })
   const observed = () => calls.mock.calls.filter(([method]) => method === 'connection.profile.get').map(([, input]) => input)
   await render(true)
@@ -577,6 +577,11 @@ it('checks only the current saved bots when returning to a platform, and filters
   records.pop()
   await render(true)
   expect(observed().slice(2)).toEqual([{ connectionId: 'primary', expectedConnectionRevision: 1, view: 'identity' }])
+  await dom.click('[data-connection="primary"] button')
+  const heading = dom.container.querySelector('[data-connection-editor] .connector-setup__heading')
+  expect(heading?.querySelector('h3')?.textContent).toBe('Public primary')
+  expect(heading?.textContent).toContain('Saved as Local primary')
+  expect(heading?.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example.invalid/current.png')
 })
 
 it('opens the exact application without reading unrelated profiles behind the editor', async () => {
