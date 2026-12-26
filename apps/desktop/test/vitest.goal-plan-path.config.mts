@@ -11,7 +11,7 @@ export default defineConfig({
         return source.replace(conclusion, "'awaiting-evidence': 'Pending'")
       }
       if (process.env.GOAL_PLAN_PATH_MUTATION === 'omit-handoff-review' && id.endsWith('/GoalPlanGraph.tsx')) {
-        const conclusion = "state === 'done' ? 'Review passed'"
+        const conclusion = "state === 'done' ? goalText('Review passed', '核验通过')"
         if (source.split(conclusion).length !== 2) throw Error('Expected the signed Ticket verdict.')
         return source.replace(conclusion, "state === 'done' ? undefined")
       }

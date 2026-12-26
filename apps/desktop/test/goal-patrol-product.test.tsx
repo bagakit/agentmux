@@ -95,7 +95,7 @@ describe('actual original PMO patrol CLI, Core Input and mounted business consum
     const projection = await f.capture('missing-manager')
     await act(async () => { useAppStore.setState({ sessions: projection.sessions }); button('Choose Supervisor').click() })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('先在负责人中添加')
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('add them as an assignee first')
     expect(document.querySelector('[data-session-id="owner"]')).not.toBeNull()
     const originalExecute = vi.mocked(api.goals.execute).getMockImplementation()!
     const update = vi.fn((request: Parameters<typeof api.goals.execute>[0]) => originalExecute(request))
