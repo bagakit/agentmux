@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import type { GoalRelationAccess } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { GoalRelationAccessFields } from './GoalRelationAccessFields'
@@ -32,11 +33,15 @@ const ThemeActionCreateAgentIcon = semanticIconComponent('action.create-agent')
 
 
 export type GoalRelationSave = (patch: Parameters<ReturnType<typeof useAppStore.getState>['updateDemand']>[1], expectedUpdatedAt: number, relationAccess?: GoalRelationAccess[]) => Promise<boolean>
-const labels = { assignees: 'Assignees', related: 'Related sessions', supervisor: 'Supervisor' }
-const agentSources = [
-  { value: 'existing', label: 'Existing Agents' },
-  { value: 'mote', label: 'Mote · new Session' },
-  { value: 'agent', label: 'New Agent' }
+const labels = {
+  get assignees() { return goalText('Assignees', '执行人') },
+  get related() { return goalText('Related sessions', '相关会话') },
+  get supervisor() { return goalText('Supervisor', '负责人') }
+}
+const agentSources = () => [
+  { value: 'existing', label: goalText('Existing Agents', '现有 Agent') },
+  { value: 'mote', label: goalText('Mote · new Session', 'Mote · 新会话') },
+  { value: 'agent', label: goalText('New Agent', '新建 Agent') }
 ] as const
 export function GoalAgentFace({ row }: { row: GoalAgentRow }) {
   const avatar = useAppStore(state => row.session?.executorId ? state.config?.executors[row.session.executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[row.session.executorId] : undefined)
@@ -47,7 +52,7 @@ export function GoalAgentFace({ row }: { row: GoalAgentRow }) {
 export function GoalAgentPicker({ demand, role, followUp, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; followUp?: 'inspect' | 'advance' | undefined; onSave: GoalRelationSave; onClose(): void }) {
   const raw = useAppStore(state => state.goalAgentSelectionDrafts[goalCreationDraftKey(demand.id, role)])
   const saved = useMemo(() => readGoalAgentSelectionDraft(raw, demand.id, role), [raw, demand.id, role])
-  if (raw !== undefined && !saved) return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" /><Dialog.Content className="confirmation-dialog dialog-surface goal-agent-picker"><Dialog.Title className="confirmation-dialog__title">Original selection retained</Dialog.Title><Dialog.Description>This version cannot read the original selection. Its saved bytes and other drafts remain intact; no relationship or Agent action was submitted.</Dialog.Description><details className="goal-team__identity-details"><summary>Original selection details</summary><code>{JSON.stringify(raw)}</code></details><footer><Button type="button" onClick={onClose}>Close</Button></footer></Dialog.Content></DocumentOverlayPortal></Dialog.Root>
+  if (raw !== undefined && !saved) return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" /><Dialog.Content className="confirmation-dialog dialog-surface goal-agent-picker"><Dialog.Title className="confirmation-dialog__title">{goalText('Original selection retained', '已保留原选择')}</Dialog.Title><Dialog.Description>{goalText('This version cannot read the original selection. Its saved bytes and other drafts remain intact; no relationship or Agent action was submitted.', '当前版本无法读取原选择。原始数据和其他草稿均已保留，未提交关系变更或 Agent 操作。')}</Dialog.Description><details className="goal-team__identity-details"><summary>{goalText('Original selection details', '原选择详情')}</summary><code>{JSON.stringify(raw)}</code></details><footer><Button type="button" onClick={onClose}>{goalText('Close', '关闭')}</Button></footer></Dialog.Content></DocumentOverlayPortal></Dialog.Root>
   return <GoalAgentPickerEditor key={goalCreationDraftKey(demand.id, role)} demand={demand} role={role} followUp={followUp} saved={saved} onSave={onSave} onClose={onClose} />
 }
 function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; followUp: 'inspect' | 'advance' | undefined; saved: GoalAgentSelectionDraft | undefined; onSave: GoalRelationSave; onClose(): void }) {
@@ -99,7 +104,7 @@ function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose 
     setBusy(true); setIssue(null)
     try {
       const result = await useAppStore.getState().executeControl({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: `goal-agent-inspect-${mintObjectId()}`, operation: 'space.inspect', target: { requestId: original.operationId } })
-      if (result.operation !== 'space.inspect' || !result.request?.report) { setIssue('The original creation is not yet observed. Its operation is retained; check it again.'); return }
+      if (result.operation !== 'space.inspect' || !result.request?.report) { setIssue(goalText('The original creation is not yet observed. Its operation is retained; check it again.', '暂未查到原创建结果。已保留原操作，请重新核对。')); return }
       observe(result.request.report)
     } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
@@ -111,8 +116,8 @@ function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose 
     if (draft) { if (draft.phase === 'not-dispatched') await dispatchOriginal(draft); else await inspectOriginal(draft); return }
     const config = useAppStore.getState().config
     const mote = motes.find(topic => topic.id === moteId), selectedExecutorId = executorId
-    if (!selectedExecutorId || !config?.executors[selectedExecutorId]) { setIssue('Choose a saved Mote configuration.'); return }
-    if (!scratch || !mote) { setIssue('Choose a Mote from its original directory observation. Existing Agents remain available.'); return }
+    if (!selectedExecutorId || !config?.executors[selectedExecutorId]) { setIssue(goalText('Choose a saved Mote configuration.', '请选择已保存的 Mote 配置。')); return }
+    if (!scratch || !mote) { setIssue(goalText('Choose a Mote from its original directory observation. Existing Agents remain available.', '请从已读取的原目录中选择 Mote。仍可使用现有 Agent。')); return }
     const spaceId = directoryIdentity(scratch.hostId, scratchTopicIdentityPath(scratch, mote))
     const operationId = `goal-agent-create-${mintObjectId()}`
     const original: GoalAgentCreationDraft = { goalId: demand.id, role: role as 'assignees' | 'related', operationId, phase: 'not-dispatched',
@@ -126,19 +131,19 @@ function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose 
     creating.current = original.operationId; setBusy(true); setIssue(null)
     try {
       const retained = await retainGoalAgentCreationDraft(original, creationRaw)
-      if (!retained.clientStateWritten) { setIssue(`Creation has not been dispatched. Save the retained selection and create once: ${retained.reason ?? 'Save acknowledgement unavailable'}.`); return }
+      if (!retained.clientStateWritten) { setIssue(goalText(`Creation has not been dispatched. Save the retained selection and create once: ${retained.reason ?? 'Save acknowledgement unavailable'}.`, `未发出创建请求。请保存已保留的选择并创建一次。${retained.reason ?? '未收到保存回执'}`)); return }
       // Persist the uncertainty boundary before the first and only dispatch. Restoring this phase only inspects.
       const dispatching = { ...original, phase: 'may-have-dispatched' as const }
       const dispatchSaved = await retainGoalAgentCreationDraft(dispatching, original)
       if (!dispatchSaved.clientStateWritten) {
         await retainGoalAgentCreationDraft({ ...original, phase: 'not-dispatched' }, dispatching)
-        setIssue('Creation has not been dispatched. Saving the original selection failed; retry its first creation.'); return
+        setIssue(goalText('Creation has not been dispatched. Saving the original selection failed; retry its first creation.', '未发出创建请求。原选择保存失败，请重试首次创建。')); return
       }
       const result = await useAppStore.getState().executeControl(original.request)
-      if (result.operation !== 'agent.open') throw new Error('The original Agent creation returned another operation. Inspect the retained request.')
+      if (result.operation !== 'agent.open') throw new Error(goalText('The original Agent creation returned another operation. Inspect the retained request.', '原 Agent 创建请求返回了其他操作的结果，请核对已保留的请求。'))
       setReport(result)
       if (result.agent?.createOperationId === original.operationId) addCreatedSession(result.agent.agentSessionId)
-      else setIssue('Creation is unconfirmed. Check the retained original operation; the request will not be repeated.')
+      else setIssue(goalText('Creation is unconfirmed. Check the retained original operation; the request will not be repeated.', '尚未确认创建结果。请核对已保留的原操作，系统不会重发请求。'))
     } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { creating.current = null; setBusy(false) }
   }
@@ -149,12 +154,12 @@ function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose 
   }
   async function save() {
     if (followUp && !requestTarget) return
-    if (removingSupervisor && replacement === undefined) { setIssue('Choose a replacement Supervisor or explicitly clear it before saving.'); return }
+    if (removingSupervisor && replacement === undefined) { setIssue(goalText('Choose a replacement Supervisor or explicitly clear it before saving.', '保存前请选择新负责人或明确清空负责人。')); return }
     const patch = relationshipPatch()
     const submittedSelection = selectionRef.current
     setBusy(true); setIssue(null)
     try {
-      if (!await onSave(patch, expectedUpdatedAt, submittedSelection.relationAccess)) { setIssue('Relationships are not saved. Your selected Agents and created Session are retained. Review the current Goal and retry.'); return }
+      if (!await onSave(patch, expectedUpdatedAt, submittedSelection.relationAccess)) { setIssue(goalText('Relationships are not saved. Your selected Agents and created Session are retained. Review the current Goal and retry.', '关系尚未保存。已保留所选 Agent 和新建的会话。请核对当前目标后重试。')); return }
       if (draft && report?.agent?.createOperationId === draft.operationId && report.agent.creationPersistence !== 'unconfirmed' && report.save.diskDurability === 'confirmed') await clearGoalAgentCreationDraft(demand.id, draft.role, draft)
       if (completedSourceCreation && submittedSelection.selected.some(reference => demandAgentReferenceKey(reference) === demandAgentReferenceKey(completedSourceCreation.reference)))
         await clearGoalAgentCreationDraft(demand.id, completedSourceCreation.original.role, completedSourceCreation.original)
@@ -168,65 +173,65 @@ function GoalAgentPickerEditor({ demand, role, followUp, saved, onSave, onClose 
   return <Dialog.Root recoveryCloseDisabled={busy} open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
       <Dialog.Content className="confirmation-dialog dialog-surface goal-agent-picker" aria-busy={busy} onOpenAutoFocus={event => { event.preventDefault(); previousFocus.current = document.activeElement?.nodeType === 1 ? document.activeElement as HTMLElement : null; openedContent.current = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null; search.current?.focus() }} onCloseAutoFocus={event => { event.preventDefault(); const original = previousFocus.current, active = document.activeElement; if (original?.isConnected && (active === document.body || active === original || !active?.isConnected || openedContent.current?.contains(active))) original.focus({ preventScroll: true }) }} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>
-        <header className="confirmation-dialog__heading"><Dialog.Title className="confirmation-dialog__title">{labels[role]}</Dialog.Title><Dialog.Close className="icon-button" aria-label="Close Agent picker" disabled={busy}><ThemeActionCloseIcon size={15} /></Dialog.Close></header>
-        <Dialog.Description className="confirmation-dialog__description">{demand.title}<br />{followUp === 'inspect' ? 'Choose a running Agent to verify this Goal’s existing work.' : followUp === 'advance' ? 'Choose a running Agent to check existing work and advance this Goal.' : role === 'assignees' ? 'Choose who advances this Goal. Their related history is retained.' : role === 'related' ? 'Keep the conversations involved in this Goal. Responsibilities are edited separately.' : '从负责人中选择此 Goal 的 Supervisor；需要其他 Agent 时，先在负责人中添加。保存不会启动执行或发送巡查。'}</Dialog.Description>
-        {role !== 'supervisor' ? <SegmentedControl className="goal-agent-picker__modes" aria-label="Agent source" value={mode}
-          options={agentSources.map(source => ({ ...source, disabled: busy }))} onValueChange={value => {
+        <header className="confirmation-dialog__heading"><Dialog.Title className="confirmation-dialog__title">{labels[role]}</Dialog.Title><Dialog.Close className="icon-button" aria-label={goalText('Close Agent picker', '关闭 Agent 选择器')} disabled={busy}><ThemeActionCloseIcon size={15} /></Dialog.Close></header>
+        <Dialog.Description className="confirmation-dialog__description">{demand.title}<br />{followUp === 'inspect' ? goalText('Choose a running Agent to verify this Goal’s existing work.', '选择一个运行中的 Agent 核验此目标的已有工作。') : followUp === 'advance' ? goalText('Choose a running Agent to check existing work and advance this Goal.', '选择一个运行中的 Agent 核对已有工作并推进此目标。') : role === 'assignees' ? goalText('Choose who advances this Goal. Their related history is retained.', '选择负责推进此目标的执行人。将保留相关历史记录。') : role === 'related' ? goalText('Keep the conversations involved in this Goal. Responsibilities are edited separately.', '保留与此目标有关的对话。职责可单独编辑。') : goalText('Choose a Supervisor from the assignees. To choose another Agent, add them as an assignee first. Saving does not start work or request an inspection.', '从执行人中选择目标负责人。要选择其他 Agent，请先将其添加为执行人。保存不会启动执行或发送巡查请求。')}</Dialog.Description>
+        {role !== 'supervisor' ? <SegmentedControl className="goal-agent-picker__modes" aria-label={goalText('Agent source', 'Agent 来源')} value={mode}
+          options={agentSources().map(source => ({ ...source, disabled: busy }))} onValueChange={value => {
             setMode(value)
             setIssue(null)
             if (value === 'mote' && scratch) void useAppStore.getState().refreshScratchTopics(scratch.id)
           }} /> : null}
         <form onSubmit={event => { event.preventDefault(); void save() }}>
           {mode === 'existing' ? <>
-            <SearchInput className="goal-agent-picker__search" ref={search} aria-label="Search Agents" clearLabel="Clear Agent search"
-              value={query} onValueChange={setQuery} placeholder="Search name, Project or Session…" />
-            <div className="goal-agent-picker__rows" aria-label={`Choose ${labels[role].toLowerCase()}`}>
-              {role === 'supervisor' && !followUp ? <label className="goal-agent-picker__row"><input type="radio" name="goal-supervisor" checked={!selected.length} disabled={busy} onChange={() => changeSelection({ selected: [] })} /><span><strong>No Supervisor</strong><small>Explicitly clear the selection</small></span></label> : null}
+            <SearchInput className="goal-agent-picker__search" ref={search} aria-label={goalText('Search Agents', '搜索 Agent')} clearLabel={goalText('Clear Agent search', '清空 Agent 搜索')}
+              value={query} onValueChange={setQuery} placeholder={goalText('Search name, Project or Session…', '搜索名称、项目或会话…')} />
+            <div className="goal-agent-picker__rows" aria-label={goalText(`Choose ${labels[role].toLowerCase()}`, `选择${labels[role]}`)}>
+              {role === 'supervisor' && !followUp ? <label className="goal-agent-picker__row"><input type="radio" name="goal-supervisor" checked={!selected.length} disabled={busy} onChange={() => changeSelection({ selected: [] })} /><span><strong>{goalText('No Supervisor', '不设负责人')}</strong><small>{goalText('Explicitly clear the selection', '清空当前选择')}</small></span></label> : null}
               {filtered.map(row => {
                 const required = role === 'related' && (demand.assigneeSessionIds ?? []).some(ref => demandAgentReferenceKey(ref) === demandAgentReferenceKey(goalAgentRowReference(row)))
                 return <label key={row.id} className="goal-agent-picker__row" data-goal-agent-key={row.id} data-session-id={typeof row.reference === 'string' ? row.reference : undefined}>
                   <input type={role === 'supervisor' ? 'radio' : 'checkbox'} name={role === 'supervisor' ? 'goal-supervisor' : undefined} checked={selected.some(ref => goalAgentSelectionKey(ref) === row.id)} disabled={busy || required || !row.selectable && !selected.some(ref => goalAgentSelectionKey(ref) === row.id)}
                     onChange={event => changeSelection({ selected: role === 'supervisor' ? [goalAgentRowReference(row)] : event.target.checked ? mergeDemandAgentReferences(selected, [goalAgentRowReference(row)]) : selected.filter(ref => goalAgentSelectionKey(ref) !== row.id) })} />
-                  <GoalAgentFace row={row} /><span><strong>{row.name} {typeof row.reference === 'string' ? <AgentWorkModeBadge source={row.session} hosts={state.config?.hosts} embedded /> : null}</strong><small>{row.context}</small><small>{row.status}{required ? ' · Assignee retains this relationship' : row.related ? ' · Related to this Goal' : row.participated ? ' · Participated in this Goal' : row.project ? ' · Bound Project' : ''}</small>{typeof row.reference === 'string' ? <small className="goal-agent-picker__identity">{row.reference}</small> : <details className="goal-team__identity-details"><summary>Reference details</summary><code>{JSON.stringify(row.reference)}</code></details>}</span>
+                  <GoalAgentFace row={row} /><span><strong>{row.name} {typeof row.reference === 'string' ? <AgentWorkModeBadge source={row.session} hosts={state.config?.hosts} embedded /> : null}</strong><small>{row.context}</small><small>{row.status}{required ? goalText(' · Assignee retains this relationship', ' · 执行人保留此关联') : row.related ? goalText(' · Related to this Goal', ' · 与此目标相关') : row.participated ? goalText(' · Participated in this Goal', ' · 参与过此目标') : row.project ? goalText(' · Bound Project', ' · 已绑定项目') : ''}</small>{typeof row.reference === 'string' ? <small className="goal-agent-picker__identity">{row.reference}</small> : <details className="goal-team__identity-details"><summary>{goalText('Reference details', '引用详情')}</summary><code>{JSON.stringify(row.reference)}</code></details>}</span>
                 </label>
               })}
-              {!filtered.length ? <p className="goals-muted">{query ? 'No matching Agents.' : followUp ? 'No running Agent is available.' : role === 'supervisor' ? 'Choose an assignee first.' : 'No Agent Sessions are currently observed. Saved references remain.'}</p> : null}
+              {!filtered.length ? <p className="goals-muted">{query ? goalText('No matching Agents.', '没有匹配的 Agent。') : followUp ? goalText('No running Agent is available.', '暂无可用的运行中 Agent。') : role === 'supervisor' ? goalText('Choose an assignee first.', '请先选择执行人。') : goalText('No Agent Sessions are currently observed. Saved references remain.', '暂未观测到 Agent 会话。已保留原引用。')}</p> : null}
             </div>
           </> : <div className="goal-agent-picker__creation">
             {mode === 'mote' ? <>
-              <label>Mote<SelectionField key={JSON.stringify([demand.id, role, mode])} label="Mote for new Session" value={moteId} options={[
-                { value: '', label: 'Choose a Mote…' },
+              <label>Mote<SelectionField key={JSON.stringify([demand.id, role, mode])} label={goalText('Mote for new Session', '新会话使用的 Mote')} value={moteId} options={[
+                { value: '', label: goalText('Choose a Mote…', '选择 Mote…') },
                 ...motes.map(topic => ({ value: topic.id, label: topic.title, description: scratchTopicIdentityPath(scratch!, topic), icon: <MoteIcon /> }))
               ]}
                 onValueChange={id => { setMoteId(id); setExecutorId(scratch ? moteDefaultExecutor(useAppStore.getState(), scratch.id, id) ?? '' : '') }} disabled={busy || creationRaw !== undefined} /></label>
-              {!observed ? <p className="goals-service">The original Mote directory is not yet observed. <Button type="button" onClick={() => { if (scratch) void useAppStore.getState().refreshScratchTopics(scratch.id, true) }}>Refresh Motes</Button></p> : null}
-              <p className="goals-muted">A new Session uses this Mote’s original directory, Soul and Wiki.</p>
+              {!observed ? <p className="goals-service">{goalText('The original Mote directory is not yet observed.', '暂未读取到原 Mote 目录。')} <Button type="button" onClick={() => { if (scratch) void useAppStore.getState().refreshScratchTopics(scratch.id, true) }}>{goalText('Refresh Motes', '刷新 Mote')}</Button></p> : null}
+              <p className="goals-muted">{goalText('A new Session uses this Mote’s original directory, Soul and Wiki.', '新会话将使用该 Mote 的原目录、Soul 和 Wiki。')}</p>
             </> : null}
-            {mode === 'mote' ? <label>Agent configuration<SelectionField key={JSON.stringify([demand.id, role, mode])} label="New Session Agent configuration" value={executorId} options={[{ value: '', label: 'Choose a saved configuration…' }, ...Object.entries(state.config?.executors ?? {}).map(([id, executor]) => ({ value: id, label: executor.label, description: `${executor.providerId} · ${executor.command}` }))]} onValueChange={setExecutorId} disabled={busy || creationRaw !== undefined} /></label> : null}
+            {mode === 'mote' ? <label>{goalText('Agent configuration', 'Agent 配置')}<SelectionField key={JSON.stringify([demand.id, role, mode])} label={goalText('New Session Agent configuration', '新会话的 Agent 配置')} value={executorId} options={[{ value: '', label: goalText('Choose a saved configuration…', '选择已保存的配置…') }, ...Object.entries(state.config?.executors ?? {}).map(([id, executor]) => ({ value: id, label: executor.label, description: `${executor.providerId} · ${executor.command}` }))]} onValueChange={setExecutorId} disabled={busy || creationRaw !== undefined} /></label> : null}
             {mode === 'agent' && !draft && state.config && role !== 'supervisor' ? <GoalSourceCreation goalId={demand.id} role={role} config={state.config} selection={sourceSelection} onSelection={setSourceSelection} disabled={busy} onBusy={setBusy}
               onCreated={(reference, access, original, receipt) => {
                 if (receipt.outcome === 'opened' && receipt.save.diskDurability === 'confirmed' &&
                     (original.kind === 'goal-coordinator-create' || receipt.agent?.createOperationId === original.operationId && receipt.agent.creationPersistence !== 'unconfirmed'))
                   setCompletedSourceCreation({ original, reference })
                 if (useAppStore.getState().goalAgentSelectionDrafts[goalCreationDraftKey(demand.id, role)] !== selection) {
-                  setIssue('The Agent was created. Your newer relationship draft is retained; check the original creation to add this Agent explicitly.'); return
+                  setIssue(goalText('The Agent was created. Your newer relationship draft is retained; check the original creation to add this Agent explicitly.', 'Agent 已创建。已保留较新的关系草稿。请核对原创建结果后手动添加该 Agent。')); return
                 }
                 changeSelection({ selected: mergeDemandAgentReferences(selected, [reference]),
                   relationAccess: [...(selection.relationAccess ?? []).filter(value => demandAgentReferenceKey(value.reference) !== demandAgentReferenceKey(reference)), access] })
                 setMode('existing')
               }} /> : null}
             {executionPath ? <p className="goal-agent-picker__path">{executionPath}</p> : null}
-            {(mode === 'mote' && creationRaw === undefined) || draft ? <Button type="button" variant="primary" disabled={busy} onClick={() => void createSession()}><ThemeActionCreateAgentIcon size={13} />{draft ? draft.phase === 'not-dispatched' ? 'Save selection and create once' : 'Check original creation' : 'Create Mote Session'}</Button> : null}
-            {mode === 'mote' || draft ? <p className="goals-caption">Creation sends no task. Save the relationship below; Continue is a separate action.</p> : null}
+            {(mode === 'mote' && creationRaw === undefined) || draft ? <Button type="button" variant="primary" disabled={busy} onClick={() => void createSession()}><ThemeActionCreateAgentIcon size={13} />{draft ? draft.phase === 'not-dispatched' ? goalText('Save selection and create once', '保存选择并创建一次') : goalText('Check original creation', '核对原创建结果') : goalText('Create Mote Session', '创建 Mote 会话')}</Button> : null}
+            {mode === 'mote' || draft ? <p className="goals-caption">{goalText('Creation sends no task. Save the relationship below; Continue is a separate action.', '创建时不会发送任务。请在下方保存关联关系，需要时再单独继续。')}</p> : null}
           </div>}
-          {removingSupervisor ? <label className="goal-agent-picker__replacement">Current Supervisor is being removed<SelectionField key={JSON.stringify([demand.id, role])} label="Replacement Supervisor" value={replacement === undefined ? '__choose__' : replacement === '' ? '' : goalAgentSelectionKey(replacement)} options={[{ value: '__choose__', label: 'Choose replacement or clear…', disabled: true }, { value: '', label: 'Clear Supervisor' }, ...rows.filter(row => selected.some(ref => goalAgentSelectionKey(ref) === row.id)).map(row => ({ value: row.id, label: row.name }))]} onValueChange={key => { const original = selected.find(ref => goalAgentSelectionKey(ref) === key); if (key === '') changeSelection({ replacement: '' }); else if (original !== undefined) changeSelection({ replacement: original }); else setIssue('The selected Supervisor reference changed. Keep the original draft and review the current selection.') }} /></label> : null}
-          {draft ? <div className="goal-agent-picker__receipt" role="status"><strong>{report?.agent?.createOperationId === draft.operationId ? 'Original Session observed' : draft.phase === 'not-dispatched' ? 'Creation has not been dispatched' : 'Creation confirmation pending'}</strong>
-            <span>{report?.agent?.agentSessionId ?? draft.operationId}</span><span>Creation: {report?.agent ? report.agent.creationPersistence === 'unconfirmed' ? 'Saving unconfirmed' : 'Recorded by Core' : 'Unconfirmed'} · Task: {report?.agent?.initialPrompt === 'not-requested' ? 'Not sent' : 'Not confirmed'} · Relationship: Save separately</span>
-            {report?.issues.map((entry, index) => <span key={index}>{entry.message}</span>)}<Button type="button" disabled={busy} onClick={() => { if (draft.phase === 'not-dispatched') void dispatchOriginal(draft); else void inspectOriginal(draft) }}>{draft.phase === 'not-dispatched' ? 'Save selection and create once' : 'Check original operation'}</Button></div> : null}
+          {removingSupervisor ? <label className="goal-agent-picker__replacement">{goalText('Current Supervisor is being removed', '即将移除当前负责人')}<SelectionField key={JSON.stringify([demand.id, role])} label={goalText('Replacement Supervisor', '新负责人')} value={replacement === undefined ? '__choose__' : replacement === '' ? '' : goalAgentSelectionKey(replacement)} options={[{ value: '__choose__', label: goalText('Choose replacement or clear…', '选择新负责人或清空…'), disabled: true }, { value: '', label: goalText('Clear Supervisor', '清空负责人') }, ...rows.filter(row => selected.some(ref => goalAgentSelectionKey(ref) === row.id)).map(row => ({ value: row.id, label: row.name }))]} onValueChange={key => { const original = selected.find(ref => goalAgentSelectionKey(ref) === key); if (key === '') changeSelection({ replacement: '' }); else if (original !== undefined) changeSelection({ replacement: original }); else setIssue(goalText('The selected Supervisor reference changed. Keep the original draft and review the current selection.', '所选负责人的引用已变更。请保留原草稿并核对当前选择。')) }} /></label> : null}
+          {draft ? <div className="goal-agent-picker__receipt" role="status"><strong>{report?.agent?.createOperationId === draft.operationId ? goalText('Original Session observed', '已找到原会话') : draft.phase === 'not-dispatched' ? goalText('Creation has not been dispatched', '未发出创建请求') : goalText('Creation confirmation pending', '待确认创建结果')}</strong>
+            <span>{report?.agent?.agentSessionId ?? draft.operationId}</span><span>{goalText('Creation:', '创建')} {report?.agent ? report.agent.creationPersistence === 'unconfirmed' ? goalText('Saving unconfirmed', '保存待确认') : goalText('Recorded by Core', 'Core 已记录') : goalText('Unconfirmed', '待确认')} {goalText('· Task:', '· 任务')} {report?.agent?.initialPrompt === 'not-requested' ? goalText('Not sent', '未发送') : goalText('Not confirmed', '待确认')} {goalText('· Relationship: Save separately', '· 关联关系需单独保存')}</span>
+            {report?.issues.map((entry, index) => <span key={index}>{entry.message}</span>)}<Button type="button" disabled={busy} onClick={() => { if (draft.phase === 'not-dispatched') void dispatchOriginal(draft); else void inspectOriginal(draft) }}>{draft.phase === 'not-dispatched' ? goalText('Save selection and create once', '保存选择并创建一次') : goalText('Check original operation', '核对原操作')}</Button></div> : null}
           <GoalRelationAccessFields references={addedGoalSourceReferences(demand, relationshipPatch())} hosts={state.config?.hosts ?? []} accesses={selection.relationAccess ?? []} disabled={busy} onChange={relationAccess => changeSelection({ relationAccess })} />
-          {changed ? <div className="goals-service" role="status">The Goal changed while this selection was open. Your draft is retained.<Button type="button" disabled={busy} onClick={() => { changeSelection({ expectedUpdatedAt: demand.updatedAt }); setIssue(null) }}>Use current Goal version for this draft</Button></div> : null}
+          {changed ? <div className="goals-service" role="status">{goalText('The Goal changed while this selection was open. Your draft is retained.', '选择期间目标已变更。已保留草稿。')}<Button type="button" disabled={busy} onClick={() => { changeSelection({ expectedUpdatedAt: demand.updatedAt }); setIssue(null) }}>{goalText('Use current Goal version for this draft', '将当前目标版本用于此草稿')}</Button></div> : null}
           {issue ? <p className="goals-service" role="status">{issue}</p> : null}
-          <footer><span>{followUp ? requestTarget ? 'One Supervisor selected' : 'Choose a running Agent' : role === 'supervisor' ? selected.length ? 'One Supervisor selected' : 'Supervisor cleared' : `${selected.length} selected`}</span><Button type="button" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" disabled={busy || followUp && !requestTarget}>{busy ? 'Working…' : followUp === 'inspect' ? 'Assign and inspect' : followUp === 'advance' ? 'Assign and advance' : 'Save relationships'}</Button></footer>
+          <footer><span>{followUp ? requestTarget ? goalText('One Supervisor selected', '已选 1 位负责人') : goalText('Choose a running Agent', '请选择运行中的 Agent') : role === 'supervisor' ? selected.length ? goalText('One Supervisor selected', '已选 1 位负责人') : goalText('Supervisor cleared', '已清空负责人') : goalText(`${selected.length} selected`, `已选 ${selected.length} 项`)}</span><Button type="button" onClick={onClose} disabled={busy}>{goalText('Cancel', '取消')}</Button><Button type="submit" variant="primary" disabled={busy || followUp && !requestTarget}>{busy ? goalText('Working…', '处理中…') : followUp === 'inspect' ? goalText('Assign and inspect', '指派并检查') : followUp === 'advance' ? goalText('Assign and advance', '指派并推进') : goalText('Save relationships', '保存关系')}</Button></footer>
         </form>
       </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>

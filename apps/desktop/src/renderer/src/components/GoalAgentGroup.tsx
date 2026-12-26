@@ -1,11 +1,12 @@
+import { goalText } from '../lib/goal-text'
 import { Fragment, memo, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { demandAgentReferenceKey, type DemandAgentReference, type DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import type { DemandProjection } from '../lib/global-demand-board'
-import { agentSessionPresentationIndex, createFirstPromptSelector, sessionStatusLabel } from '../lib/session-presentation'
-import { goalAgentPresentation, goalSupervisorPresentationHosts } from '../lib/goal-agent-selection'
+import { agentSessionPresentationIndex, createFirstPromptSelector } from '../lib/session-presentation'
+import { goalAgentPresentation, goalAgentStatusLabel, goalSupervisorPresentationHosts } from '../lib/goal-agent-selection'
 import { agentDisplayName, topicIdForSession, workspaceForSession } from '../lib/workbench-tabs'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { agentContextForSession } from '../lib/focus-context'
@@ -33,11 +34,11 @@ type Face = {
 const ReferenceChevron = semanticIconComponent('navigation.forward')
 const TeamIcon = semanticIconComponent('object.team')
 const UnknownIcon = semanticIconComponent('status.unknown')
-const LOCATION_UNCONFIRMED = 'Location unconfirmed'
+const locationUnconfirmed = () => goalText('Location unconfirmed', '位置待确认')
 
 function createGoalAgentGroupSelector(demand: DemandProjection) {
   const assignments = new Map<string, { reference: DemandAgentReference; roles: string[] }>()
-  for (const [role, refs] of [['Supervisor', demand.supervisorSessionId ? [demand.supervisorSessionId] : []], ['Executor', demand.assigneeSessionIds ?? []]] as const)
+  for (const [role, refs] of [[goalText('Supervisor', '负责人'), demand.supervisorSessionId ? [demand.supervisorSessionId] : []], [goalText('Executor', '执行人'), demand.assigneeSessionIds ?? []]] as const)
     for (const reference of refs) {
       const key = demandAgentReferenceKey(reference), original = assignments.get(key)
       assignments.set(key, { reference, roles: [...new Set([...original?.roles ?? [], role])] })
@@ -66,7 +67,7 @@ function createGoalAgentGroupSelector(demand: DemandProjection) {
     }
     const next = [...faces.values()].map(face => {
       const roles = face.roles.join(' / ')
-      const label = face.name ? `${face.name} · ${roles}` : `${roles} · Session ${memberReference(face).join(' · ')} · ${LOCATION_UNCONFIRMED}`
+      const label = face.name ? `${face.name} · ${roles}` : `${roles} · ${goalText('Session', '会话')} ${memberReference(face).join(' · ')} · ${locationUnconfirmed()}`
       const previous = held.find(item => item.key === face.key)
       return previous?.label === label && previous.providerId === face.providerId && previous.executorId === face.executorId && previous.appearance === face.appearance && previous.subject?.id === face.subject?.id && previous.subject?.runId === face.subject?.runId ? previous
         : { ...face, label, roles }
@@ -107,8 +108,8 @@ export function useGoalConfirmationSupervisor(demand: DemandProjection, enabled:
 }
 export function GoalConfirmationSupervisorAvatar({ face }: { face: Face }) {
   const name = face.name ?? face.label
-  const status = useAppStore(state => { const session = faceSession(face, state); return session ? sessionStatusLabel(session) : LOCATION_UNCONFIRMED })
-  const tooltip = useWorkbenchNameTooltip(name, `Supervisor · ${status}`, false, { placement: 'top', pointerPassThrough: true })
+  const status = useAppStore(state => { const session = faceSession(face, state); return session ? goalAgentStatusLabel(session) : locationUnconfirmed() })
+  const tooltip = useWorkbenchNameTooltip(name, goalText(`Supervisor · ${status}`, `负责人 · ${status}`), false, { placement: 'top', pointerPassThrough: true })
   const anchor = useRef<HTMLSpanElement>(null)
   useWorkbenchTooltipFocus(anchor, tooltip, false, face.key)
   return <><span ref={anchor} className="goal-review__confirm-agent" data-goal-confirm-agent {...tooltip.props}>
@@ -119,7 +120,7 @@ function GoalAgentButton({ face, row = false, size = 22, branch }: { face: Face;
   const preview = useAgentInformationPreview(undefined, true, undefined, undefined, () => { useAppStore.getState().selectSession(face.subject!.id) },
     { resolveContext: () => faceContext(face), ...(branch ? { readingKey: 'ArrowRight' as const, readingBranch: branch } : {}) })
   const button = <button ref={preview.anchor} type="button" className={row ? 'tab-context-menu__item goal-agent-menu__member' : 'goal-agent-group__avatar'}
-    aria-label={`Read ${face.label}`} aria-describedby={preview.describedBy} {...preview.triggerEvents}
+    aria-label={goalText(`Read ${face.label}`, `查看 ${face.label}`)} aria-describedby={preview.describedBy} {...preview.triggerEvents}
     onPointerDown={event => { event.stopPropagation() }}
     onClick={event => { event.stopPropagation(); branch?.enterKeyboard(); preview.read() }}
     onKeyDown={event => { event.stopPropagation(); preview.triggerEvents.onKeyDown(event); if (event.defaultPrevented) branch?.enterKeyboard() }}>
@@ -128,10 +129,10 @@ function GoalAgentButton({ face, row = false, size = 22, branch }: { face: Face;
   return row ? <Menu.Item asChild onSelect={event => event.preventDefault()}>{button}</Menu.Item> : button
 }
 function MemberText({ face }: { face: Face }) {
-  const status = useAppStore(state => { const session = faceSession(face, state); return session ? sessionStatusLabel(session) : LOCATION_UNCONFIRMED })
+  const status = useAppStore(state => { const session = faceSession(face, state); return session ? goalAgentStatusLabel(session) : locationUnconfirmed() })
   return <span className="goal-agent-menu__text">
     <strong>{face.name ?? face.roles}</strong>
-    <small>{face.name ? face.roles : <>Session {memberReference(face).map((part, index) => <Fragment key={index}>
+    <small>{face.name ? face.roles : <>{goalText('Session', '会话')} {memberReference(face).map((part, index) => <Fragment key={index}>
       {index ? ' · ' : null}<span className="goal-agent-menu__reference">{part}</span>
     </Fragment>)}</>}</small>
     <small className="goal-agent-menu__status">{status}</small>
@@ -147,12 +148,12 @@ function RetainedMember({ face }: { face: Face }) {
       <ReferenceChevron className="goal-agent-menu__chevron" size={13} aria-hidden="true" />
     </Menu.Item>
     {open ? <dl id={detailsId} className="goal-agent-menu__source">
-      <div><dt>Session</dt><dd>{face.sessionId}</dd></div>
+      <div><dt>{goalText('Session', '会话')}</dt><dd>{face.sessionId}</dd></div>
       {reference ? <>
-        <div><dt>Execution runtime</dt><dd>{reference.execution.runtimeId}</dd></div>
-        <div><dt>Source runtime</dt><dd>{reference.source.runtimeId}</dd></div>
-        <div><dt>Space</dt><dd>{reference.source.spaceId}</dd></div>
-        <div><dt>Region</dt><dd>{reference.source.regionId}</dd></div>
+        <div><dt>{goalText('Execution runtime', '执行所在运行环境')}</dt><dd>{reference.execution.runtimeId}</dd></div>
+        <div><dt>{goalText('Source runtime', '来源运行环境')}</dt><dd>{reference.source.runtimeId}</dd></div>
+        <div><dt>{goalText('Space', '空间')}</dt><dd>{reference.source.spaceId}</dd></div>
+        <div><dt>{goalText('Region', '区域')}</dt><dd>{reference.source.regionId}</dd></div>
       </> : null}
     </dl> : null}
   </>
@@ -165,21 +166,21 @@ function GoalTeamMenu({ faces, children, className, label }: { faces: readonly F
   return <Menu.Root><Menu.Trigger className={className} aria-label={label} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{children}</Menu.Trigger>
     <Menu.Portal><Menu.Content className="tab-context-menu goal-agent-menu" side="bottom" align="end" sideOffset={6} collisionPadding={8}
       onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-      {faces.length > 1 ? <Menu.Label className="goal-agent-menu__heading">Goal agents</Menu.Label> : null}
+      {faces.length > 1 ? <Menu.Label className="goal-agent-menu__heading">{goalText('Goal agents', '目标相关 Agent')}</Menu.Label> : null}
       {faces.map(face => <GoalTeamMember key={face.key} face={face} />)}
     </Menu.Content></Menu.Portal></Menu.Root>
 }
 
 function missingLinksLabel(count: number) {
-  return `${count} linked ${count === 1 ? 'Session' : 'Sessions'} unconfirmed`
+  return goalText(`${count} linked ${count === 1 ? 'Session' : 'Sessions'} unconfirmed`, `${count} 个关联会话待确认`)
 }
 export function MissingGoalLinks({ count, format }: { count: number; format: 'text' | 'short' | 'symbol' }) {
   const label = missingLinksLabel(count)
   if (format === 'text') return <span>{label}</span>
   return <span className="goals-row__missing" title={label} role="img" aria-label={label}>
     <UnknownIcon size={12} aria-hidden="true" />
-    {format === 'short' ? `${count} ${count === 1 ? 'link' : 'links'}`
-      : <>{count}<span className="goals-visually-hidden"> linked {count === 1 ? 'Session' : 'Sessions'} unconfirmed</span></>}
+    {format === 'short' ? goalText(`${count} ${count === 1 ? 'link' : 'links'}`, `${count} 个关联`)
+      : <>{count}<span className="goals-visually-hidden">{goalText(` linked ${count === 1 ? 'Session' : 'Sessions'} unconfirmed`, ' 个关联会话待确认')}</span></>}
   </span>
 }
 
@@ -188,18 +189,18 @@ export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, description
   const selector = useMemo(() => createGoalAgentGroupSelector(demand), [demand.supervisorSessionId, demand.assigneeSessionIds, demand.creationOrigin, demand.participations, demand.plan, demand.delegations])
   const faces = useAppStore(selector)
   if (!faces.length) return null
-  const description = <span id={descriptionId} className="goals-visually-hidden">Goal agents: {faces.map(face => face.label).join('; ')}</span>
+  const description = <span id={descriptionId} className="goals-visually-hidden">{goalText('Goal agents:', '目标相关 Agent')} {faces.map(face => face.label).join('; ')}</span>
   const links = unconfirmed ? <MissingGoalLinks count={unconfirmed} format="short" /> : null
   if (board && !compact && faces.every(face => !face.subject)) {
     // A retained team has no live faces to show. Only combine diagnostics
     // when the exact unconfirmed references (including their source) coincide.
     const linked = new Set(demand.sessionIds.map(demandAgentReferenceKey))
     const same = unconfirmed === demand.sessionIds.length && linked.size === faces.length && faces.every(face => linked.has(face.key))
-    const count = `${faces.length} ${faces.length === 1 ? 'agent' : 'agents'}`
-    const summary = `${count} · ${LOCATION_UNCONFIRMED}${same ? ' · ' + missingLinksLabel(unconfirmed) : ''}`
+    const count = goalText(`${faces.length} ${faces.length === 1 ? 'agent' : 'agents'}`, `${faces.length} 个 Agent`)
+    const summary = `${count} · ${locationUnconfirmed()}${same ? ' · ' + missingLinksLabel(unconfirmed) : ''}`
     return <span className="goal-agent-group goal-agent-group--retained" data-goal-agent-group={demand.id}>
       {description}
-      <GoalTeamMenu faces={faces} className="goal-agent-group__label" label={`Read all Goal agents · ${summary}`}>
+      <GoalTeamMenu faces={faces} className="goal-agent-group__label" label={goalText(`Read all Goal agents · ${summary}`, `查看目标的所有 Agent · ${summary}`)}>
         <span className="goals-board__member" data-goal-board-role title={summary}>
           <TeamIcon size={13} aria-hidden="true" />{count}<UnknownIcon size={11} aria-hidden="true" />
         </span>
@@ -208,14 +209,14 @@ export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, description
     </span>
   }
   const avatarSize = compact ? 18 : 22
-  const avatars = <AvatarGroup label="Goal agents" interactive items={faces.map(face => ({ key: face.key, label: face.label,
-    avatar: face.subject ? <GoalAgentButton face={face} size={avatarSize} /> : <GoalTeamMenu faces={[face]} className="goal-agent-group__avatar" label={`Read ${face.label}`}><FaceAvatar face={face} size={avatarSize} /></GoalTeamMenu> }))}
-    overflow={<GoalTeamMenu faces={faces} className="goal-agent-group__overflow" label={`Read all ${faces.length} Goal agents`}>+{faces.length - 3}</GoalTeamMenu>} />
+  const avatars = <AvatarGroup label={goalText('Goal agents', '目标相关 Agent')} interactive items={faces.map(face => ({ key: face.key, label: face.label,
+    avatar: face.subject ? <GoalAgentButton face={face} size={avatarSize} /> : <GoalTeamMenu faces={[face]} className="goal-agent-group__avatar" label={goalText(`Read ${face.label}`, `查看 ${face.label}`)}><FaceAvatar face={face} size={avatarSize} /></GoalTeamMenu> }))}
+    overflow={<GoalTeamMenu faces={faces} className="goal-agent-group__overflow" label={goalText(`Read all ${faces.length} Goal agents`, `查看目标的全部 ${faces.length} 个 Agent`)}>+{faces.length - 3}</GoalTeamMenu>} />
   const named = board && !compact ? faces.filter(face => face.name) : []
-  const label = compact ? null : <GoalTeamMenu faces={faces} className="goal-agent-group__label" label="Read all Goal agents">{board
+  const label = compact ? null : <GoalTeamMenu faces={faces} className="goal-agent-group__label" label={goalText('Read all Goal agents', '查看目标的所有 Agent')}>{board
     ? named.slice(0, 2).map(face => <span className="goals-board__member" data-goal-board-role key={face.key} title={face.label}>
         <span>{face.name}</span>
-      </span>) : 'Agents'}</GoalTeamMenu>
+      </span>) : goalText('Agents', 'Agent')}</GoalTeamMenu>
   return <span className={`goal-agent-group${board && !compact ? ' goal-agent-group--board' : ''}${compact ? ' goal-agent-group--compact' : ''}`} data-goal-agent-group={demand.id}>{description}
     {board || compact ? <>{avatars}{label}{links}</> : <>{label}{avatars}</>}
   </span>

@@ -10,7 +10,29 @@ import { agentDisplayName, topicIdForSession, workspaceForSession } from './work
 import { compactReferenceId, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { projectWorkspaces, workspaceProjectId } from './workspace-projects'
 import { scratchTopicsForConfig, scratchTopicKind } from './scratch-topic-snapshots'
-import { sessionStatusLabel } from './session-presentation'
+import { agentPresentationState } from '@agentmux/client-ui/agent-presentation'
+import { observeAgentSession } from './agent-observation'
+
+const agentStateNames = {
+  starting: '正在启动', running: '状态未知', disconnected: '连接已断开', working: '工作中',
+  waiting: '需要回复', blocked: '遇到阻碍', done: '空闲', exited: '已停止', error: '失败'
+}
+
+/** Read the same Core observation and presentation bucket as sessionStatusLabel. */
+export function goalAgentStatusLabel(session: Extract<SessionSnapshot, { kind: 'agent' }>) {
+  const observation = observeAgentSession(session, Date.now())
+  const { state, stateLabel, bucket } = agentPresentationState(session, observation, false)
+  if (bucket === 'idle') {
+    if (session.runUnobserved) return goalText(stateLabel, '未观测到运行状态')
+    if (session.processState === 'interrupted') return goalText(stateLabel, '已中断')
+    if (session.processState === 'running') {
+      if (observation.semantic === 'unknown') return goalText(stateLabel, observation.reason === 'activity-stale' ? '活动信号已过期' : '活动待确认')
+      if (observation.semantic === 'unsupported') return goalText(stateLabel, '未报告活动')
+      if (observation.semantic === 'idle') return goalText(stateLabel, '空闲')
+    }
+  }
+  return goalText(stateLabel, session.pendingInteraction && state !== 'error' ? '请求待处理' : agentStateNames[state])
+}
 
 export type GoalAgentRole = 'assignees' | 'related' | 'supervisor'
 export function goalSupervisorPresentationHosts(goal: DemandRecord): readonly string[] {
@@ -100,7 +122,7 @@ export function goalAgentRows(state: Inputs, goal: DemandRecord, retainedIds: re
     const project = projects.find(project => project.id === projectId), topic = topics?.find(topic => topic.id === topicId)
     const name = agentDisplayName({ userName: state.agentNames[session.id], firstPrompt: firstPromptFromTimeline(state.timelines[session.id]), fallbackLabel: session.label, providerLabel: session.providerId })
     rows.push({ id: viewKey, reference: id, session, name, context: `${topic?.title ?? project?.name ?? goalText('No registered Project', '未登记项目')} · ${session.workspacePath}`,
-      status: sessionStatusLabel(session), selectable: true,
+      status: goalAgentStatusLabel(session), selectable: true,
       related: goal.sessionIds.includes(id) || goal.sessionIds.includes(session.id), participated: Boolean(goal.participations?.some(source => source.agentSessionId === id)), project: hasProject && projectId === goal.projectId,
       mote: Boolean(topic && scratchTopicKind(topic.id, topics) === 'mote') })
   }
