@@ -555,9 +555,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
     // A held first page can contain records but cannot replace the focused
     // original. Finish its own opening without waiting for that replacement.
+    // The displayed native page may still lack its first captured epoch.
+    // A known epoch must match, just as when returning to that source.
     const unpresentedOpening = (frame: ConversationWindowSnapshot | null) => {
       const displayed = committed.current.snapshot
-      if (current.held && frame && displayed && !current.historical && sameConversationReadingScope(displayed, frame))
+      if (current.held && frame && displayed && !current.historical && sameConversationReadingScope(displayed, frame, true))
         return sourceOpeningCursor(frame)
       return firstContentCursor(frame)
     }
@@ -1056,9 +1058,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           prepareLatestWhileReadingHistory()
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
-          // Hiding the reader cancels I/O. A successful replay may restore
-          // the very same held page, including its unfinished opening.
-          else if (current.snapshot === complete && ((!prior && kind === 'latest') || (kind === 'resume' && current.held)) &&
+          // Refresh and resume can both leave a nonempty opening behind a
+          // protected original. Continue its own cursor before release.
+          else if (current.snapshot === complete &&
+            (kind === 'latest' && (!prior || current.held) || kind === 'resume' && current.held) &&
             unpresentedOpening(complete)) void read('changes')
           // A notice during the empty-cut sample still needs its own read
           // before resuming the pending opening cursor.
