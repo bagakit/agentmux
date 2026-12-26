@@ -35,7 +35,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   if (errors.length) throw new AggregateError(errors, 'Private actual Relay Host cleanup failed')
 })
-type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
+type Frame = { jsonrpc?: '2.0'; id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
 type Request = { connection: number; frame: Frame; at: number }
 type SendFrame = Parameters<core.AgentMuxControlServer['openAuthenticatedFrames']>[0]['send']
 

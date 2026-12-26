@@ -70,7 +70,7 @@ it('rejects a late workface admission from the previous carrier generation', asy
   const primarySockets: WebSocket[] = []
   let primaryUnavailable = false
   const workface = await openRelayHostedWorkface({ offer: { ...offer, alternateRelays: [backup] }, keyPair,
-    name: 'private Desktop workface', expectedRuntimeId: owner.runtimeId, signal: controller.signal,
+    expectedRuntimeId: owner.runtimeId, signal: controller.signal,
     createWebSocket(url) {
       if (new URL(url).host !== offer.relay.endpoint) return new WebSocket(url)
       if (primaryUnavailable) throw new Error('The original carrier cannot open another reader')
@@ -428,9 +428,9 @@ it('finite business refusal keeps the same warm connection while original author
     originalRuntimeId: owner.runtimeId, rejectedOtherRuntime: true })
 })
 
-it('late ready after exact opening cancellation cannot send cancelled bytes or replace a healthy idle peer', async () => {
-  const f = await actualRelayOwner(), late: Array<() => void> = [], opened: WebSocket[] = []
-  const relay = relayLeaf.createAgentMuxRpcRelayClient({ ...f.options, createWebSocket: url => {
+function holdFirstRelayOpen() {
+  const late: Array<() => void> = [], opened: WebSocket[] = []
+  const createWebSocket = (url: string) => {
     const socket = new WebSocket(url)
     opened.push(socket)
     if (opened.length === 1) {
@@ -441,7 +441,87 @@ it('late ready after exact opening cancellation cannot send cancelled bytes or r
       }) as typeof socket.addEventListener
     }
     return socket
-  } })
+  }
+  return { createWebSocket, opened, late }
+}
+
+it.each([true, false])('releases a stalled owner handshake before dispatch and allows the original reader to reconnect (prepared=%s)', async prepared => {
+  const f = await actualRelayOwner(), { createWebSocket, opened, late } = holdFirstRelayOpen()
+  const options = { ...f.options, createWebSocket }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let port: HostedRelayRpcPort
+  try {
+    const opening = prepared ? relayLeaf.prepareAgentMuxRpcRelay(options) : undefined
+    port = new HostedRelayRpcPort({ ...options, ...(opening && { relayOpening: opening }) })
+    f.cleanup(() => port.dispose())
+    const result = port.forward('runtime.owner.identity', {}).catch(error => error)
+    opening?.dispose()
+    await vi.advanceTimersByTimeAsync(10_001)
+    expect(opened[0]!.readyState).toBeGreaterThanOrEqual(WebSocket.CLOSING)
+    expect(await result).toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  } finally { vi.useRealTimers() }
+  for (const callback of late) callback()
+  expect(f.requests).toHaveLength(0)
+  const { owner } = await port.forward('runtime.owner.identity', {})
+  expect(owner.runtimeId).toBe((await f.local.call('runtime.owner.identity', {})).owner.runtimeId)
+  expect(f.requests.map(r => r.frame.method)).toEqual(['runtime.owner.identity'])
+})
+
+it('keeps a slow owner handshake and waits for its actual response after dispatch', async () => {
+  const f = await actualRelayOwner(), { createWebSocket, late } = holdFirstRelayOpen()
+  const port = new HostedRelayRpcPort({ ...f.options, createWebSocket })
+  f.cleanup(() => port.dispose())
+  const received = held(), release = held()
+  f.reply(async (frame, _connection, send) => {
+    received.resolve()
+    await release.promise
+    await send(frame)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const result = port.forward('runtime.owner.identity', {})
+    await vi.advanceTimersByTimeAsync(5_501)
+    await vi.waitFor(() => expect(late).toHaveLength(1))
+    late[0]!()
+    await received.promise
+    await vi.advanceTimersByTimeAsync(10_001)
+    release.resolve()
+    expect((await result).owner.runtimeId).toBeTruthy()
+    expect(f.requests.map(r => r.frame.method)).toEqual(['runtime.owner.identity'])
+  } finally {
+    release.resolve()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['runtime.owner.identity', 'runtime.bootstrap'])('bounds a silent %s during original workface admission', async method => {
+  const f = await actualRelayOwner(), received = held(), release = held()
+  const controller = new AbortController()
+  f.reply(async (frame, connection, send) => {
+    if (f.requests.some(r => r.connection === connection && r.frame.id === frame.id && r.frame.method === method)) {
+      received.resolve()
+      await release.promise
+    }
+    await send(frame)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const outcome = settle(openRelayHostedWorkface({ ...f.options, signal: controller.signal }))
+    await received.promise
+    await vi.advanceTimersByTimeAsync(60_001)
+    await expect(outcome).resolves.toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
+    expect(f.requests.filter(r => r.frame.method === method)).toHaveLength(1)
+    expect(controller.signal.aborted).toBe(false)
+  } finally {
+    controller.abort()
+    release.resolve()
+    vi.useRealTimers()
+  }
+})
+
+it('late ready after exact opening cancellation cannot send cancelled bytes or replace a healthy idle peer', async () => {
+  const f = await actualRelayOwner(), { createWebSocket, opened, late } = holdFirstRelayOpen()
+  const relay = relayLeaf.createAgentMuxRpcRelayClient({ ...f.options, createWebSocket })
   f.cleanup(() => relay.dispose())
   const controller = new AbortController(), ended = held<Error | undefined>()
   const first = await relay.open({ jsonrpc: '2.0', id: 'cancel-before-e2ee', method: 'agent.ls', params: {} }, () => {}, error => ended.resolve(error), controller.signal, false)
