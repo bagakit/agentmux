@@ -34,7 +34,7 @@ const worker = `
     const {id, method, params} = JSON.parse(String(data))
     if (id === undefined) return
     const result = method === 'initialize' ? {} : method === 'thread/read'
-      ? {thread: {id: 'original', status: {type: 'idle'}, canAcceptDirectInput: true}}
+      ? {thread: {id: 'original', status: {type: 'active', activeFlags: ['waitingOnApproval']}, canAcceptDirectInput: true}}
       : method === 'turn/start' && params.threadId === 'original' && params.input[0].text === 'hello'
         ? {turn: {id: 'accepted-' + (++received)}} : null
     peer.send(JSON.stringify({jsonrpc:'2.0', id, result}))
@@ -80,6 +80,7 @@ it.skipIf(process.platform !== 'darwin').each([1, 128])('rechecks the original l
     calls.length = 0
     const prepared = await prepareCodexNativeInput({ ...context, workspacePath: dir }, { providerId: 'codex', nativeSessionId: 'original' })
     try {
+      expect(prepared.plan).toMatchObject({ operation: 'start-or-steer', interactionQueue: true, threadId: 'original' })
       await prepared.assertCurrent()
       await prepared.assertCurrent()
       expect(await prepared.send('hello', { ...prepared.plan, clientCorrelation: 'original-input' }))

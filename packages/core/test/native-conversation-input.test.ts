@@ -174,6 +174,9 @@ it('strictly decodes published interaction and idle queue capabilities without a
     capabilities: { ...provider.catalog.capabilities, nativeConversationInput }, availability: 'available', sessions: [], issues: [] })
   const decode = (nativeConversationInput: unknown) => parseRpcNativeResult('agent.native.ls', result(nativeConversationInput), { hostId: 'local', executorId: 'codex' })
   for (const idleQueue of [false, true]) expect(decode({ managedRuns: true, interactionQueue: true, idleQueue })).toEqual(result({ managedRuns: true, interactionQueue: true, idleQueue }))
+  const capability = provider.catalog.capabilities.nativeConversationInput
+  expect(capability).toMatchObject({ managedRuns: true, interactionQueue: 'managed' })
+  expect(decode(capability)).toEqual(result(capability))
   expect(decode({ managedRuns: true })).toEqual(result({ managedRuns: true }))
   for (const invalid of [{ managedRuns: true, interactionQueue: false }, { managedRuns: true, interactionQueue: 1 },
     { managedRuns: true, idleQueue: 'false' }, { managedRuns: true, idleQueue: null },
