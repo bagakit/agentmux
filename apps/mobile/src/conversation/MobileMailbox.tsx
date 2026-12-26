@@ -1,3 +1,4 @@
+import { agentInteractionActiveRequest, agentInteractionAwaitsAnswer } from '@agentmux/core/agent-interaction-state'
 import { inputMailboxItemKey, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { InputMailboxRecords, inputMailboxPresentation, type InputMailboxRecordProps } from '@agentmux/client-ui/components/InputMailboxRecords'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
@@ -85,7 +86,7 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
   const stateLabels: Readonly<Record<string, string>> = { working: '执行中', running: '状态未确认', starting: '启动中', waiting: '等待输入', blocked: '需要处理', done: '已完成', error: '出错', exited: '已结束', disconnected: '状态未知' }
   // Preserve this entry's existing disclosure priority for both visible and spoken status.
   const presentation = !connected ? { state: 'disconnected', label: '连接中断 · 最近状态保留' } as const
-    : session?.pendingInteraction ? { state: 'waiting', label: '需要回应' } as const
+    : agentInteractionAwaitsAnswer(agentInteractionActiveRequest(session?.pendingInteraction)) ? { state: 'waiting', label: '需要回应' } as const
       : { state: state ?? 'unknown', label: stateLabels[state ?? ''] ?? '状态未知' } as const
   const { label } = presentation
   const trigger = <Dialog.Trigger className="mobile-message-tools__trigger" aria-label={`输入历史与通信记录 · ${label}`} title="输入历史与通信记录">

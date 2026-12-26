@@ -1,6 +1,6 @@
 import { isAgentActivityStatusSource } from '@agentmux/core/agent-status'
 import { observeAgentSession } from './agent-observation'
-import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
+import { needsYou } from '@agentmux/client-ui/agent-presentation'
 import type {
   SessionSnapshot,
   WorkspaceBranchRecord,
@@ -88,7 +88,7 @@ function workspaceForBranch(
 /**
  * Which of the Board's four columns a Session belongs in.
  *
- * This is a COARSER question than "does this Agent need you" ({@link isNeedsYouState}), and the two must
+ * This is a COARSER question than "does this Agent need you" ({@link needsYou}), and the two must
  * not be built out of each other. The Board has four columns for nine states, so its needs-you column is
  * the catch-all for everything stalled — `disconnected` and `error` land here because a kanban with no
  * cell for them would drop those runs off the board entirely, which is worse than filing them under a
@@ -138,12 +138,12 @@ export function agentActivityCounts(sessions: readonly SessionSnapshot[], now = 
   const counts = { working: 0, idle: 0, unknown: 0, completed: 0, needsYou: 0, error: 0 }
   for (const session of sessions) {
     if (session.kind !== 'agent') continue
-    const needsYou = session.pendingInteraction !== undefined || isNeedsYouState(session.status.state)
+    const awaiting = needsYou(session)
     const failed = session.status.state === 'error'
-    if (needsYou) counts.needsYou++
+    if (awaiting) counts.needsYou++
     if (failed) counts.error++
     // Requests and errors remain actionable facts even when activity is unconfirmed.
-    if (needsYou || failed) continue
+    if (awaiting || failed) continue
     // A confirmed turn outcome survives later loss of current Run/activity observation.
     const completed = session.status.state === 'done' && !session.currentActivity && isAgentActivityStatusSource(session.status.source)
     if (completed) counts.completed++

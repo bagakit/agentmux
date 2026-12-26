@@ -1,3 +1,4 @@
+import { agentInteractionObservation } from '@agentmux/core/agent-interaction-state'
 import { msUntilSemanticStatusStale, observeAgent, type AgentObservation } from '@agentmux/core/agent-status'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { nativeActivityConflicted } from '../../../shared/agent-native-source'
@@ -65,7 +66,7 @@ export function agentObservationInput(session: AgentSnapshot): Parameters<typeof
     mainSessionActivity: session.mainSessionActivity,
     ...(subagents ? { subagentSessions: subagents } : {}),
     timelineCapability: activityCapability(session),
-    awaitingRequest: session.pendingInteraction !== undefined,
+    ...agentInteractionObservation(session.pendingInteraction),
     terminalCapabilityUnverified: session.terminalCapability !== undefined
   }
 }

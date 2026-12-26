@@ -1,3 +1,4 @@
+import { agentInteractionAwaitsAnswer } from '@agentmux/core/agent-interaction-state'
 import type { AgentCatalogEntry, LaunchOptionSelection } from '@agentmux/core'
 // RISK_TIERS is the risk-ladder SSOT, imported as a runtime VALUE. It lives on the node-free
 // `@agentmux/core/risk-tier` subpath precisely so the renderer can rank by it without pulling Core's
@@ -53,8 +54,7 @@ export type RosterRow = {
   // `attentionSortClass(state)`, one expression shared with the quick switcher (see `rank` below).
   attention: AttentionCategory | null
   observedAt: number
-  // True when Core is holding a typed request for this Agent — the rows that make this a work queue
-  // rather than a status list.
+  // Only requests that still need an answer enter the work queue. A retained terminal review stays in the Session.
   //
   // 这是「这一行需要我做点什么吗」的**唯一**答案。曾经并列过一个 `unacknowledgedThreads: number`，
   // 注释写着「与 awaitingReply 并列，因为它们回答的是同一个问题」——而 Core 里根本没有 Thread 实体
@@ -149,7 +149,7 @@ export function buildAgentRoster(input: {
       state: session.status.state,
       attention: categoryFor(session.status.state),
       observedAt: session.status.observedAt,
-      awaitingReply: session.pendingInteraction !== undefined,
+      awaitingReply: agentInteractionAwaitsAnswer(session.pendingInteraction),
       scopes: resolveRosterScopes(session.launchOptions, catalog.get(session.providerId)),
       usage: agentUsageDisplay(session),
       contextPercent: percent,

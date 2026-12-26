@@ -1,6 +1,7 @@
+import { agentInteractionAwaitsAnswer } from '@agentmux/core/agent-interaction-state'
 import { turnWorking } from './activity-working-state.js'
 import { isNeedsYouState } from './attention-vocabulary.js'
-import type { AgentDisplayState, AgentMuxRunState, AgentStatus } from '@agentmux/core'
+import type { AgentDisplayState, AgentMuxInteractionRequest, AgentMuxRunState, AgentStatus } from '@agentmux/core'
 import { isAgentActivityStatusSource, type AgentObservation } from '@agentmux/core/agent-status'
 import type { AgentMuxAgentRecoveryPresentation } from '@agentmux/core/control'
 import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
@@ -8,12 +9,12 @@ import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-r
 export type AgentPresentationFacts = {
   kind: 'agent' | 'terminal'; processState: AgentMuxRunState
   status: Pick<AgentStatus, 'state' | 'detail'> & { exitReason?: string }
-  runUnobserved?: boolean; pendingInteraction?: unknown; currentActivity?: unknown
+  runUnobserved?: boolean; pendingInteraction?: AgentMuxInteractionRequest | undefined; currentActivity?: unknown
 }
 export type AgentPresentationBucket = 'attention' | 'working' | 'results' | 'idle'
 /** A request remains visible through activity and connection changes. Answerability is checked separately. */
 export function needsYou(session: Pick<AgentPresentationFacts, 'status' | 'pendingInteraction'>): boolean {
-  return session.pendingInteraction != null || isNeedsYouState(session.status.state)
+  return agentInteractionAwaitsAnswer(session.pendingInteraction) || isNeedsYouState(session.status.state)
 }
 
 /** Presentation consumes typed Core facts. It never qualifies input or controls a Run. */
@@ -43,7 +44,7 @@ const statusLabels = {
 export function agentStatusLabel(session: Pick<AgentPresentationFacts, 'kind' | 'status' | 'pendingInteraction'>,
   language: keyof typeof statusLabels = 'en'): string {
   const state = session.status.state, label = statusLabels[language]
-  return state === 'error' ? label.error : session.pendingInteraction ? label.pending
+  return state === 'error' ? label.error : agentInteractionAwaitsAnswer(session.pendingInteraction) ? label.pending
     : state === 'blocked' ? label.blocked : state === 'waiting' ? label.waiting
       : state === 'done' ? label.idle : state === 'running' ? session.kind === 'agent' ? label.unknown : label.shell
         : state === 'disconnected' ? label.disconnected : state === 'exited' ? session.kind === 'terminal' && session.status.exitReason !== 'user-stopped' ? label.exited : label.stopped

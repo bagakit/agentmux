@@ -1,3 +1,4 @@
+import { agentInteractionAwaitsAnswer } from '@agentmux/core/agent-interaction-state'
 import { speakerOfUserMessage } from '@agentmux/client-ui/conversation-speaker'
 import { capturedDirectMessage, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { focusClipCues, focusPeerExcerpt, EMPTY_CLIP_CUES, type FocusClipCue, type FocusFrameSource } from './focus-work-clips'
@@ -371,7 +372,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const state = session.status.state, items = (conversation ? conversation.items : timeline?.items) ?? [], recap = conversation?.recap, latest = conversation?.latest
   const conflicted = session.kind === 'agent' && nativeActivityConflicted(session)
   const result = !conflicted && latest?.currentResult
-  const pending = session.kind === 'agent' && Boolean(session.pendingInteraction)
+  const pending = session.kind === 'agent' && agentInteractionAwaitsAnswer(session.pendingInteraction)
   const now = Date.now()
   const observation = session.kind === 'agent' ? observeAgentSession(session, now) : undefined
   const activitySemantic = observation?.semantic
