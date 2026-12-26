@@ -241,12 +241,15 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const file = {source,sequence,resourceId:'asset'}
       expect(await call('context.resource',file)).toEqual({...file,mimeType:'application/octet-stream',base64:'YXR0YWNobWVudA=='})
       expect(item.event).toMatchObject({ id: 'signal', text: 'private' })
+      const versions = { source, sequence, limit: 2 }
+      expect(await call('context.versions', versions)).toMatchObject({ source, sequence, versions: [{ sequence }], next: null })
       const expectedPolicy = { enabled: true, retention: 'full' as const }
       const paused = { source, enabled: false, retention: 'metadata' as const }
       expect(await call('context.source', { ...paused, expectedPolicy })).toMatchObject(paused)
       await expect(call('context.source', { ...settings, expectedPolicy })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
       expect(await call('context.sources', {})).toMatchObject({ sources: [paused] })
       expect(await call('context.item', { source, sequence })).toEqual(item)
+      await expect(call('context.versions', versions)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       await expect(call('context.resource',file)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
       expect(await call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
       expect(collect).toHaveBeenCalledOnce()
