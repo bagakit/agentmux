@@ -335,6 +335,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.human-context': { label: 'Human Context', glyph: 'human-folio' },
   'object.profile': { label: 'Profile', glyph: 'smile' },
   'object.shapes': { label: 'Shapes', glyph: 'shapes' },
+  'action.save-image': { label: 'Save image', glyph: 'image-down' },
   'action.add-image': { label: 'Add Image', glyph: 'image-plus' },
   'action.create-discussion': { label: 'Create Discussion', glyph: 'plus' },
   'object.document': { label: 'Document', glyph: 'scroll-text' },

@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { BlockNode, InlineNode } from '../lib/agent-markdown.js'
 import { useContentCopyAction } from '../lib/use-content-copy-action.js'
 import { useClientUiPlatform, useMarkdownCopyText, type ClientUiPlatform, type MarkdownPngBlock } from '../platform.js'
 import { SemanticIcon } from '../theme/icons.js'
 import * as DropdownMenu from './DropdownMenu.js'
-import { MarkdownPngButton } from './MarkdownPngButton.js'
 
 function tableCellText(nodes: InlineNode[]): string {
   return nodes.map(node => 'children' in node ? tableCellText(node.children) : 'text' in node ? node.text :
@@ -37,6 +36,7 @@ export function MarkdownBlockActions({ node, visible, onExport }: {
   onExport: NonNullable<ClientUiPlatform['previewMarkdownPng']>
 }) {
   const platform = useClientUiPlatform()
+  const menuButton = useRef<HTMLButtonElement>(null)
   const language = node.kind === 'code' ? node.language : undefined
   // A highlight arriving for this source must not reset its pending receipt.
   const identity = useMemo(() => ({}), [node.kind, node.source, language])
@@ -67,14 +67,14 @@ export function MarkdownBlockActions({ node, visible, onExport }: {
         aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => copyAs('source')}>
         <SemanticIcon name={copy.state === 'copied' ? 'action.confirm' : copy.state === 'failed' ? 'status.failed' : 'action.copy'} size={14} aria-hidden="true" />
       </button>
-      {(node.kind === 'table' || platform.prepareMarkdownPngCopy) && <DropdownMenu.Root key={node.source} modal={false}>
+      <DropdownMenu.Root key={node.source} modal={false}>
         <DropdownMenu.Trigger asChild>
-          <button type="button" className="content-copy md-block-formats" aria-label="更多复制格式" title="更多复制格式">
+          <button ref={menuButton} type="button" className="content-copy" aria-label="复制选项与保存图片" title="复制选项与保存图片">
             <SemanticIcon name="control.select-open" size={12} aria-hidden="true" />
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content className="agent-dropdown-menu--action-list" aria-label="复制格式" align="start" sideOffset={4} collisionPadding={8}>
+          <DropdownMenu.Content className="agent-dropdown-menu--action-list" aria-label="复制与保存" align="start" sideOffset={4} collisionPadding={8}>
             {(Object.keys(formats) as Format[]).map(key => {
               if (key === 'png' && !platform.prepareMarkdownPngCopy || key === 'tsv' && node.kind !== 'table') return null
               const item = formats[key]
@@ -83,11 +83,19 @@ export function MarkdownBlockActions({ node, visible, onExport }: {
                 {item.label}<span className="md-block-format-hint">{item.hint}</span>
               </DropdownMenu.Item>
             })}
+            <DropdownMenu.Separator className="md-block-menu-separator" />
+            <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={() => {
+              // The menu item unmounts before the preview can return focus.
+              const trigger = menuButton.current
+              if (trigger) onExport({ block: block(), trigger })
+            }}>
+              <SemanticIcon name="action.save-image" size={14} aria-hidden="true" />
+              保存图片…<span className="md-block-format-hint">PNG</span>
+            </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
-      </DropdownMenu.Root>}
+      </DropdownMenu.Root>
     </div>
-    <MarkdownPngButton kind={node.kind} onExport={onExport} block={block} />
     <div className="md-block-feedback" role="status" aria-live="polite">
       {copy.state === 'failed' ? <button type="button" className="content-copy" onClick={() => copyAs(format)}>
         重试{formats[format].name}
