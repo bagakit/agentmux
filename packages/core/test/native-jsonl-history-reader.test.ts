@@ -32,6 +32,44 @@ async function openWithBudget(context: AgentProviderSessionHistoryContext, budge
 }
 const lines = (...ids: string[]) => ids.map((id) => JSON.stringify({ id, text: `exact 中 ${id}` })).join('\n') + '\n'
 
+it.each([0, 80])('keeps split input correlations and reads %i unrelated blocks only once', async blocks => {
+  const correlation = 'amux-input-v1.original'
+  const original = JSON.stringify({ id: correlation }) + '\n'
+  const escaped = original.replace('original', '\\u006friginal')
+  // The reverse 64 KiB seam bisects the escape. A second plain occurrence
+  // before the unrelated row must remain visible to the ambiguity check.
+  const suffix = escaped.slice(escaped.indexOf('\\u') + 3)
+  const tail = JSON.stringify({ pad: '' }) + '\n'
+  const pad = ' '.repeat(64 * 1024 - suffix.length - tail.length)
+  const unrelated = JSON.stringify({ code: '\u001b', data: Array(blocks).fill('x'.repeat(64 * 1024)) }) + '\n'
+  const data = original + unrelated + escaped + pad + tail
+  const { context } = await fixture(data)
+  const budget = { startedAt: Date.now(), bytesRead: 0 }
+  const reader = await openWithBudget(context, budget)
+  for (const start of [original.length + unrelated.length, 0]) {
+    expect(await reader.readPrevious(correlation)).toMatchObject({ start, value: { id: correlation } })
+  }
+  expect(await reader.readPrevious(correlation)).toBeNull()
+  await reader.verifyUnchanged()
+  expect(budget.bytesRead).toBeLessThanOrEqual(Buffer.byteLength(data) + 2048)
+})
+
+it('never declares an input unique when the older candidate is oversized or the scan is interrupted', async () => {
+  const id = 'amux-input-v1.original'
+  const newer = JSON.stringify({ id }) + '\n'
+  const older = JSON.stringify({ id, data: Array(5).fill('x'.repeat(1024 * 1024)) }) + '\n'
+  const { context } = await fixture(older + newer)
+  const reader = await open(context)
+  expect((await reader.readPrevious(id))?.start).toBe(older.length)
+  await expect(reader.readPrevious(id)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_TOO_LARGE' })
+
+  const controller = new AbortController()
+  const interrupted = await open({ ...context, signal: controller.signal })
+  expect((await interrupted.readPrevious(id))?.start).toBe(older.length)
+  controller.abort(new Error('cancelled-input-scan'))
+  await expect(interrupted.readPrevious(id)).rejects.toThrow('cancelled-input-scan')
+})
+
 it.each(['codex-index', 'claude-preamble'] as const)('reads successive %s metadata with IO proportional to the source and verified records', async (format) => {
   const records = Array.from({ length: 1600 }, (_, index) => format === 'codex-index'
     ? { id: `original-${index}`, thread_name: `Original conversation ${index} 中` }

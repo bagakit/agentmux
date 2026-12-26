@@ -526,6 +526,9 @@ it.each([
     [{ ...row('sidechain'), isSidechain: true }]))
   // A valid JSON Unicode escape in the correlation must survive the fast physical filter.
   await appendFile(f.path, jsonl([row('canonical')]).replace(plan.clientCorrelation, '\\u0061' + plan.clientCorrelation.slice(1)))
+  // Explicit inspection must still prove uniqueness across an unrelated record
+  // whose aggregate metadata exceeds the materialization budget of a page.
+  if (!late) await appendFile(f.path, jsonl([{ metadata: Array(5).fill('x'.repeat(1024 * 1024)) }]))
   const checked = await read()
   expect(checked).toMatchObject({ ...before, nativeAdoption: { state: 'observed', recordId: expect.any(String) } })
   const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'inspect', '--input', '-'],
