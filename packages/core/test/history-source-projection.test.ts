@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, sessionHistoryMetadata } from '../src/agent-session-store.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
-import { readCapturedHistoryOpening } from '../src/captured-history.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -97,36 +97,47 @@ it('original public history consumes a nonempty durable source without normalizi
 
 async function conversationFixture() {
   const f = await fixture()
+  const originalSource = f.store.readHistorySource.bind(f.store)
   const stored = vi.spyOn(f.store, 'readHistorySource')
   const provider = f.client.providers.get('claude')
   const realPage = provider.readSessionHistoryPage!.bind(provider)
   const native = vi.spyOn(provider, 'readSessionHistoryPage')
-  const read = (signal?: AbortSignal) => f.client.readAgentConversation({ hostId: 'local',
-    agentSessionId: f.session.agentSessionId, inputProjection: 'committed' }, signal ? { signal } : {})
+  const read = (signal?: AbortSignal) => settledConversationOpening(
+    input => f.client.readAgentConversation(input, signal ? { signal } : {}),
+    { hostId: 'local', agentSessionId: f.session.agentSessionId, inputProjection: 'committed' })
   const relocatedBody = 'Original conversation from the relocated transcript'
   const moveTranscript = async () => {
     const path = f.path + '.relocated'
     await writeFile(path, (await readFile(f.path, 'utf8')).replace(f.body, relocatedBody))
     await f.store.compareAndSwap(f.session, { ...f.session, updatedAt: 2, nativeHandle: { ...f.session.nativeHandle, transcriptPath: path } })
   }
-  return { ...f, stored, native, realPage, read, moveTranscript, relocatedBody }
+  return { ...f, originalSource, stored, native, realPage, read, moveTranscript, relocatedBody }
 }
 
 it('reuses the original request locator and keeps fresh checks on both sides of Provider I/O', async () => {
   const f = await conversationFixture(), controller = new AbortController()
+  const requests = vi.spyOn(f.client, 'readAgentConversation')
   const page = await f.read(controller.signal)
   expect(JSON.stringify(page.items)).toContain(f.body)
   expect(f.native).toHaveBeenCalledOnce()
-  expect(f.stored).toHaveBeenCalledTimes(3)
-  expect(f.stored.mock.calls[0]).toEqual([f.session.agentSessionId, controller.signal])
-  const [initial, beforeProvider, afterProvider] = f.stored.mock.invocationCallOrder
-  const providerRead = f.native.mock.invocationCallOrder[0]!
-  expect(initial).toBeLessThan(beforeProvider!)
-  expect(beforeProvider).toBeLessThan(providerRead)
-  expect(afterProvider).toBeGreaterThan(providerRead)
+  // A pending opening may require a second public request. Each request owns
+  // exactly one lookup. Only the native page owns the two Provider fences.
+  const calls = requests.mock.calls.length
+  expect([1, 2]).toContain(calls)
+  if (calls === 2) expect(requests.mock.calls[1]![0].cursor).toBeTruthy()
+  expect(f.stored).toHaveBeenCalledTimes(calls + 2)
   const providerSignal = f.native.mock.calls[0]![0].signal
   expect(providerSignal).toBeInstanceOf(AbortSignal)
-  expect(f.stored.mock.calls.slice(1)).toEqual([[f.session.agentSessionId, providerSignal], [f.session.agentSessionId, providerSignal]])
+  const orders = (signal: AbortSignal) => f.stored.mock.calls.flatMap(([id, owner], index) =>
+    id === f.session.agentSessionId && owner === signal ? [f.stored.mock.invocationCallOrder[index]!] : [])
+  const lookups = orders(controller.signal)
+  expect(lookups).toHaveLength(calls)
+  const fences = orders(providerSignal!)
+  expect(fences).toHaveLength(2)
+  const providerRead = f.native.mock.invocationCallOrder[0]!
+  expect(lookups[0]).toBeLessThan(fences[0]!)
+  expect(fences[0]).toBeLessThan(providerRead)
+  expect(fences[1]).toBeGreaterThan(providerRead)
 
   f.stored.mockClear()
   expect((await f.client.sessionHistoryPage(f.session.agentSessionId)).items[0]?.id).toBe('original-input')
@@ -134,11 +145,11 @@ it('reuses the original request locator and keeps fresh checks on both sides of 
   f.assertNoControls()
 })
 
-it('keeps the native Provider off a locator moved while reading the original captured opening', async () => {
+it('keeps the native Provider off a locator moved after the original lookup and before Provider I/O', async () => {
   const f = await conversationFixture()
-  const opening = f.store[readCapturedHistoryOpening].bind(f.store)
-  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
-    const result = await opening(...args)
+  // Captured and native openings can race. Move the locator at the actual source boundary.
+  f.stored.mockImplementationOnce(async (...args) => {
+    const result = await f.originalSource(...args)
     await f.moveTranscript()
     return result
   })

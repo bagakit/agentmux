@@ -6,12 +6,11 @@ import original from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const clientMutations = {
-  'repeat-conversation-locator': ['? conversationDescriptor : await this.historyDescriptor(agentSessionId, signal)',
-    '? await this.historyDescriptor(agentSessionId, signal) : await this.historyDescriptor(agentSessionId, signal)'],
+  'repeat-conversation-locator': ['scopedRead?.descriptor ?? await this.historyDescriptor(agentSessionId, signal)',
+    'await this.historyDescriptor(agentSessionId, signal)'],
   'skip-native-preflight-fence': ['    await assertCurrent()\n    return { sourceHostId: descriptor.hostId',
     '    return { sourceHostId: descriptor.hostId'],
-  'skip-native-result-fence': ['controller.signal.throwIfAborted()\n      await read(binding.assertCurrent())\n      const normalized = normalizeSessionHistoryPage(source, page, limit)',
-    'controller.signal.throwIfAborted()\n      const normalized = normalizeSessionHistoryPage(source, page, limit)']
+  'skip-native-result-fence': ['await read(binding.assertCurrent())\n      if (earlierResponses)', 'if (earlierResponses)']
 } as const
 function recordLoaded(path: string, source: string, code: string, mutation?: string) {
   if (!process.env.AGENTMUX_HISTORY_SOURCE_LOADED) return
@@ -36,13 +35,13 @@ export default defineConfig({ ...original, root, cacheDir: '.cache/history-sourc
     let code = source
     if (mutation && !clientMutation) {
       if (!['full-session', 'full-json'].includes(mutation)) throw Error('Unknown history source mutation')
-      const active = 'const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)\n      if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)'
+      const active = 'const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)'
       if (code.split(active).length !== 2) throw Error('Missing unique active history source owner')
       code = code.replace(active, mutation === 'full-json'
-        ? "const activeRow = db.prepare('SELECT json FROM sessions WHERE id=?').get(agentSessionId)\n      if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)"
-        : 'const active = this.sessionMetadata(db, agentSessionId)\n      if (active) return sessionHistorySources([active], [], [])[0]!')
+        ? "const activeRow = db.prepare('SELECT json FROM sessions WHERE id=?').get(agentSessionId)"
+        : 'const full = this.sessionMetadata(db, agentSessionId); const activeRow = full && { json: JSON.stringify(full) }')
     }
-    const entry = 'export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgentSession {'
+    const entry = 'function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): AgentMuxStoredAgentSession {'
     if (code.split(entry).length !== 2) throw Error('Missing unique full-record normalization owner')
     code = code.replace(entry, entry + `
       const probe = Reflect.get(globalThis, '__amuxHistorySourceCost')
