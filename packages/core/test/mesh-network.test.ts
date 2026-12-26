@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +30,10 @@ const writeControl = vi.hoisted(() => ({ intercept: undefined as undefined | ((a
 const readControl = vi.hoisted(() => ({ path: undefined as string | undefined, wait: undefined as (() => Promise<void>) | undefined }))
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
-  return { ...actual, readFile: async (...args: Parameters<typeof actual.readFile>) => {
+  return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
+    if (args[0] === readControl.path) await readControl.wait?.()
+    return actual.open(...args)
+  }, readFile: async (...args: Parameters<typeof actual.readFile>) => {
     if (args[0] === readControl.path) await readControl.wait?.()
     return actual.readFile(...args)
   } }
@@ -611,4 +614,142 @@ it.each(['unavailable', 'pending'] as const)('an %s optional endpoint cannot gat
   const response = once(reader, 'message'); data.send('original-reply')
   expect(String((await response)[0])).toBe('original-reply')
   expect((await f.rpc.call('system.endpoint', {})).publication!.state).toBe('available')
+})
+
+async function mobileRelease(root: string, tag: string, standalone = true) {
+  const hash = (input: string) => createHash('sha256').update(input).digest('hex')
+  const buildId = hash(tag)
+  const target = join(root, 'mobile-web', 'releases', buildId)
+  await mkdir(join(target, 'assets'), { recursive: true })
+  const script = 'assets/app-' + tag + '.js', worker = 'assets/agentmux-offline-' + tag + '.js'
+  const source = '// actual asset ' + tag.repeat(500)
+  const mode = standalone ? '<meta name="agentmux-mobile-mode" content="standalone">' : ''
+  const page = mode + '<meta name="agentmux-mobile-build" content="' + buildId + '"><script src="/' + script + '"></script>'
+  const files = []
+  for (const [path, bytes] of [[worker, '/* offline */'], [script, source], ['index.html', page]] as const) {
+    await writeFile(join(target, path), bytes)
+    files.push({ path, bytes: Buffer.byteLength(bytes), digest: 'sha256:' + hash(bytes) })
+  }
+  const body = { schema: 'agentmux.mobile-web-release.v1', buildId, files }
+  const digest = 'sha256:' + hash(JSON.stringify(body))
+  const manifest = JSON.stringify({ ...body, digest }) + '\n'
+  await writeFile(join(target, 'mobile-release.json'), manifest)
+  const { brotliCompressSync, gzipSync } = await import('node:zlib')
+  await writeFile(join(target, script + '.br'), brotliCompressSync(source))
+  await writeFile(join(target, script + '.gz'), gzipSync(source))
+  return { target, manifest, script, source, page, worker, ref: { buildId, digest } }
+}
+
+it('serves only an opted-in managed Gateway Mobile release and switches it without detaching encrypted clients', async () => {
+  const device = generateKeyPair(), daemon = generateKeyPair()
+  const f = await fixture({ endpoint: async () => ({ serverId: 'mobile-endpoint', keyPair: daemon, authorize: async () =>
+    ({ principal: { kind: 'device', id: 'original-host:original-device' } }) }) })
+  const config = f.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 },
+    endpointAccess: { allowedClientKeys: [exportPublicKey(device.publicKey)] } })
+  await f.save(config, 'mobile-listener')
+  await vi.waitFor(async () => expect((await f.rpc.call('mesh.inspect', {})).endpoint.state).toBe('available'))
+  const network = await f.rpc.call('mesh.inspect', {})
+  if (network.endpoint.state !== 'available') throw Error('Missing private endpoint')
+  const endpoint = '127.0.0.1:' + network.gateway.listener!.port
+  const url = 'http://' + endpoint + '/'
+  const remote = await connectAgentMuxRpc({ endpoint: { transport: 'relay',
+    offer: { ...network.endpoint.offer, relay: { endpoint, useTls: false } } }, relayKeyPair: device })
+  cleanup.push(() => remote.dispose())
+  expect((await remote.call('system.endpoint', {})).publication?.state).toBe('available')
+  expect((await fetch(url)).status).toBe(404)
+  const first = await mobileRelease(f.root, 'first'), second = await mobileRelease(f.root, 'second')
+  const pointer = join(f.root, 'mobile-web', 'current.json')
+  const publish = async (selection: object) => {
+    await writeFile(pointer + '.next', JSON.stringify({ schema: 'agentmux.gateway-mobile.v1', runtimeId: owner.runtimeId, domain: config.networkId, ...selection }))
+    await rename(pointer + '.next', pointer)
+  }
+  await publish({ ...first.ref, domain: 'another' })
+  expect((await fetch(url)).status).toBe(503)
+  await publish({ ...first.ref, runtimeId: 'another' })
+  expect((await fetch(url)).status).toBe(503)
+  await publish((await mobileRelease(f.root, 'lan', false)).ref)
+  expect((await fetch(url)).status).toBe(503)
+  const retired = await mobileRelease(f.root, 'retired')
+  await rm(retired.target, { recursive: true })
+  await publish({ ...first.ref, previous: retired.ref })
+  const requests = Array.from({ length: 24 }, (_, i) => i % 2 ? first.script : 'mobile-release.json')
+  const replies = await Promise.all(requests.map(async item => {
+    const response = await fetch(url + item)
+    return [response.status, (await response.text()) === (item === first.script ? first.source : first.manifest)]
+  }))
+  expect(replies).toEqual(requests.map(() => [200, true]))
+  expect((await fetch(url + retired.script)).status).toBe(404)
+  const page = await fetch(url)
+  expect(page.headers.get('cache-control')).toBe('no-cache')
+  expect(page.headers.get('x-agentmux-mobile-build')).toBe(first.ref.buildId)
+  expect(await page.text()).toBe(first.page)
+  expect((await fetch('http://' + network.endpoint.offer.relay.endpoint + '/')).status).toBe(404)
+  expect((await fetch(url, { method: 'POST' })).status).toBe(404)
+  expect((await fetch(url + 'index.html', { method: 'HEAD' })).headers.get('content-length')).toBe(String(first.page.length))
+  expect(await (await fetch(url + 'mobile-release.json')).text()).toBe(first.manifest)
+  expect((await fetch(url + first.worker + '?build=' + first.ref.buildId)).headers.get('service-worker-allowed')).toBe('/')
+  const js = await fetch(url + first.script, { headers: { 'accept-encoding': 'br;q=0, gzip' } })
+  expect(js.headers.get('content-encoding')).toBe('gzip')
+  expect(js.headers.get('service-worker-allowed')).toBeNull()
+  expect(js.headers.get('cache-control')).toContain('immutable')
+  expect(await js.text()).toBe(first.source)
+  const br = await fetch(url + first.script, { headers: { 'accept-encoding': 'br,gzip' } })
+  expect(br.headers.get('content-encoding')).toBe('br')
+  expect(await br.text()).toBe(first.source)
+  await writeFile(join(second.target, second.script + '.br'), 'broken')
+  await writeFile(join(second.target, 'assets/unlisted.js'), 'not available')
+  await publish({ ...second.ref, previous: first.ref })
+  expect(await (await fetch(url)).text()).toBe(second.page)
+  expect(await (await fetch(url + 'mobile-release.json')).text()).toBe(second.manifest)
+  expect(await (await fetch(url + first.script)).text()).toBe(first.source)
+  expect((await fetch(url + first.worker)).headers.get('service-worker-allowed')).toBeNull()
+  expect((await fetch(url + second.script, { headers: { 'accept-encoding': 'br' } })).headers.get('content-encoding')).toBeNull()
+  for (const path of ['assets/unlisted.js', 'assets/%2e%2e%2fcurrent.json', 'current.json', second.script + '.br', 'ws'])
+    expect((await fetch(url + path)).status).toBe(404)
+  const broken = await mobileRelease(f.root, 'broken')
+  await writeFile(join(broken.target, broken.script), 'x'.repeat(broken.source.length))
+  await publish(broken.ref)
+  let attempts = 0
+  readControl.path = await realpath(join(broken.target, broken.script))
+  readControl.wait = async () => { attempts++ }
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(10)
+  try {
+    for (let i = 0; i < 3; i++) expect(await (await fetch(url)).text()).toBe(second.page)
+    expect(attempts).toBe(1)
+    clock.mockReturnValue(1010)
+    expect(await (await fetch(url)).text()).toBe(second.page)
+    expect(attempts).toBe(2)
+  } finally { clock.mockRestore(); readControl.path = undefined }
+  expect((await remote.call('system.endpoint', {})).publication?.state).toBe('available')
+  await publish({ ...first.ref, previous: broken.ref })
+  expect(await (await fetch(url)).text()).toBe(first.page)
+  expect((await fetch(url + broken.script)).status).toBe(404)
+  await publish({ ...first.ref, previous: second.ref })
+  expect(await (await fetch(url)).text()).toBe(first.page)
+  expect(await (await fetch(url + second.script)).text()).toBe(second.source)
+  const inflight = await mobileRelease(f.root, 'inflight')
+  for (const change of ['replace', 'withdraw', 'withdraw-on-corruption'] as const) {
+    await publish(first.ref)
+    expect(await (await fetch(url)).text()).toBe(first.page)
+    const pending = change === 'withdraw-on-corruption' ? broken : inflight
+    const opened = deferred(), resume = deferred()
+    readControl.path = await realpath(join(pending.target, pending.script))
+    readControl.wait = () => { opened.resolve(); return resume.promise }
+    await publish(pending.ref)
+    const request = fetch(url)
+    await opened.promise
+    try {
+      if (change === 'replace') await publish(second.ref)
+      else await rm(pointer)
+    } finally {
+      readControl.path = undefined
+      resume.resolve()
+    }
+    const response = await request
+    if (change === 'replace') expect(await response.text()).toBe(second.page)
+    else expect(response.status).toBe(404)
+  }
+  expect((await fetch(url + first.script)).status).toBe(404)
+  expect((await remote.call('system.endpoint', {})).publication?.state).toBe('available')
+  expect((await f.rpc.call('mesh.inspect', {})).activeRevision).toBe(network.activeRevision)
 })

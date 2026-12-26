@@ -11,9 +11,10 @@ const variants = {
 const mutation = process.env.MOBILE_ASSET_TRANSFER_MUTANT as keyof typeof variants | undefined
 if (mutation && !variants[mutation]) throw Error('Unknown mobile asset transfer mutation')
 const owner = 'apps/host/src/mobile-assets-owner.ts'
-const observed = new Set([owner, 'apps/host/src/mobile-assets.ts', 'apps/host/src/mobile-page-response.ts', 'apps/host/test/mobile-asset-transfer.test.ts'])
+const observed = new Set([owner, 'packages/core/src/mobile-assets.ts', 'apps/host/src/mobile-page-response.ts', 'apps/host/test/mobile-asset-transfer.test.ts'])
 export default defineConfig({ ...original, cacheDir: resolve(root, '.tmp/mobile-asset-transfer-cache', mutation ?? 'baseline'),
-  resolve: { alias: [{ find: '@agentmux/core/mobile-web-codec', replacement: resolve(root, 'packages/core/src/mobile-web-codec.ts') }] },
+  resolve: { alias: [{ find: '@agentmux/core/mobile-assets', replacement: resolve(root, 'packages/core/src/mobile-assets.ts') },
+    { find: '@agentmux/core/mobile-web-codec', replacement: resolve(root, 'packages/core/src/mobile-web-codec.ts') }] },
   plugins: [{ name: 'actual-mobile-asset-transfer', enforce: 'pre', transform(before, id) {
     const file = relative(root, id.split('?')[0]!)
     if (!observed.has(file)) return

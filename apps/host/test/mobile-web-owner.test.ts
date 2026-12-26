@@ -5,7 +5,7 @@ import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MobileAssetsOwner } from '../src/mobile-assets-owner.js'
-import { loadMobileSnapshot } from '../src/mobile-assets.js'
+import { loadMobileSnapshot } from '@agentmux/core/mobile-assets'
 import { mobileHash, mobileRelease } from './helpers/mobile-web-fixture.js'
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })

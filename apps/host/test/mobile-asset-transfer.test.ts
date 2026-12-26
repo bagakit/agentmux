@@ -10,7 +10,7 @@ import zlib, { gunzipSync, type Gzip } from 'node:zlib'
 import { syncBuiltinESMExports } from 'node:module'
 import type { Socket } from 'node:net'
 import { MobileAssetsOwner } from '../src/mobile-assets-owner.js'
-import { mobileDigest } from '../src/mobile-assets.js'
+import { mobileDigest } from '@agentmux/core/mobile-assets'
 
 const cleanup: Array<() => Promise<unknown>> = []
 const evidence = process.env.MOBILE_ASSET_TRANSFER_EVIDENCE!

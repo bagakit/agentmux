@@ -6,7 +6,7 @@ import { spawnSync, execFileSync } from 'node:child_process'
 
 const root=resolve(import.meta.dirname,'../../..'),directory=resolve(root,'.tmp/mobile-asset-transfer','run-'+randomUUID())
 mkdirSync(directory,{recursive:true})
-const observed=['apps/host/src/mobile-assets-owner.ts','apps/host/src/mobile-assets.ts','apps/host/src/mobile-page-response.ts','apps/host/test/mobile-asset-transfer.test.ts']
+const observed=['apps/host/src/mobile-assets-owner.ts','packages/core/src/mobile-assets.ts','apps/host/src/mobile-page-response.ts','apps/host/test/mobile-asset-transfer.test.ts']
 const inputs=[...observed,'apps/host/test/mobile-asset-transfer.config.mts','apps/host/test/mobile-asset-transfer-mutations.mjs','apps/host/test/fixtures/mobile-asset-transfer-browser.cjs']
 const sha=value=>createHash('sha256').update(value).digest('hex'),sourceSHA256=Object.fromEntries(inputs.map(file=>[file,sha(readFileSync(resolve(root,file)))]))
 const receipt={schema:'agentmux.mobile-asset-transfer-proof.v1',passed:false,sourceCommit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),sourceSHA256,runs:[],boundary:'Actual MobileAssetsOwner activation/HTTP → isolated Chromium ordinary navigation; original gzip producer and transport cancellation. No user Browser, live Session/Run, App, package or install operation.'}

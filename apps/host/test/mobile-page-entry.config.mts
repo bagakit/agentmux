@@ -5,7 +5,7 @@ import original from './mobile-web.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const owner = 'apps/host/src/mobile-assets-owner.ts', response = 'apps/host/src/mobile-page-response.ts'
 const codec = 'packages/core/src/mobile-web-codec.ts'
-const assets = 'apps/host/src/mobile-assets.ts'
+const assets = 'packages/core/src/mobile-assets.ts'
 const mutations = {
   'no-entry-recovery': [owner, 'if (this.active) openCurrent()', 'if (false) openCurrent()'],
   'redirect-resources': [owner, 'const entry = isMobilePageEntry(path)', "const entry = path.startsWith('/mobile/') || isMobilePageEntry(path)"],
@@ -23,7 +23,8 @@ const mutant = process.env.MOBILE_ENTRY_MUTANT
 if (mutant && !Object.hasOwn(mutations, mutant)) throw Error('Unknown mobile entry mutation')
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 export default defineConfig({ ...original, cacheDir: resolve(root, '.tmp/mobile-page-entry', mutant ?? 'normal'),
-  resolve: { alias: [{ find: '@agentmux/core/mobile-web-codec', replacement: resolve(root, codec) }] },
+  resolve: { alias: [{ find: '@agentmux/core/mobile-assets', replacement: resolve(root, 'packages/core/src/mobile-assets.ts') },
+    { find: '@agentmux/core/mobile-web-codec', replacement: resolve(root, codec) }] },
   plugins: [{ name: 'mobile-entry-proof', enforce: 'pre', transform(before, id) {
     const file = id.split('?')[0], relative = [owner, response, codec, assets].find(path => file === resolve(root, path))
     if (!relative) return

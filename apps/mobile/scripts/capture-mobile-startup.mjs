@@ -35,7 +35,7 @@ try {
   const source = { ...build.source }
   for (const file of ['apps/mobile/scripts/capture-mobile-startup.mjs', 'apps/mobile/scripts/fixtures/mobile-startup/main.cjs',
     'apps/mobile/scripts/fixtures/mobile-startup/scenario.md', 'apps/desktop/scripts/probe-process.mjs',
-    'apps/host/dist/mobile-assets-owner.js', 'apps/host/dist/mobile-assets.js']) source[file] = sha(await readFile(resolve(root, file)))
+    'apps/host/dist/mobile-assets-owner.js', 'packages/core/dist/mobile-assets.js']) source[file] = sha(await readFile(resolve(root, file)))
   for (const [file, digest] of Object.entries(source)) assert.equal(sha(await readFile(resolve(root, file))), digest, 'Actual candidate source: ' + file)
   const assets = {}
   for (const item of release.files) {

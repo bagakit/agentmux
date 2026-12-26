@@ -30,6 +30,7 @@ export default defineConfig({
     return "import { appendFileSync as __ownerProofLoaded } from 'node:fs'; __ownerProofLoaded(" +
       JSON.stringify(report) + ', JSON.stringify({... ' + JSON.stringify(receipt) + ',pid:process.pid})+"\\n");\n' + source
   } }],
+  resolve: { alias: { '@agentmux/core/mobile-assets': resolve(root, 'packages/core/src/mobile-assets.ts') } },
   test: { include: ['apps/host/test/mobile-web-owner.test.ts'], setupFiles: [resolve(root, 'vitest.setup.ts')],
     environment: 'node', passWithNoTests: false, fileParallelism: false, maxWorkers: 1, testTimeout: 20_000 },
 })

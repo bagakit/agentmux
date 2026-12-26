@@ -12,10 +12,10 @@ import { createHash } from 'node:crypto'
 import { transformSync } from 'esbuild'
 const root = resolve(import.meta.dirname, '../../..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'packages/core/package.json'), 'utf8')).exports
-const observed = /^(?:packages\/core\/src\/(?:mobile-web(?:-codec)?|client-incident|public-rpc-service|public-rpc-server|rpc-native-codec|spatial-state|space-control-parser)\.ts|apps\/host\/src\/(?:host|mobile-assets(?:-owner)?|client-incident-archive|mobile-web-report-owner)\.ts|apps\/desktop\/src\/main\/(?:desktop-host|runtime-controller)\.ts|apps\/desktop\/src\/shared\/space-addresses\.ts)$/u
+const observed = /^(?:packages\/core\/src\/(?:mobile-assets|mobile-web(?:-codec)?|client-incident|public-rpc-service|public-rpc-server|rpc-native-codec|spatial-state|space-control-parser)\.ts|apps\/host\/src\/(?:host|mobile-assets-owner|client-incident-archive|mobile-web-report-owner)\.ts|apps\/desktop\/src\/main\/(?:desktop-host|runtime-controller)\.ts|apps\/desktop\/src\/shared\/space-addresses\.ts)$/u
 const mutants = {
   'main-route': ['packages/core/src/public-rpc-service.ts', "if (this.ports.callOriginalCore) return parseMobileAssetsResult(method, await this.ports.callOriginalCore(target.hostId, 'app.mobile.assets.activate'", "if (false) return parseMobileAssetsResult(method, await this.ports.callOriginalCore(target.hostId, 'app.mobile.assets.activate'"],
-  'manifest-hash': ['apps/host/src/mobile-assets.ts', "mobileDigest(bytes) !== file.digest", 'false'],
+  'manifest-hash': ['packages/core/src/mobile-assets.ts', "mobileDigest(bytes) !== file.digest", 'false'],
   'report-owner': ['packages/core/src/public-rpc-service.ts', 'const result = this.ports.mobileWebReports?.report(input, context.principal.id)', 'const result = undefined'],
   'report-producer': ['apps/host/src/mobile-web-report-owner.ts', 'devicePrincipalId, documentId: input.documentId, buildId:', "devicePrincipalId: 'wrong-original-device', documentId: input.documentId, buildId:"]
 }

@@ -13,7 +13,7 @@ import { loadOrCreateRelayKeyPair } from '../../../packages/core/src/rpc-relay-k
 import { exportPublicKey } from '../../../packages/relay/src/crypto.ts'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.ts'
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '../../../packages/core/src/spatial-layout.ts'
-import { loadMobileSnapshot } from '../../host/src/mobile-assets.ts'
+import { loadMobileSnapshot } from '../../../packages/core/src/mobile-assets.ts'
 
 const replayText = output => Buffer.concat(output.replay.map(event => event.dataBytes)).toString('utf8')
 const root = resolve(import.meta.dirname, '../../..')
