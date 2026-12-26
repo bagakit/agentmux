@@ -110,19 +110,21 @@ it('persists an explicit omission across CLI processes, compares both arms witho
       expect(parsed.operation).toBe('knowledge.' + command)
       return parsed.result
     }
-    const neighbor = '北区 `refs/north.md`'
+    const neighbor = '[北区][north]'
+    const definition = '[north]: refs/north.md'
     const mixed = route + ' 和 ' + neighbor
-    f.data.set(index, mixed)
+    const before = mixed + '\n\n' + definition
+    f.data.set(index, before)
     expect(await run('memory', { ...f.begin(), previousLine: mixed }, 1)).toMatchObject({
       status: 'conflict', code: 'AMBIGUOUS_NAVIGATION'
     })
     expect(f.calls).toEqual(['read ' + index])
-    expect(f.body(index)).toBe(mixed)
+    expect(f.body(index)).toBe(before)
 
-    f.data.set(index, route + '\n' + neighbor)
+    f.data.set(index, route + '\n' + neighbor + '\n\n' + definition)
     const registered = await run('memory', f.begin())
     expect(registered.status).toBe('pending')
-    expect(f.body(index).split('\n')[1]).toBe(neighbor)
+    expect(f.body(index).split('\n').slice(1)).toEqual([neighbor, '', definition])
     expect(await run('memory', { ...scope, action: 'inspect' }, 1)).toMatchObject({ status: 'pending', recall: 'hold' })
     const request = { ...scope, action: 'finish', ticket: registered.ticket }
     expect(await run('memory', { ...request, draft: null }, 1)).toMatchObject({ status: 'omitted', recall: 'hold' })
@@ -682,6 +684,33 @@ it('registers only the exact destination, never a label or a suffix of another p
       expect((await f.submit({ ...f.begin(), path: spaced, previousLine })).status).toBe('pending')
     }
   }
+})
+
+it('preserves reference links resolved elsewhere in the original index', async () => {
+  const f = fixture()
+  const definition = '[North]: refs/north.md'
+  const rejects = async (previousLine: string, before: string) => {
+    f.data.set(index, before)
+    expect(await f.submit({ ...f.begin(), previousLine })).toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
+    expect(f.body(index)).toBe(before)
+    expect(f.calls.splice(0)).toEqual(['read ' + index])
+  }
+  for (const neighbor of ['[北区][north]', '[north][]', '[north]', '![图][north]']) {
+    const mixed = route + ' 和 ' + neighbor
+    await rejects(mixed, '说明\r分隔\n\n' + mixed + '\n\n' + definition)
+    await rejects(mixed, definition + '\r\n\r\n' + mixed)
+  }
+  await rejects(path, '[north]:\n' + path + '\n\n[北区][north]')
+  const opening = route + ' 和 [北区][north'
+  await rejects(opening, opening + '\nside]\n\n[north side]: refs/north.md')
+
+  const previousLine = route + ' [注] 和 `[north]`'
+  const suffix = '\r[北区][north]\r\r' + definition
+  f.data.set(index, previousLine + suffix)
+  const registered = await f.submit({ ...f.begin(), previousLine })
+  expect(registered.status).toBe('pending')
+  expect(f.body(index).endsWith(suffix)).toBe(true)
+  expect((await f.inspect()).ticket).toBe(registered.ticket)
 })
 
 it('never blesses missing, stale or unchecked neighbors and never picks between identical lines', async () => {
