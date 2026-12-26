@@ -14,7 +14,7 @@ import { observeDiscordConversation } from './metadata.js'
 import { createDiscordProfiles, observeDiscordActor } from './profile.js'
 import { createDiscordRooms } from './rooms.js'
 import { handleDiscordInteraction } from './actions.js'
-import { discordConfig, discordFailure, discordId, discordMessage } from './protocol.js'
+import { discordAvatar, discordConfig, discordFailure, discordId, discordMessage } from './protocol.js'
 import { createDiscordHistory, discordReplyTo } from './history.js'
 import { createDiscordApi } from './api.js'
 
@@ -106,6 +106,13 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     const identity = await this.clients.identifyCredential(credential, signal)
     return { application: { domain: 'discord.com', appId: identity.applicationId }, name: identity.name ?? null }
   }
+  readonly profile: NonNullable<ConnectionAdapter['profile']> = { get: async (config, revision, credential, signal) => {
+    const bot = await this.clients.identity(config, credential, signal, true)
+    const avatarUrl = discordAvatar({ id: bot.botId, avatar: bot.avatar ?? null })
+    return { connectionId: config.connectionId, connectionRevision: revision, application: config.application, language: null,
+      state: 'observed', botId: bot.botId, profile: { ...(bot.name && { name: bot.name }), ...(avatarUrl && { avatarUrl }) },
+      metadata: null, onlineVersionId: null, reviewingVersionId: null, version: null }
+  } }
   async test(config: ConnectionConfig, credential: string): Promise<ConnectionObservation> {
     try {
       await this.clients.identity(config, credential, undefined, true)

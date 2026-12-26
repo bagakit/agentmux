@@ -21,15 +21,23 @@ function refusal(code:unknown):ConnectionProfileReason|undefined {
 export function createFeishuProfile(withClient: WithClient): ConnectionProfileAdapter {
   return {
     provesCreator: true,
-    async get(config,revision,credential,signal){
+    async get(config,revision,credential,signal,view){
       const observed:ConnectionProfileObservation={connectionId:config.connectionId,connectionRevision:revision,application:config.application,language:locale(config),state:'unknown',profile:null,metadata:null,creator:null,botId:null,onlineVersionId:null,reviewingVersionId:null,version:null,...(config.application.domain==='open.feishu.cn'?{managementUrl:'https://open.feishu.cn/app'}:{})}
       let botObserved=false,appObserved=false
       try{await withClient(config,credential,async client=>{
         try {
           const p=response(await client.request({url:'/open-apis/bot/v3/info',method:'GET'}))
-          if(p.code===0){const b=object(p.bot);observed.botId=string(b.open_id);observed.profile={...(b.app_name===undefined?{}:{name:string(b.app_name)}),...(b.avatar_url===undefined?{}:{avatarUrl:url(b.avatar_url)})};botObserved=true}
-        }catch{/* Bot fields remain unknown independently of application read permissions. */}
-        if(signal?.aborted)return
+          if (p.code === 0) {
+            const bot = object(p.bot)
+            observed.botId = string(bot.open_id)
+            botObserved = true
+            const profile: NonNullable<ConnectionProfileObservation['profile']> = {}
+            try { if (bot.app_name !== undefined) profile.name = string(bot.app_name) } catch { /* Avatar is independent. */ }
+            try { if (bot.avatar_url !== undefined) profile.avatarUrl = url(bot.avatar_url) } catch { /* Keep a valid name. */ }
+            if (profile.name || profile.avatarUrl) observed.profile = profile
+          } else if (view === 'identity') observed.reason = refusal(p.code) ?? 'online-unconfirmed'
+        } catch { /* Bot fields remain unknown independently of application read permissions. */ }
+        if (view === 'identity' || signal?.aborted) return
         try {
           const p=response(await client.application.v6.application.get({path:{app_id:config.application.appId},params:{lang:locale(config),user_id_type:'open_id'}}))
           if(p.code!==0){observed.reason=refusal(p.code)??'online-unconfirmed';return}
@@ -53,6 +61,7 @@ export function createFeishuProfile(withClient: WithClient): ConnectionProfileAd
         }catch{observed.reason='online-unconfirmed'}
       },signal)}catch{observed.reason='online-unconfirmed'}
       observed.state=botObserved||appObserved?'observed':'unknown'
+      if (view === 'identity' && !observed.profile) observed.reason ??= 'online-unconfirmed'
       return observed
     }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
@@ -11,9 +11,11 @@ import { connectionSettingsPort } from '../../lib/connection-settings-port'
 import { isLegacyLarkConnection } from './legacy-lark-connection'
 import { connectionSummary } from './ConnectionSetupResult'
 import { ConnectorInstanceList, ConnectorTypeGrid } from './ConnectorDirectory'
+import { useSavedBots } from './useSavedBots'
 import { settingsCatalog } from './settings-modules'
 import type { SettingsPaneProps } from './settings-catalog'
 
+const empty: ConnectionRecord[] = []
 const Bot = semanticIconComponent('object.agent')
 const Refresh = semanticIconComponent('action.refresh')
 type Library = { owner: HostConfig; target: ConnectionHostingTarget; records: ConnectionRecord[] }
@@ -28,12 +30,13 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
   const [reading, setReading] = useState(true)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
-    if (!active || !owner) return
+    if (!active || !owner) { setReading(true); return }
     let current = true
     setReading(true)
     setIssue('')
     void api.connections.hostingTarget(host).then(async target => {
       if (!current) return
+      if (target.hostId !== host) throw new Error('The requested hosting Host could not be confirmed.')
       const { connections } = await connectionSettingsPort(target).call('connection.ls', {})
       if (current) setLibrary({ owner, target, records: connections })
     }).catch(error => { if (current) setIssue(presentError(error)) })
@@ -42,19 +45,22 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
   }, [active, host, owner, revision])
 
   const localHostLabel = 'Background Host on this device'
-  const instances = library?.records.map(record => {
-    const { application, adapterId, connectionId, label } = record.config
+  const target = library?.target
+  const source = useMemo(() => target && connectionSettingsPort(target).call, [target?.hostId, target?.runtimeId])
+  const bots = useSavedBots(library?.records ?? empty, source, active && !reading && !issue)
+  const instances = bots.map(({ record, title, detail, avatar }) => {
+    const { application, adapterId, connectionId } = record.config
     const platform = settingsCatalog.channelPresentation(application, adapterId)
     const legacy = isLegacyLarkConnection(record.config)
     const section = legacy ? 'lark' : platform?.section
     return {
-      id: connectionId, title: label, icon: platform?.icon ?? Bot,
-      description: [platform?.title ?? application.domain, application.appId, application.issuer].filter(Boolean).join(' · '),
+      id: connectionId, title, avatar, icon: platform?.icon ?? Bot,
+      description: [platform?.title ?? application.domain, application.appId, application.issuer, detail].filter(Boolean).join(' · '),
       status: legacy ? 'Legacy Lark · name only' : platform ? connectionSummary(record) : 'No settings page for this platform',
-      ...(section && { onOpen: () => onNavigate({ section,
-        botOrigin: { hostingTarget: library.target, connection: { application, adapterId, connectionId } } }) })
+      ...(section && target && { onOpen: () => onNavigate({ section,
+        botOrigin: { hostingTarget: target, connection: { application, adapterId, connectionId } } }) })
     }
-  }) ?? []
+  })
   const types = settingsCatalog.agentPlatforms.map(({ id, icon, title, description, keywords }) =>
     ({ id, icon, title, description, keywords, onOpen: () => onNavigate({ section: id, hostId: host }) }))
   return <div className="settings-pane-stack agent-connector-library">

@@ -1,4 +1,5 @@
 import { useState, type ComponentType } from 'react'
+import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
 import { SearchInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
@@ -11,6 +12,7 @@ export type ConnectorInstance = {
   title: string
   description: string
   icon: ComponentType<{ size?: number | undefined }>
+  avatar?: { url: string; key: string } | undefined
   status?: string
   keywords?: string
   onOpen?: () => void
@@ -44,9 +46,11 @@ function Directory({ items, types }: { items: readonly ConnectorInstance[]; type
         }
       }} />}
     {shown.length ? <div className={types ? 'connector-directory__grid' : 'connector-directory__list'} role="list">
-      {shown.map(({ id, title, description, status, icon: Icon, onOpen }) => {
+      {shown.map(({ id, title, description, status, avatar, icon: Icon, onOpen }) => {
         const content = <>
-          <Icon size={types ? 24 : 20} />
+          <ChannelProfileAvatar key={avatar?.key} url={avatar?.url} size={32}>
+            <Icon size={types ? 24 : 20} />
+          </ChannelProfileAvatar>
           <span className="connector-directory__copy"><strong>{title}</strong><small>{description}</small></span>
           {status && <span className="connector-directory__status">{status}</span>}
           {onOpen && <Forward size={14} aria-hidden="true" />}

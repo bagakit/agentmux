@@ -73,8 +73,11 @@ export function parseConnectionProfileOperation(v: unknown): ConnectionProfileOp
   return result
 }
 export function parseConnectionProfileParams<M extends ConnectionProfileMethod>(method:M,v:unknown):ConnectionProfileParamsMap[M] {
-  const p=object(v,method==='connection.profile.get'?['connectionId','expectedConnectionRevision']:method==='connection.profile.ls'?['connectionId','cursor','limit']:['operationId'])
-  if(method==='connection.profile.get')return {connectionId:id(p.connectionId),expectedConnectionRevision:integer(p.expectedConnectionRevision)} as ConnectionProfileParamsMap[M]
+  const p=object(v,method==='connection.profile.get'?['connectionId','expectedConnectionRevision','view']:method==='connection.profile.ls'?['connectionId','cursor','limit']:['operationId'])
+  if (method === 'connection.profile.get') return {
+    connectionId: id(p.connectionId), expectedConnectionRevision: integer(p.expectedConnectionRevision),
+    ...(p.view === undefined ? {} : { view: choice(p.view, ['identity'] as const) })
+  } as ConnectionProfileParamsMap[M]
   if(method==='connection.profile.ls')return {connectionId:id(p.connectionId),...(p.cursor===undefined?{}:{cursor:text(p.cursor)}),...(p.limit===undefined?{}:{limit:integer(p.limit,100)})} as ConnectionProfileParamsMap[M]
   return {operationId:id(p.operationId)} as ConnectionProfileParamsMap[M]
 }

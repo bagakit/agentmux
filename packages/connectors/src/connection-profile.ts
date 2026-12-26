@@ -226,7 +226,7 @@ export class ConnectionProfileHost implements ConnectionProfilePort {
       return this.unknown(i, c.config, 'connection-revised')
     try {
       const observed = parseConnectionProfileObservation(
-        await adapter.get(c.config, c.revision, credential, context?.signal)
+        await adapter.get(c.config, c.revision, credential, context?.signal, i.view)
       )
       if (
         observed.connectionId !== i.connectionId ||
@@ -240,6 +240,16 @@ export class ConnectionProfileHost implements ConnectionProfilePort {
           c.revision
       )
         return this.unknown(i, c.config, 'connection-revised')
+      if (i.view === 'identity') {
+        const { name, avatarUrl } = observed.profile ?? {}
+        return {
+          connectionId: i.connectionId, connectionRevision: c.revision, application: c.config.application,
+          state: observed.state, botId: observed.botId,
+          profile: name || avatarUrl ? { ...(name && { name }), ...(avatarUrl && { avatarUrl }) } : null,
+          language: null, metadata: null, onlineVersionId: null, reviewingVersionId: null, version: null,
+          ...(observed.reason && { reason: observed.reason })
+        }
+      }
       return observed
     } catch {
       return this.unknown(i, c.config, 'online-unconfirmed')

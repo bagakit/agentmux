@@ -3,7 +3,12 @@ import type { ConnectionEnrollmentCallContext } from './connection-enrollment-co
 
 export type ConnectionProfileReason = 'adapter-unavailable' | 'credential-unavailable' | 'connection-revised' | 'source-unconfirmed' | 'storage-unconfirmed' | 'permission-required' | 'creation-origin-unsupported' | 'application-under-review' | 'platform-rejected' | 'effect-unconfirmed' | 'online-unconfirmed'
 export type DesiredConnectionProfile = { name?: string; description?: string; avatar?: { pngDataUrl: string } }
-export type ConnectionProfileGet = { connectionId: string; expectedConnectionRevision: number }
+export type ConnectionProfileGet = {
+  connectionId: string
+  expectedConnectionRevision: number
+  /** Read the bot identity without requesting application management or version details. */
+  view?: 'identity'
+}
 export type ProfileEffectState = 'not-required' | 'not-dispatched' | 'dispatching' | 'confirmed' | 'refused' | 'unknown'
 export const CONNECTION_PROFILE_TRANSPORT_CODES = ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_NETWORK', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'] as const
 /** Original Provider facts only. An absent numeric field means it was not recorded. */

@@ -85,8 +85,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const adapterId = manual?.adapterId ?? 'feishu'
   const acceptsRecord = ({ config }: ConnectionRecord) =>
     config.adapterId === adapterId || channel === 'lark' && isLegacyLarkConnection(config)
-  const platformRecords = records.filter(acceptsRecord)
+  const platformRecords = useMemo(() => records.filter(acceptsRecord), [records, adapterId, channel])
   const [listIssue, setListIssue] = useState('')
+  const [listSource, setListSource] = useState<ConnectionSettingsPort>()
   const [restoration, setRestoration] = useState(() => !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin ? ownManagement : null)
   const [restoreReading, setRestoreReading] = useState({ pending: !!restoration, issue: '' }), [restoreAttempt, setRestoreAttempt] = useState(0)
   const [view, setView] = useState<'loading' | 'library' | 'enrollment' | 'new' | 'saved' | 'edit' | 'management' | 'mote' | 'motes'>(() =>
@@ -115,9 +116,11 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   useEffect(() => { if (hostingTarget && !(pending && legacyRename) && ['new','edit','saved','library'].includes(view)) void retainManualConnectionIntent(draft()).catch(error => setIssue(presentError(error))) }, [view, label, appId, domain, enabled, queryReactions, selected])
   const read = async (epoch = generation.current) => {
     const request = ++reading.current
+    setListSource(undefined)
     try {
       const result = await connections.call('connection.ls', {})
       if (epoch === generation.current && request === reading.current) {
+        setListSource(connections)
         setRecords(result.connections); setListIssue(''); setView(current => current === 'loading' ? 'library' : current)
         const originalId = initial.current?.selectedConnectionId
         const originalAdapter = initial.current?.selectedAdapterId ?? pending?.connection.adapterId ?? adapterId
@@ -131,7 +134,12 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       }
     }
   }
-  useEffect(() => { const epoch = ++generation.current; if (active && hostingTarget) void read(epoch); return () => { generation.current++ } }, [active, navigationRequest])
+  useEffect(() => {
+    const epoch = ++generation.current
+    if (active && hostingTarget) void read(epoch)
+    else setListSource(undefined)
+    return () => { generation.current++ }
+  }, [active, navigationRequest, connections])
   const enrolled = enrollment.operation?.configured
   useEffect(() => { if (active && enrolled) void read() }, [active, enrolled])
   const connectionSource = connections.call
@@ -456,7 +464,8 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       <section className="connector-saved-identities" aria-label="Saved bots">
         <header><span className="connector-identity-count">{listIssue && !platformRecords.length ? 'Saved bot count unknown' : `${platformRecords.length} saved ${platformRecords.length === 1 ? 'bot' : 'bots'}`}</span><button className="small-button" onClick={() => { void read(); setLibraryRevision(value => value + 1) }}><RefreshIcon size={14} />Refresh</button></header>
         {saveNotice ? <p className="settings-group-note" role="status">{saveNotice}</p> : null}
-        <ConnectionBotList records={platformRecords} readings={localMoteCatalog ? identities : null} listIssue={listIssue} onManage={record => { setMoteSelection(null); edit(record); setView('saved') }} />
+        <ConnectionBotList records={platformRecords} source={connections.call} active={active && listSource === connections &&
+          (!applicationOrigin?.connection || appliedRoute.current === navigationRequest || !!routeIssue)} readings={localMoteCatalog ? identities : null} listIssue={listIssue} onManage={record => { setMoteSelection(null); edit(record); setView('saved') }} />
         {listFeedback}
       </section>
       {localMoteCatalog ? <button type="button" className="connector-mote-entry" data-mote-directory onClick={() => { returnMote.current = null; setView('motes') }}>

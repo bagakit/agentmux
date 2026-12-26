@@ -36,7 +36,7 @@ export function createFeishuConnectionAdapter(assertions?: FeishuAssertionSource
     close: () => { feishuClosed = true; feishuRetention = () => false; feishuAdapter?.close() },
     channelProfiles: createFeishuChannelProfiles(async (config, credential, call, signal) => (await feishu()).withClient(config, credential, call, signal)),
     profile: {
-      get: async (config, revision, credential, signal) => (await feishu()).profile.get(config, revision, credential, signal)
+      get: async (...input) => (await feishu()).profile.get(...input)
     },
     setup: {
       domains: ['open.feishu.cn'],

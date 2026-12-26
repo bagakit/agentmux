@@ -34,6 +34,7 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('../ada
     releaseConnection: connectionId => discordAdapterOwner?.releaseConnection(connectionId),
     close: () => { discordClosed = true; discordRetention = () => false; discordAdapterOwner?.close() },
     test: async (...input) => (await discord()).test(...input),
+    profile: { get: async (...input) => (await discord()).profile.get(...input) },
     identifyCredential: async (...input) => (await discord()).identifyCredential(...input),
     ingress: { adapterId: DISCORD_PUBLICATION.adapterId, verify: async (...input) => (await discord()).verify(...input), qualifyReply: async (...input) => (await discord()).qualifyReply(...input), readHistory: async (...input) => (await discord()).readHistory(...input) },
     transport: { start: async input => (await discord()).transport.start(input) },

@@ -1,4 +1,7 @@
 import { useContext, useState, type ReactElement } from 'react'
+import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
+import { useSavedBots } from './useSavedBots'
+import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 import { SearchInput } from '@agentmux/client-ui/input'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -14,22 +17,32 @@ const ConnectionIcon = semanticIconComponent('object.connection')
 const NextIcon = semanticIconComponent('navigation.forward')
 
 /** A view of the original library. Selection passes the exact record to its existing owner. */
-export function ConnectionBotList({ records, readings, listIssue, onManage }: {
+export function ConnectionBotList({ records, readings, listIssue, onManage, source, active = true }: {
+  source?: ConnectionSettingsPort['call']
+  active?: boolean
   records: ConnectionRecord[]; readings: MoteIdentityReadings | null; listIssue: string
   onManage(record: ConnectionRecord): void
 }) {
   const navigation = useContext(SettingsNavigation)
+  const bots = useSavedBots(records, source, active)
   if (!records.length) return listIssue ? null : <div className="connector-library-empty">
     <ConnectionIcon size={22} />
     <p>After setup, connect a bot to an Agent’s conversation. A Mote is optional.</p>
   </div>
-  const cards = records.map(record => {
+  const cards = bots.map(({ record, title, detail, avatar }) => {
     const presentation = navigation?.channelPresentation(record.config.application, record.config.adapterId)
     const legacy = isLegacyLarkConnection(record.config)
     const Icon = presentation?.icon ?? BotIcon
     const card = <article className="connector-record" key={record.config.connectionId} data-connection={record.config.connectionId}>
-      <button type="button" className="connector-record__open" aria-label={`${legacy ? 'View legacy Lark record' : 'Manage'} ${record.config.label} · ${record.config.application.appId}${record.config.application.issuer === undefined ? '' : ' · ' + record.config.application.issuer}`} onClick={() => onManage(record)}>
-        <span className="connector-record__heading"><span className="connector-record__mark"><Icon size={22} /></span><span><strong className="connector-record__name">{record.config.label}</strong><small>{legacy && 'Legacy Lark · '}{presentation?.title ?? record.config.application.domain}</small></span></span>
+      <button type="button" className="connector-record__open" aria-label={`${legacy ? 'View legacy Lark record' : 'Manage'} ${title}${detail ? ' · ' + detail : ''} · ${record.config.application.appId}${record.config.application.issuer === undefined ? '' : ' · ' + record.config.application.issuer}`} onClick={() => onManage(record)}>
+        <span className="connector-record__heading">
+          <span className="connector-record__mark">
+            <ChannelProfileAvatar key={avatar?.key} url={avatar?.url} size={32}><Icon size={22} /></ChannelProfileAvatar>
+          </span>
+          <span><strong className="connector-record__name">{title}</strong>
+            <small>{legacy && 'Legacy Lark · '}{presentation?.title ?? record.config.application.domain}{detail && ' · ' + detail}</small>
+          </span>
+        </span>
         {readings ? <ConnectionIdentityFacts record={record} readings={readings} compact /> : <span className="connector-record__facts">
           <span className="connector-record__app"><code>{record.config.application.appId}</code></span>
           {record.config.application.issuer ? <span className="connector-record__app"><code>{record.config.application.issuer}</code></span> : null}
@@ -39,17 +52,17 @@ export function ConnectionBotList({ records, readings, listIssue, onManage }: {
         <span className="connector-record__action">{legacy ? 'View saved name' : 'Manage bot'} <NextIcon size={12} /></span>
       </button>
     </article>
-    return { config: record.config, card }
+    return { config: record.config, title, card }
   })
   return cards.length === 1 ? <div className="connector-bot-list">{cards[0]!.card}</div> : <FilteredBots cards={cards} />
 }
 
 /** Keep typing local to the already rendered cards, including the original Manage action. */
-function FilteredBots({ cards }: { cards: { config: ConnectionRecord['config']; card: ReactElement }[] }) {
+function FilteredBots({ cards }: { cards: { config: ConnectionRecord['config']; title: string; card: ReactElement }[] }) {
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
-  const shown = needle ? cards.filter(({ config: { label, application } }) =>
-    [label, application.appId, application.issuer].some(value => value?.toLowerCase().includes(needle))) : cards
+  const shown = needle ? cards.filter(({ title, config: { label, application } }) =>
+    [title, label, application.appId, application.issuer].some(value => value?.toLowerCase().includes(needle))) : cards
   return <>
     <div className="connector-bot-filter">
       <SearchInput aria-label="Find saved bots" placeholder="Bot name, App ID or service instance" clearLabel="Clear bot search"
