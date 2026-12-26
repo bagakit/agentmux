@@ -232,6 +232,8 @@ SDK `readAgentSessionHistory`、JSON-RPC `agent.history` 和 CLI `agent history 
 
 仅原生 `turn-timing` 接受可选 `timingDetails: true`（CLI `--timing-details`）。开启后可返回推理项观测时长、完成事件的接收等待和本轮重复工具次数。默认保留原字段集与分页预算。
 
+同一请求传 `timingDetails: "retries"`（CLI `--timing-retries`）包含上述详情，并可带正整数 `responseRetries` 和其中明确归因于请求超时的 `requestTimeoutRetries`。后者不能超过前者。未观测到时省略。未选择此模式的读者继续使用原字段集。
+
 [计时字段](../architecture/performance-diagnostics.md#逐轮响应耗时)不携带消息、参数、原生日志、响应或工具标识。沿用页级原生来源。无此能力的 Provider 报 `AGENT_SESSION_HISTORY_UNSUPPORTED`，原历史与用量请求仍可独立使用。
 
 ### 帧、回压与观察成本

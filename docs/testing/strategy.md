@@ -235,6 +235,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 - 跨模块链路用同一个真实消费者文件。基准由一处声明，参与模块在自己的 `checks` 和相应覆盖维度引用该文件，可用不同检查名。以文件路径关联，名称相同而文件不同的检查不合并。`benchmark:list` 的 `shared` 列出这些关系。变更上游实现时也要运行相关消费者，检查真实装配、原操作结果、对抗场景和成本。避免用预热连接或直接传入的查询结果代替待测步骤。
 - `pnpm test:shared` 构建依赖后运行所有共享基准，纳入 `pnpm test:nightly`。已有对应构建可用 `pnpm --silent benchmark:run shared`。报告记录各参与模块指纹和每个基准的读数。无共享项、参与模块未复核、缺少样本或用例跳过均失败。该命令只覆盖已登记的共享关系，新增跨层调用时要核对 `shared` 的实际参与方。
 - [渠道回复长尾](../casestudy/feishu-silent-after-host-update.md)用 `pnpm --silent benchmark:run packages/core:channel-query-cost packages/connectors:independent-identity-sources packages/connectors:main-reply-isolation packages/connectors:mote-reply-wait` 复测逐响应计时、重复调用、身份读取、已绑定 Main 的输入成本和回执等待成本。已命中首选且配置备用项的热路径分别统计首次提交前的文件和 Session 查询、首次写入内核前的持久元数据读取。另在[原生输入](../../packages/core/test/native-conversation-input.test.ts)统计发给 Provider 前的读取，核对同一输入重试无第二次派发。对[输入恢复](../../packages/core/test/session-input-recovery.test.ts)在原 Store 注入读失败，验证后继 Run、原地重试和停止。
+- 在同一输入锁内阻塞 Run 查询，验证原回执点查可并行且派发仍须等两项都通过。用本地断线分别覆盖受理前、已外发但丢回执、连续失联和原连接明确拒绝，核对同一操作及平台正文次数。用 `packages/core:response-timing-wire` 走编译 CLI 和原生日志索引，验证重试子集、旧版字段及隐私边界。
 
 - 新案例在拥有该验证的模块中复用 `checks` 的名字。在 `benchmarks` 对应键写明固定负载 `scenario`、要守住的结果 `invariant`、对抗条件 `adversary`、仓库相对路径的 Vitest 配置 `config` 和 `samples`（样本名到必需数值字段名的映射）。同一入口被多个模块引用时，只由一处登记测量。
 - 用例通过真实调用取得指标，连同输入规模写入 `task.meta.benchmark[样本名]`。单位写进字段名。正确性和成本预算仍由原测试断言。整份测试通过、文件匹配且每个样本恰好出现一次、必需指标齐全且为有限数时才返回读数。某项失败保留失败原因，继续跑独立项，命令最终以非零退出。

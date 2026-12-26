@@ -80,7 +80,8 @@ Missing timing means no speed. A truncated sample cannot establish lifetime tota
 
 Use `agent history --host HOST --session SID --source native --kind turn-timing --timing-details --limit 30`
 for recent response timings in chronological order. Engine, generation, first output, connection
-and tool clocks can overlap. Omitted clocks are unknown. Never label the remaining time as network.
+and tool clocks can overlap. Use --timing-retries to include observed response retries and
+the subset attributed to request timeouts. Omitted observations are unknown. Never label the remaining time as network.
 
 agent history --source captured or native reads full retained sources. Use history --kind
 user-message for input records, retaining human, Agent, external, platform and
