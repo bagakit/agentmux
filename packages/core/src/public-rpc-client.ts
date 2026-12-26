@@ -37,6 +37,7 @@ import { AgentMuxRpcStreamTransport } from './rpc-stream-transport.js'
 import { AGENTMUX_RPC_SSH_TRANSPORT_BUDGET_MS } from './rpc-ssh-transport.js'
 import { AgentMuxRpcRemoteTransport, agentMuxRpcTailcatArguments } from './rpc-remote-transport.js'
 import type { AgentMuxRpcRemoteEndpoint } from './public-rpc.js'
+import { parseConnectionReplyInput } from './connection-reply.js'
 import { rpcTransportError as transportError } from './rpc-transport-error.js'
 import { JSONRPCClient, type JSONRPCRequest, type JSONRPCResponse } from 'json-rpc-2.0'
 import { AgentMuxError, parseAgentMuxCreationFailure, parseAgentMuxStorageFailure, parseAgentExecutionFailure } from './errors.js'
@@ -657,9 +658,27 @@ class RpcClient implements AgentMuxRpcClient {
     if (method === 'toolkit.inspect' && body.toolId === AGENT_OBSERVATION_TOOL_ID) params = { ...params }
     // An older owner treats a missing scope as a series write. Normalize before transport.
     const request = method === 'schedule.update' ? parseScheduleRpcParams('schedule.update', body) as AgentMuxRpcParams<M> : params
-    const exchange = await this.exchange(method, request, undefined, options.signal, options)
+    // Only a private reply has an owner-side, atomic get-or-create for this
+    // exact intent. Pin the caller and the operation before the first write.
+    const route = this.route, caller = method === 'connection.reply' && (options.credentials ?? this.credentials)
+    const rejoin = caller && typeof body.body === 'string' && body.ingressId === undefined &&
+      route.endpoint.transport === 'unix' && !(options.forwarding ?? this.forwarding)
+    const original = rejoin ? parseConnectionReplyInput('connection.reply', body) as AgentMuxRpcParams<M> : request
+    const fence = options.runtimeFence ?? this.runtimeFence
+    const pinned = rejoin ? { ...options, credentials: { ...caller }, ...(fence && { runtimeFence: structuredClone(fence) }) } : options
+    let exchange
+    try { exchange = await this.exchange(method, original, undefined, pinned.signal, pinned, route) }
+    catch (error) {
+      // No owner response. Rejoin once on a fresh local channel, never retry
+      // a timeout, cancellation, refusal, malformed receipt or platform effect.
+      if (!rejoin || this.closed || this.route !== route || pinned.signal?.aborted ||
+          !isAgentMuxRpcReplyUnconfirmed(error) || !(error instanceof AgentMuxError) ||
+          error.code !== 'CONTROL_CONNECTION_FAILED' || error.controlFailure?.disposition === 'not_applied') throw error
+      // A failed second opening cannot prove the first call was unapplied.
+      try { exchange = await this.exchange(method, original, undefined, pinned.signal, pinned, route) } catch { throw error }
+    }
     try {
-      const result = resultBody(method, exchange.response.result, request, options.credentials ?? this.credentials) as AgentMuxRpcResult<M>
+      const result = resultBody(method, exchange.response.result, original, pinned.credentials ?? this.credentials) as AgentMuxRpcResult<M>
       if (method === 'device.hello' && this.endpoint.transport === 'relay' && (result as AgentMuxRpcResult<'device.hello'>).hostId !== this.endpoint.offer.serverId) throw new AgentMuxError('The encrypted reply belongs to another original Host.', 'CONTROL_PROTOCOL_ERROR')
       return result
     }

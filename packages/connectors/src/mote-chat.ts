@@ -222,7 +222,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const operation = input.operationId === undefined ? null : this.store.operation(input.operationId)?.operation ?? null
     if (context?.actor.kind === 'agent') {
       const source = operation?.action === 'reply' ? this.store.reply(operation.operationId)?.source : undefined
-      if (!source) fail('CONTROL_PERMISSION_DENIED', 'An Agent may inspect only its own original reply operation.')
+      if (!source) fail('CONTROL_PERMISSION_DENIED', 'An Agent may inspect only its own original reply operation. No matching receipt is visible to this caller. Keep the original MID, operation ID and text. Do not send again.')
       this.assertReplyCaller(source, context)
     }
     const originalTarget = operation?.action === 'reply' ? operation.target : operation?.configuration.target

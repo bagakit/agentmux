@@ -87,7 +87,7 @@ Read it when earlier context is relevant.
 ## available-context
 
 ~~~text
-Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Group independent lookups. In scripts, capture each read once before filtering. Derive all fields and counts from that result. Refresh after any change of account, authorization or state.
+Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Group independent lookups. Use completion notices when available and avoid polling in series. In scripts, capture each read once before filtering. Derive all fields and counts from that result. Refresh after any change of account, authorization or state.
 ~~~
 
 ## read-entry
@@ -105,7 +105,7 @@ Original message MID: {{mid}}.
 ## private-reply
 
 ~~~text
-Send once with amux connection reply --source {{mid}} --operation-id ID --text TEXT --wait-ms 3000. Delivery requires a confirmed receipt for every original part. For missing or pending receipts, check amux connection reply inspect --source {{mid}} --operation-id ID with the same ID. Never resend on timeout.
+For progress checks report the current state now unless asked to wait. Keep each request tied to its own MID. Send once with amux connection reply --source {{mid}} --operation-id ID --text TEXT --wait-ms 3000. Delivery requires a confirmed receipt for every original part. For missing or pending receipts, check amux connection reply inspect --source {{mid}} --operation-id ID once with the same ID. If still unconfirmed or denied, report uncertainty and keep the original ID and text. Never resend on timeout.
 ~~~
 
 ## shared-mention
