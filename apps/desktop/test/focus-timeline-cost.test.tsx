@@ -462,7 +462,7 @@ it('keeps the newest work rounds after a single track crosses the shared history
   expect(selected).not.toHaveBeenCalled()
 })
 
-async function zoomScene() {
+async function zoomScene(allVisited = false) {
   const measure = observeRulerWidth()
   const roots: Array<Element | Document | null> = []
   const nodes = new Set<Element>()
@@ -500,10 +500,11 @@ async function zoomScene() {
   }))
   useAppStore.setState({ ...initial, sessions, loading: false, config: composerConfig, timelines }, true)
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
-  const first = contexts[0]!
-  const entries = [{ sessionId: first.id, focusedAt: now - 120_000, identity: {
-    name: first.name, hostId: first.hostId, kind: first.kind, providerId: first.providerId, workspacePath: first.workspacePath
-  } }]
+  const entries = (allVisited ? contexts : contexts.slice(0, 1)).map((context, i) => ({
+    sessionId: context.id, focusedAt: now - (2 + i) * 60_000, identity: {
+      name: context.name, hostId: context.hostId, kind: context.kind, providerId: context.providerId, workspacePath: context.workspacePath
+    }
+  }))
   await act(async () => root.render(<RecentFocusTimeline entries={entries} contexts={contexts} currentSessionId={null} onSelect={selected} />))
   const port = () => host.querySelector('.recent-focus__viewport')!
   const mark = (visible: number) => act(async () => notify([...nodes].map((target, i) =>
@@ -575,6 +576,32 @@ it('updates the visible record total without rebuilding the track identity', asy
   await move(53)
   expect(totals()).toEqual(Array(24).fill('1 loaded record'))
   expect(renders.FocusTrackIdentity ?? 0).toBe(0)
+})
+
+it('projects focus visits and their overview without rebuilding parked work and mail', async () => {
+  const { now } = await zoomScene(true)
+  const visits = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__segment')]
+  const buttons = visits()
+  expect(buttons).toHaveLength(24)
+  const anchor = now - 5 * 60_000
+  const hours = [4, 6, 4, 6, 4, 6]
+  await updates(i => useAppStore.setState({ focusTimelineWindow: { hours: hours[i]!, anchor } }), hours.length, i => {
+    const range = focusTimeWindow(anchor, hours[i]!)
+    const current = visits()
+    expect(current).toHaveLength(24)
+    current.forEach((button, j) => {
+      expect(button).toBe(buttons[j])
+      const focusedAt = Number(button.dataset.focusedAt)
+      const end = button.dataset.knownEnd ? Number(button.dataset.knownEnd) : undefined
+      const { left, width } = projectFocusVisit({ focusedAt, end, sessionId: 'visit' }, range)
+      expect(parseFloat(button.style.left)).toBeCloseTo(left, 3)
+      if (width === undefined) expect(button.style.width).toBe('')
+      else expect(parseFloat(button.style.width)).toBeCloseTo(width, 3)
+      const band = button.closest('.recent-focus__track')!.querySelector('[data-band="visits"]')!
+      expect(band.getAttribute('d')).toBe(width ? `M${left} 14h${width}` : `M${left} 12v4`)
+    })
+  })
+  expect(renders.TrackSurface).toBe(3 * hours.length)
 })
 
 it('moves live positions with an offset anchor without redrawing parked tracks', async () => {
