@@ -30,7 +30,10 @@ function ConversationSection({ section, matching, render }: {
   return <details className="conversation-section" open={open} onToggle={event => {
     if (!matching) setExpanded(event.currentTarget.open)
   }}>
-    <summary>{section.title.map(render)}</summary>
+    <summary>
+      <SemanticIcon name="navigation.disclosure" size={14} aria-hidden="true" />
+      <div>{section.title.map(render)}</div>
+    </summary>
     {open && section.body.map(render)}
   </details>
 }

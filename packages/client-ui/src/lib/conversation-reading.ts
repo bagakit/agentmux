@@ -78,6 +78,11 @@ function readProse(parts: TextPart[], links: AuthoredLink[], pieces: ReadingPiec
   return { kind: 'prose', tokens, style }
 }
 
+function blockPart(part: ContextMessagePart | MessageSegment | undefined) {
+  return part && (part.kind === 'columns' || part.kind === 'actions' || part.kind === 'section' || part.kind === 'table' ||
+    'disclosure' in part && part.disclosure || part.kind === 'text' && (part.format === 'markdown' || part.format === 'code'))
+}
+
 export function readConversationParts(parts: readonly ContextMessagePart[], readMarkdown: typeof readConversationMarkdown,
   resourceLabel: (part: MessageResource) => string | undefined, httpLinkText?: typeof terminalHttpLinkText,
   card?: MessageCard): ConversationReading {
@@ -125,13 +130,12 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
         index = after - 1
         continue
       }
-      // Structural separators belong in copy/search. Block elements already
-      // provide the visual line break, including the summary of a disclosure.
+      // Keep the structural separator in copy/search. A block already
+      // starts its own line, so only additional authored breaks need rendering.
       if (part.kind === 'text' && !part.format && part.text.startsWith('\n') &&
           ((role === 'details' && index === start) || (index > 0 && index === card?.headerSize && part.style?.role !== 'divider') ||
-           (!prose.length && (body.at(-1)?.kind === 'columns' || body.at(-1)?.kind === 'actions')) ||
-           (part.text === '\n' && (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table' ||
-                                 parts[index + 1]?.kind === 'columns' || actions?.has(index + 1))))) {
+           (!prose.length && blockPart(body.at(-1))) ||
+           (part.text === '\n' && index + 1 < end && (blockPart(parts[index + 1]) || actions?.has(index + 1))))) {
         flush()
         pieces.push('\n')
         if (part.text.length === 1) continue

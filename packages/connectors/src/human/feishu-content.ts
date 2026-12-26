@@ -1,6 +1,7 @@
 import { contextTableText, type ContextMessagePart, type ContextMessagePresentation, type ContextSignal } from '@agentmux/core'
 import { mention, mentionRuns, projectMentionText, validName } from './feishu-mentions.js'
 import { shareBody, shareLabels, sharePresentation } from './feishu-shares.js'
+import { projectSchedule, scheduleLabels } from './feishu-schedule.js'
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
@@ -215,8 +216,7 @@ function projectPost(body: Node, out: FeishuProjection) {
 // from opaque identifiers or turn a sticker/folder key into a download.
 const otherLabels = new Map([
   ['sticker','Sticker'], ['folder','Folder'], ...shareLabels,
-  ['location','Location'], ['video_chat','Meeting'], ['todo','Task'], ['vote','Poll'],
-  ['share_calendar_event','Calendar event'], ['share_calendar','Calendar'], ['general_calendar','Calendar'],
+  ['location','Location'], ['vote','Poll'], ...scheduleLabels,
   ['hongbao','Red packet']
 ])
 
@@ -228,6 +228,8 @@ function projectOther(type: string, body: Node, out: FeishuProjection) {
   const detail = (text: unknown) => {
     if (nonblank(text)) { out.separate(); out.text(text) }
   }
+  if (scheduleLabels.has(type))
+    return projectSchedule(type, body, out, summary => { out.separate(); projectPost(summary, out) })
   const share = sharePresentation(type, body)
   if (share) {
     out.text(share.title, {role:'title'})
@@ -247,17 +249,6 @@ function projectOther(type: string, body: Node, out: FeishuProjection) {
       if (coordinate(latitude, 90) && coordinate(longitude, 180)) detail(latitude + ', ' + longitude)
       break
     }
-    case 'share_calendar_event': case 'share_calendar': case 'general_calendar':
-      detail(body.summary)
-      detail(body.start_time)
-      detail(body.end_time)
-      break
-    case 'video_chat': detail(body.topic); detail(body.start_time); break
-    case 'todo':
-      if (object(body.summary)) { out.separate(); projectPost(body.summary, out) }
-      else detail(body.summary)
-      detail(body.due_time)
-      break
     case 'vote':
       detail(body.topic)
       if (Array.isArray(body.options)) for (const option of body.options) {
@@ -483,11 +474,13 @@ function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], ca
 }
 
 export function feishuMessagePresentation(event: ContextSignal, parts: readonly ContextMessagePart[]) {
-  if (event.kind !== 'card') {
+  const scheduled = event.kind === 'other' && scheduleLabels.has(event.nativeType ?? '')
+  if (event.kind !== 'card' && !scheduled) {
     const body = shareBody(event)
     return body && sharePresentation(event.nativeType!, body)
   }
-  if (!parts.length) return
+  // Keep a category-only original readable without presenting an empty card.
+  if (!parts.length || scheduled && parts.length === 1) return
   const card: Card = {kind:'card',headerSize:0}
   const original = projectMessage(event, 'structured', card)
   if (original?.length === parts.length && JSON.stringify(original) === JSON.stringify(parts)) return card

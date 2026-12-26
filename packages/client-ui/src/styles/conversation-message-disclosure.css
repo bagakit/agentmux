@@ -1,12 +1,24 @@
 .log-turn details.conversation-section {
   min-width: 0; color: inherit; font-size: inherit; margin-block: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+  padding-inline: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
 }
+.log-turn details.conversation-section:first-child { margin-block-start: 0; }
+.log-turn details.conversation-section:last-child { margin-block-end: 0; }
 .conversation-section > summary {
-  cursor: pointer; color: var(--text); font-weight: 600; line-height: 1.6; overflow-wrap: anywhere;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2); align-items: center;
+  min-block-size: 32px; list-style: none; cursor: pointer; color: var(--text);
+  font-weight: 600; line-height: 1.45; overflow-wrap: anywhere;
 }
-.conversation-section > summary::marker { color: var(--text-3); }
+.conversation-section > summary::-webkit-details-marker { display: none; }
+.conversation-section > summary > svg { color: var(--text-3); }
+.conversation-section[open] > summary > svg { transform: rotate(90deg); }
+.conversation-section[open] { padding-block-end: var(--sp-2); }
+.log-turn .conversation-section > summary [data-part-role='title'] {
+  color: inherit; font-size: inherit; font-weight: inherit;
+}
 .conversation-section > summary:is(:hover, :focus-visible) { color: var(--green-text); }
+.conversation-section > summary:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
+@media (pointer: coarse) { .conversation-section > summary { min-block-size: 44px; } }
 
 .message-disclosure { grid-column: 2; grid-row: 3; min-width: 0; margin-top: var(--sp-1); }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external']) > .message-disclosure { grid-column: 1; }
