@@ -475,6 +475,7 @@
     "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts",
     "native-receipt-lifetime": "packages/core/test/ctxmux-cold-start-readiness.test.ts",
     "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
+    "host-runtime-inspection": "packages/core/test/host-runtime-observation.test.ts",
     "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
     "source-member-identity": "packages/core/test/space-sessions.test.ts",
     "backup-integrity-and-incremental-cost": "packages/core/test/storage-recovery-capture.test.ts",
@@ -741,6 +742,7 @@
       "projected-inbox-send",
       "native-mesh-space-directory",
       "cold-startup-predecessor-recheck",
+      "host-runtime-inspection",
       "reconnect-observation",
       "source-member-identity",
       "local-input-reader-isolation",
@@ -1058,5 +1060,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "82dc89a613baa89c9575961784ab813d0871b193a815980343f147752f57766f"
+  "revision": "f98a3159e888c757cb2524eaaeeda80e53ac2d94b80d0a3074e7d4d1cdd1ac9b"
 }

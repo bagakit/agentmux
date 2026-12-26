@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { connectSshAgentMux } from '../src/runtime-client.js'
 import { pairedHostedRoute } from '../src/paired-hosted-route.js'
 import { AgentMuxError } from '../src/errors.js'
@@ -54,6 +55,14 @@ await forwardAgentMuxRpcStdio({endpoint:{transport:'unix',path:${JSON.stringify(
   expect(await client.listRuns()).toMatchObject([{ runId: run.runId, pid: run.pid, acceptedInputBytes: 1 }])
   const observed = await client.forwardRpc!('runtime.owner.identity', { expectedRuntimeId: f.owner.runtimeId }, {})
   expect(observed.owner.ownerInstanceId).toBe(f.owner.ownerInstanceId)
+  const listener = vi.fn(async () => (await client.forwardRpc!('settings.hosts.inspect', { hostId: 'local' }, {})).tailcat)
+  const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'bound', client }], hostTailcat: listener })
+  closes.push(() => service.dispose())
+  const inspection = await service.call('settings.hosts.inspect', { hostId: 'bound' },
+    { principal: { kind: 'user', id: 'original-user' }, transport: 'unix' })
+  expect(inspection).toMatchObject({ remoteTransport: { state: 'connected', transport: 'mesh' },
+    owner: { state: 'available', value: { runtimeId: f.owner.runtimeId } }, tailcat: { state: 'unknown' } })
+  expect(listener).not.toHaveBeenCalled()
   await write('B', 1)
   await until(output, text => text === 'AB', 'exact original attachment')
   expect(await client.listRuns()).toMatchObject([{ runId: run.runId, pid: run.pid, acceptedInputBytes: 2 }])

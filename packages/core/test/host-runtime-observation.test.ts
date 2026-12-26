@@ -56,6 +56,50 @@ it('reads one exact route, keeps producer time, and preserves source failures in
   await expect(f.service.call('settings.hosts.inspect', { hostId: 'absent' }, user)).rejects.toMatchObject({ code: 'UNKNOWN_HOST' })
   await expect(f.service.call('settings.hosts.inspect', { hostId: 'selected', guessed: true } as never, user)).rejects.toBeDefined()
 })
+
+it('returns the active Host through Unix RPC without reopening a stalled management route for the listener', async () => {
+  const f = await fixture()
+  const carrier = vi.fn<() => import('../src/remote-transport-observation.js').RemoteTransportObservation>()
+  Object.assign(f.client, { remoteTransportObservation: carrier })
+  const listener = vi.fn(() => ({ state: 'listening' as const, address: 'tc-private-original' }))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'inspect.sock'), hostTailcat: listener,
+    coreClients: () => [{ hostId: 'selected', client: f.client }] })
+  await server.start(); cleanup.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => rpc.dispose())
+  const inspect = () => rpc.call('settings.hosts.inspect', { hostId: 'selected' })
+  const at = Date.now()
+  for (const state of ['unopened', 'connecting', 'disconnected', 'connected'] as const) {
+    const adopted = state === 'connected' || state === 'disconnected'
+    carrier.mockReturnValue({ state, transport: adopted ? 'mesh' : null, fallback: adopted,
+      establishedAt: adopted ? at : null, observedAt: at })
+    const result = await inspect()
+    expect(listener).not.toHaveBeenCalled()
+    expect(result.resources).toMatchObject({ state: 'available', value: f.resource })
+    expect(result.tailcat?.state).toBe('unknown')
+    expect(result.remoteTransport?.state).toBe(state)
+  }
+  for (const transport of ['ssh', 'tailcat'] as const) {
+    carrier.mockReturnValue({ state: 'connected', transport, fallback: transport === 'tailcat', establishedAt: at, observedAt: at })
+    expect((await inspect()).tailcat).toEqual({ state: 'listening', address: 'tc-private-original' })
+  }
+  expect(listener).toHaveBeenCalledTimes(2)
+  expect(carrier).toHaveBeenCalledTimes(6)
+})
+
+it('keeps local listener reads independent, including failure and cancellation', async () => {
+  const f = await fixture()
+  const observe = (listener: import('../src/host-runtime-observation.js').ReadHostListener, signal?: AbortSignal) =>
+    observeHostRuntime('local', f.client, f.readOwner, signal, null, listener)
+  expect((await observe(() => ({ state: 'disabled' }))).tailcat).toEqual({ state: 'disabled' })
+  expect((await observe(() => undefined)).tailcat).toBeUndefined()
+  const failed = await observe(() => ({ state: 'listening', address: 'invalid' }))
+  expect(failed.tailcat?.state).toBe('unknown')
+  expect(failed.resources.state).toBe('available')
+  const controller = new AbortController()
+  await expect(observe(() => { controller.abort(); return undefined }, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+})
+
 it('does not create a default Runtime when no existing public service client was supplied', async () => {
   // No borrowed owner exists in this constructor. Thin forwarders that explicitly
   // provide coreClients: () => [] still take their original forwarding path.
