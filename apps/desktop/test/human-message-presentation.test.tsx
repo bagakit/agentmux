@@ -115,14 +115,14 @@ it.each([false, true])('negotiates only the requested full message and ignores t
   const input = { source, sequence: row.sequence, rich: 'structured' }
   const full = { source, sequence: row.sequence, event: { id: row.id, kind: 'other' as const, text: row.text, at: row.at, senderId: row.senderId } }
   const call = vi.spyOn(api.userContext, 'call')
-  if (older) call.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(full)
+  if (older) call.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(full)
   else call.mockResolvedValueOnce({ ...full, presentation: { kind: 'chat', title: 'Full version' } })
   await render(row)
   expect(call).not.toHaveBeenCalled()
   await dom.click('.hi-link')
   expect(call.mock.calls).toEqual([
-    ['context.item', { ...input, presentation: true }],
-    ...(older ? [['context.item', input]] : [])
+    ['context.item', { ...input, presentation: 'expanded' }],
+    ...(older ? [['context.item', { ...input, presentation: true }], ['context.item', input]] : [])
   ])
   expect(dom.container.textContent).not.toContain('Stale preview')
   if (older) expect(dom.container.querySelector('[data-reference]')).toBeNull()
@@ -165,4 +165,68 @@ it('leaves an explicitly headerless title in place and groups only indexed actio
   await render({ ...row, presentation: { kind: 'card', headerSize: 1 } })
   expect(body().querySelector('.conversation-card-header')?.textContent).toBe('Title')
   expect(body().querySelector('.conversation-actions')).toBeNull()
+})
+
+it('expands a local forward tree with shared cards and quotes but no attachment reads or automatic navigation', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const get = vi.spyOn(api.userContext, 'call')
+  const row: Message = {...message,presentation:{kind:'forward',title:'Handoff',entries:[
+    {author:'Ari',text:'Review'},
+    {author:'Bea',text:'Draft\nSpec',replyTo:0,parts:[{kind:'text',text:'Draft',style:{role:'title'}},
+      {kind:'link',text:'Spec',href:'https://example.org/spec'}, {kind:'text',text:'Image not saved',format:'literal',style:{role:'note'}}],
+      card:{kind:'card',headerSize:1,tone:'teal'}},
+    {author:'Kai',text:'Notes',forward:{kind:'forward',title:'Notes',entries:[{text:'Status',replyTo:null,truncated:true}]}}
+  ]}}
+  await render(row)
+  expect(body().querySelector('.conversation-card')).toBeNull()
+  await dom.click('.hi-forward > .hi-forward-footer button')
+  expect(body().querySelector('.conversation-card-header')?.textContent).toBe('Draft')
+  expect(body().querySelector('blockquote')?.textContent).toContain('Ari: Review')
+  expect(body().querySelector('.hi-forward .hi-forward')?.textContent).toContain('Original message unavailable')
+  expect(body().textContent).toContain('Partial message')
+  expect(body().querySelector('img,video,audio')).toBeNull()
+  expect(open).not.toHaveBeenCalled()
+  expect(get).not.toHaveBeenCalled()
+  await dom.click('.hi-forward [role=link]')
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://example.org/spec')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy.mock.calls[0]?.[0]).toContain('Status')
+  expect(copy.mock.calls[0]?.[0]).toContain('Image not saved')
+  expect(messageLinks(row)).toEqual([])
+})
+
+it('keeps emoji labels searchable and copyable while exposing a named visual glyph', async () => {
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const row: Message = {...message,kind:'post',parts:[
+    {kind:'text',text:'[Smile]',style:{role:'emoji',glyph:'🙂'}},
+    {kind:'text',text:'[Wave]',style:{role:'emoji',glyph:'👋'}},
+    {kind:'text',text:'[Unknown]',style:{role:'emoji'}}
+  ]}
+  await render(row)
+  expect(body().querySelector('[role=img][aria-label="[Smile]"]')?.textContent).toBe('🙂')
+  expect(body().textContent).toContain('👋[Unknown]')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('[Smile][Wave][Unknown]')
+  await render(row,'smile')
+  expect(body().querySelector('mark')?.textContent).toBe('Smile')
+  expect(body().textContent).toContain('👋')
+})
+
+it('draws only the matching emoji run in a forward preview without activating links or rewriting copy', async () => {
+  const copy = vi.spyOn(api.ui,'writeClipboardText').mockResolvedValue(undefined)
+  const icon = {kind:'text',text:'[Wave]',style:{role:'emoji',glyph:'👋'}} as const
+  const row: Message = {...message,presentation:{kind:'forward',title:'Team',entries:[
+    {text:'[Wave] [Wave]\nPlan',parts:[{kind:'text',text:'[Wave] '},icon,{kind:'text',text:'\n'},
+      {kind:'link',text:'Plan',href:'https://example.org/plan'}]},
+    {text:'[Wave]…',parts:[icon,{kind:'text',text:' Long'}]},
+    {text:'[Wave]'}
+  ]}}
+  await render(row)
+  const lines = Array.from(body().querySelectorAll('.hi-forward li')).map(node=>node.textContent)
+  expect(lines).toEqual(['[Wave] 👋\nPlan','[Wave]…','[Wave]'])
+  expect(body().querySelectorAll('[role=img]')).toHaveLength(1)
+  expect(body().querySelector('a,[role=link]')).toBeNull()
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('Team\n[Wave] [Wave]\nPlan\n[Wave] Long\n[Wave]')
 })

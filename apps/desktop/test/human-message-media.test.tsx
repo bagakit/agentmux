@@ -609,3 +609,34 @@ it('suggests the verified original format for an unnamed attachment without fetc
     expect(read).toHaveBeenCalledOnce()
   } finally { delete api.userContext.saveResource }
 })
+
+it('opens the selected occurrence of a repeated image and navigates back to the intervening image', async () => {
+  vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:photo')
+  const a=photo(1).parts![0]!
+  const b={kind:'image' as const,resourceId:'b',name:'middle.png'}
+  await render([{...photo(1),parts:[a,b,a],resources:['photo','b']}])
+  read.mockResolvedValueOnce(data(1)).mockResolvedValueOnce({...data(1),resourceId:'b'})
+  const buttons=dom.container.querySelectorAll<HTMLButtonElement>('.hi-resource [aria-expanded]')
+  await act(async()=>buttons[2]!.click())
+  await dom.click('[title="Enlarge photo.png"]')
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')?.disabled).toBe(true)
+  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click())
+  expect(document.querySelector('.md-conversation-image__full')?.getAttribute('alt')).toBe('middle.png')
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource',{...input(1),resourceId:'b'}])
+})
+
+it('continues from the expanded version to the following loaded message only in its own gallery', async () => {
+  vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:photo')
+  const event=photo(1)
+  await dom.render(<MessageMediaScope source={source} rows={[{...event,truncated:true},photo(2)]} revision="full">
+    <ExpandedMessageGallery source={source} sequence={1} parts={event.parts}>
+      <HumanMessage source={source} event={event} revision="full" self={undefined} continuation={false}/>
+    </ExpandedMessageGallery>
+  </MessageMediaScope>)
+  read.mockResolvedValueOnce(data(1)).mockResolvedValueOnce(data(2))
+  await dom.click('.hi-resource [aria-expanded]')
+  await dom.click('[title="Enlarge photo.png"]')
+  expect(read).toHaveBeenCalledOnce()
+  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click())
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource',input(2)])
+})

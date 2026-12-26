@@ -378,7 +378,7 @@ it('opens an unloaded namesake at the exact version once, then restores the sele
   results().scrollTop = 93
   await act(async () => { row.focus(); row.click() })
   expect(directory.mock.calls.map(([request]) => request.source)).toEqual([undefined, second])
-  expect(history.mock.calls).toEqual([[{ source: second, anchor: 17, expectedVersion: hit.version, order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 }]])
+  expect(history.mock.calls).toEqual([[{ source: second, anchor: 17, newer:true, expectedVersion: hit.version, order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 }]])
   expect(item.mock.calls).toEqual([[{ source: second, sequence: 17, expectedVersion: hit.version, rich: 'detailed' }]])
   expect(region().querySelector('.hi-context-reader')?.textContent).toContain('team-b')
   expect(region().querySelector('[data-selected=true] [role=article]')?.textContent).toContain('海报完整正文')

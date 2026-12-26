@@ -245,11 +245,16 @@ const resources = {
   '/open-apis/im/v1/messages/om_bundle':{items:[header,...children]},
   '/open-apis/im/v1/chats/oc_shared':{name:'产品组',chat_mode:'group',description:'private',members:['ou_other']}
 }
+const mentionEntry = {author:'小林',at:50,text:'请 @小赵 核查',parts:[
+  {kind:'text',text:'请 '},{kind:'text',text:'@小赵',style:{role:'mention'}},{kind:'text',text:' 核查'}]}
 const expected = [
   {messageId:bundle.id,presentation:{kind:'forward',total:5,entries:[
-    {author:'小林',at:50,text:'请 @小赵 核查'}, {author:'小林',at:50,text:'进度\n查看'},
-    {author:'小林',at:50,text:'[image]'}, {author:'小林',at:50,text:'Shared group'},
-    {author:'小林',at:50,text:'左\n右'}]}},
+    mentionEntry, {author:'小林',at:50,text:'进度\n查看',card:{kind:'card',headerSize:1,actions:[{appearance:'default',index:2}]},
+      parts:[{kind:'text',text:'进度',style:{role:'title'}},{kind:'text',text:'\n'},{kind:'text',text:'查看',style:{role:'action'}}]},
+    {author:'小林',at:50,text:'[image]',parts:[{kind:'text',format:'literal',text:'Image not saved',style:{role:'note'}}]},
+    {author:'小林',at:50,text:'Shared group',parts:[{kind:'text',text:'Shared group',style:{role:'title'}}]},
+    {author:'小林',at:50,text:'左\n右',card:{kind:'card',headerSize:0},parts:[
+      {kind:'columns',sizes:[1,1]},{kind:'text',text:'左'},{kind:'text',text:'右'}]}]}},
   {messageId:group.id,presentation:{kind:'chat',title:'产品组'}},
   {messageId:'om_second',presentation:{kind:'chat',title:'产品组'}}
 ]
@@ -321,7 +326,7 @@ it('checks the exact original and direct native parent, drops invalid siblings a
     .mockResolvedValueOnce(reply({chat_id:'oc_other',name:'private'}))
   expect(await oauth().messageDetails!(apiSource, [bundle,group], current, signal)).toEqual([
     {messageId:bundle.id,presentation:{kind:'forward',total:4,truncated:true,
-      entries:[{author:'小林',at:50,text:'请 @小赵 核查'}]}}
+      entries:[mentionEntry]}}
   ])
 })
 
@@ -459,4 +464,46 @@ it('keeps exact actions while marking unavailable originals unconfirmed, even wh
   expect(unknown.automationWarning).toMatch(/access/)
   transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({success_msg_reaction_details:[details('om_b',false)]}))
   expect(await oauth().reactionEvents!(apiSource,['om_b'],null,current)).toEqual({events:[],cursor:null,more:false})
+})
+
+it('keeps verified forwarded cards, tables, local replies and nested entries identical across both transports', async () => {
+  const parent = child('om_outer','merge_forward',{title:'Design notes',messages:[{text:'private'}]})
+  const note = {...child('om_note','post',{content:[
+    [{tag:'a',text:'Spec',href:'https://example.org/spec'},{tag:'img',image_key:'img_private'}],
+    [{tag:'table',columns:[{name:'progress'}],rows:[{progress:'ready',private:'hidden'}]}]
+  ]}),parent_id:'om_text'}
+  const inside = {...child('om_inner','text',{text:'Nested'}),upper_message_id:'om_outer',parent_id:'om_text'}
+  const detached = {...child('om_other','text',{text:'private'}),upper_message_id:'om_card'}
+  const items = [header,children[0],note,children[1],inside,parent,detached]
+  await configure({resources:{'/open-apis/im/v1/messages/om_bundle':{items}}})
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({items}))
+  const a = await cli().messageDetails!(cliSource,[bundle],current,signal)
+  const b = await oauth().messageDetails!(apiSource,[bundle],current,signal)
+  expect(a).toEqual(b)
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect((await calls()).filter(({args}) => args[2]?.startsWith('/open-apis/im/'))).toHaveLength(1)
+  const view = parseContextMessageDetail(a[0]).presentation
+  expect(view).toMatchObject({kind:'forward',total:4,entries:[
+    {text:'请 @小赵 核查',parts:[{text:'请 '},{text:'@小赵',style:{role:'mention'}},{text:' 核查'}]},
+    {replyTo:0,parts:[{kind:'link',href:'https://example.org/spec'}, {kind:'text',text:'Image not saved'},
+      {kind:'text',text:'\n'}, {kind:'table',header:['progress'],rows:[['ready']]}]},
+    {card:{kind:'card',headerSize:1},text:'进度\n查看'},
+    {forward:{kind:'forward',total:1,entries:[{text:'Nested',replyTo:null}]}}
+  ]})
+  expect(JSON.stringify(view)).not.toMatch(/private|hidden|resourceId|om_inner|ou_sender/)
+})
+
+it('marks a partial forward and keeps the direct siblings before spending the rich budget', async () => {
+  const rows = [...Array.from({length:20}, (_,i) => child('om_'+i,'post',{content:[
+    [{tag:'a',href:'https://example.org/' + 'x'.repeat(3000), text:'Visible '+i}]]}))]
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({items:[header,...rows],has_more:true}))
+  const [detail] = await oauth().messageDetails!(apiSource,[bundle],current,signal)
+  const view = parseContextMessageDetail(detail).presentation
+  if (view.kind !== 'forward') throw Error('expected a forward')
+  expect(view.total).toBeUndefined()
+  expect(view.truncated).toBe(true)
+  expect(view.entries.map(row => row.text)).toEqual(rows.map((_,i) => 'Visible '+i))
+  expect(view.entries[0]?.parts?.[0]?.kind).toBe('link')
+  expect(view.entries.at(-1)?.truncated).toBe(true)
+  expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(32768)
 })

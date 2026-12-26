@@ -259,6 +259,53 @@ it('reads a sparse topic across both archives in sent order, independent of unre
   } finally { db.close() }
 })
 
+it('continues a located chat towards newer messages across time ties without changing the older cursor', () => {
+  const db = archive()
+  try {
+    appendSignals(db,'here',owner,[row('latest',55),row('older',42),row('hit',50),row('third',50)])
+    appendSignals(db,'there',owner,[row('another chat',51)])
+    appendSignals(db,'here',{ source,subscriptionId:'shared' },[row('fourth',50),row('after',54)])
+    const request = {...read,anchor:3,limit:2,newer:true} as const
+    const first = historyPage(db,'here',undefined,2,undefined,request)
+    expect(first).toMatchObject({next:3,newer:{at:50,sequence:4}})
+    expect(first.events.map(e=>e.id)).toEqual(['third','hit'])
+    const second = historyPage(db,'here',undefined,2,undefined,{...request,newer:first.newer!})
+    expect(second.events.map(e=>e.id)).toEqual(['after','fourth'])
+    expect(second).toMatchObject({next:null,newer:{at:54,sequence:7}})
+    const last = historyPage(db,'here',undefined,2,undefined,{...request,newer:second.newer!})
+    expect(last.events.map(e=>e.id)).toEqual(['latest'])
+    expect(last).toMatchObject({next:null,newer:null})
+    expect(historyPage(db,'here',3,2,undefined,{...read,after:3,beforeAt:50}).events.map(e=>e.id)).toEqual(['older'])
+    expect(historyPage(db,'here',undefined,1,undefined,{...request,limit:1})).toMatchObject({newer:{at:50,sequence:3}})
+    expect(historyPage(db,'here',undefined,2,undefined,{...read,anchor:3})).not.toHaveProperty('newer')
+    expect(()=>historyPage(db,'here',undefined,2,undefined,{...request,newer:{at:42,sequence:2}})).toThrow()
+    expect(()=>historyPage(db,'there',undefined,2,undefined,{...request,newer:first.newer!})).toThrow()
+  } finally { db.close() }
+})
+
+it('decodes only one newer page far inside a dense sent-time tie', () => {
+  const db = archive()
+  try {
+    const insert = db.prepare('INSERT INTO personal_signals VALUES (?,?,?,?)')
+    for (let i=1; i<=30000; i++) {
+      const id = 'position-' + i
+      insert.run(i,i%3 ? 'here' : 'there',id,JSON.stringify(row(id,50)))
+    }
+    const parse = JSON.parse
+    let decoded = 0
+    const spy = vi.spyOn(JSON,'parse').mockImplementation((value:string) => {
+      if (value.includes('position-')) decoded++
+      return parse(value)
+    })
+    try {
+      const page = historyPage(db,'here',undefined,20,undefined,{...read,anchor:1,newer:{at:50,sequence:21001}})
+      expect(page.newer).toEqual({at:50,sequence:21031})
+      expect(page.events.at(-1)?.sequence).toBe(21002)
+      expect(decoded).toBe(20)
+    } finally { spy.mockRestore() }
+  } finally { db.close() }
+})
+
 it('centers a hit on the exact current version and handles a full millisecond of ties', () => {
   const db = archive()
   try {

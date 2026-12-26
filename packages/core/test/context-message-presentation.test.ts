@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { parseUserContextParams, parseUserContextResult } from '../src/context/amux.js'
-import type { ContextMessagePart } from '../src/context/message-content.js'
+import { checkParts, type ContextMessagePart } from '../src/context/message-content.js'
 import { parseContextSignal } from '../src/context/human.js'
 import { parseContextMessageDetail, parseContextMessagePresentation } from '../src/context/message-presentation.js'
 
@@ -62,4 +62,40 @@ it('bounds UTF-8 payloads per original and per page', () => {
   const page = { source, next:null, events:events.slice(0,4) }
   expect(parseUserContextResult('context.history', page, request)).toEqual(page)
   expect(() => parseUserContextResult('context.history', { ...page, events }, request)).toThrow()
+})
+
+it('requires explicit expanded projection consent for structured children', () => {
+  const presentation = { kind:'forward', entries:[{ text:'fallback', parts:[{kind:'text',text:'saved'}] }] }
+  const single = { source, sequence:7, event, presentation }
+  const page = { source, events:[{ ...preview, presentation }], next:null }
+  expect(() => parseUserContextResult('context.history', page, request)).toThrow()
+  expect(() => parseUserContextResult('context.item', single, item)).toThrow()
+  const expanded = parseUserContextParams('context.history', {...request,presentation:'expanded'})
+  expect(parseUserContextResult('context.history', page, expanded)).toEqual(page)
+  expect(parseUserContextResult('context.item', single, {...item,presentation:'expanded'})).toEqual(single)
+  expect(() => parseUserContextParams('context.item', {...item, presentation:'expanded', rich:'styled'})).toThrow()
+})
+
+it('validates the private forward tree, same-group quotes and content-only cards under one budget', () => {
+  const nested = {kind:'forward', entries:[{text:'Inside'}]}
+  const rich = {kind:'forward', entries:[{text:'One',forward:nested},{text:'Two',replyTo:0,parts,card},
+    {text:'Three',replyTo:null,truncated:true}]}
+  expect(parseContextMessagePresentation(rich)).toBe(rich)
+  expect(() => parseContextMessagePresentation(rich,undefined,false)).toThrow()
+  const wrapper = (child:object) => ({kind:'forward',entries:[{text:'Inside',forward:child}]})
+  for (const change of [{parts:[{kind:'image',resourceId:'img_private'}]}, {parts:[{kind:'link',href:'file:///private',text:'Local'}]},
+    {parts:[{kind:'columns',sizes:[1,1]}]}, {card}, {parts,card:nested}, {parts,card:{kind:'card',headerSize:3}},
+    {replyTo:1},{replyTo:-1},{replyTo:1.5},{forward:{kind:'chat',title:'Other'}},{truncated:false}])
+    expect(() => parseContextMessagePresentation({ ...rich, entries:[{text:'One'},{text:'Two',...change}] })).toThrow()
+  expect(() => parseContextMessagePresentation(wrapper(wrapper(wrapper(nested))))).toThrow()
+  expect(() => parseContextMessagePresentation(wrapper({kind:'forward',entries:Array(50).fill({text:'x'})}))).toThrow()
+})
+
+it('accepts a glyph only on negotiated structured native emoji, preserving the original words', () => {
+  const button = (style: object) => [{kind:'text',text:'[Wave]',style}]
+  const icon = {role:'emoji',glyph:'👋'}
+  expect(() => checkParts(button(icon),event,'structured')).not.toThrow()
+  expect(() => checkParts(button(icon),event,'structured',false)).toThrow()
+  for (const style of [{glyph:'👋'},{...icon,role:'action'},{...icon,glyph:'\n'},{...icon,glyph:'not an emoji'},
+    {...icon,glyph:'👋'.repeat(33)}]) expect(() => checkParts(button(style),event,'structured')).toThrow()
 })

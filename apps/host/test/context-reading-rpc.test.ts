@@ -20,7 +20,7 @@ it('routes personal matches and private Main excerpts through distinct original 
     socketPath:join(registry.root,'read.sock'), coreClients:registry.coreClients, userContext:owner
   })
   const input = join(registry.root,'input.json')
-  async function parse<Method extends 'context.search' | 'context.resolve' | 'context.events'>(method: Method, params: UserContextParamsMap[Method]) {
+  async function parse<Method extends 'context.search' | 'context.resolve' | 'context.events' | 'context.history'>(method: Method, params: UserContextParamsMap[Method]) {
     await writeFile(input, JSON.stringify(params))
     const invocation = await parseAgentMuxCliInvocation([...method.split('.'),'--input',input])
     expect(invocation.command.method).toBe(method)
@@ -53,6 +53,14 @@ it('routes personal matches and private Main excerpts through distinct original 
       expect(hits.items.map(item => item.ref)).toEqual([{source,sequence:1}])
       expect((await user.call('context.history',{source,order:'sent',recent:true,anchor:hits.items[0]!.ref.sequence})).events)
         .toContainEqual(expect.objectContaining({sequence:1,text:'春季海报'}))
+      const center = await parse('context.history',{source,order:'sent',recent:true,anchor:1,limit:1,
+        expectedVersion:hits.items[0]!.version,newer:true})
+      await expect(main.call('context.history',center)).rejects.toMatchObject(denied)
+      const located = await user.call('context.history',center)
+      expect(located.newer).toEqual({sequence:1,at:1})
+      const newer = await parse('context.history',{...center,newer:located.newer!})
+      const later = await user.call('context.history',newer)
+      expect(later).toMatchObject({newer:null,next:null,events:[{sequence:2,text:'通过'}]})
       const page = await main.call('context.events',events)
       const excerpt = await main.call('context.resolve',resolve)
       expect(page.contexts?.[1]).toEqual(excerpt)

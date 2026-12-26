@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
 import { HumanInbox } from '../src/renderer/src/components/human-context/HumanInbox'
-import { createReadingMemory, MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
+import { createReadingMemory, LocatedMessages, MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import { messageTimeline } from '../src/renderer/src/components/human-context/messageThreads'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
 import { api } from '../src/renderer/src/lib/api'
@@ -619,6 +619,75 @@ function laidOutLog() {
   return { log, scroll, reads }
 }
 
+it('continues a located chat towards newer messages while pinning the bottom and retaining the earlier page', async () => {
+  const {log,scroll} = laidOutLog()
+  const pending = deferred<UserContextResultMap['context.history']>()
+  let first = true
+  const rows = (end:number) => Array.from({length:10},(_,i)=>row(String(end-i),end-i))
+  const anchor = {id:'25',sequence:25}
+  const render = (liveKey:number) => dom.render(<LocatedMessages anchor={anchor} item={item} liveKey={liveKey}
+    collected={false} back={vi.fn()} />)
+  history.mockImplementation(async input => {
+    if (input.after) return {source,events:rows(20),next:null}
+    if (input.newer === true) return {source,events:rows(30),next:21,newer:{at:30000,sequence:30}}
+    if (input.newer?.sequence === 30) {
+      if (first) return pending.promise
+      return {source,events:rows(40),next:null,newer:{at:40000,sequence:40}}
+    }
+    if (input.newer?.sequence === 40) return {source,events:[row('41',41)],next:null,newer:null}
+    throw Error('Missing edge')
+  })
+  await render(0)
+  expect(log().scrollTop).toBe(80)
+  await scroll(220)
+  expect(history.mock.calls[1]?.[0]).toMatchObject({source,anchor:25,newer:{at:30000,sequence:30}})
+  await scroll(280)
+  expect(history).toHaveBeenCalledTimes(2)
+  first = false
+  await act(async () => pending.resolve({source,events:rows(40),next:null,newer:{at:40000,sequence:40}}))
+  expect(log().scrollTop).toBe(280)
+  expect(messages().at(-1)).toBe('message 40')
+  await dom.click('.hi-earlier')
+  expect(history.mock.calls[2]?.[0]).toMatchObject({source,after:21,beforeAt:21000})
+  expect(log().scrollTop).toBe(680)
+  await render(1)
+  expect(messages()).toEqual(Array.from({length:30},(_,i)=>'message ' + (i+11)))
+  expect(log().scrollTop).toBe(680)
+  await dom.click('.hi-newer')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({anchor:25,newer:{at:40000,sequence:40}})
+  expect(messages().at(-1)).toBe('message 41')
+  expect(dom.container.querySelector('.hi-newer')).toBeNull()
+})
+
+it('keeps the initially clamped viewport in place when opening newer messages without scrolling', async () => {
+  const {log} = laidOutLog()
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(280)
+  const rows = (end:number) => Array.from({length:10},(_,i)=>row(String(end-i),end-i))
+  history.mockResolvedValueOnce({source,events:rows(30),next:21,newer:{at:30000,sequence:30}})
+    .mockResolvedValueOnce({source,events:rows(40),next:null,newer:null})
+  await dom.render(<LocatedMessages anchor={{id:'28',sequence:28}} item={item} collected={false} back={vi.fn()} />)
+  expect(log().scrollTop).toBe(120)
+  await dom.click('.hi-newer')
+  expect(messages().at(-1)).toBe('message 40')
+  expect(log().scrollTop).toBe(120)
+})
+
+it('retries the same newer edge after a failure without replacing a located chat', async () => {
+  const anchor = {id:'25',sequence:25}
+  const newer = {at:25000,sequence:25}
+  history.mockResolvedValueOnce({source,events:[row('25',25)],next:25,newer})
+    .mockRejectedValueOnce(Error('Delayed history'))
+    .mockResolvedValueOnce({source,events:[row('26',26)],next:null,newer:null})
+  await dom.render(<LocatedMessages anchor={anchor} item={item} collected={false} back={vi.fn()} />)
+  await dom.click('.hi-newer')
+  expect(messages()).toEqual(['message 25'])
+  expect(dom.container.querySelector('.hi-log [role=alert]')?.textContent).toContain('Delayed history')
+  await dom.click('.hi-log [role=alert] button')
+  expect(history.mock.calls[1]).toEqual(history.mock.calls[2])
+  expect(messages()).toEqual(['message 25','message 26'])
+  expect(dom.container.querySelector('.hi-earlier')).not.toBeNull()
+})
+
 it('pages upward once, pins the visible card across inserts on either side, and follows the tail only when requested', async () => {
   const { log, scroll } = laidOutLog()
   const events = Array.from({ length: 10 }, (_, i) => row('entry-' + (10 - i), 10 - i))
@@ -1037,7 +1106,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(history).toHaveBeenCalledTimes(1)
   await dom.click('.hi-quote')
   expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich, referencesOf: 9,
-    ...(rich === 'structured' && { reactions: true, presentation: true }) }])
+    ...(rich === 'structured' && { reactions: true, presentation: 'expanded' }) }])
   expect(thread()?.querySelector('[aria-label="View profile · Casey"]')).not.toBeNull()
   expect(thread()?.querySelector('[data-message-id="picture"]')?.textContent).toContain('Original draft')
   expect(thread()?.querySelector('.hi-resource')?.textContent).toContain('draft.png')
@@ -1052,7 +1121,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(thread()?.querySelector('img')?.getAttribute('src')).toBe('blob:sketch')
   await dom.click('.hi-log .hi-earlier')
   expect(history.mock.calls.at(-1)?.[0]).toEqual({ source, recent: true, order: 'sent', bodies: true,
-    rich, ...(rich === 'structured' && { reactions: true, presentation: true }), limit: 20, after: 8, beforeAt: 8000 })
+    rich, ...(rich === 'structured' && { reactions: true, presentation: 'expanded' }), limit: 20, after: 8, beforeAt: 8000 })
   expect(history).toHaveBeenCalledTimes(3)
   expect(messages()).toEqual(['message gap', 'message nearby', 'message reply'])
   await dom.click('[aria-label="Back to messages"]')
@@ -2013,9 +2082,25 @@ it.each(['CONTROL_PROTOCOL_ERROR', 'UNKNOWN_READ_FAILURE'])('retains verified re
   expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, undefined, undefined, 9, 9, 9, 9, undefined])
 })
 
+it('keeps the same anchor on a previous Host and stops offering unsupported newer pages', async () => {
+  const anchor = {id:'25',sequence:25}
+  const earlier = {source,events:[row('25',25)],next:25}
+  history.mockRejectedValueOnce(Object.assign(Error('Unsupported field'), {code:'INVALID_CONTROL_REQUEST'}))
+    .mockResolvedValue(earlier)
+  const render = (liveKey:number) => dom.render(<LocatedMessages anchor={anchor} item={item}
+    collected={false} back={vi.fn()} liveKey={liveKey}/>)
+  await render(0)
+  await render(1)
+  expect(history.mock.calls.map(([{anchor,newer}])=>[anchor,newer])).toEqual([[25,true],[25,undefined],[25,undefined]])
+  expect(messages()).toEqual(['message 25'])
+  expect(dom.container.querySelector('.hi-newer')).toBeNull()
+  expect(dom.container.querySelector('.hi-earlier')).not.toBeNull()
+})
+
 it('lets the same result open after a rejected location and a temporary check failure', async () => {
   const page = { source, events: [row('original', 9)], next: null }
   history.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Object.assign(Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockRejectedValueOnce(Object.assign(Error('Unsupported location'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockRejectedValueOnce(Error('Check interrupted')).mockResolvedValue(page)
   await renderArchive(0)
@@ -2027,7 +2112,7 @@ it('lets the same result open after a rejected location and a temporary check fa
   await dom.click(archiveAction)
   await dom.click('.hi-archive-results .hi-show-chat')
   expect(messages('.hi-context-reader')).toEqual(['message original'])
-  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, undefined, undefined, 9])
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9, undefined, undefined, 9])
 })
 
 it('lands on the requested thread preview once and leaves a later reader scroll alone', async () => {

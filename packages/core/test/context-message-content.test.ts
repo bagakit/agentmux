@@ -11,6 +11,26 @@ const item = { source, sequence:7 }
 const row = { ...event, sequence:7, truncated:false, parts:[image] }
 const result = { source, events:[row], next:null }
 
+it('validates negotiated newer cursors and rejects replay or a direction change in located history', () => {
+  const input = {...request, order:'sent', rich:true, anchor:7,newer:true} as const
+  const cursor = {sequence:7,at:12}
+  const continued = {...input,newer:cursor}
+  const page = {...result,newer:cursor}
+  expect(parseUserContextParams('context.history',input)).toEqual(input)
+  expect(parseUserContextResult('context.history',page,input)).toEqual(page)
+  expect(parseUserContextParams('context.history',continued)).toEqual(continued)
+  const valid = {...page,newer:{sequence:1,at:14},events:[{...row,id:'newest',sequence:1,at:14},{...row,id:'tie',sequence:8}]}
+  expect(parseUserContextResult('context.history',valid,continued)).toEqual(valid)
+  expect(parseUserContextResult('context.history',{...result,events:[],newer:null},continued).events).toEqual([])
+  for (const newer of [false,{}, {...cursor,at:-1},{...cursor,sequence:0},{...cursor,unknown:true}])
+    expect(()=>parseUserContextParams('context.history',{...input,newer})).toThrow()
+  expect(()=>parseUserContextParams('context.history',{...request,order:'sent',newer:true})).toThrow()
+  expect(()=>parseUserContextResult('context.history',page,{...request,rich:true})).toThrow()
+  for (const reply of [page,result,{...valid,next:8},{...valid,newer:cursor},{...valid,newer:{...valid.newer,at:15}},
+    {...valid,events:[valid.events[0],{...row,sequence:6}]},{...valid,events:[{...row,at:14}]}])
+    expect(()=>parseUserContextResult('context.history',reply,continued)).toThrow()
+})
+
 it.each(['styled','detailed'] as const)('returns only the current message and its declared references in a %s local read', rich => {
   const input = {...request, order:'sent', rich, referencesOf:7} as const
   const current = {...row, parentId:'parent', threadId:'root'}

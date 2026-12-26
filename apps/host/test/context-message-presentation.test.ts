@@ -136,3 +136,38 @@ it('never adds remote detail reads to a scheduled page, shared collection, metad
   expect(bounded.query).not.toHaveBeenCalled()
   expect((await bounded.history()).events[0]?.text).toBe('bundle')
 })
+
+it('keeps rich child content behind the requested presentation for old and current readers of the same archive', async () => {
+  const { context, query, load, history } = await opened()
+  const entries = [{ author:'S', text:'summary', parts:[{ kind:'text' as const, text:'detail' }] }]
+  query.mockResolvedValueOnce([{ messageId:'f', presentation:{kind:'forward', entries} }])
+  await load([original('f')])
+  const legacy = { kind:'forward', entries:[{author:'S',text:'summary'}] }
+  await vi.waitFor(async () => expect((await history()).events[0]?.presentation).toEqual(legacy))
+  context.reopen()
+  const {owner} = context.host
+  const result = await owner.call('context.history',{...read,presentation:'expanded'},person)
+  expect(result.events[0]?.presentation).toEqual({ kind:'forward', entries })
+  const item = { source, sequence:result.events[0]!.sequence, rich:'structured' } as const
+  expect((await owner.call('context.item',{...item,presentation:'expanded'},person)).presentation).toEqual({kind:'forward',entries})
+  expect((await owner.call('context.item',{...item,presentation:true},person)).presentation).toEqual(legacy)
+  expect(query).toHaveBeenCalledOnce()
+})
+
+it('validates the card against the full projection before omitting optional emoji for compact clients', async () => {
+  const { context, channel, load, history } = await opened()
+  channel.messageParts = () => [
+    {kind:'text',text:'Review',style:{role:'title'}},
+    {kind:'text',text:'[Approved]',style:{role:'emoji',glyph:'👍'}}
+  ]
+  channel.messagePresentation = (_event, parts) => parts.some(part => 'style' in part && part.style?.glyph)
+    ? {kind:'card',headerSize:1} : undefined
+  await load([original('card','Review')])
+  const compact = (await history()).events[0]!
+  const full = (await context.host.owner.call('context.history',{...read,presentation:'expanded'},person)).events[0]!
+  expect(compact.presentation).toEqual({kind:'card',headerSize:1})
+  expect(full.presentation).toEqual(compact.presentation)
+  expect(compact.parts?.[1]).toEqual({kind:'text',text:'[Approved]',style:{role:'emoji'}})
+  expect(full.parts?.[1]).toMatchObject({style:{glyph:'👍'}})
+  expect(JSON.stringify(await context.host.owner.call('context.history',read,person))).not.toContain('👍')
+})

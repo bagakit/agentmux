@@ -389,3 +389,43 @@ it('preserves untimed original details without inventing a range, action or empt
     }
   }
 })
+
+it('reads explicit calendar changes, previous time and multiple rooms without interpreting callbacks', () => {
+  const update = capture({calendar_event:{summary:'Review',start_time:String(fixtureEpoch(20817, 36000) / 1000),end_time:String(fixtureEpoch(20817, 39600) / 1000),
+    start_timezone:'Asia/Shanghai',locations:[{name:'Campus'},{name:'Desk 8'}],meeting_rooms:['Room B','Room C'],
+    template_card_info_for_diff:{start_time:String(fixtureEpoch(20817, 32400) / 1000),end_time:String(fixtureEpoch(20817, 36000) / 1000),location:'Studio',meeting_rooms:['Room A'],
+      action:'hidden',calendar_id:'private'}}},'share_calendar_event')
+  const rsvp = capture({calendar_type:4,rsvp_card_info:{card_status:1,basic_event_info:{summary:'Review'},
+    card_change_info:{is_time_change:true,is_location_change:false,is_rrule_change:true},is_attendee_overflow:true,
+    attendee_rsvp_info:[{user_id:'123',status:2},{user_id:'456',status:4},{user_id:'789',status:5},{user_id:'654',status:99}]
+  }},'general_calendar')
+  for (const channel of [api,cli]) {
+    for (const mode of [false,true,'styled','structured'] as const) {
+      const read = (event:typeof update) => channel.messageParts!(event,mode)!.map(part=>'text' in part ? part.text : '').join('')
+      expect(read(update)).toContain(`Previous time  ${fixtureDayLabel(20817)} · ${fixtureClock(17, 0)}–${fixtureClock(18, 0)} (GMT+8)`)
+      expect(read(update)).toContain('Location  Campus · Desk 8')
+      expect(read(update)).toContain('Previous location  Studio')
+      expect(read(update)).toContain('Rooms  Room B · Room C')
+      expect(read(update)).toContain('Previous rooms  Room A')
+      expect(read(update)).not.toMatch(/private|hidden/)
+      expect(read(rsvp)).toContain('Updated\nChanged  Time · Recurrence')
+      expect(read(rsvp)).toContain('Responses (partial)  1 accepted · 1 declined')
+      expect(read(rsvp)).not.toMatch(/pending|cancelled|123|456|654|789/)
+    }
+  }
+  const invalid = capture({calendar_type:4,rsvp_card_info:{basic_event_info:{summary:'Review'},card_status:2}},'general_calendar')
+  expect(visible(invalid)).toContain('Invitation no longer valid')
+  expect(visible(invalid)).not.toContain('Cancelled')
+})
+
+it('shares known native emoji glyphs without interpreting lookalike prose or unknown keys', () => {
+  const icon = {tag:'emotion',emoji_type:'SMILE'}
+  for (const event of [capture({elements:[icon]}),capture({content:[[icon]]},'post')]) {
+    for (const channel of [api,cli]) {
+      expect(channel.messageParts!(event,'structured')).toEqual([{kind:'text',text:'[SMILE]',style:{role:'emoji',glyph:'🙂'}}])
+      expect(channel.messageParts!(event,'styled')).toEqual([text('[SMILE]')])
+    }
+  }
+  const words = capture({content:[[{tag:'text',text:'[SMILE]'},{tag:'emoji',key:'Mystery'}]]},'post')
+  expect(api.messageParts!(words,'structured')).toEqual([text('[SMILE]'),{...text('[Mystery]'),style:{role:'emoji'}}])
+})
