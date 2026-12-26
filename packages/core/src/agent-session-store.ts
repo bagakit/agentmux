@@ -87,7 +87,7 @@ import { capturedBodyBytes } from './captured-body.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
   readCapturedProcessPage, readCapturedUserPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, RetiredProcessHeaders,
   type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
-import { capturedOrderWork, readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
+import { capturedOrderWork, readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readRetiredCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
   type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import { CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
@@ -537,6 +537,7 @@ export type AgentMuxAgentSessionStore = {
     next: AgentMuxStoredAgentSession | null,
     stop?: AgentMuxAgentStopRecord, committed?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null>
+  [readRetiredCapturedRecord]?(id: string, hostId: string, recordId: string): Promise<AgentCapturedTimelinePage['records'][number] | undefined>
   readCapturedHistory(agentSessionId: string, input?: AgentCapturedTimelineRead, signal?: AbortSignal): Promise<AgentCapturedTimelinePage>
   readInputConversationProjection(agentSessionId: string, after?: string): Promise<CapturedInputProjection>
   recordInputConversationProjection(agentSessionId: string, cut: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<void>
@@ -3194,6 +3195,12 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return retired ? structuredClone(retired) : null
   }
 
+  async [readRetiredCapturedRecord](id: string, hostId: string, recordId: string) {
+    this.assertMemoryRecordReadable(id)
+    if (this.sessions.has(id) || !this.retiredAgentSessions.some(session => session.agentSessionId === id && session.hostId === hostId)) return
+    return structuredClone(this.timelines.get(id)?.heads.get(recordId))
+  }
+
   private memoryCaptured(id: string) {
     this.assertMemoryRecordReadable(id)
 
@@ -5447,6 +5454,15 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       (db, repair) => readCapturedProcessPage(db, agentSessionId, input, maxBytes, repair), signal)
     page.stream.gaps.push(...gaps)
     return page
+  }
+
+  async [readRetiredCapturedRecord](id: string, hostId: string, recordId: string) {
+    return await this.withReadDatabase(db => {
+      this.assertRecordReadable(db, id)
+      const original = this.historySource(db, id)
+      if (original?.state !== 'retired' || original.agentSessionId !== id || original.hostId !== hostId) return
+      return readCapturedPage(db, id, { recordId, limit: 1 }).records[0]
+    }, () => undefined, undefined, 'observation')
   }
 
   /** Optional proof for a saved counterpart. An original writer never holds this read. */

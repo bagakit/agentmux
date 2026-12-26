@@ -40,6 +40,8 @@ export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'
 
 export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
 export const readCapturedUserMessages = Symbol('readCapturedUserMessages')
+/** Read a single retained head without initializing, importing or updating history. */
+export const readRetiredCapturedRecord = Symbol('readRetiredCapturedRecord')
 /** An internal exact record read at a previously accepted, committed cut. */
 export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord');
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */

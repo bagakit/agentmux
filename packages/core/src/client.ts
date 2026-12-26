@@ -30,7 +30,7 @@ import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTe
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { recoverablePromptStage, type PromptRecoverySource } from './agent-session-recovery/continuity-contract.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
+import { readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readRetiredCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -13604,12 +13604,28 @@ export class AgentMuxClient {
     if (!owner) throw new AgentMuxError('The original external conversation owner is unavailable. Retain the original message; local input remains available.', 'EXTERNAL_RECORD_AUTHORITY_UNAVAILABLE')
     const observed = parseExternalConversationAuthority(await owner.resolveConversationMessage(input)), message = observed.message
     if (!message || message.agentSessionId !== input.agentSessionId || message.ingressId !== input.ingressId || !isDeepStrictEqual(message.authoritySource, input.authoritySource)) throw new AgentMuxError('The original external conversation target is unconfirmed.', 'EXTERNAL_RECORD_TARGET_UNCONFIRMED')
-    const session = await this.currentStoredAgentSession(input.agentSessionId)
+    const recordId = externalConversationRecordId(message.author)
+    const receipt = (revision: string): AgentExternalConversationReceipt => ({ ...input, record: { hostId: message.hostId, agentSessionId: input.agentSessionId, source: { kind: 'captured', recordId } }, revision })
+    const matches = (item: AgentTimelineItem) => item.content === message.body && item.authorExternal &&
+      isDeepStrictEqual(externalConversationAuthor(item.authorExternal), message.author)
+    let session: AgentMuxStoredAgentSession
+    try { session = await this.currentStoredAgentSession(input.agentSessionId) }
+    catch (error) {
+      if (!(error instanceof AgentMuxError) || error.code !== 'UNKNOWN_AGENT_SESSION' || message.hostId !== 'local' || !message.inputMetadata) throw error
+      // A retired Session can confirm an already complete record, never append, enrich or wake it.
+      return await this.withSessionRecordRead(input.agentSessionId, async () => {
+        const id = input.agentSessionId
+        const existing = await this.store[readRetiredCapturedRecord]?.(id, message.hostId, recordId)
+        const item = existing?.item
+        if (!existing || !item || item.agentSessionId !== id || item.id !== recordId || item.kind !== 'user_message' ||
+            !matches(item) || !isDeepStrictEqual(item.externalInput, message.inputMetadata)) throw error
+        return receipt(existing.revision)
+      })
+    }
     if (message.hostId !== session.hostId) throw new AgentMuxError('The original message belongs to another Host.', 'EXTERNAL_RECORD_TARGET_UNCONFIRMED')
-    const recordId = externalConversationRecordId(message.author), existing = await this.readCurrentCapturedRecord(input.agentSessionId, recordId)
-    const receipt = (revision: string): AgentExternalConversationReceipt => ({ ...input, record: { hostId: session.hostId, agentSessionId: input.agentSessionId, source: { kind: 'captured', recordId } }, revision })
+    const existing = await this.readCurrentCapturedRecord(input.agentSessionId, recordId)
     if (existing) {
-      if (existing.item.content !== message.body || !existing.item.authorExternal || !isDeepStrictEqual(externalConversationAuthor(existing.item.authorExternal), message.author)) throw new AgentMuxError('The original external message conflicts with retained content.', 'EXTERNAL_RECORD_CONFLICT')
+      if (!matches(existing.item)) throw new AgentMuxError('The original external message conflicts with retained content.', 'EXTERNAL_RECORD_CONFLICT')
       if (!message.inputMetadata || isDeepStrictEqual(existing.item.externalInput, message.inputMetadata)) return receipt(existing.revision)
       const now = Math.max(Date.now(), existing.item.updatedAt), commit = await this.store.applyTimelineMutation({ type: 'upsert', agentSessionId: input.agentSessionId,
         item: { ...existing.item, externalInput: message.inputMetadata, updatedAt: now } })
