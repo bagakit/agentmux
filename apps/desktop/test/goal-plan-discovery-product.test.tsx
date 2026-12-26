@@ -1098,3 +1098,47 @@ it('Mote closeout restores the original exited recipient only after proving the 
     starts: start.mock.calls.length - starts, recoveries: recover.mock.calls.length, stops: fixture.core.stop.mock.calls.length,
     nativeSends: send.mock.calls.length, writes })
 })
+
+it.each(['local', 'other device'] as const)('Mote closeout after a lost receipt follows the current authorization from %s', async origin => {
+  const goalId = 'discovery'
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Check a new delivery', status: 'done' })
+  await useAppStore.getState().refreshDemand(goalId)
+  useAppStore.setState({ selectedDemandId: goalId })
+  await mount()
+  const action = () => container.querySelector<HTMLButtonElement>('.goals-detail [data-goal-closeout-handoff] button')!
+  const lost = fixture.host.once('demand.discuss', { kind: 'lose-receipt' }, item => item.mode === 'closeout')
+  await act(async () => { action().click(); await lost.committed; await fixture.host.settle() })
+  const old = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.closeoutHandoff!
+  expect(old.delivery).toBe('confirmed')
+  const key = JSON.stringify([goalId, 'closeout'])
+  const original = useAppStore.getState().goalDiscussionRequests[key]
+  expect(original?.requestId).toBe(old.operationId)
+  await nativeState('done', old.agentSessionId)
+  await fixture.host.demands.update(goalId, { projectId: 'different-scope' })
+  await fixture.host.demands.update(goalId, { projectId: null, status: 'done' })
+  const current = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(current.closeoutHandoff).toBeUndefined()
+  expect(current.closureBasis).not.toBe(old.basis)
+  if (origin === 'other device') {
+    vi.spyOn(fixture.core.core, 'submitAgentPrompt').mockRejectedValueOnce(new Error('Stopped before submission'))
+    await expect(fixture.host.rpc.call('goal.discuss', { goalId, mode: 'closeout', operationId: 'current-handoff',
+      expectedCloseoutBasis: current.closureBasis! })).rejects.toThrow(/Stopped before submission/)
+  }
+  fixture.host.clear()
+  const writes = fixture.core.writes.length
+  await act(async () => { await useAppStore.getState().refreshDemand(goalId) })
+  expect(action().textContent).toMatch(origin === 'local' ? /Start a new handoff/ : /Check and continue handoff/)
+  expect(fixture.host.executed('demand.discuss')).toEqual([])
+  expect(fixture.core.writes).toHaveLength(writes)
+  await act(async () => { action().click(); action().click() })
+  await vi.waitFor(() => expect(fixture.host.executed('demand.discuss')).toHaveLength(1), { timeout: 5000 })
+  await act(async () => fixture.host.settle())
+  const saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.closeoutHandoff!
+  expect(saved).toMatchObject({ delivery: 'confirmed', basis: current.closureBasis })
+  expect(saved.operationId).not.toBe(old.operationId)
+  if (origin === 'other device') expect(saved.operationId).toBe('current-handoff')
+  expect(fixture.host.executed('demand.discuss').map(item => item.requestId)).toEqual([saved.operationId])
+  expect(useAppStore.getState().goalDiscussionRequests[JSON.stringify([goalId, 'closeout', old.operationId])]).toEqual(original)
+  expect(fixture.core.stop).not.toHaveBeenCalled()
+  evidence.push({ phase: 'current-authorization', origin, old, saved, writesBeforeClick: writes, writesAfter: fixture.core.writes.length })
+})
