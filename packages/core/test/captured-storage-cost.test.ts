@@ -71,7 +71,7 @@ function orderStorage(path: string) {
       SELECT root_id FROM captured_order_roots
       UNION SELECT left_id FROM captured_order_tree_nodes JOIN reachable USING(node_id)
       UNION SELECT right_id FROM captured_order_tree_nodes JOIN reachable USING(node_id)
-    ) SELECT count(*) AS total, count(reachable.node_id) AS reached,
+    ) SELECT count(*) AS total, count(reachable.node_id) AS reached, sum(octet_length(n.record_id)) AS keys,
       sum(abs(coalesce(l.height,0)-coalesce(r.height,0))>1 OR
         n.height<>1+max(coalesce(l.height,0),coalesce(r.height,0))) AS invalid
       FROM captured_order_tree_nodes n LEFT JOIN reachable USING(node_id)
@@ -84,35 +84,47 @@ function orderStorage(path: string) {
     const payload = db.prepare(`SELECT name,sum(payload) AS bytes FROM dbstat
       WHERE name IN ('captured_order_tree_session','captured_record_version','captured_exact_version') GROUP BY name`).all()
     const indexBytes = Object.fromEntries(payload.map(row => [String(row.name), Number(row.bytes)]))
-    return { nodes: Number(nodes.total), treeBytes: Number(tree.bytes), orderIndexBytes: indexBytes.captured_order_tree_session!,
-      versionIndexBytes: indexBytes.captured_record_version!, exactIndexBytes: indexBytes.captured_exact_version! }
+    return { nodes: Number(nodes.total), recordIdBytes: Number(nodes.keys), treeBytes: Number(tree.bytes),
+      orderIndexBytes: indexBytes.captured_order_tree_session!, versionIndexBytes: indexBytes.captured_record_version!,
+      exactIndexBytes: indexBytes.captured_exact_version! }
   } finally { db.close() }
 }
 
-function orderMember(position: number) {
-  return { lane: '', position, first_sequence: position, record_id: String(position), recorded_at: position }
-}
-
-it('compares prior subtrees without importing stale times or decoding unrelated damaged keys', ({ onTestFinished }) => {
+it.for(['forward', 'backfill'])('shares a rotated subtree only when every historical fact matches (%s)', (mode, { onTestFinished }) => {
   const db = new DatabaseSync(':memory:')
   onTestFinished(() => db.close())
   db.exec("CREATE TABLE captured_streams(session_id TEXT PRIMARY KEY); INSERT INTO captured_streams VALUES ('session')")
   db.exec(capturedOrderTreeSchema)
   const tree = new CapturedOrderTree(db, 'session', 'epoch')
-  const original = [1, 2, 3].map(orderMember)
-  const initial = tree.rebuild(original)
-  const later = tree.insert(initial, orderMember(4))
-  const revised = { ...orderMember(2), recorded_at: 20 }
-  const current = tree.insert(tree.insert(later, revised), orderMember(5))
-  expect([...tree.tail(current, '')]).toEqual([orderMember(5), orderMember(4), orderMember(3), revised, orderMember(1)])
-  expect([...tree.tail(initial, '')]).toEqual([...original].reverse())
+  const backfill = mode === 'backfill', lane = backfill ? 'journal' : ''
+  const members = [1, 2, 3, 4, 5].map(first => {
+    const position = backfill ? 6 - first : first
+    return { lane, position, first_sequence: first, record_id: String(position), recorded_at: position }
+  })
+  const original = members.slice(0, 3)
+  // Inserting in reverse order writes the left child last. A rebuild would
+  // always write the right child last, even with reversed input.
+  const initial = backfill ? original.reduce<number | null>((root, item) => tree.insert(root, item), null) : tree.rebuild(original)
+  const later = tree.insert(initial, members[3]!)
+  const counts = db.prepare('SELECT count(*) AS total FROM captured_order_tree_nodes')
+  const countNodes = () => Number(counts.get()!.total)
+  const before = countNodes()
+  const shared = tree.insert(later, members[4]!)
+  const ordered = [...members].sort((a, b) => b.position - a.position)
+  expect([...tree.tail(shared, lane)]).toEqual(ordered)
+  expect(countNodes() - before, 'fifth insertion needs only a new leaf and root').toBe(2)
 
-  // A second branch still has the original time. Damage only the abandoned
-  // parent that happens to follow the shared right child in storage.
+  const revised = { ...members[1]!, recorded_at: 20 }
+  const current = tree.insert(tree.insert(later, revised), members[4]!)
+  expect([...tree.tail(current, lane)]).toEqual(ordered.map(item => item === members[1] ? revised : item))
+  expect([...tree.tail(initial, lane)]).toEqual([...original].sort((a, b) => b.position - a.position))
+
+  // The fourth root no longer refers to this parent. Corruption of the
+  // candidate must not prevent a healthy branch from that fourth root.
   expect(db.prepare('UPDATE captured_order_tree_nodes SET position=9223372036854775807 WHERE node_id=?')
     .run(initial).changes).toBe(1)
-  const branch = tree.insert(later, orderMember(5))
-  expect([...tree.tail(branch, '')]).toEqual([5, 4, 3, 2, 1].map(orderMember))
+  const branch = tree.insert(later, members[4]!)
+  expect([...tree.tail(branch, lane)]).toEqual(ordered)
 })
 
 it('keeps the original commit but withholds the new root when a sibling disappeared', async ({ onTestFinished }) => {
@@ -212,15 +224,15 @@ it('bounds sequential order growth and reopens every root after reverse journal 
   expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
 })
 
-it.for(['forward', 'backfill'])('shares historical order nodes across journaled inputs and tools (%s)', async (mode, { task, onTestFinished }) => {
+it.for(['forward', 'backfill', 'backfill-only'])('shares historical order nodes across journaled inputs and tools (%s)', async (mode, { task, onTestFinished }) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-journal-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
   const session = capturedStorageSession(root), id = session.agentSessionId
   await store.compareAndSwap(null, session)
   const items: AgentTimelineItem[] = []
-  const backfill = mode === 'backfill'
-  const fixtures = capturedStorageRecords(backfill ? 64 : 32)
+  const backfill = mode !== 'forward'
+  const fixtures = capturedStorageRecords(mode === 'backfill-only' ? 128 : backfill ? 64 : 32)
   const inputs = fixtures.filter(item => item.kind === 'user_message')
   const tools = fixtures.filter(item => item.kind === 'tool_call')
   for (let i = 0; i < inputs.length; i++) {
@@ -230,20 +242,24 @@ it.for(['forward', 'backfill'])('shares historical order nodes across journaled 
     items.push({ ...item, id: recordId, inputOrigin: { queueId: 'original', incarnation: 'journal', sequence },
       inputRef: { kind: 'prompt', agentSessionId: id, expectedRun: session.run, submissionId: recordId },
       inputSubmission: { status: 'waiting', observation: 'owned' } })
-    if (!backfill || i % 8 === 0) items.push(tools[i]!)
+    if (!backfill || (mode === 'backfill' && i % 8 === 0)) items.push(tools[i]!)
   }
   const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
   const probe = await messageJournalIo()
   onTestFinished(() => probe.close())
+  const initialBytes = await retainedFileBytes(root)
   probe.target(path)
   probe.reset()
   for (const item of items) expect((await append(item)).changed).toBe(true)
   const write = probe.stats()
   const growth = orderStorage(path)
+  const retainedBytes = await retainedFileBytes(root)
   probe.reset()
   const replay = await append(items.at(-1)!)
   expect(replay.changed).toBe(false)
-  expect(probe.stats()).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+  const replayed = probe.stats()
+  expect(replayed).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+  expect(await retainedFileBytes(root)).toBe(retainedBytes)
   const reader = new AgentMuxFileAgentSessionStore(path)
   probe.reset()
   for (let through = 1; through <= items.length; through++) {
@@ -255,11 +271,20 @@ it.for(['forward', 'backfill'])('shares historical order nodes across journaled 
     expect(page.records.map(record => record.item)).toEqual(items.slice(0, through).sort((a, b) => b.createdAt - a.createdAt))
   }
   const read = probe.stats()
-  Object.assign(task.meta, { growth, write, read })
+  Object.assign(task.meta, { growth, write, read, initialBytes, retainedBytes, replayWriteBytes: replayed.writeBytes })
   expect(write.failures + read.failures).toBe(0)
   expect(write.writeBytes).toBeGreaterThan(0)
   expect(read.readBytes).toBeGreaterThan(0)
+  // Use the same path-copy and I/O budgets for 128 reverse inputs as for
+  // 128 forward tools. Count the repeated UTF-8 keys without page rounding.
   expect(growth.nodes).toBeLessThanOrEqual(items.length * (backfill ? 5 : 4.5))
+  if (mode === 'backfill-only') {
+    const keys = items.reduce((sum, item) => sum + Buffer.byteLength(item.id), 0)
+    expect(growth.recordIdBytes).toBeLessThanOrEqual(keys * 5)
+    expect(write.writeBytes).toBeLessThan(25 * 1024 * 1024)
+    expect(write.readBytes).toBeLessThan(32 * 1024 * 1024)
+    expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
+  }
 })
 
 it('measures committed tool results and reads the complete original page through a fresh FileStore', async ({ task }) => {
