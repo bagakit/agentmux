@@ -70,7 +70,7 @@ function observedDataGeneration(file: FileHandle): number | undefined {
 /** An oversized line cannot be decoded as a whole. Only an entire JSON string
  * can be one of the Provider's ASCII tokens. Inspect escaped strings within
  * the longest possible encoding, never decode a tool body to check a hint. */
-function recentMarkers(markers: readonly string[]) {
+function asciiMarkers(markers: readonly string[]) {
   const escape = Buffer.from('\\u00')
   const hints = [escape, ...markers.map(marker => Buffer.from(marker))]
   const quoted = markers.map(marker => Buffer.from(JSON.stringify(marker)))
@@ -568,6 +568,9 @@ export class NativeJsonlHistoryReader {
 
   /** Latest complete record first. A partial append at EOF is excluded from this snapshot. */
   async readPrevious(correlation?: string): Promise<NativeJsonlHistoryRecord | null> {
+    // Validated input correlations are ASCII. Even fully escaped, one fits in a
+    // delimiter block. A byte hit only selects a row for the Provider to verify.
+    const marker = correlation ? asciiMarkers([correlation]) : undefined
     while (this.position > 0) {
       this.check()
       const end = this.position
@@ -575,9 +578,15 @@ export class NativeJsonlHistoryReader {
       let block = await this.blockEndingAt(at)
       const terminated = block[block.length - 1] === 10
       if (terminated) { at--; block = block.subarray(0, -1) }
+      let candidate = !marker || !terminated, prefix: Buffer | undefined
       let start = 0
       while (true) {
         const newline = block.lastIndexOf(10)
+        if (marker && !candidate) {
+          const part = block.subarray(newline + 1)
+          candidate = marker.hasToken(part) || !!prefix && marker.hasToken(Buffer.concat([part.subarray(-marker.overlap), prefix]))
+          if (!candidate && newline < 0) prefix = part.subarray(0, marker.overlap)
+        }
         if (newline >= 0) {
           start = this.cacheStart + newline + 1
           break
@@ -588,13 +597,7 @@ export class NativeJsonlHistoryReader {
       }
       this.position = start
       const recordEnd = terminated ? end - 1 : end
-      if (recordEnd === start) continue
-      // Correlations contain only unescaped ASCII identifier characters. Any Unicode
-      // escape or cross-block row goes through the ordinary structured JSON parser.
-      if (correlation && terminated && start >= this.cacheStart && recordEnd <= this.cacheStart + this.cache.length) {
-        const row = this.cache.subarray(start - this.cacheStart, recordEnd - this.cacheStart)
-        if (!row.includes(correlation) && !row.includes('\\u')) continue
-      }
+      if (recordEnd === start || !candidate) continue
       const value = await this.parseRange(start, recordEnd, !terminated && end === this.cut && this.permitsPartialTail)
       if (value === null) {
         this.discardedTailSize = end
@@ -729,7 +732,7 @@ export class NativeJsonlHistoryReader {
     const after = scope === 'changes' ? this.forwardPosition : 0
     let end = scope === 'changes' ? this.cut : this.position
     const floor = Math.max(after, end - maxBytes)
-    const { overlap, matches, hasToken } = recentMarkers(markers)
+    const { overlap, matches, hasToken } = asciiMarkers(markers)
     const pieces: Buffer[] = []
     let prefix: Buffer | undefined, length = 0, candidate = false, token = false
     let committed = false, chunk = 128 * 1024
