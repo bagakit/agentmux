@@ -13,3 +13,5 @@ The separate `--platform-controls` mode exercises four focused scenes using the 
 The `--query-reactions` variant opens the exact saved Feishu bot on a wide workface and Discord bot on a narrow workface. It captures the actual connection editor and exercises a changed waiting, delivered and cleanup policy through the existing Settings save and readback against controlled public data.
 
 在项目根目录执行 `node apps/desktop/scripts/capture-manual-connection-owner.mjs --bot-filter`。宽窗按名称筛选两条同名机器人，按 Escape 清除。窄窗验证无匹配、清除按钮、用 App ID 打开第二条，并在 Mote 选择已有机器人时展开与收起都可区分同名应用。记录筛选前后的连接请求次数、原始输入草稿与准确身份。只使用私有窗口和受控数据，未连接真实平台。
+
+Run `node apps/desktop/scripts/capture-manual-connection-owner.mjs --bot-profiles` for the Agent Connectors directory and platform list. The fixture changes a public name and image while keeping the saved alias. Refresh must load the replacement image in a private Electron session. Both lists use the real Settings renderer. Platform responses and image bytes are controlled.

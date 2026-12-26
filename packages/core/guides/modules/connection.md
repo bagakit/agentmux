@@ -496,6 +496,8 @@ connection profile get --connection ID --revision N reads current profile and a 
 when the exact application exposes one. A creator has idType and userId; null means no qualified creator
 was returned, while an absent field in an original saved observation means it was not recorded.
 Use that exact member with room.create.members only after reviewing the invitation. It grants no Agent access.
+Add --identity-only to read just the online bot identity for display. The name and avatar can be
+available independently. This read does not change the saved label or confirm publication.
 
 ### Bindings, metadata, credentials and member access
 

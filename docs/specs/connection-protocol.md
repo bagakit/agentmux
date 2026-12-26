@@ -422,7 +422,7 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
   - `add-message-reception` 只添加所需的消息事件，沿用上次读到的整应用投递模式，不会暗中调用模式开关。
   - 发布用两种草稿：创建版本 `{ kind: 'create-version', version, notes, visibility: 'current' | 'creator-only', desktopEntry?, mobileEntry?, reason? }` 只返回准确的 `versionId`，不发布；提交版本 `{ kind: 'submit-version', versionId, fullRelease }` 必须读取并显式选定准确的版本，不能按列表位置或版本标签选择。发布影响整个应用，审核时须核对全部应用变更、完整的可见与排除受众、入口和外部分享；它不会锁住平台上并发的变更。
   - 请求被接受、当前配置、实际生效的权限、发布和真实收消息是分别成立的事实。结果未知的效果不能经重新登录、新 Setup 或应用别名重放；`recover-configuration-effect` 只补完原效果的本地加密确认。
-- **资料。** `profile-update` 须由原账号登录并对该准确应用确认；它不建应用，也不用机器人凭据代替管理授权。它读取当前应用与发布受众、按需上传头像、写入基本信息、回读后创建并提交版本；其他待发布变更需要另行审核。结果未知的写入不会经新账号或别名再次发送。`connection.profile.get` 显式联网观察当前线上资料：线上简介（`profile.description`）只取应用当前线上版本（`onlineVersionId`）的描述，应用顶层描述只作为 `metadata`；机器人名称与头像、版本状态也分别成立，图片 URL 不证明与 PNG 一致。`inspect` / `ls` 只读历史资料操作的回执，其中头像上传与基本信息 PATCH 分开认领、各有状态（`upload` / `patch`），`publication` 只取 `not-requested` 或 `platform-review-required`，资料写入不会隐式发布。
+- **资料。** `profile-update` 须由原账号登录并对该准确应用确认；它不建应用，也不用机器人凭据代替管理授权。它读取当前应用与发布受众、按需上传头像、写入基本信息、回读后创建并提交版本；其他待发布变更需要另行审核。结果未知的写入不会经新账号或别名再次发送。`connection.profile.get` 显式联网观察当前线上资料：线上简介（`profile.description`）只取应用当前线上版本（`onlineVersionId`）的描述，应用顶层描述只作为 `metadata`；机器人名称与头像、版本状态也分别成立，图片 URL 不证明与 PNG 一致。列表可传 `view: "identity"`（CLI `connection profile get --connection ID --revision N --identity-only`），沿相同授权和连接修订只查机器人 ID、名称与头像，省去创建者和应用版本查询。名称与头像可独立缺失。省略 `view` 仍读取完整资料。`inspect` / `ls` 只读历史资料操作的回执，其中头像上传与基本信息 PATCH 分开认领、各有状态（`upload` / `patch`），`publication` 只取 `not-requested` 或 `platform-review-required`，资料写入不会隐式发布。
 - **请求轨迹。** `setup inspect` 与 `enrollment inspect` 可带 `requestTrace` 返回本地日志投影：原步骤 ID、顺序和回执，不含账号、Cookie、二维码、令牌或原始响应；`network: null` 表示该项未记录 HTTP 细节。读取轨迹不发平台请求、不修复、不重放。
 
 ## Channel 展示资料
