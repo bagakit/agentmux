@@ -1,4 +1,4 @@
-import { AgentMuxError, CONTEXT_RESOURCE_LIMIT, observeRead, type ContextSignal, type HumanSource, type UserContextCaller, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, CONTEXT_RESOURCE_LIMIT, observeRead, type ContextSignal, type HumanSource, type UserContextCaller, type UserContextChannel, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { boundedThumbnail } from '../../image-thumbnail.js'
 import { resizeRaster } from '../../raster-resize.js'
 import { denied, type ContextStore } from '../store.js'
@@ -25,7 +25,7 @@ function supportsThumbnail(mime: string) {
 
 /** Revalidate the version and collection policy on both sides of the provider read. */
 export async function messageResource(store: ContextStore, channel: UserContextChannel,
-  input: UserContextParamsMap['context.resource'], caller: UserContextCaller) {
+  input: Omit<UserContextParamsMap['context.resource'], 'transfer'>, caller: UserContextCaller): Promise<UserContextResultMap['context.resource']> {
   const { source, resourceId } = input
   const signal = caller.signal ? AbortSignal.any([store.signal, caller.signal]) : store.signal
   const { generation } = store.sources.access(source)
