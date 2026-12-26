@@ -22,27 +22,22 @@ const request = { source, recent: true, bodies: true, order: 'sent' } satisfies 
 const list = (id: string, area = '.hi-log') =>
   dom.container.querySelector<HTMLElement>(area + ' [data-message-id="' + id + '"] [aria-label="Reactions"]')
 
-it('shows only the original message reactions in chat and thread, with a disclosure only for known names', async () => {
+it('shows only the original message reactions in chat and thread, with known names inline and no misleading controls', async () => {
   const call = vi.spyOn(api.userContext, 'call').mockResolvedValue(history)
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await dom.render(<MessageTimeline item={item} collected={false} />)
   expect(call).toHaveBeenCalledExactlyOnceWith('context.history', { ...request, rich: 'structured', reactions: true, presentation: true, limit: 20 })
   const mine = list(post.id)!
-  expect(mine.querySelector('button')?.textContent).toContain('❤️4')
-  expect(mine.querySelector('button')?.getAttribute('aria-label')).toContain('including you')
-  expect(mine.querySelector('button')?.title).toContain('Mina, 阿宁')
+  expect(mine.textContent).toBe('❤️Mina, 阿宁+2')
+  expect(mine.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('4 people, including you')
+  expect(mine.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('Mina, 阿宁')
   expect(list(reply.id)?.textContent).toBe('Excellent2')
-  expect(list(reply.id)?.querySelector('button,summary,[role="button"],a')).toBeNull()
-  await dom.click('.hi-log [data-message-id="a"] button.hi-reaction')
-  expect(mine.querySelector('button')?.getAttribute('aria-expanded')).toBe('true')
-  expect([...mine.querySelectorAll('.hi-reaction-names bdi')].map(node => node.textContent)).toEqual(['Mina', '阿宁'])
-  await dom.click('.hi-log button.hi-reaction')
-  expect(mine.textContent).not.toContain('Mina')
+  for (const target of [mine, list(reply.id)!]) expect(target.querySelector('button,summary,[role="button"],a')).toBeNull()
   await dom.click('.hi-log [data-message-id="a"] [aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledWith(post.text)
   expect(dom.container.querySelector('.hi-quote')?.textContent).not.toContain('Mina')
   await dom.click('.hi-quote')
-  expect(list(post.id, '.hi-thread')?.textContent).toContain('❤️4')
+  expect(list(post.id, '.hi-thread')?.textContent).toContain('❤️Mina, 阿宁+2')
   expect(list(reply.id, '.hi-thread')?.textContent).toBe('Excellent2')
   expect(call).toHaveBeenCalledOnce()
 })
@@ -55,14 +50,33 @@ it('renders unfamiliar labels and names as literal text and excludes them from m
   ] })
   await dom.render(<MessageTimeline item={item} collected={false} />)
   const row = list(post.id)!
-  expect(row.querySelector('button')?.textContent).toContain(label)
-  await dom.click('.hi-log button.hi-reaction')
+  expect(row.textContent).toContain(label)
   expect(row.textContent).toContain(name)
   expect(row.querySelector('a,img')).toBeNull()
   expect(list(reply.id)).toBeNull()
   const actual = (await readHistory(request, 'structured')).events.find(event => event.id === post.id)!
   expect(matchesMessage(actual, post.text, false)).toBe(true)
   for (const term of ['长长', 'example.invalid', 'party']) expect(matchesMessage(actual, term, false)).toBe(false)
+})
+
+it('expands only additional saved names for the selected group and distinguishes unobserved people', async () => {
+  const names = ['安', '贝', '同名', '同名', 'Eva', 'Fox', '七']
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValue({ source, next: null, events: [post], reactions: [
+    { messageId: post.id, reactions: [
+      { key: 'one', label: 'Clap', emoji: '👏', count: 9, names },
+      { key: 'two', label: 'More applause', emoji: '👏', count: 1, self: true }
+    ] }
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  const view = list(post.id)!
+  expect(view.textContent).toBe('👏安, 贝, 同名, 同名, Eva+4👏You')
+  const more = '.hi-log [aria-label="Reactions"] button'
+  await dom.click(more)
+  expect(view.textContent).toContain('Fox, 七+2')
+  expect(view.querySelector('button')?.getAttribute('aria-expanded')).toBe('true')
+  await dom.press('Escape', {}, view.querySelector<HTMLButtonElement>('button')!)
+  expect(view.textContent).not.toContain('Fox')
+  expect(call).toHaveBeenCalledOnce()
 })
 
 it('keeps reactions when a Host only rejects presentation', async () => {
@@ -120,7 +134,7 @@ it('refreshes and clears a late reaction without changing the saved message or s
   expect(list(post.id)).toBeNull()
   call.mockResolvedValue({ ...initial, reactions: [history.reactions![0]!] })
   await render(2)
-  expect(list(post.id)?.textContent).toContain('❤️4')
+  expect(list(post.id)?.textContent).toContain('❤️Mina, 阿宁+2')
   call.mockResolvedValue(initial)
   await render(3)
   expect(list(post.id)).toBeNull()

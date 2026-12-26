@@ -1007,6 +1007,8 @@
     "personal-source-refresh": "apps/desktop/test/personal-source-refresh.integration.test.tsx",
     "human-inbox": "apps/desktop/test/settings-human-inbox.test.tsx",
     "human-inbox-discovery": "apps/desktop/test/human-inbox-discovery.test.tsx",
+    "human-thread-preview": "apps/desktop/test/human-thread-preview.test.tsx",
+    "human-message-edits": "apps/desktop/test/human-message-edits.test.tsx",
     "human-message-timeline": "apps/desktop/test/human-message-timeline.test.tsx",
     "human-message-media": "apps/desktop/test/human-message-media.test.tsx",
     "human-message-people": "apps/desktop/test/human-message-people.test.tsx",
@@ -1661,6 +1663,8 @@
       "source-timing-batch",
       "human-inbox",
       "human-inbox-discovery",
+      "human-thread-preview",
+      "human-message-edits",
       "human-message-timeline",
       "human-message-media",
       "human-message-people",
@@ -2036,5 +2040,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "70b94a79f559480b61734e76eedaa2ec6825b7c9d4fc277d5c8172181c6a3356"
+  "revision": "8c00d05fd32d24c7e879c659c1d268fe2af37f56fe5b13f5ffc8d3332680c993"
 }

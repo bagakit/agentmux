@@ -371,7 +371,7 @@ it('explains missing bodies once when full collection failed, preserving the exa
   expect(dom.container.querySelectorAll('.hi-log button')).toHaveLength(1)
   await dom.click('.hi-log button[aria-expanded="false"]')
   expect(dom.container.querySelectorAll('.hi-log [role="article"] time')).toHaveLength(3)
-  expect(dom.container.textContent).toContain('Edited')
+  expect(dom.container.textContent).toContain('Updated')
   expect(methods).toEqual(['context.history'])
 })
 
@@ -2028,4 +2028,44 @@ it('lets the same result open after a rejected location and a temporary check fa
   await dom.click('.hi-archive-results .hi-show-chat')
   expect(messages('.hi-context-reader')).toEqual(['message original'])
   expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, undefined, undefined, 9])
+})
+
+it('lands on the requested thread preview once and leaves a later reader scroll alone', async () => {
+  const { scroll } = laidOutLog()
+  const events = Array.from({ length: 17 }, (_, i) => row('reply-' + (18 - i), 18 - i, { threadId: root, parentId: root }))
+  history.mockResolvedValue({ source, next: null, events: [...events, row(root, 1, { threadId:root })] })
+  const render = (liveKey:number) => dom.render(<MessageTimeline item={item} collected={false} liveKey={liveKey} />)
+  await render(0)
+  const preview = '.hi-log .conversation-thread-preview__reply'
+  await dom.click(preview)
+  const view = thread()!.querySelector<HTMLElement>('.hi-thread-log')!
+  const selected = view.querySelector<HTMLElement>('[data-selected=true]')!
+  expect(selected.getAttribute('data-message-id')).toBe('reply-14')
+  expect(selected.getBoundingClientRect().top).toBeGreaterThanOrEqual(0)
+  expect(selected.getBoundingClientRect().bottom).toBeLessThanOrEqual(view.clientHeight)
+  await scroll(45, view)
+  await render(1)
+  expect(view.scrollTop).toBe(45)
+  await dom.click(preview)
+  expect(selected.getBoundingClientRect().bottom).toBeLessThanOrEqual(view.clientHeight)
+  await dom.click('.hi-log .hi-open-thread')
+  expect(thread()!.querySelector<HTMLElement>('.hi-thread-log')!.scrollTop).toBe(0)
+})
+
+it('keeps the matched tail visible when opening a truncated History result in chat', async () => {
+  const preview = row('tail', 9, { text: '完整', truncated: true })
+  history.mockResolvedValue({ source, events: [preview], next: null })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await dom.click('.hi-open-archive')
+  const term = dom.container.querySelector<HTMLInputElement>('[aria-label="Search saved messages"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(term,'文字')
+    term.dispatchEvent(new Event('input',{bubbles:true}))
+  })
+  await dom.click('.hi-archive-search button[type=submit]')
+  expect(dom.container.querySelector('.hi-archive-results mark')?.textContent).toBe('文字')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  expect(dom.container.querySelector('.hi-context-reader .log-turn__text')?.textContent).toContain('完整文字')
+  expect(dom.container.querySelector('.hi-context-reader mark')?.textContent).toBe('文字')
+  expect(methods.every(method => method === 'context.history' || method === 'context.item')).toBe(true)
 })
