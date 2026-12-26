@@ -1054,7 +1054,17 @@ it('Mote closeout restores the original exited recipient only after proving the 
   fixture.host.clear()
   await mount()
   const action = container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff="unconfirmed"] .primary-button')!
-  await act(async () => { action.click(); action.click(); await fixture.host.settle() })
+  // The page checks the original recipient before issuing the RPC. Waiting on current requests can finish too early.
+  const receipt = fixture.host.once('demand.discuss', { kind: 'hold-receipt' }, item => item.mode === 'closeout')
+  try {
+    await act(async () => { action.click(); action.click() })
+    await receipt.committed
+    expect(fixture.host.executed('demand.discuss').filter(item => item.mode === 'closeout')).toHaveLength(1)
+    expect(send).toHaveBeenCalledTimes(1)
+  } finally {
+    receipt.release()
+    await act(async () => fixture.host.settle())
+  }
   await vi.waitFor(() => expect(useAppStore.getState().demands[goalId]?.closeoutHandoff?.delivery).toBe('confirmed'))
   const requests = fixture.host.executed('demand.discuss').filter(item => item.mode === 'closeout')
   expect(requests.map(item => item.requestId)).toEqual([request.operationId])
