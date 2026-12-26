@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execute } from './trial.mjs'
-import { cases, checkCases, correct, reads } from './progression-cases.mjs'
+import { cases, checkCases, correct, observeExtra, reads } from './progression-cases.mjs'
 
 import { amuxCases, checkAmuxCases, contrastCases } from './amux-cases.mjs'
 import { repairCases, correctionCases, checkCorrectionCases, correctionRunner, inspectCorrection } from './correction-cases.mjs'
@@ -203,6 +203,7 @@ exit 64
   const assessment = multi ? inspectCorrection(item, proposed, before, after, receipt) : undefined
   const readable = Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('refs/') || name.startsWith('outcome/')))
   const evidence = reads(events, { ...readable, guide, method }, hash)
+  if (suite && !multi) row.extra = observeExtra(item, text, events, hash)
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key])
   const write = item.change ? {
     files: Object.fromEntries(changed.map(name => [name, after[name] ?? null])),

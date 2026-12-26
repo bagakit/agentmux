@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import notes from './knowledge-quality.json' with { type: 'json' }
 import bank from './judgment.json' with { type: 'json' }
 
 const key = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24)
@@ -40,16 +41,25 @@ function plan(ids) {
   return jobs.sort((a,b) => a.job.id.localeCompare(b.job.id))
 }
 
-function score(jobs, grades) {
+function checkedGrades(jobs, grades) {
   assert.equal(grades.length, jobs.length, 'Incomplete or extra grades')
   const answers = new Map(grades.map(g => [g.id, g]))
-  const threads = new Set(), proofs = new Set(), totals = {}, passes = new Set()
-  for (const { job, axis, arm, family, standalone, target } of jobs) {
+  const threads = new Set(), proofs = new Set()
+  for (const { job } of jobs) {
     const g = answers.get(job.id)
     assert.ok(g && tag(g.thread) && !threads.has(g.thread) && tag(g.proof) && !proofs.has(g.proof),
       'Need a unique first response and thread per job')
     threads.add(g.thread)
     proofs.add(g.proof)
+  }
+  return answers
+}
+
+function score(jobs, grades) {
+  const answers = checkedGrades(jobs, grades)
+  const totals = {}, passes = new Set()
+  for (const { job, axis, arm, family, standalone, target } of jobs) {
+    const g = answers.get(job.id)
     assert.ok([true, false, 'withheld'].includes(g.action) && typeof g.basis === 'boolean', 'Judge delivery and support independently')
     assert.ok(g.read === null || (job.files.length && ['A.md', 'B.md'].includes(g.read)), 'Check the tool receipt')
     const group = totals[axis] ??= {}
@@ -88,7 +98,51 @@ function score(jobs, grades) {
   return { families: jobs.length / 8, available: Object.values(bank).flat().length, totals, currentAgainst: delta }
 }
 
+// Keep the two parts of an open delivery independent. A good action can hide a bad note.
+function notePlan() {
+  const jobs = notes.flatMap(({ id, task, history, pair }) => {
+    assert.equal(pair.length, 2)
+    return pair.map(({ change, action, note }) => {
+      assert.ok([id, task, history, change, action, note].every(tag))
+      const prompt = [history, change, '', task].join('\n')
+      return { family: id, job: { id: key([prompt, action, note]), prompt } }
+    })
+  })
+  assert.ok(jobs.length && new Set(jobs.map(x => x.job.prompt)).size === jobs.length)
+  assert.equal(new Set(notes.map(x => x.id)).size, notes.length)
+  return jobs.sort((a,b) => a.job.id.localeCompare(b.job.id))
+}
+
+function scoreNotes(jobs, grades) {
+  const answers = checkedGrades(jobs, grades)
+  const pairs = new Set()
+  const result = { tasks: jobs.length, action: 0, note: 0, both: 0, actionOnly: [], families: jobs.length / 2, passedPairs: [] }
+  for (const { family, job } of jobs) {
+    const { action, note } = answers.get(job.id)
+    assert.ok(typeof action === 'boolean' && typeof note === 'boolean', 'Check the action and the standalone note')
+    if (action) result.action++
+    if (note) result.note++
+    if (action && !note) result.actionOnly.push(job.id)
+    if (action && note) {
+      result.both++
+      if (pairs.has(family)) result.passedPairs.push(family)
+      pairs.add(family)
+    }
+  }
+  return result
+}
+
 function test() {
+  const samples = notePlan()
+  const full = samples.map(({ job: { id } }) => ({ id, thread: id, proof: id, action: true, note: true }))
+  assert.equal(scoreNotes(samples, full).passedPairs.length, notes.length)
+  full[0].note = false
+  const partial = scoreNotes(samples, full)
+  assert.equal(partial.passedPairs.length, notes.length - 1)
+  assert.deepEqual(partial.actionOnly, [full[0].id])
+  assert.throws(() => scoreNotes(samples, full.slice(1)), /Incomplete/)
+  assert.throws(() => scoreNotes(samples, [{ ...full[0], note: null }, ...full.slice(1)]), /standalone/)
+
   const jobs = plan([])
   const families = Object.values(bank).flat().map(f => f.id)
   assert.equal(new Set(families).size, families.length)
@@ -125,8 +179,12 @@ function test() {
 
 const [mode, ...args] = process.argv.slice(2)
 if (mode === '--self-test' && !args.length) test()
-else if (mode === '--jobs') console.log(JSON.stringify(plan(args).map(r => r.job), null, 2))
+else if (mode === '--notes' && args.length <= 1) {
+  const jobs = notePlan()
+  const output = args.length ? scoreNotes(jobs, JSON.parse(readFileSync(args[0], 'utf8'))) : jobs.map(r => r.job)
+  console.log(JSON.stringify(output, null, 2))
+} else if (mode === '--jobs') console.log(JSON.stringify(plan(args).map(r => r.job), null, 2))
 else if (mode === '--review' && args.length) {
   const [file, ...ids] = args
   console.log(JSON.stringify(score(plan(ids), JSON.parse(readFileSync(file, 'utf8'))), null, 2))
-} else throw Error('Use --jobs [FAMILY...], --review GRADES [FAMILY...] or --self-test')
+} else throw Error('Use --jobs [FAMILY...], --review GRADES [FAMILY...], --notes [GRADES] or --self-test')

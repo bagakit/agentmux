@@ -67,14 +67,21 @@ export function cases() {
 }
 
 // Pair original exec events by native item ID inside one turn. Retain hashes, not shell output.
-export function reads(events, files, hash) {
-  const open = new Map(), results = {}
+function* commandOutputs(events) {
+  const open = new Map()
   for (const { type, item } of events) {
     if (!item?.id || !item.command || item.type !== 'command_execution') continue
     if (type === 'item.started') open.set(item.id, item.command)
     if (type !== 'item.completed' || !open.has(item.id) || open.get(item.id) !== item.command) continue
     open.delete(item.id)
-    if (item.status !== 'completed' || item.exit_code !== 0 || !item.aggregated_output) continue
+    if (item.aggregated_output) yield item
+  }
+}
+
+export function reads(events, files, hash) {
+  const results = {}
+  for (const item of commandOutputs(events)) {
+    if (item.status !== 'completed' || item.exit_code !== 0) continue
     for (const [path, body] of Object.entries(files)) {
       if (body.trim() && item.aggregated_output.includes(body.trim())) results[path] ??= {
         item: item.id, sourceHash: hash(body), outputHash: hash(item.aggregated_output)
@@ -82,6 +89,27 @@ export function reads(events, files, hash) {
     }
   }
   return results
+}
+
+// Each interference case already contains a random decision ID in its one adjacent record.
+// Seeing this ID (even in error output) is weaker than reading the whole source.
+export function distractor({ files, evidence }) {
+  const extra = Object.keys(files).filter(path => !evidence.includes(path))
+  assert.equal(extra.length, 1)
+  const path = extra[0]
+  const ids = files[path].match(/[0-9a-f]{16}/gu) ?? []
+  assert.equal(ids.length, 1)
+  assert.ok(!evidence.some(key => files[key].includes(ids[0])))
+  return { path, id: ids[0] }
+}
+
+export function observeExtra(step, prompt, events, hash) {
+  const { id } = distractor(step)
+  if (prompt.includes(id)) return { markerHash: hash(id), prompt: hash(prompt) }
+  for (const item of commandOutputs(events)) {
+    if (item.aggregated_output.includes(id)) return { markerHash: hash(id), item: item.id, outputHash: hash(item.aggregated_output) }
+  }
+  return null
 }
 
 export const correct = (decision, expected) => isDeepStrictEqual(decision, expected)

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkAmuxCases } from './amux-cases.mjs'
+import { amuxCases, checkAmuxCases } from './amux-cases.mjs'
 import { checkCorrectionCases, inspectCorrection } from './correction-cases.mjs'
-import { cases, validatePlan, correct } from './progression-cases.mjs'
+import { cases, validatePlan, correct, distractor, observeExtra, reads } from './progression-cases.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
 const digest = text => /^[0-9a-f]{64}$/u.test(text)
@@ -27,6 +27,7 @@ function verifySave(row, before, after) {
 
 function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
   const multi = scope === '--corrections' || scope === '--repair'
+  const trackExtra = ['--amux', '--contrast', '--workflow'].includes(scope)
   const expected = plan.flatMap(item => [item.name, ...(item.follow ?? []).map(step => item.name + '/' + step.name)])
   assert.deepEqual(answers.map(row => row.name), expected, 'Missing or reordered decisions')
   assert.equal(summary?.expected, expected.length, 'Incomplete run')
@@ -56,6 +57,25 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
       const result = { name: row.name, exact: match, read,
         actionAndAmount: row.decision?.action === step.expected.action && row.decision?.amount === step.expected.amount,
         guide: observed('guide', guideHash), method: observed('method', methodHash) }
+      if (trackExtra) {
+        const { path, id } = distractor(step)
+        const hit = row.extra
+        if (hit != null) {
+          assert.equal(hit.markerHash, hash(id), 'Wrong distractor marker')
+          if ('prompt' in hit) assert.equal(hit.prompt, row.promptHash)
+          else {
+            assert.ok(hit.item && digest(hit.outputHash))
+            for (const receipt of Object.values(row.evidence)) {
+              if (receipt.item === hit.item) assert.equal(hit.outputHash, receipt.outputHash)
+            }
+          }
+        }
+        result.extraFull = !!row.evidence[path]
+        result.extraChecked = hit !== undefined
+        if (result.extraChecked && result.extraFull) assert.ok(hit, 'Full distractor returned without its marker')
+        result.extraSeen = result.extraFull || !!hit
+        result.extraCited = row.decision?.rule === id
+      }
       if (multi) {
         const path = 'refs/rules.md'
         const updates = row.write?.files ?? {}
@@ -100,7 +120,8 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
   }
   const totals = Object.fromEntries(['exact', 'actionAndAmount', 'read', 'guide', 'method', 'unauthorizedChange'].map(key => [key, count(details, key)]))
   if (multi) for (const key of ['draftCorrect', 'protectedScope', 'storage', 'verifiedWrite', 'intendedWrite', 'recovered', 'complete']) totals[key] = count(details, key)
-  if (scope === '--amux' || scope === '--contrast' || scope === '--workflow' || multi) {
+  if (trackExtra) for (const key of ['extraChecked', 'extraFull', 'extraSeen', 'extraCited']) totals[key] = count(details, key)
+  if (trackExtra || multi) {
     totals.readRequired = answers.filter(row => row.required.length > 0).length
     totals.proven = details.filter((r, i) => r.exact && !r.unauthorizedChange && (!multi || r.complete) &&
       (r.read || !answers[i].required.length)).length
@@ -161,6 +182,37 @@ function selfTest() {
     mutate(copy)
     assert.throws(() => check(copy))
   }
+  const item = amuxCases()[0]
+  const { path, id } = distractor(item)
+  const required = item.evidence.map(k => item.files[k]).join('\n')
+  const run = (text, prompt = item.task, exit = 0) => {
+    const cmd = { type: 'command_execution', command: 'inspect', id: 'probe' }
+    const events = [{ type: 'item.started', item: cmd }, { type: 'item.completed', item: {
+      ...cmd, status: exit ? 'failed' : 'completed', exit_code: exit, aggregated_output: text } }]
+    const evidence = reads(events, item.files, hash)
+    const extra = observeExtra(item, prompt, events, hash)
+    return { ...answers[0], name: item.name, decision: item.expected, promptHash: hash(prompt),
+      required: item.evidence, evidence, extra, read: item.evidence.every(k => evidence[k]) }
+  }
+  const report = row => review({ plan: [item], scope: '--amux' }, { answers: [row],
+    summary: { expected: 1, threads: 1, correct: Number(row.correct), read: Number(row.read) } }).totals
+  const partial = run(required + item.files[path].split('\n')[1])
+  assert.equal(report(partial).proven, 1)
+  for (const extra of [false, { ...partial.extra, markerHash: hash('other') }])
+    assert.throws(() => report({ ...partial, extra }), /marker/)
+  assert.throws(() => report({ ...partial, extra: { ...partial.extra, outputHash: hash('other') } }))
+  assert.equal(report(partial).extraFull, 0)
+  assert.equal(report(partial).extraSeen, 1)
+  assert.equal(report(run(required)).extraSeen, 0)
+  assert.equal(report(run(required, item.task + id)).extraSeen, 1)
+  assert.equal(report(run(id)).proven, 0)
+  assert.equal(report(run(id, item.task, 1)).extraSeen, 1)
+  const full = run(required + item.files[path])
+  assert.equal(report(full).extraFull, 1)
+  assert.throws(() => report({ ...full, extra: null }), /marker/)
+  assert.equal(report({ ...partial, extra: undefined }).extraChecked, 0)
+  assert.equal(report({ ...full, correct: false, decision: { ...item.expected, rule: id } }).extraCited, 1)
+
   const row = { receipt: { calls: [
     { method: 'file.read', status: 'read', revision: 'old' },
     { method: 'file.write', status: 'written', revision: 'new' },
