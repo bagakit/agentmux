@@ -79,12 +79,49 @@ function postCaption(run: Node) {
   return typeof run.text === 'string' ? run.text : typeof run.content === 'string' ? run.content : ''
 }
 
-function* postRuns(row: unknown) {
-  for (const run of Array.isArray(row) ? row : [row]) {
-    if (typeof run === 'string') yield run
-    else if (object(run) && run.tag === 'text' && !(Array.isArray(run.style) && nativeMarks(run.style).has('code')))
-      yield postCaption(run)
-    else yield undefined
+function postParagraph(rows: unknown[], start: number) {
+  let end = start, blank = true, structured = false
+  function* runs() {
+    for (; end < rows.length; end++) {
+      const row = rows[end]
+      for (const run of Array.isArray(row) ? row : [row]) {
+        if (typeof run === 'string' || object(run) && run.tag === 'text') {
+          const marks = object(run) && Array.isArray(run.style) ? nativeMarks(run.style) : undefined
+          const text = typeof run === 'string' ? run : postCaption(run)
+          const code = marks?.has('code')
+          if (text.trim()) {
+            blank = false
+            if (marks?.size && !code) structured = true
+          }
+          yield code ? undefined : text
+        } else {
+          blank = false
+          if (object(run) && (run.tag === 'at' && (nonblank(run.user_name ?? run.name) || nonblank(run.user_id ?? run.id)) ||
+            run.tag === 'a' && webLink(run.href ?? run.url))) structured = true
+          yield undefined
+        }
+      }
+      yield null
+    }
+  }
+  const wrapped = nativeParagraphs(runs())
+  return { blank, wrapped, structured, end: wrapped ? end : start }
+}
+
+function includesMention(text: (string | undefined)[], labels: FeishuProjection['labels']) {
+  if (!labels.size) return false
+  return text.some(value => {
+    if (!value?.includes('@_')) return false
+    let found = false
+    mentionRuns(value, labels, (_, matched) => { found ||= matched })
+    return found
+  })
+}
+
+function nextPostParagraph(rows: unknown[], start: number) {
+  for (let i = start; i < rows.length; i++) {
+    const candidate = postParagraph(rows, i)
+    if (!candidate.blank) return candidate.wrapped
   }
 }
 
@@ -125,20 +162,27 @@ function projectPostContent(content: unknown, out: FeishuProjection, supplementa
   }
   const rows = Array.isArray(content) ? content : [content]
   let previousWrapped = false
-  for (const [index, row] of rows.entries()) {
-    if (out.done) break
-    if (index) out.text('\n')
-    // A single example in post text is ambiguous. Require multiple
-    // complete paragraphs in the same row or across adjacent rows.
-    const wrapped = out.collecting ? undefined : nativeParagraphs(postRuns(row))
-    const text = wrapped && (wrapped.count > 1 || previousWrapped || nativeParagraphs(postRuns(rows[index + 1])))
-      ? wrapped.text : undefined
-    previousWrapped = !!wrapped
-    if (!Array.isArray(row)) inline(row, text?.[0])
-    else for (const [offset, item] of row.entries()) {
-      if (out.done) break
-      inline(item, text?.[offset])
+  for (let index = 0; index < rows.length && !out.done; index++) {
+    // One complete wrapper can be the entire rich post. Within mixed
+    // content, require another paragraph or native structure. Never
+    // interpret the same characters in an ordinary text message.
+    const candidate = out.collecting ? undefined : postParagraph(rows, index)
+    const wrapped = candidate?.wrapped
+    const end = candidate?.end ?? index
+    const standalone = rows.length === 1 && wrapped?.text.length === 1 && wrapped.text[0]?.trim()
+    const text = wrapped && (standalone || wrapped.count > 1 || previousWrapped || candidate?.structured ||
+      end > index || includesMention(wrapped.text, out.labels) || nextPostParagraph(rows, end + 1)) ? wrapped.text : undefined
+    if (!candidate?.blank) previousWrapped = !!wrapped
+    let offset = 0
+    for (let i = index; i <= end && !out.done; i++) {
+      const row = rows[i]
+      if (i) out.text('\n')
+      for (const item of Array.isArray(row) ? row : [row]) {
+        if (out.done) break
+        inline(item, text?.[offset++])
+      }
     }
+    index = end
   }
 }
 

@@ -1,6 +1,6 @@
 import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
-import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown.js'
+import { cardEntities, cardTone, nativeParagraphs, projectFeishuMarkdown } from './feishu-markdown.js'
 import { projectMentionText } from './feishu-mentions.js'
 import { projectChart } from './feishu-chart.js'
 
@@ -116,6 +116,17 @@ function styleOf(node: Node, structured: boolean, parent?: FeishuStyle): FeishuS
   return parent
 }
 
+// Only text in the selected Markdown runs may supply paragraph delimiters.
+// Preserve every other node for visit(), including its own address or style.
+function* markdownRuns(items: unknown[], parent?: FeishuStyle) {
+  for (const item of items) {
+    const node = object(item) && fields(item)
+    if (node && (node.tag === 'text' || node.tag === 'plain_text') && !styleOf(node, false, parent)?.marks?.includes('code'))
+      yield label(node)
+    else yield undefined
+  }
+}
+
 function destination(node: Node) {
   if (node.tag === 'button' && node.disabled === true) return
   const target = node.href ?? node.url ?? node.multi_url ?? node.multiUrl ?? node.link ?? node.anchor
@@ -187,7 +198,8 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (result && mode === 'text') visibility.any.set(value, true)
     return result
   }
-  function visit(value: unknown, depth: number, out: FeishuProjection, parent?: FeishuStyle, inline = false, markdown = false) {
+  function visit(value: unknown, depth: number, out: FeishuProjection, parent?: FeishuStyle, inline = false, markdown = false,
+    paragraph?: string) {
     if (depth > 24 || out.done) return
     if (typeof value === 'string') {
       if (out === target || readable(value)) projectMentionText(value, out, parent)
@@ -201,10 +213,13 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       }
     }
     if (Array.isArray(value)) {
-      for (const item of value) {
-        if (out.done) break
+      const paragraphs = inline && markdown && !out.collecting && !out.probe && value.length > 1
+        ? nativeParagraphs(markdownRuns(value, parent)) : undefined
+      if (paragraphs) out.separate()
+      for (let index = 0; index < value.length && !out.done; index++) {
+        const item = value[index]
         if (!inline && !(object(item) && item.tag === 'br')) out.separate()
-        visit(item, depth + 1, out, parent, inline || Array.isArray(item), markdown)
+        visit(item, depth + 1, out, parent, inline || Array.isArray(item), markdown, paragraphs?.text[index])
       }
       return
     }
@@ -306,8 +321,8 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       }
       case 'text': case 'plain_text': {
         if (out.collecting) return
-        const value = label(node)
-        if (markdown) projectFeishuMarkdown(value, out, style, true)
+        const value = paragraph ?? label(node)
+        if (markdown) projectFeishuMarkdown(value, out, style, paragraph === undefined ? true : 'paragraph')
         else if (out === target || readable(value)) projectMentionText(value, out, style)
         return
       }

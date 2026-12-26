@@ -39,10 +39,17 @@ export function cardEntities(value: string) {
 // Validate the whole sequence before changing any span. Opaque runs
 // (native mentions, inline code etc.) retain their positions and content
 // but cannot supply a delimiter or stand outside the paragraph envelope.
-export function nativeParagraphs(runs: Iterable<string | undefined>, separator = '\n') {
+// A native row boundary (null) ends the candidate unless its paragraph
+// continues onto the next row. The caller retains the original row breaks.
+export function nativeParagraphs(runs: Iterable<string | undefined | null>, separator = '\n') {
   const text: (string | undefined)[] = []
   let count = 0, inside = false, code = ''
   for (const value of runs) {
+    if (value === null) {
+      if (code) return
+      if (!inside) break
+      continue
+    }
     if (value === undefined) {
       if (!inside) return
       text.push(undefined)
@@ -80,10 +87,12 @@ export function nativeParagraphs(runs: Iterable<string | undefined>, separator =
 
 /** A card can contain either Markdown source or an array of already parsed
  * inline runs. Never reinterpret Markdown punctuation in those literal runs. */
-export function projectFeishuMarkdown(value: string, out: FeishuProjection, style?: FeishuStyle, run = false) {
+export function projectFeishuMarkdown(value: string, out: FeishuProjection, style?: FeishuStyle, run: boolean | 'paragraph' = false) {
   if (!value || out.collecting) return
   if (style?.marks?.includes('code')) return out.text(run ? cardEntities(value) : value, style)
-  const unwrapped = nativeParagraphs([value], run ? '\n' : '\n\n')
+  // A paragraph checked across runs can include a literal example inside a
+  // code span whose delimiters live in the adjacent runs.
+  const unwrapped = run === 'paragraph' ? undefined : nativeParagraphs([value], run ? '\n' : '\n\n')
   if (run && unwrapped) out.separate()
   value = unwrapped?.text[0] ?? value
   const placeholders = !out.rawMentions && out.labels.size > 0 && value.includes('@_')
