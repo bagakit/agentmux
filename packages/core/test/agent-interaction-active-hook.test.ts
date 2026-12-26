@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason } from '../src/agent-interaction-state.js'
+import { agentInteractionActiveRequest, agentInteractionAwaitsAnswer, agentInteractionResponseUnavailableReason } from '../src/agent-interaction-state.js'
 import type { AgentMuxPendingInteraction, AgentMuxPermissionRequest } from '../src/types.js'
 
 function request(id = 'original'): AgentMuxPermissionRequest {
@@ -34,6 +34,7 @@ it.each([undefined, 'abstained'] as const)('an original %s callback is retained 
   const original = request(), pending: AgentMuxPendingInteraction = { request: { ...original,
     permissionHook: { ...original.permissionHook!, ...(closed ? { closed } : {}) } } }
   expect(agentInteractionActiveRequest(pending)).toBe(pending.request)
+  expect(agentInteractionAwaitsAnswer(agentInteractionActiveRequest(pending))).toBe(!closed)
   if (closed) expect(agentInteractionResponseUnavailableReason(pending)).toContain('Use the original terminal')
 })
 
@@ -51,4 +52,24 @@ it('a returned callback cannot hide another original permission or a Native-only
   expect(agentInteractionActiveRequest(pending)).toBe(second)
   const next = { ...pending, additionalRequests: [native] }
   expect(agentInteractionActiveRequest(next)).toBe(native)
+})
+
+it('keeps retained reviews behind unanswered requests without crossing receipt identities', () => {
+  const review = { ...request(), permissionHook: { receiptId: 'original', closed: 'abstained' as const } }
+  const native = request('native')
+  delete native.permissionHook
+  const pending = { request: review, additionalRequests: [native] }
+  const original = structuredClone(pending)
+  expect(agentInteractionActiveRequest(pending)).toBe(native)
+  expect(agentInteractionResponseUnavailableReason(pending)).toContain('terminal')
+  const open = request('open')
+  expect(agentInteractionActiveRequest({ ...pending, additionalRequests: [native, open] })).toBe(open)
+  expect(pending).toEqual(original)
+})
+
+it.each(['saved', 'unknown'] as const)('callback release keeps a decision with %s delivery visible', delivery => {
+  const original = request()
+  const pending = { request: { ...original, permissionHook: { receiptId: original.id, closed: 'abstained' as const, response: response(delivery) } } }
+  expect(agentInteractionAwaitsAnswer(agentInteractionActiveRequest(pending))).toBe(true)
+  expect(agentInteractionResponseUnavailableReason(pending)).toContain('saved')
 })

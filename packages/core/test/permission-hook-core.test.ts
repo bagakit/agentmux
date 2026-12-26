@@ -289,6 +289,31 @@ it('normalizes a legal differently ordered SDK permission DTO before its durable
   } finally { await h.close() }
 })
 
+it('a handoff to the terminal retains the input boundary without overriding later Provider activity', async () => {
+  const h = await fixture(), { pending } = await h.open('review')
+  try {
+    expect((await h.client.statusAgent('recipient')).observation.semantic).toBe('awaiting-input')
+    h.server.abstainPermission('recipient', 'run-recipient', 'review')
+    expect(await (await pending).json()).toEqual({})
+    await expect.poll(() => { const request = h.read('review'); return request?.kind === 'permission' && request.permissionHook?.closed }).toBe('abstained')
+    const activity = await fetch(h.binding.endpoint.url, { method: 'POST', headers: { authorization: `Bearer ${h.binding.endpoint.token}` },
+      body: JSON.stringify({ receiptId: 'another-tool', eventName: 'PostToolUse', payload: {
+        hook_event_name: 'PostToolUse', session_id: 'native-original', turn_id: 'turn-original', tool_name: 'Read', tool_use_id: 'another-call'
+      } }) })
+    expect(activity.status).toBe(204)
+    await expect.poll(() => h.client.agentSession('recipient').semanticStatus?.state).toBe('working')
+    const status = await h.client.statusAgent('recipient')
+    expect(status.observation).toMatchObject({ semantic: 'active', readiness: 'pending' })
+    expect(status.interactionResponseUnavailableReason).toContain('Use the original terminal')
+    expect(status.session.pendingInteraction?.request.id).toBe('review')
+    expect(h.inner.kernel.input).not.toHaveBeenCalled()
+    await h.observe({ recordId: 'other-end', nativeTurnId: 'other-turn', state: 'done' })
+    expect(agentInteractionActiveRequest(h.client.agentSession('recipient').pendingInteraction)?.id).toBe('review')
+    await h.observe({ recordId: 'turn-end', nativeTurnId: 'turn-original', state: 'done' })
+    expect(agentInteractionActiveRequest(h.client.agentSession('recipient').pendingInteraction)).toBeUndefined()
+  } finally { await h.close() }
+})
+
 it('a new original callback never inherits the primary request terminal tuple in public projection or dispatch', async () => {
   const h = await fixture(), { pending: original } = await h.open('old-terminal')
   try {
