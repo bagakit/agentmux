@@ -1,6 +1,6 @@
 import { createServer as http } from 'node:http'
 import { createServer as https } from 'node:https'
-import type { Server } from 'node:net'
+import type { Server, Socket } from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
@@ -99,6 +99,15 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
         'Cache-Control': path.startsWith('/assets/') ? 'public,max-age=31536000,immutable' : 'no-cache' }).end(br || gzip || file.raw)
     })
     const upstream = http(), ingress = https(tls)
+    // Browser network emulation can leave the loopback WSS and worker online.
+    // Cut both public endpoints, keeping the Mac and its publisher running.
+    let offline = false
+    const sockets = new Set<Socket>()
+    for (const server of [site, ingress]) server.on('connection', socket => {
+      if (offline) { socket.destroy(); return }
+      sockets.add(socket)
+      socket.once('close', () => sockets.delete(socket))
+    })
     for (const server of [site, upstream, ingress]) close.push(async () => {
       server.closeAllConnections()
       server.close()
@@ -358,19 +367,32 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await waitForDraft()
       allowWorker = true
       await page.reload()
-      await page.getByRole('button', { name: '重试加载', exact: true }).first().tap()
-      await page.locator('.mobile-app[data-connection=connected]').waitFor()
+      // A failed speculative download can already be retried by the first
+      // consumer. A later interruption needs the visible recovery action.
+      const retryStyle = page.getByRole('button', { name: '重试加载', exact: true }).first()
+      const ready = page.locator('.mobile-app[data-connection=connected]')
+      await ready.or(retryStyle).first().waitFor()
+      if (await retryStyle.isVisible()) await retryStyle.tap()
+      await ready.waitFor()
       expect(styleRequests).toBe(2)
       expect(await page.evaluate(() => Array.from(document.styleSheets).some(sheet =>
         sheet.href?.includes('/MobileApp-') && sheet.cssRules.length > 0))).toBe(true)
       await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
       expect(await page.evaluate(() => new URL(navigator.serviceWorker.controller!.scriptURL).searchParams.get('build'))).toBe(release.buildId)
-      await page.context().setOffline(true)
-      await page.reload()
-      expect(await page.locator('[contenteditable=true]:visible').first().innerText()).toContain('回到原来的草稿')
-      await page.context().setOffline(false)
-      await page.locator('.mobile-app[data-connection=connected]').waitFor()
+      offline = true
+      for (const socket of sockets) socket.destroy()
+      const fallback = await page.reload()
+      expect(fallback?.fromServiceWorker()).toBe(true)
+      await page.locator('.mobile-app[data-connection=disconnected]').waitFor()
+      expect(await draft.innerText()).toContain('回到原来的草稿')
+      await draft.fill('离线补充的草稿')
+      expect(await page.locator('.composer-send:visible').first().isDisabled()).toBe(true)
+      await shot('offline')
+      offline = false
+      await ready.waitFor()
       await page.locator('.mobile-conversation').getByText('已核对原会话的消息。').first().waitFor()
+      expect(await draft.innerText()).toContain('离线补充的草稿')
+      await shot('reconnected')
       expect(errors).toEqual([])
       expect(f.authority.devices()).toHaveLength(1)
       expect(f.requests.filter(row => row.frame.method === 'device.hello')).toHaveLength(1)
