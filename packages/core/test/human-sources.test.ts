@@ -39,6 +39,7 @@ const inputs = {
   'context.collect': { source, range, expectedRevision: 'before' },
   'context.history': { source, after: 1, limit: 1, range },
   'context.item': { source, sequence: 3 },
+  'context.media-archive': { source },
   'context.resource': { source, sequence: 3, resourceId: 'media' }
 } satisfies HumanSourceParamsMap
 const outputs = {
@@ -64,6 +65,7 @@ const outputs = {
   'context.collect': { ...status, range, more: true, coverage: 'partial', collectedAt: 3000, page: { received: 2, written: 1 } },
   'context.history': history,
   'context.item': { source, sequence: 3, event },
+  'context.media-archive': { source, enabled:false, quotaBytes:1048576, usedBytes:0, count:0, state:'off', revision:0 },
   'context.resource': { ...inputs['context.resource'], mimeType: 'application/octet-stream', base64: 'YWJj' }
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
@@ -290,6 +292,15 @@ it('keeps all personal methods behind the authenticated local user at the Unix s
     expect(sentCli.code, sentCli.stdout + sentCli.stderr).toBe(0)
     expect(JSON.parse(sentCli.stdout).result).toEqual(history)
     expect(call).toHaveBeenLastCalledWith('context.history', sent, expect.anything())
+    for (const command of ['media-archive', 'resource'] as const) {
+      const first = command === 'resource' ? { ...inputs['context.resource'], transfer:{offset:0} } : { source }
+      const receipt = command === 'resource' ? { ...outputs['context.resource'], transfer:{ id:'test',offset:0,done:false } } : outputs['context.media-archive']
+      call.mockResolvedValueOnce(receipt)
+      const page = await runCompiledObjectCli(['--endpoint','unix:' + server.path,'context',command,'--input','-'],
+        objectCliEnvironment(f.root), JSON.stringify(first), 30_000)
+      expect(page.code,page.stderr).toBe(0)
+      expect(JSON.parse(page.stdout).result).toEqual(receipt)
+    }
   } finally {
     await server.stop()
     await f.close()
@@ -554,4 +565,34 @@ it('negotiates automatic check progress separately from the saved policy and a m
     { more: 1 }, { written: 0, received: 0 }, { lastSuccessAt: 100, received: 3 },
     { lastSuccessAt: 100, received: 1, written: 2 }, { lastSuccessAt: 100, received: 51, written: 2 },
     { cursor: 'private' }]) expect(() => result('context.sources', page(malformed), request)).toThrow()
+})
+
+it('checks local media quota, policy revisions and receipts on the exact source', () => {
+  const method = 'context.media-archive'
+  const update = {enabled:true,expectedRevision:0,quotaBytes:1048576}
+  const input = params(method,{source,update})
+  const status = { ...outputs[method], revision:1, enabled:true, state:'running' }
+  expect(result(method,status,input)).toEqual(status)
+  for (const patch of [{quotaBytes:1048575},{quotaBytes:Infinity},{expectedRevision:-1},{enabled:1},{path:'bad'}])
+    expect(() => params(method,{source,update:{...update,...patch}})).toThrow()
+  expect(() => params(method,{...input,rescan:true})).toThrow()
+  for (const patch of [{source:other},{quotaBytes:2048576},{count:1},{revision:0},{state:'off'},{state:'error'}])
+    expect(() => result(method,{...status,...patch},input)).toThrow()
+})
+
+it('validates stream targets, offsets, terminal frames and the actual decoded byte limit', () => {
+  const target = inputs['context.resource']
+  for (const transfer of [{ offset:1 }, { offset:'0' }, { offset:-1,id:'t' }, { offset:0,cancel:true }, { offset:0, url:'bad' }])
+    expect(() => params('context.resource',{...target,transfer})).toThrow()
+  expect(() => params('context.resource',{...target,transfer:{offset:0},purpose:'preview'})).toThrow()
+  const transfer = { id:'abc', offset:12 }
+  const input = params('context.resource',{...target,transfer})
+  const chunk = { ...outputs['context.resource'], transfer:{...transfer,done:false} }
+  expect(result('context.resource',chunk,input)).toEqual(chunk)
+  for (const patch of [{base64:''}, {base64:Buffer.alloc(256 * 1024 + 1).toString('base64')}, {mimeType:'image/png'},
+    {transfer:{...transfer,done:true}},{transfer:{...chunk.transfer,id:'other'}},{transfer:{...chunk.transfer,offset:10}},
+    {transfer:{...chunk.transfer,pending:true}},{transfer:{...chunk.transfer,cancelled:true}}, {transfer:undefined}])
+    expect(() => result('context.resource',{...chunk,...patch},input)).toThrow()
+  expect(() => result('context.resource',chunk,target)).toThrow()
+  expect(() => result('context.resource',{...chunk,base64:'',transfer:{ id:'a',offset:0,done:true }},{...target,transfer:{offset:0}})).toThrow()
 })
