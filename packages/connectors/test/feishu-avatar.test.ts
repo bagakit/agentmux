@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createFeishuCliContextChannel, createFeishuContextChannel } from '../src/human/index.js'
-import { feishuConversationAvatar } from '../src/human/feishu-avatar.js'
+import { feishuConversationAvatar, feishuProfiles } from '../src/human/feishu-avatar.js'
 
 const source = { adapterId: 'feishu', accountId: 'ou_user', channelId: 'oc_room' }
 const signal = new AbortController().signal
@@ -68,7 +68,45 @@ it('keeps only verified sender fields from the existing batch when a thumbnail f
   const batch = new URL(String(requests.mock.calls[1]![0]))
   expect(batch.pathname).toBe('/open-apis/contact/v3/users/batch')
   expect(batch.searchParams.getAll('user_ids')).toEqual(ids)
-  expect(requests.mock.calls[2]![1]).toEqual({ redirect: 'error', credentials: 'omit', signal })
+  expect(requests.mock.calls[2]![1]).toEqual({ redirect: 'error', credentials: 'omit', signal: expect.any(AbortSignal) })
+})
+
+it.each(['deadline','shutdown'])('preserves the finished photo and cancels the stalled request on %s', async reason => {
+  const timer = new AbortController(), stop = new AbortController()
+  const expiry = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timer.signal)
+  const urls = ['fast','stalled'].map(id => ({ open_id:'ou_' + id, avatar:{ avatar_72:cdn.replace('fixture',id) } }))
+  const stalled = vi.fn()
+  requests.mockResolvedValueOnce(art()).mockImplementationOnce(async (_,init) =>
+    new Promise((_resolve,reject) => init!.signal!.addEventListener('abort',() => {
+      stalled()
+      reject(new Error('aborted'))
+    }, {once:true})))
+  try {
+    const reading = feishuProfiles(urls.map(row => row.open_id),async () => ({items:urls}),current,stop.signal)
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2))
+    if (reason === 'deadline') timer.abort()
+    else stop.abort()
+    await expect(reading).resolves.toEqual([{senderId:'ou_fast',avatarDataUrl:'data:image/png;base64,'+png}])
+    expect(stalled).toHaveBeenCalledOnce()
+    expect(stop.signal.aborted).toBe(reason === 'shutdown')
+  } finally {
+    stop.abort()
+    expiry.mockRestore()
+  }
+})
+
+it('loads missing profile fields without downloading an already cached author photo', async () => {
+  requests.mockResolvedValueOnce(reply({open_id:source.accountId}))
+    .mockResolvedValueOnce(reply({items:[
+      { open_id:'ou_cached', job_title:'Writer', avatar:{avatar_72:avatar} },
+      { open_id:'ou_new', name:'New', avatar:{avatar_72:cdn.replace('fixture','fresh')} }
+    ]})).mockResolvedValueOnce(art())
+  const channel = createFeishuContextChannel(dir)
+  const people = await channel.senderProfiles!(source,['ou_cached','ou_new'],current,signal,{skipAvatarFor:['ou_cached']})
+  expect(people).toEqual([{senderId:'ou_cached',jobTitle:'Writer'},
+    {senderId:'ou_new',name:'New',avatarDataUrl:'data:image/png;base64,'+png}])
+  expect(requests).toHaveBeenCalledTimes(3)
+  expect(new URL(String(requests.mock.calls[2]![0])).pathname).toBe('/static-resource/v1/fresh~')
 })
 
 it('uses the selected CLI profile for chat metadata and sends no credentials to the CDN', async () => {

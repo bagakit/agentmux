@@ -473,6 +473,10 @@ it('reads the CLI message and the sender thumbnail under one account without for
     expect(init).toMatchObject({credentials:'omit',redirect:'error'})
     expect(init?.headers).toBeUndefined()
   }
+  const profile = await channel.senderProfiles!(source,[event.senderId],current,new AbortController().signal,
+    {skipAvatarFor:[event.senderId]})
+  expect(profile).toEqual([{senderId:'ou_author',name:'Author'}])
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 it('opens all available history without touching the account until the first read', async () => {
