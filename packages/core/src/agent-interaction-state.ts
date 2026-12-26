@@ -64,8 +64,10 @@ function hasNativeCompletion(pending: AgentMuxPendingInteraction): boolean {
 /** An unanswered callback handed back to the native reviewer is still an input boundary.
  * It does not tell us whether the reviewer is still waiting or has already continued. */
 export function agentInteractionHandedToTerminal(request: AgentMuxInteractionRequest): boolean {
-  return request.kind === 'permission' && request.permissionHook?.closed === 'abstained' &&
-    !request.permissionHook.response && !request.permissionHook.nativeTurnEnded
+  const hook = request.kind === 'permission' ? request.permissionHook : undefined
+  if (hook?.closed !== 'abstained' || hook.nativeTurnEnded) return false
+  const response = hook.response
+  return !response || response.delivery === 'connection-written' && response.value.decision.outcome === 'cancelled'
 }
 
 /** Attention only. Never use this projection to release input or settle a receipt. */
