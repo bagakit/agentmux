@@ -1,4 +1,4 @@
-import type { AgentMuxMessageTrust, AgentMuxMessageTrustInput } from './agent-message-federation.js'
+import { parseMessageTrustInput, type AgentMuxMessageTrust, type AgentMuxMessageTrustInput } from './agent-message-federation.js'
 import { isDeepStrictEqual } from 'node:util'
 import { parseHostEnvironment, parseSelectedHostEnvironment,
   type AgentMuxHostEnvironment, type AgentMuxSelectedHostEnvironment } from './host-environment.js'
@@ -69,7 +69,7 @@ export type HostSettingsResultMap = {
   'settings.providers.hooks-update': AgentHostProviderHookResult & { routeHostId: string }
   'settings.hosts.trusted-sources': { routeHostId: string; authority: AgentMuxCreationAuthorityIdentity; sources: AgentMuxCreationTrust[] }
   'settings.hosts.trust-source': { routeHostId: string; authority: AgentMuxCreationAuthorityIdentity; source: AgentMuxCreationTrust }
-  'settings.hosts.message-trusted-sources': { routeHostId: string; authority: AgentMuxCreationAuthorityIdentity; sources: AgentMuxMessageTrust[] }
+  'settings.hosts.message-trusted-sources': { routeHostId: string; authority: AgentMuxCreationAuthorityIdentity; sources: AgentMuxMessageTrust[]; knownSources?: AgentMuxCreationTrust[] }
   'settings.hosts.trust-message-source': { routeHostId: string; authority: AgentMuxCreationAuthorityIdentity; source: AgentMuxMessageTrust }
 }
 export function isHostSettingsMethod(method: unknown): method is HostSettingsMethod {
@@ -154,7 +154,7 @@ export function parseHostSettingsParams<M extends HostSettingsMethod>(method: M,
   const p = rpcRecord(value, (method === 'settings.hosts.trust-source' || method === 'settings.hosts.trust-message-source') ? ['hostId', 'input'] : ['hostId'])
   const hostId = rpcString(p.hostId, 'Route Host ID')
   if (method === 'settings.hosts.inspect' || method === 'settings.hosts.trusted-sources' || method === 'settings.hosts.message-trusted-sources') return { hostId } as HostSettingsParameterMap[M]
-  return { hostId, input: parseAgentMuxCreationTrustInput(p.input) } as HostSettingsParameterMap[M]
+  return { hostId, input: method === 'settings.hosts.trust-message-source' ? parseMessageTrustInput(p.input) : parseAgentMuxCreationTrustInput(p.input) } as HostSettingsParameterMap[M]
 }
 
 function parseHookMaintenanceResult(p: Record<string, unknown>, updateRequested: boolean, fail: () => never): Pick<AgentHostExecutorHookResult, 'inspection' | 'health' | 'canUpdate' | 'update'> {
@@ -292,7 +292,7 @@ export function parseHostSettingsResult<M extends HostSettingsMethod>(method: M,
     return { routeHostId: input.hostId, runtimeId: p.runtimeId, executor } as HostSettingsResultMap[M]
   }
   const p = rpcRecord(value, (method === 'settings.hosts.trust-source' || method === 'settings.hosts.trust-message-source')
-    ? ['routeHostId', 'authority', 'source'] : ['routeHostId', 'authority', 'sources'], 'CONTROL_PROTOCOL_ERROR')
+    ? ['routeHostId', 'authority', 'source'] : ['routeHostId', 'authority', 'sources', ...(method === 'settings.hosts.message-trusted-sources' ? ['knownSources'] : [])], 'CONTROL_PROTOCOL_ERROR')
   if (p.routeHostId !== input.hostId) fail()
   const authority = rpcRecord(p.authority, ['runtimeId', 'publicKey', 'fingerprint'], 'CONTROL_PROTOCOL_ERROR')
   for (const key of ['runtimeId', 'publicKey', 'fingerprint']) {
@@ -302,19 +302,26 @@ export function parseHostSettingsResult<M extends HostSettingsMethod>(method: M,
     const messagePurpose = method === 'settings.hosts.message-trusted-sources' || method === 'settings.hosts.trust-message-source'
     const raw = value as Record<string, unknown>
     if (messagePurpose && raw?.purpose !== 'agent-message') fail()
-    const { purpose: _, ...fields } = messagePurpose ? raw : {}
+    const { purpose: _, disabled, ...fields } = messagePurpose ? raw : {}
+    if (disabled !== undefined && disabled !== true) fail()
     const parsed = parseAgentMuxCreationTrust(messagePurpose ? fields : value)
     if (parsed.targetRuntimeId !== authority.runtimeId) fail()
-    return messagePurpose ? { ...parsed, purpose: 'agent-message' as const } : parsed
+    return messagePurpose ? { ...parsed, purpose: 'agent-message' as const, ...(disabled === true ? { disabled: true as const } : {}) } : parsed
   }
   if (method === 'settings.hosts.trusted-sources' || method === 'settings.hosts.message-trusted-sources') {
     if (!Array.isArray(p.sources)) fail()
     const sources = (p.sources as unknown[]).map(source)
     if (new Set(sources.map(item => item.sourceRuntimeId)).size !== sources.length) fail()
-    return { routeHostId: input.hostId, authority, sources } as HostSettingsResultMap[M]
+    if (p.knownSources !== undefined && !Array.isArray(p.knownSources)) fail()
+    const knownSources = (p.knownSources as unknown[] | undefined)?.map(parseAgentMuxCreationTrust)
+    if (knownSources && (knownSources.some(item => item.targetRuntimeId !== authority.runtimeId) ||
+        new Set(knownSources.map(item => item.sourceRuntimeId)).size !== knownSources.length)) fail()
+    return { routeHostId: input.hostId, authority, sources, ...(knownSources ? { knownSources } : {}) } as HostSettingsResultMap[M]
   }
   const actual = source(p.source), expected = (input as HostSettingsParameterMap['settings.hosts.trust-source']).input
   if (authority.runtimeId !== expected.targetRuntimeId || authority.fingerprint !== expected.targetKeyFingerprint) fail()
+  if (method === 'settings.hosts.trust-message-source' &&
+      (('disabled' in actual && actual.disabled === true) !== ((expected as AgentMuxMessageTrustInput).disabled === true))) fail()
   if (actual.sourceRuntimeId !== expected.sourceRuntimeId || actual.publicKey !== expected.publicKey) fail()
   return { routeHostId: input.hostId, authority, source: actual } as HostSettingsResultMap[M]
 }

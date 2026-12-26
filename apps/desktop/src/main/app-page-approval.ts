@@ -20,7 +20,7 @@ export async function confirmPageDefault(windows: Pick<WorkbenchWindows, 'window
     type: 'warning', buttons: ['Cancel', 'Allow for all local Agents'], defaultId: 0, cancelId: 0,
     ...(signal && { signal }),
     message: action ? 'Restore Human Context access for all local Agents?' : 'Allow Browser access for Agents?',
-    detail: detail + '\n\nThis setting stays on until you turn it off in ' + (action ? 'Access & Permissions.' : 'Browser settings.')
+    detail: detail + '\n\nThis setting stays on until you turn it off in Settings › Agent › Access & Permissions.'
   })
   if (result.response !== 1 || signal?.aborted || parent.isDestroyed() || parent !== windows.windowForDocument())
     throw new AgentMuxError('The change was not confirmed. Review the saved permission in Settings.', 'CONTROL_PERMISSION_DENIED')

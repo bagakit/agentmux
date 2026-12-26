@@ -66,6 +66,7 @@ export function separateNodeRuntime(field?: string) {
 /** Stable addresses follow the current editor and preserve the exact requested Host. */
 export function normalizeSettingsNavigationRequest(request: SettingsNavigationRequest, hosts: readonly Pick<HostConfig, 'id' | 'kind'>[]): SettingsNavigationRequest {
   const { section, field, hostId } = request
+  if (section === 'browser' && (field === 'agent-automation' || field === 'agent-screenshots')) return { ...request, section: 'context-access' }
   if (section === 'survey' && field === 'default-browser') return { ...request, section: 'browser' }
   if (section !== 'hosts' && section !== 'network-node') return request
   if (field === 'incoming') {

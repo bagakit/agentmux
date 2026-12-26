@@ -5,7 +5,7 @@ import { AgentMuxError } from '@agentmux/core'
  *
  * The caller decides, not the handler name: a managed Agent arrives with a caller attached by Core,
  * a person starts runs from the GUI or from the CLI without one. The global switch in
- * Settings › Browser keeps its meaning for both, so a person who turned it off cannot start runs
+ * Access & Permissions keeps its meaning for both, so a person who turned it off cannot start runs
  * either. A Profile's own Agent switch only narrows Agent callers; a person can still run their own
  * steps in a Profile where Agents are turned off. Stopping never asks this gate: turning a switch
  * off must not take away the way to stop what is already running.
@@ -13,7 +13,7 @@ import { AgentMuxError } from '@agentmux/core'
 export type BrowserAutomationCaller = { kind: 'agent'; agentSessionId: string } | { kind: 'person' }
 
 export type BrowserAutomationFacts = {
-  /** Settings › Browser › Agent browser automation. */
+  /** Settings › Agent › Access & Permissions › Browser Use. */
   automation: boolean
   /** The Profile of the Browser being driven; null for a private page or a Capsule, unknown when unread. */
   profile: { agentAccess: boolean } | null | 'unknown'
@@ -26,7 +26,7 @@ export function browserAutomationCaller(caller: { agentSessionId?: string } | un
 /** Throws a typed refusal naming where to change it; returns when the caller may drive the page. */
 export function assertBrowserAutomation(caller: BrowserAutomationCaller, facts: BrowserAutomationFacts): void {
   if (!facts.automation) {
-    throw new AgentMuxError('Agent browser automation is off. Turn it on in Settings › Browser.', 'BROWSER_AUTOMATION_DISABLED')
+    throw new AgentMuxError('Agent browser automation is off. Turn it on in Settings › Access & Permissions.', 'BROWSER_AUTOMATION_DISABLED')
   }
   if (caller.kind !== 'agent') return
   if (facts.profile === 'unknown') {
@@ -52,7 +52,7 @@ export function createBrowserAutomationGate(ports: BrowserAutomationGatePorts, a
   function allowed() {
     const enabled = ports.automation()
     if (!enabled && action === 'capture') throw new AgentMuxError(
-      'Browser screenshots are off. Review Screenshots in Settings › Browser › Pages & Resources.', 'BROWSER_AUTOMATION_DISABLED')
+      'Browser screenshots are off. Review Screenshots in Settings › Access & Permissions.', 'BROWSER_AUTOMATION_DISABLED')
     return enabled
   }
   return async (browserId: string, rawCaller: { agentSessionId?: string } | undefined | null, expectedProfileId?: string): Promise<void> => {

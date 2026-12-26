@@ -22,6 +22,7 @@ import { captureRuntimeV8Profile } from './runtime-v8-profiler.js'
 import { parseRuntimeV8ProfileInput } from './runtime-v8-profile.js'
 import { readNetworkInterfaces } from './runtime-network.js'
 import { observeRead as observe } from './observation-read.js'
+import { parseMessageTrustInput } from './agent-message-federation.js'
 import { parseAgentMuxCreationTrustInput } from './agent-creation-admission.js'
 import { rpcString } from './rpc-business-codec.js'
 import { hostedAgentSessionSummary, hostedSessionProjection, hostedSessionIds, projectHostedSessionEvent, type AgentMuxHostedSessionScope, type AgentMuxHostedSessionProjection } from './hosted-session-summary.js'
@@ -311,7 +312,7 @@ export class AgentMuxHostedRuntimeService {
       if (input.args.length !== 1 || context.caller !== undefined || context.principal?.kind !== 'user') {
         throw new AgentMuxError('Creation-source trust requires one input and a transport-approved user.', 'CONTROL_PERMISSION_DENIED')
       }
-      const trust = parseAgentMuxCreationTrustInput(record(input.args[0], ['sourceRuntimeId', 'publicKey', 'targetRuntimeId', 'targetKeyFingerprint']))
+      const trust = input.method === 'trustMessageSource' ? parseMessageTrustInput(input.args[0]) : parseAgentMuxCreationTrustInput(input.args[0])
       context.signal?.throwIfAborted()
       return { value: encodeHostedValue(await this.client[input.method](trust,
         { kind: 'user', id: rpcString(context.principal.id, 'Transport principal') })) }

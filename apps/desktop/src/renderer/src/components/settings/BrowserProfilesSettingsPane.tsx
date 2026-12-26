@@ -429,7 +429,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
       <section className="browser-profile-editor__section" aria-label="Agents" data-profile-section="access">
         <div className="browser-profile-editor__access">
           <h4>Agents{!automation && ' · Browser Use is off'}</h4>
-          {onOpenBrowserUse && <button type="button" data-open-browser-use className="small-button" title="Settings › Infra › Browser › Pages &amp; Resources › Browser Use" onClick={onOpenBrowserUse}>
+          {onOpenBrowserUse && <button type="button" data-open-browser-use className="small-button" title="Settings › Agent › Access &amp; Permissions › Browser Use" onClick={onOpenBrowserUse}>
             Browser Use <ThemeNavigationNextIcon size={12} aria-hidden="true" />
           </button>}
         </div>
@@ -442,7 +442,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
             }} />
           <span>
             <strong>Let agents use Browsers in this Profile · Saved immediately</strong>
-            <small>{!automation ? 'Browser Use is off for all Profiles. This switch applies only when Browser Use is on.'
+            <small>{!automation ? 'Browser Use is off for all Profiles. Page screenshots have a separate setting and also respect this switch.'
               : profile.agentAccess === false ? 'Agents are refused here. You can still run your own steps.'
               : 'Agents may read and act on pages in this Profile’s Browsers, with its sign-ins.'}</small>
           </span>

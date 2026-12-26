@@ -1261,8 +1261,8 @@ export async function registerIpc(args: {
     return readHostMessageTrust(input, creationTrustPorts)
   })
   handleWithEvent('hosts:trustMessageSource', async (event, input: HostConfig, expected: import('../shared/contracts.js').HostMessageTrustSnapshot,
-    direction: import('../shared/contracts.js').HostMessageTrustDirection) => {
-    return approveHostMessageTrust(input, expected, direction, creationTrustPorts)
+    direction: import('../shared/contracts.js').HostMessageTrustDirection, disabled?: boolean) => {
+    return approveHostMessageTrust(input, expected, direction, creationTrustPorts, disabled)
   })
   handle('hosts:installCheck', async (input: HostConfig) => await hostInstalls.check(input))
   handle('hosts:install', async (input: HostConfig, expected: RemoteCoreInstallExpected, operationId: string) => await hostInstalls.install(input, expected, operationId))

@@ -115,6 +115,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
             <HostSettingsPane {...props} navigationRequest={sshRequest} active={active && shown} onSave={saveHosts}
               addHostRequest={applied.current === request ? addHost : undefined}
               onRemoteWork={() => onNavigate('remote-execution', 'prepare')}
+              onPermissions={hostId => onNavigate('context-access', 'host-access', hostId)}
               onIncoming={hostId => onNavigate('network-node', 'incoming', hostId)} />
           </div>,
         }[value] : null}

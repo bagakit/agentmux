@@ -14,7 +14,7 @@ import { parseHostRouteEnvelope, parseHostRouteCall, parseHostRouteExecutionAuth
 import { assertExecutionChild, assertExecutionParent } from './host-route-execution.js'
 import { parseGoalPlanPeerRequest, parseGoalPlanProof, type GoalPlanPeerRequest, type GoalPlanProof } from './goal-plan-proof.js'
 import { parseMoteGroupThreadProof, type MoteGroupThreadProof, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
-import { parseMessageProvenance, parseMessageReadAuthority, parseRecipientInboxReceipt, type AgentMuxMessageParticipant, type AgentMuxMessageProvenance, type AgentMuxMessageReadAuthority, type AgentMuxMessageTrust, type AgentMuxRecipientInboxReceipt } from './agent-message-federation.js'
+import { parseMessageTrustInput, type AgentMuxMessageTrustInput, parseMessageProvenance, parseMessageReadAuthority, parseRecipientInboxReceipt, type AgentMuxMessageParticipant, type AgentMuxMessageProvenance, type AgentMuxMessageReadAuthority, type AgentMuxMessageTrust, type AgentMuxRecipientInboxReceipt } from './agent-message-federation.js'
 import { parseAgentMuxCreationAdmission, parseAgentMuxCreationOrigin, parseAgentMuxCreationTrust, parseAgentMuxCreationTrustInput,
   type AgentMuxCreationAdmission, type AgentMuxCreationAuthorityIdentity, type AgentMuxCreationOrigin,
   type AgentMuxCreationSource, type AgentMuxCreationTarget, type AgentMuxCreationTrust, type AgentMuxCreationTrustInput, type AgentMuxCreationUserPrincipal } from './agent-creation-admission.js'
@@ -371,13 +371,14 @@ export class AgentMuxCreationAuthority {
     return this.history.read(input, () => this.observeAuthority())
   }
   private async savePin<T extends AgentMuxCreationTrust>(path: string, requested: T, read: (path: string) => Promise<T>,
-    expectedFingerprint: string | undefined, conflictCode: string): Promise<T> {
+    expectedFingerprint: string | undefined, conflictCode: string, disabled?: boolean): Promise<T> {
     const preceding = this.pinWrites.get(path) ?? Promise.resolve()
     const operation = preceding.catch(() => {}).then(async () => {
-      const record = async (saved: T, previousFingerprint: string | null) => {
+      const record = async (saved: T, previousFingerprint: string | null, wasDisabled = false) => {
         if (!isDeepStrictEqual(saved, requested)) return
         await this.history.record({ purpose: 'purpose' in requested ? 'agent-message' : 'agent-creation',
-          kind: previousFingerprint ? 'updated' : 'approved', sourceRuntimeId: saved.sourceRuntimeId,
+          kind: disabled ? 'disabled' : wasDisabled ? 'enabled' : previousFingerprint ? 'updated' : 'approved',
+          sourceRuntimeId: saved.sourceRuntimeId,
           previousFingerprint, fingerprint: saved.fingerprint, registeredAt: saved.registeredAt })
       }
       let retained = await read(path).catch(error => { if (absent(error)) return null; throw error })
@@ -386,7 +387,9 @@ export class AgentMuxCreationAuthority {
         retained = await read(path)
         if (published) await record(retained, null)
       }
-      if (retained?.publicKey === requested.publicKey) {
+      const wasDisabled = !!retained && 'disabled' in retained && retained.disabled === true
+      if (wasDisabled && disabled === undefined) return failure('This source was turned off. Review the current setting before enabling it.', conflictCode)
+      if (retained?.publicKey === requested.publicKey && wasDisabled === (disabled === true)) {
         if (expectedFingerprint !== undefined) for (const target of [path, dirname(path)]) {
           const handle = await open(target, 'r')
           try { await handle.sync() } finally { await handle.close() }
@@ -397,7 +400,7 @@ export class AgentMuxCreationAuthority {
         return failure('The approved source fingerprint changed. Review the saved and current fingerprints.', conflictCode)
       await durableWriteFile(path, JSON.stringify(requested) + '\n', { mode: 0o600, requireDirectorySync: true })
       const saved = await read(path)
-      await record(saved, retained.fingerprint)
+      await record(saved, retained.fingerprint, wasDisabled)
       return saved
     })
     this.pinWrites.set(path, operation)
@@ -438,23 +441,24 @@ export class AgentMuxCreationAuthority {
     try {
       const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
       if (raw.purpose !== 'agent-message') throw new Error('Wrong authority purpose')
-      const { purpose: _, ...fields } = raw
+      const { purpose: _, disabled, ...fields } = raw
+      if (disabled !== undefined && disabled !== true) throw new Error('Invalid message permission')
       const trust = parseAgentMuxCreationTrust(fields), pub = publicKey(trust.publicKey)
       if (trust.targetRuntimeId !== this.runtimeId || trust.fingerprint !== pub.fingerprint || path !== this.messageTrustPath(trust.sourceRuntimeId)) throw new Error('Wrong message trust scope')
-      return { ...trust, purpose: 'agent-message' }
+      return { ...trust, purpose: 'agent-message', ...(disabled ? { disabled } : {}) }
     } catch (error) {
       if (absent(error)) throw error
       return failure('The original message source pin cannot be verified. Its file is retained.', 'AGENT_MESSAGE_TRUST_INVALID', error)
     }
   }
-  async trustMessageSource(value: AgentMuxCreationTrustInput, principal: AgentMuxCreationUserPrincipal): Promise<AgentMuxMessageTrust> {
+  async trustMessageSource(value: AgentMuxMessageTrustInput, principal: AgentMuxCreationUserPrincipal): Promise<AgentMuxMessageTrust> {
     if (!principal || principal.kind !== 'user') failure('Only the authenticated user can pin a message source.', 'AGENT_MESSAGE_TRUST_PERMISSION_REQUIRED')
-    const input = parseAgentMuxCreationTrustInput(value), pub = publicKey(input.publicKey), target = await this.identity()
+    const input = parseMessageTrustInput(value), pub = publicKey(input.publicKey), target = await this.identity()
     if (input.targetRuntimeId !== target.runtimeId || input.targetKeyFingerprint !== target.fingerprint) failure('The target message authority changed since approval. Inspect its exact identity.', 'AGENT_MESSAGE_TARGET_MISMATCH')
     const requested: AgentMuxMessageTrust = { ...parseAgentMuxCreationTrust({ sourceRuntimeId: input.sourceRuntimeId, publicKey: pub.encoded,
-      fingerprint: pub.fingerprint, targetRuntimeId: this.runtimeId, registeredAt: Date.now(), registeredBy: principal }), purpose: 'agent-message' }
+      fingerprint: pub.fingerprint, targetRuntimeId: this.runtimeId, registeredAt: Date.now(), registeredBy: principal }), purpose: 'agent-message', ...(input.disabled ? { disabled: true } : {}) }
     const path = this.messageTrustPath(requested.sourceRuntimeId)
-    return await this.savePin(path, requested, value => this.readMessageTrust(value), input.expectedSourceKeyFingerprint, 'AGENT_MESSAGE_SOURCE_KEY_CONFLICT')
+    return await this.savePin(path, requested, value => this.readMessageTrust(value), input.expectedSourceKeyFingerprint, 'AGENT_MESSAGE_SOURCE_KEY_CONFLICT', input.disabled)
   }
   async listTrustedMessageSources(): Promise<AgentMuxMessageTrust[]> {
     let names: string[]
@@ -479,14 +483,30 @@ export class AgentMuxCreationAuthority {
       source: { runtimeId: identity.runtimeId, ...source }, reader, sourceKeyFingerprint: identity.fingerprint, targetKeyFingerprint, targetRuntimeId, sourceMessageId, sourceIntentDigest, signature: 'A'.repeat(86) })
     return { ...payload, signature: sign(null, Buffer.from(JSON.stringify(payload)), privateKey).toString('base64url') }
   }
-  async verifyMessageProof(value: AgentMuxMessageProvenance | AgentMuxMessageReadAuthority): Promise<AgentMuxMessageTrust> {
+  async messagePermission(runtimeId: string): Promise<AgentMuxMessageTrust | undefined> {
+    const pin = await this.readMessageTrust(this.messageTrustPath(runtimeId)).catch(error => {
+      if (absent(error)) return undefined
+      throw error
+    })
+    if (pin?.disabled) failure('Messages from this Runtime are off. Review Access & Permissions on the receiving Host.', 'AGENT_MESSAGE_SOURCE_DISABLED')
+    return pin
+  }
+  async verifyMessageProof(value: AgentMuxMessageProvenance | AgentMuxMessageReadAuthority, replyKey?: string) {
     const proof = value.schema === 'agentmux.agent-message-admission.v1' ? parseMessageProvenance(value) : parseMessageReadAuthority(value)
     const targetRuntimeId = proof.schema === 'agentmux.agent-message-admission.v1' ? proof.target.runtimeId : proof.targetRuntimeId
     const identity = await this.identity()
     if (targetRuntimeId !== this.runtimeId || proof.targetKeyFingerprint !== identity.fingerprint) failure('This signed message belongs to another target Runtime or key. Original records are retained.', 'AGENT_MESSAGE_TARGET_MISMATCH')
-    let trust: AgentMuxMessageTrust
-    try { trust = await this.readMessageTrust(this.messageTrustPath(proof.source.runtimeId)) }
-    catch (error) { if (absent(error)) failure('This message source has not been explicitly trusted by the target user. Keep the original operation and approve its exact source.', 'AGENT_MESSAGE_SOURCE_UNTRUSTED'); throw error }
+    // A direction-specific decision takes precedence, including key changes. A
+    // verified Host identity supplies only the key, never a new approval record.
+    const explicit = await this.messagePermission(proof.source.runtimeId)
+    if (!explicit && replyKey && proof.schema === 'agentmux.agent-message-admission.v1') {
+      await this.verifySingleMessageProof(proof, replyKey)
+      return
+    }
+    const trust = explicit ?? await this.readTrust(this.trustPath(proof.source.runtimeId)).catch(error => {
+      if (absent(error)) return failure('Unknown sending Host. Verify the source in Access & Permissions or approve this exact Inbox item.', 'AGENT_MESSAGE_SOURCE_UNTRUSTED')
+      throw error
+    })
     if (proof.sourceKeyFingerprint !== trust.fingerprint) failure('The signed message source key differs from the original approved pin.', 'AGENT_MESSAGE_AUTHORITY_INVALID')
     const { signature, ...payload } = proof, bytes = Buffer.from(signature, 'base64url')
     if (bytes.toString('base64url') !== signature || !verify(null, Buffer.from(JSON.stringify(payload)), publicKey(trust.publicKey).key, bytes)) failure('The original message source signature is invalid.', 'AGENT_MESSAGE_AUTHORITY_INVALID')

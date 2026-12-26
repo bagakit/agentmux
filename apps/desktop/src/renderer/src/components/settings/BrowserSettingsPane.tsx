@@ -6,8 +6,7 @@ import { BROWSER_PROFILE_EXIT_CHECK_URL_LIMIT, validBrowserProfileExitCheckUrl }
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useId, useState } from 'react'
 import type { AppLinkSchemeChoice, BrowserConfig } from '../../../../shared/contracts'
-import { saveConfigSlice } from './save-config-slice'
-import { useSettingDraft, useSettingDraftRecord } from './use-setting-draft'
+import { useSettingDraftRecord } from './use-setting-draft'
 import { DefaultBrowserSetting } from './DefaultBrowserSetting'
 import { RetainedBrowserUploads } from './RetainedBrowserUploads'
 import { ExternalBrowserConnections } from './ExternalBrowserConnections'
@@ -18,7 +17,7 @@ import { api } from '../../lib/api'
 import { SettingsDisclosure } from './SettingsDisclosure'
 import './browser-settings.css'
 
-export type BrowserPreferences = { agentAutomation: boolean; agentScreenshots: boolean; automaticMemoryRelease: boolean; exitCheckUrl: string;
+export type BrowserPreferences = { automaticMemoryRelease: boolean; exitCheckUrl: string;
   newPageSpace: BrowserNewPageDestination; newPageFocus: BrowserNewPageDestination; newPageSurvey: BrowserNewPageDestination }
 
 const newPageFields = [
@@ -29,44 +28,26 @@ const newPageFields = [
 const newPageOptions = BROWSER_NEW_PAGE_DESTINATIONS.map(value => ({ value,
   label: { window: 'Window', tab: 'Tab', region: 'Region' }[value] }))
 
-export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
+export function BrowserSettingsPane({ browser, active, onSave, onForget, onPermissions }: {
   browser: BrowserConfig
+  onPermissions?: () => void
   active: boolean
   onSave: (value: BrowserPreferences, expected: BrowserPreferences) => Promise<void>
   onForget: (scheme: string, expected: AppLinkSchemeChoice) => Promise<void>
 }) {
   const exitCheckHintId = useId()
-  const saved: BrowserPreferences = { agentAutomation: browser.agentAutomation === true, agentScreenshots: browser.agentScreenshots ?? browser.agentAutomation !== false, automaticMemoryRelease: browser.automaticMemoryRelease !== false, exitCheckUrl: browser.exitCheckUrl ?? '',
+  const saved: BrowserPreferences = { automaticMemoryRelease: browser.automaticMemoryRelease !== false, exitCheckUrl: browser.exitCheckUrl ?? '',
     newPageSpace: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'space'),
     newPageFocus: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'focus'),
     newPageSurvey: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'survey') }
-  const { agentAutomation, ...other } = saved
-  const access = useSettingDraft(agentAutomation)
-  const draft = useSettingDraftRecord(other)
-  const resolution = {
-    useSaved() { draft.useSaved(); access.useSaved() },
-    keepMine() { draft.keepMine(); access.keepMine() }
-  }
+  const draft = useSettingDraftRecord(saved)
   const saveState = useSettingsSave()
   const exitCheckValid = validBrowserProfileExitCheckUrl(draft.value.exitCheckUrl.trim())
   const exitCheckHint = `Use an https:// address of up to ${BROWSER_PROFILE_EXIT_CHECK_URL_LIMIT} characters without a user name or password.`
 
   async function save(): Promise<void> {
-    const permission = access.beginSave()
     const submitted = draft.beginSave()
-    const ok = await saveState.run(() => onSave(
-      { ...submitted.value, agentAutomation: permission.value },
-      { ...submitted.expected, agentAutomation: permission.expected }
-    ))
-    submitted.finish(ok)
-    permission.finish(ok)
-  }
-
-  async function disableAccess() {
-    const permission = access.beginSave()
-    permission.finish(await saveState.run(async () => {
-      await saveConfigSlice((current, agentAutomation: boolean) => ({ ...current, browser: { ...current.browser, agentAutomation } }), false, permission.expected)
-    }))
+    submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
   }
 
   return (
@@ -92,30 +73,9 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
         </label>
         <details className="settings-browser__help"><summary>What happens when I return?</summary><p>The page reloads in place. Forms and page state can be lost. Protected pages stay in use, and saving this preference does not release a page immediately.</p></details>
       </section>
-      <section className="settings-group" data-settings-reveal-scope>
-        <header><span>Browser Use</span></header>
-        <label className="settings-browser__toggle" data-settings-field="agent-screenshots">
-          <span><strong>Allow page screenshots</strong>
-            <small>Local Agents can capture visible content, including signed-in pages. Profile restrictions still apply.</small>
-            <small>Saved: {saved.agentScreenshots ? 'On' : 'Off'}
-              {draft.value.agentScreenshots !== saved.agentScreenshots && <strong> → {draft.value.agentScreenshots ? 'On' : 'Off'} on save</strong>}
-            </small></span>
-          <Switch aria-label="Allow page screenshots" checked={draft.value.agentScreenshots}
-            onChange={event => draft.setField('agentScreenshots', event.target.checked)} />
-        </label>
-        <label className="settings-browser__toggle" data-settings-field="agent-automation">
-          <span><strong>Let agents interact with browser pages</strong>
-            <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money.</small>
-            <small>{access.value ? 'Scripts can also capture page content. Only Profiles that allow Agent access can be used.' : 'Scripts are off. The screenshot setting above works independently.'}</small>
-            <small>Saved: {saved.agentAutomation ? 'On' : 'Off'}
-              {access.value !== saved.agentAutomation && <strong> → {access.value ? 'On' : 'Off'} on save</strong>}
-            </small></span>
-          <Switch aria-label="Let agents interact with browser pages" checked={access.value}
-            onChange={event => access.setValue(event.target.checked)} />
-        </label>
-        {saved.agentAutomation && !access.value && draft.dirty &&
-          <Button type="button" disabled={saveState.saving} data-disable-browser-use onClick={() => void disableAccess()}>Turn off Browser Use only</Button>}
-      </section>
+      {onPermissions && <section className="settings-group"><header><span>Browser Use</span></header>
+        <Button type="button" data-open-browser-permissions onClick={onPermissions}>Manage Agent permissions</Button>
+      </section>}
       <SettingsDisclosure title="Network check" description="Optional address for testing a Profile’s connection.">
         <label className="browser-start-settings__field settings-browser__exit" data-settings-field="exit-check"><span>Check address</span>
           <TextInput aria-label="Exit check address" type="url" inputMode="url" placeholder="https://" value={draft.value.exitCheckUrl}
@@ -125,7 +85,7 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
           : exitCheckHint}</p>
         {draft.value.exitCheckUrl !== saved.exitCheckUrl ? <p className="settings-browser__note">Saved: {saved.exitCheckUrl || 'Off'}</p> : null}
       </SettingsDisclosure>
-      <SettingsSaveBar save={saveState} dirty={draft.dirty || access.dirty} resolution={resolution} scopeLabel="Browser preferences" blocked={exitCheckValid ? undefined : exitCheckHint} label="Save browser" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} scopeLabel="Browser preferences" blocked={exitCheckValid ? undefined : exitCheckHint} label="Save browser" onSave={() => void save()} />
       </section>
       <DefaultBrowserSetting active={active} />
       <AppLinkSchemes browser={browser} onForget={onForget} />

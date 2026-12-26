@@ -44,12 +44,18 @@ export const contextSharingSettingsModule = {
 } as const satisfies SettingsModule
 
 export const contextAccessSettingsModule = {
-  id: 'context-access', group: 'human-context', archetype: 'console',
-  title: 'Access & Permissions', description: 'Manage local Agent page access, Mote reading limits and requests to send as you.',
+  id: 'context-access', group: 'agents', archetype: 'console',
+  title: 'Access & Permissions', description: 'Control page access, messages between Hosts, Agent creation and Mote sharing.',
   icon: semanticIconComponent('object.connection-code'),
   keywords: 'human context permissions grant revoke access privacy share disclosure approvals 访问权限 读取权限 个人 授权 访问 撤销 披露 批准',
-  searchTargets: [{ id: 'agent-page', title: 'Local Agent page access', keywords: 'focus scroll screenshot capture 定位 翻页 截图' }],
-  savedSummary: () => 'Page access, sharing and approvals',
+  searchTargets: [
+    { id: 'agent-page', title: 'Human Context', onThisPage: true, keywords: 'focus scroll screenshot capture 定位 翻页 截图' },
+    { id: 'agent-screenshots', title: 'Allow page screenshots', onThisPage: true, keywords: 'browser capture PNG page images 浏览器截图 网页截图' },
+    { id: 'agent-automation', title: 'Browser Use', onThisPage: true, description: 'Allow agents to interact with browser pages.', keywords: 'agent automation browser automation browser script page permission enable disable 浏览器使用 浏览器自动化 浏览器操作权限 网页操作权限' },
+    { id: 'host-access', title: 'Cross-Host collaboration', onThisPage: true, keywords: 'agent messages creation remote trust revoke ssh a2a 跨主机 跨 Host 协作 信任 远程 创建' },
+    { id: 'mote-access', title: 'Mote sharing', onThisPage: true, keywords: 'read send approvals 代发 共享' }
+  ],
+  savedSummary: () => 'Pages, Hosts and sharing',
   Pane: props => <MoteSourcesPane {...props} view="access" />
 } as const satisfies SettingsModule
 

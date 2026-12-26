@@ -967,7 +967,21 @@ export class AgentMuxClient {
         deliveryMode: 'reference', provenance: proof, ...(approval ? { reauthorize: async () => { approval.signal?.throwIfAborted() } } : {}) })
       return { ...receipt, recipientInbox: await this.attestFederatedInboxReceipt(receipt) }
     }
-    if (!approval) await this.requireCreationAuthority().verifyMessageProof(proof)
+    // Only an exact direct reply may reuse a verified recipient receipt.
+    // Read before entering append's journal lock. The original Outbox is immutable.
+    const prior = !approval && packet.envelope.replyTo ? await this.messageQueue.readByMessageId(packet.envelope.replyTo) : null
+    const sent = prior?.provenance
+    const replyKey = sent && prior.deliveryMode === 'outbox' && prior.envelope.threadId === packet.envelope.threadId &&
+      sent.target.runtimeId === proof.source.runtimeId && sent.target.agentSessionId === proof.source.agentSessionId &&
+      sent.source.runtimeId === proof.target.runtimeId && sent.source.agentSessionId === proof.target.agentSessionId &&
+      sent.source.runId === proof.target.runId && sent.targetKeyFingerprint === proof.sourceKeyFingerprint &&
+      sent.sourceKeyFingerprint === proof.targetKeyFingerprint ? prior.peerInbox?.publicKey : undefined
+    const authorize = async () => {
+      const authority = this.requireCreationAuthority()
+      if (approval) await authority.messagePermission(proof.source.runtimeId)
+      else await authority.verifyMessageProof(proof, replyKey)
+    }
+    await authorize()
     const target = await this.currentStoredAgentSession(proof.target.agentSessionId)
     const recipientRuns = sessionSemanticResumeSourceRuns(target)
     if (proof.target.runtimeId !== identity.runtimeId || target.hostId !== 'local' || !recipientRuns.includes(proof.target.runId) && !target.retiredRuns.some(run => run.runId === proof.target.runId)) throw new AgentMuxError('The signed message names another retained recipient Run. No input was retargeted.', 'MESSAGE_RECIPIENT_MISMATCH')
@@ -983,9 +997,10 @@ export class AgentMuxClient {
       ...(approval ? { inboxOnly: true } : {}),
       reauthorize: approval ? async () => {
         approval.signal?.throwIfAborted()
+        await authorize()
         assertExactRun(await this.currentStoredAgentSession(proof.target.agentSessionId))
         approval.signal?.throwIfAborted()
-      } : async () => { await this.requireCreationAuthority().verifyMessageProof(proof) } })
+      } : authorize })
     if (!recipientRuns.includes(proof.target.runId)) this.publisher.publish({ type: 'agent-error', agentSessionId: target.agentSessionId,
       code: 'A2A_NOTIFICATION_UNCONFIRMED', message: `The signed reply ${packet.envelope.messageId} is saved for its original Run. Its semantic recovery relationship to the current Run is unconfirmed; read this MID or inspect the original Session recovery. Healthy manual input remains available.`,
       evidence: { source: 'agentmux', observedAt: Date.now(), run: target.run } })
@@ -1066,10 +1081,13 @@ export class AgentMuxClient {
     const event = parseSignedDispatchEvent(value), identity = await this.agentMessageAuthority()
     if (event.provenance.target.runtimeId !== identity.runtimeId) throw new AgentMuxError('This signed Dispatch fact belongs to another target Runtime.', 'MESSAGE_RECIPIENT_MISMATCH')
     const original = await this.messageQueue.readOriginalDispatchEvent(event.sourceMessageId, event.replyMessageId)
-    if (!original?.authority) await this.requireCreationAuthority().verifyMessageProof(event.provenance)
-    await this.messageQueue.appendSignedDispatchEvent(event, async () => {})
-    if (original?.authority) return { kind: 'dispatch-event-submission', sourceMessageId: event.sourceMessageId, replyMessageId: event.replyMessageId, event, diskDurability: 'confirmed' }
     const source = await this.messageQueue.readByMessageId(event.sourceMessageId)
+    // The journal checks the exact source/reply digests, direction, thread and
+    // actor before invoking this admission under the append lock.
+    await this.messageQueue.appendSignedDispatchEvent(event, async () => {
+      if (!original?.authority) await this.requireCreationAuthority().verifyMessageProof(event.provenance, source?.peerInbox?.publicKey)
+    })
+    if (original?.authority) return { kind: 'dispatch-event-submission', sourceMessageId: event.sourceMessageId, replyMessageId: event.replyMessageId, event, diskDurability: 'confirmed' }
     this.publisher.publish({ type: 'dispatch-changed', sourceMessageId: event.sourceMessageId, ownerAgentSessionId: source!.envelope.senderSessionId!,
       workerAgentSessionId: source!.envelope.recipientSessionId!, threadId: source!.envelope.threadId,
       event: { kind: event.kind, replyMessageId: event.replyMessageId, at: event.at, authority: event }, evidence: { source: 'agentmux', observedAt: Date.now(), run: { runId: event.provenance.source.runId } } })

@@ -2017,7 +2017,7 @@ export type AgentMuxDesktopApi = {
     creationTrust(host: HostConfig): Promise<HostCreationTrustSnapshot>
     trustCreationSource(host: HostConfig, expected: HostCreationTrustSnapshot): Promise<HostCreationTrustSnapshot>
     messageTrust(host: HostConfig): Promise<HostMessageTrustSnapshot>
-    trustMessageSource(host: HostConfig, expected: HostMessageTrustSnapshot, direction: HostMessageTrustDirection): Promise<HostMessageTrustSnapshot>
+    trustMessageSource(host: HostConfig, expected: HostMessageTrustSnapshot, direction: HostMessageTrustDirection, disabled?: boolean): Promise<HostMessageTrustSnapshot>
     installCheck(host: HostConfig): Promise<import('@agentmux/core').RemoteCoreInstallCheck>
     install(host: HostConfig, expected: import('@agentmux/core').RemoteCoreInstallExpected, operationId: string): Promise<import('@agentmux/core').RemoteCoreInstallReceipt>
     installInspect(host: HostConfig, operationId: string): Promise<import('@agentmux/core').RemoteCoreInstallReceipt | null>

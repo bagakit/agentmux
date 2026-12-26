@@ -19,8 +19,8 @@ function unavailable(): never {
   throw new AgentMuxError('Original upgrade authorization is unconfirmed. Preserve the original Store and review its identities and approvals before retrying.', 'UPGRADE_AUTHORITY_UNCONFIRMED')
 }
 
-function grants(pins: readonly { sourceRuntimeId: string; fingerprint: string }[]) {
-  return agentCreationIntentDigest(pins.map(pin => JSON.stringify([pin.sourceRuntimeId, pin.fingerprint])).sort())
+function grants(pins: readonly { sourceRuntimeId: string; fingerprint: string; disabled?: true }[]) {
+  return agentCreationIntentDigest(pins.map(pin => JSON.stringify([pin.sourceRuntimeId, pin.fingerprint, ...(pin.disabled ? ['disabled'] : [])])).sort())
 }
 
 /** Read only. Opening the normal lazy signer could repair or mint the very evidence under review. */

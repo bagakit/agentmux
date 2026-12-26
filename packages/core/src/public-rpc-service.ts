@@ -3621,7 +3621,8 @@ export class AgentMuxRpcService {
       }
       if (method === 'settings.hosts.message-trusted-sources' || method === 'settings.hosts.trust-message-source') {
         const authority = await client.agentMessageAuthority()
-        const result = method === 'settings.hosts.message-trusted-sources' ? { routeHostId: input.hostId, authority, sources: await client.listTrustedMessageSources() }
+        const result = method === 'settings.hosts.message-trusted-sources' ? { routeHostId: input.hostId, authority, sources: await client.listTrustedMessageSources(),
+          knownSources: await client.listTrustedCreationSources().catch(() => undefined) }
           : { routeHostId: input.hostId, authority, source: await client.trustMessageSource((input as import('./public-rpc-host-settings.js').HostSettingsParameterMap['settings.hosts.trust-message-source']).input,
             client.runtimeOwnerIdentity ? undefined : { kind: 'user', id: rpcString(context.principal!.id, 'Transport principal') }) }
         return parseHostSettingsResult(method, result, input) as AgentMuxRpcResult<M>

@@ -31,7 +31,7 @@ export async function readHostMessageTrust(host: HostConfig, ports: Ports): Prom
 }
 
 export async function approveHostMessageTrust(host: HostConfig, expected: HostMessageTrustSnapshot,
-  direction: HostMessageTrustDirection, ports: Ports): Promise<HostMessageTrustSnapshot> {
+  direction: HostMessageTrustDirection, ports: Ports, disabled?: boolean): Promise<HostMessageTrustSnapshot> {
   if (direction !== 'outbound' && direction !== 'inbound') throw new Error('Choose the exact message trust direction.')
   const current = await readHostMessageTrust(host, ports)
   if (!expected || !configValuesEqual(current.local.authority, expected.local?.authority) ||
@@ -42,14 +42,19 @@ export async function approveHostMessageTrust(host: HostConfig, expected: HostMe
   const target = direction === 'outbound' ? current.remote : current.local
   const reviewedTarget = direction === 'outbound' ? expected.remote : expected.local
   const previous = reviewedTarget.sources.find(pin => pin.sourceRuntimeId === source.runtimeId)
+  if (!configValuesEqual(previous ?? null, target.sources.find(pin => pin.sourceRuntimeId === source.runtimeId) ?? null)) {
+    throw new Error('Message access changed. Review the saved direction before updating it.')
+  }
   const result = await ports.call('settings.hosts.trust-message-source', {
     hostId: direction === 'outbound' ? host.id : 'local', input: {
       sourceRuntimeId: source.runtimeId, publicKey: source.publicKey,
       targetRuntimeId: target.authority.runtimeId, targetKeyFingerprint: target.authority.fingerprint,
-      ...(previous && previous.fingerprint !== source.fingerprint ? { expectedSourceKeyFingerprint: previous.fingerprint } : {})
+      ...(disabled === undefined ? {} : { disabled }),
+      ...(previous ? { expectedSourceKeyFingerprint: previous.fingerprint } : {})
     }
   })
   assertSaved(host, ports)
+  if ((result.source.disabled === true) !== (disabled === true)) throw new Error('The receiving Host did not confirm the requested access.')
   const updated = { ...target, authority: result.authority,
     sources: [...target.sources.filter(pin => pin.sourceRuntimeId !== source.runtimeId), result.source] }
   return direction === 'outbound' ? { ...current, remote: updated } : { ...current, local: updated }

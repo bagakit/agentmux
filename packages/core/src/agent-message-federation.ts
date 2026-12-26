@@ -3,12 +3,19 @@ import { agentCreationIntentDigest } from './agent-creation-authority.js'
 import { validateAgentMuxMessageEnvelope, type AgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import { normalizeMessageChannel } from './message-origin.js'
 import type { AgentMessageChannel } from './types.js'
+import { parseAgentMuxCreationTrustInput } from './agent-creation-admission.js'
 import type { AgentMuxCreationAuthorityIdentity, AgentMuxCreationTrust, AgentMuxCreationTrustInput } from './agent-creation-admission.js'
 import { assertDispatchEventKind, type DispatchEventKind } from './agent-handoff.js'
 
 export type AgentMuxMessageAuthorityIdentity = AgentMuxCreationAuthorityIdentity
-export type AgentMuxMessageTrustInput = AgentMuxCreationTrustInput
-export type AgentMuxMessageTrust = AgentMuxCreationTrust & { purpose: 'agent-message' }
+export type AgentMuxMessageTrustInput = AgentMuxCreationTrustInput & { disabled?: boolean }
+export type AgentMuxMessageTrust = AgentMuxCreationTrust & { purpose: 'agent-message'; disabled?: true }
+export function parseMessageTrustInput(value: unknown): AgentMuxMessageTrustInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+  const { disabled, ...fields } = value as Record<string, unknown>
+  if (disabled !== undefined && typeof disabled !== 'boolean') invalid()
+  return { ...parseAgentMuxCreationTrustInput(fields), ...(disabled === undefined ? {} : { disabled }) }
+}
 export type AgentMuxMessageParticipant = { runtimeId: string; agentSessionId: string; runId: string }
 export type AgentMuxMessageProvenance = {
   schema: 'agentmux.agent-message-admission.v1'; purpose: 'agent-message';

@@ -21,7 +21,8 @@ type TrustState = {
   unconfirmedApproval?: { message: string } | undefined
 }
 
-export function HostCreationTrustPanel({ host, committed, active }: {
+export function HostCreationTrustPanel({ host, committed, active, onApproved }: {
+  onApproved?: () => void
   host: SshHostConfig; committed: SshHostConfig | undefined; active: boolean
 }) {
   const [state, setState] = useState<TrustState>({})
@@ -49,6 +50,7 @@ export function HostCreationTrustPanel({ host, committed, active }: {
         : await api.hosts.creationTrust(input)
       if (request !== epoch.current || !same(input, current.current.host) || !same(input, current.current.committed)) return
       setState({ input, snapshot: next })
+      if (approve) onApproved?.()
       setVerified(false)
     } catch (failure) {
       if (request !== epoch.current || !same(input, current.current.host) || !same(input, current.current.committed)) return
@@ -71,7 +73,7 @@ export function HostCreationTrustPanel({ host, committed, active }: {
   }, [active, key, committedKey])
 
   return <section className="host-creation-trust" aria-label="Agent source trust">
-    <header><ThemeStatusAuthorizedIcon size={16} /><div><strong>Agents from this computer</strong><p>Allow authenticated Agents here to start new Agents on {host.label}.</p></div></header>
+    <header><ThemeStatusAuthorizedIcon size={16} /><div><strong>Agents from this computer</strong><p>Let Agents here start Agents on {host.label}. This also verifies this computer for messages unless you turn them off.</p></div></header>
     {!saved ? <p className="field-hint">Save this connection before reviewing source trust.</p> : null}
     {snapshot ? <>
       <div className="host-creation-trust__identities">

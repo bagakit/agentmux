@@ -26,8 +26,8 @@ export function AgentPageAccess({ defaults }: { defaults: HumanContextPageDefaul
     }
   }
   return <section data-settings-field="agent-page" aria-label="Local Agent page access">
-    <h3>Local Agent page access</h3>
-    <p>These defaults apply to all local Agents. Screenshots may include private messages. Each screenshot triggers a notification.</p>
+    <h3>Human Context</h3>
+    <p>Changes apply immediately to local Agents. Screenshots can include private messages. You’ll see a notice for each capture.</p>
     <div className="grant-options">
       {(Object.keys(labels) as AppPageAction[]).map(action => {
         const checked = defaults?.[action] ?? true

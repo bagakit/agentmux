@@ -1,3 +1,4 @@
+import { configValuesEqual } from '../../../../shared/config-edit'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseHostConfigurations } from '@agentmux/host/host-configuration'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -20,8 +21,6 @@ import { ConfirmationDialog } from '../ConfirmationDialog'
 import { SettingsNavigation } from '../SettingsNavigation'
 import type { SettingsNavigationRequest } from '../SettingsNavigation'
 import { HostCorePanel } from './HostCorePanel'
-import { HostCreationTrustPanel } from './HostCreationTrustPanel'
-import { HostMessageTrustPanel } from './HostMessageTrustPanel'
 import { HostTopology } from './HostTopology'
 import { HostPublishedResources } from './HostPublishedResources'
 import { HostRuntimePanel } from './HostRuntimePanel'
@@ -52,10 +51,11 @@ const NO_HOST_CHECKS: Record<string, HostCheckState> = {}
 
 export type HostAddRequest = { readonly intentId: string; readonly transport?: 'ssh' | 'tailcat' }
 
-export function HostSettingsPane({ config, onSave, active, onClose, navigationRequest, preserveInput = false, onRemoteWork, onIncoming, addHostRequest }: {
+export function HostSettingsPane({ config, onSave, active, onClose, navigationRequest, preserveInput = false, onRemoteWork, onIncoming, onPermissions, addHostRequest }: {
   config: AppConfig
   active: boolean
   onClose?: (() => void) | undefined
+  onPermissions?: ((hostId: string) => void) | undefined
   onRemoteWork?: (() => void) | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
   preserveInput?: boolean | undefined
@@ -397,8 +397,9 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
                 {draft.transport === 'tailcat' ? <p className="field-hint">Core upgrades here require an existing Linux x64 headless service over SSH. Install and run AgentMux on the other Mac before connecting.</p> : null}
               </div>
               <div data-host-access={id} hidden={selectedId !== id || panel !== 'agents'} inert={selectedId !== id || panel !== 'agents'}>
-                <HostCreationTrustPanel host={draft} committed={committed?.kind === 'ssh' ? committed : undefined} active={active && view === 'editor' && selectedId === id && panel === 'agents'} />
-                <HostMessageTrustPanel host={draft} committed={committed?.kind === 'ssh' ? committed : undefined} active={active && view === 'editor' && selectedId === id && panel === 'agents'} />
+                {committed?.kind === 'ssh' && configValuesEqual(committed, draft)
+                  ? <Button onClick={() => onPermissions?.(id)}>Manage Agent permissions</Button>
+                  : <p className="field-hint">Save this connection before managing Agent permissions.</p>}
               </div>
             </div> : null
           })}

@@ -139,3 +139,19 @@
 .sharing-tools > details[open] { flex: 1 0 100%; }
 .sharing-tools > details[open] > .context-actions { margin-top: var(--sp-2); }
 .context-settings .sharing-tools > details > summary { font-size: var(--fs-body); font-weight: 500; }
+
+.context-settings .agent-permissions { display: grid; gap: var(--sp-3); min-width: 0; }
+.context-settings .agent-permissions .settings-browser__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3);
+  border-radius: var(--sp-2);
+  background: var(--surface-1);
+}
+.context-settings .agent-permissions label > * { max-width: none; width: auto; }
+.context-settings .agent-permissions .settings-browser__toggle > span { min-width: 0; }
+.context-settings .agent-permissions .host-creation-trust__verify { display: flex; align-items: center; }
+.context-settings .agent-permissions .host-creation-trust__verify input { flex: none; width: var(--sp-6); height: var(--sp-6); }
+.context-settings .agent-permissions .settings-disclosure__body { display: grid; gap: var(--sp-3); }
+.context-settings .agent-permissions .settings-disclosure__body .context-line > span { overflow-wrap: anywhere; }

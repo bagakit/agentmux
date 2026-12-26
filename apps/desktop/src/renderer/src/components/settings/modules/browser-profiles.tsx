@@ -17,6 +17,6 @@ export const browserProfilesSettingsModule = {
   ],
   savedSummary: () => '',
   Pane({ active, onClose, onNavigate }) {
-    return <BrowserProfilesSettingsPane active={active} onClose={onClose} onOpenBrowserUse={() => onNavigate('browser', 'agent-automation')} />
+    return <BrowserProfilesSettingsPane active={active} onClose={onClose} onOpenBrowserUse={() => onNavigate('context-access', 'agent-automation')} />
   }
 } as const satisfies SettingsModule

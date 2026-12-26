@@ -6,7 +6,7 @@ export type AuthorityHistoryEvent = {
   sequence: number
   observedAt: number
   purpose: 'signer' | 'mesh-peer' | 'agent-creation' | 'agent-message'
-  kind: 'approved' | 'updated' | 'observed' | 'missing' | 'changed' | 'reappeared'
+  kind: 'approved' | 'updated' | 'disabled' | 'enabled' | 'observed' | 'missing' | 'changed' | 'reappeared'
   sourceRuntimeId: string | null
   previousFingerprint: string | null
   fingerprint: string | null
@@ -54,10 +54,13 @@ export function parseAuthorityHistoryEvent(value: unknown): AuthorityHistoryEven
   const p = rpcRecord(value, ['sequence', 'observedAt', 'purpose', 'kind', 'sourceRuntimeId', 'previousFingerprint', 'fingerprint', 'registeredAt'])
   const { purpose, kind } = p
   if (purpose !== 'signer' && purpose !== 'mesh-peer' && purpose !== 'agent-creation' && purpose !== 'agent-message') invalid()
-  if (kind !== 'approved' && kind !== 'updated' && kind !== 'observed' && kind !== 'missing' && kind !== 'changed' && kind !== 'reappeared') invalid()
+  const permission = kind === 'disabled' || kind === 'enabled'
+  if (!permission && kind !== 'approved' && kind !== 'updated' && kind !== 'observed' && kind !== 'missing' && kind !== 'changed' && kind !== 'reappeared') invalid()
   const pin = purpose === 'agent-creation' || purpose === 'agent-message'
   const previous = fingerprint(p.previousFingerprint), current = fingerprint(p.fingerprint)
-  if ((kind === 'missing') !== (current === null) || (kind === 'observed' || kind === 'approved') !== (previous === null) ||
+  if ((kind === 'missing') !== (current === null) ||
+      (permission ? purpose !== 'agent-message' || kind === 'enabled' && previous === null
+        : (kind === 'observed' || kind === 'approved') !== (previous === null)) ||
       (kind === 'approved' && !pin) || (kind === 'updated' && (purpose === 'mesh-peer' || previous === current)) ||
       (kind === 'changed' && !pin && previous === current) ||
       pin !== (p.sourceRuntimeId !== null) || (pin && current !== null) !== (p.registeredAt !== null)) invalid()

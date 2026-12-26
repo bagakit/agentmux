@@ -16,6 +16,8 @@ import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, gra
 import { contextRetentionNotice, defaultPolicy, grantDecision, levels } from './grantPolicy'
 import { grantRequest, subscribe, type Grant, type GrantFailure } from './grantRequest'
 import { selectedSubscription, useGrantWrites } from './ContextHome'
+import { BrowserPermissions } from '../BrowserPermissions'
+import { HostPermissions } from '../HostPermissions'
 import { AgentPageAccess } from './AgentPageAccess'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
@@ -452,7 +454,12 @@ export function MoteSourcesPane({ active, config, view, onNavigate, navigationRe
     })
   }, [selection.sources, selection.checked, selection.linked, selection.seen, batches, drafts])
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
-    intro={view === 'access' && <AgentPageAccess defaults={config.humanContext?.agentPage} />}
+    intro={view === 'access' && <>
+      <AgentPageAccess defaults={config.humanContext?.agentPage} />
+      <BrowserPermissions active={active} browser={config.browser} onProfiles={() => onNavigate('browser-profiles')} />
+      <HostPermissions hosts={config.hosts} active={active} request={navigationRequest} onNavigate={onNavigate} />
+      <h3 data-settings-field="mote-access">Mote sharing</h3>
+    </>}
     footer={view === 'access' ? <ReceiptLookup />
       : <section className="context-actions" aria-label="Reading permissions">
         <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>
