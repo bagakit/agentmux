@@ -1,7 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import type { ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
-import { readMessageResource } from '../src/human/message-resource.js'
+import { createFeishuContextChannel } from '../src/human/index.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const event: ContextSignal = { id:'om_1', senderId:'ou_1', at:1, kind:'post', text:'', resources:['img_1','file_1'] }
 
@@ -57,12 +60,51 @@ it('recognizes file names, media posters and binary resource types only for an e
   expect(feishuMessageParts(video)).toContainEqual({kind:'video',name:'movie.mp4',resourceId:'file_1'})
 })
 
-it('stops a chunked binary response over budget and refuses platform error payloads', async () => {
-  const cancel = vi.fn()
-  const stream = new ReadableStream({pull(controller) { controller.enqueue(new Uint8Array(1024*1024)) },cancel})
-  await expect(readMessageResource(new Response(stream))).rejects.toThrow('8 MiB')
-  expect(cancel).toHaveBeenCalledTimes(1)
-  await expect(readMessageResource(Response.json({error:'private'}))).rejects.toThrow('8 MiB')
+it('bounds inline reads but streams large verified message originals without loading the whole movie', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'feishu-movie-'))
+  const source = { adapterId: 'feishu', accountId: 'ou_owner', channelId: 'oc_chat' }
+  const channel = createFeishuContextChannel(dir)
+  const video = { ...event, kind: 'video' as const, text: '{"file_key":"file_1"}' }
+  const fetcher = vi.fn<typeof fetch>()
+  const reply = (response: Response) => fetcher
+    .mockResolvedValueOnce(Response.json({ code: 0, data: { open_id: source.accountId } })).mockResolvedValueOnce(response)
+  const current = async () => {}
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  try {
+    writeFileSync(join(dir, 'feishu-user-token'), 'demo-token', { mode: 0o600 })
+    const cancel = vi.fn()
+    const stream = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1024 * 1024)) }, cancel })
+    reply(new Response(stream))
+    await expect(channel.resource!(source, video, 'file_1', current)).rejects.toThrow(/8 MiB.*Save/)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    reply(Response.json({error:'private'}))
+    await expect(channel.resource!(source, video, 'file_1', current)).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+
+    let pulled = 0
+    reply(new Response(new ReadableStream({
+      pull(c) {
+        if (pulled === 10) c.close()
+        else c.enqueue(new Uint8Array(1024 * 1024).fill(++pulled))
+      }
+    }, { highWaterMark: 0 }), { headers: { 'content-length': String(10 * 1024 * 1024) } }))
+    let length = 0
+    for await (const bytes of channel.streamResource!(source, video, 'file_1', current, new AbortController().signal)) {
+      expect(pulled).toBe(1 + Math.floor(length / 1048576))
+      expect(bytes.length).toBeLessThanOrEqual(256 * 1024)
+      expect(bytes[0]).toBe(pulled)
+      length += bytes.length
+    }
+    expect(length).toBe(10 * 1024 * 1024)
+    expect(fetcher.mock.calls.at(-1)).toEqual([
+      'https://open.feishu.cn/open-apis/im/v1/messages/om_1/resources/file_1?type=file',
+      expect.objectContaining({ redirect: 'error', headers: { authorization: 'Bearer demo-token' } })
+    ])
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 it('renders system templates from local names, preserving unknown fields without executing actions', () => {

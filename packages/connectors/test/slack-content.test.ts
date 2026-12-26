@@ -136,3 +136,119 @@ it('fails closed on redirects, HTML sign-in pages and oversized streams',async (
   }
   expect(fetcher).toHaveBeenCalledTimes(9)
 })
+
+it('cancels the verified private stream while waiting for provider bytes or the next consumer pull', async () => {
+  const channel = createSlackContextChannel(dir)
+  for (const mode of ['waiting', 'paused', 'return']) {
+    const controller = new AbortController()
+    const cancel = vi.fn()
+    const pull = vi.fn((c: ReadableStreamDefaultController<Uint8Array>) => {
+      if (mode !== 'waiting') c.enqueue(new Uint8Array(512000))
+    })
+    ack(auth)
+    ack({ ok: true, file })
+    fetcher.mockResolvedValueOnce(new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 })))
+    const stream = channel.streamResource!(source, saved, 'F04', current, controller.signal)[Symbol.asyncIterator]()
+    const first = stream.next()
+    if (mode === 'waiting') {
+      await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce())
+      controller.abort()
+      await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    } else {
+      expect((await first).value.length).toBeLessThanOrEqual(256 * 1024)
+      if (mode === 'paused') controller.abort()
+      else await stream.return!()
+    }
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
+    expect(pull).toHaveBeenCalledOnce()
+  }
+})
+
+it('never completes partial, truncated, substituted or oversized Slack file responses', async () => {
+  const channel = createSlackContextChannel(dir)
+  const read = async () => {
+    let size = 0
+    for await (const chunk of channel.streamResource!(source, saved, 'F04', current, new AbortController().signal))
+      size += chunk.length
+    return size
+  }
+  for (const response of [
+    new Response('1', { status: 206 }),
+    new Response('1234', { headers: { 'content-length': '6' } }),
+    new Response('12'),
+    new Response('12345'),
+    new Response('1234', { headers: { 'content-type': 'text/html' } })
+  ]) {
+    ack(auth)
+    ack({ ok: true, file: { ...file, size: 4 } })
+    fetcher.mockResolvedValueOnce(response)
+    await expect(read()).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  }
+  ack(auth)
+  ack({ ok: true, file: { ...file, size: 4 } })
+  fetcher.mockResolvedValueOnce(new Response('1234', { headers: { 'content-encoding': 'gzip', 'content-length': '20' } }))
+  await expect(read()).resolves.toEqual(4)
+})
+
+it('allows slow active downloads and a paused writer, then releases the stream on a stalled read', async () => {
+  const channel = createSlackContextChannel(dir)
+  const cancel = vi.fn()
+  let provider!: ReadableStreamDefaultController<Uint8Array>
+  ack(auth)
+  ack({ ok: true, file })
+  fetcher.mockResolvedValueOnce(new Response(new ReadableStream({
+    start(c) { provider = c; c.enqueue(Uint8Array.of(1)) }, cancel
+  })))
+  const reader = channel.streamResource!(source, saved, 'F04', current, new AbortController().signal)[Symbol.asyncIterator]()
+  vi.useFakeTimers()
+  try {
+    expect((await reader.next()).value[0]).toBe(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const marker of [2, 3]) {
+      const pending = reader.next()
+      await vi.advanceTimersByTimeAsync(20_000)
+      provider.enqueue(Uint8Array.of(marker))
+      expect((await pending).value[0]).toBe(marker)
+    }
+    expect(cancel).not.toHaveBeenCalled()
+    const failure = expect(reader.next()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    await vi.advanceTimersByTimeAsync(31_000)
+    await failure
+    expect(cancel).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    await reader.return!()
+  }
+})
+
+it('preserves a provider permission refusal during original download', async () => {
+  const channel = createSlackContextChannel(dir)
+  for (const status of [401, 403]) {
+    ack(auth)
+    ack({ ok: true, file })
+    fetcher.mockResolvedValueOnce(new Response('private', { status }))
+    const reader = channel.streamResource!(source, saved, 'F04', current, new AbortController().signal)[Symbol.asyncIterator]()
+    await expect(reader.next()).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  }
+})
+
+it('requires native image or video evidence only for the media archive, regardless of a saved file extension', async () => {
+  const channel = createSlackContextChannel(dir)
+  const savedPhoto = { ...saved, text: '[F04] image.png' }
+  const read = async (mimetype?: string, manual = false) => {
+    ack(auth)
+    ack({ ok: true, file: { ...file, mimetype } })
+    let size = 0
+    for await (const bytes of channel.streamResource!(source, savedPhoto, 'F04', current, new AbortController().signal,
+      manual ? undefined : { purpose: 'media-archive', maxBytes: 4096 })) size += bytes.length
+    return size
+  }
+  await expect(read('application/pdf')).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await expect(read()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(fetcher).toHaveBeenCalledTimes(4)
+  for (const mime of ['image/png', 'video/quicktime', 'application/pdf']) {
+    const result = read(mime, mime === 'application/pdf')
+    fetcher.mockResolvedValueOnce(new Response('content'))
+    await expect(result).resolves.toBe(7)
+  }
+})

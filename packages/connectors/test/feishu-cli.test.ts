@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, symlinkSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -60,20 +60,30 @@ else if (args[0] === 'whoami') {
     }
     if (args[0] === 'im' && args[1] === '+messages-resources-download') {
       const location = require('node:path').join(original, config.output || 'resource.bin')
+      fs.writeFileSync('output-folder', original)
       const bytes = Buffer.from(config.bytes || '', 'base64')
       if (config.error) {
         console.error(JSON.stringify(config.error))
         process.exit(1)
       }
+      if (config.suspend) setInterval(() => {}, 1000)
       if (config.overflow) {
         const fd = fs.openSync(location, 'w')
-        for (let n = 0; n < 9; n++) fs.writeSync(fd, Buffer.alloc(1024 * 1024))
+        for (let n = 0; n < 9; n++) fs.writeSync(fd, Buffer.alloc(1024 * 1024, n+1))
         fs.closeSync(fd)
+        fs.writeFileSync('finished-large-write', 'yes')
       } else if (config.symlink) {
         fs.writeFileSync('outside', bytes)
         fs.symlinkSync(require('node:path').join(process.cwd(), 'outside'), location)
       } else fs.writeFileSync(location, bytes)
-      print({ok:true, identity:'user', data:{saved_path:location, size_bytes:bytes.length, ...config.receipt}})
+      const report = () => print({ok:true, identity:'user', data:{saved_path:location, size_bytes:fs.statSync(location).size, ...config.receipt}})
+      if (config.awaitFinish) {
+        const timer = setInterval(() => {
+          if (!fs.existsSync('finish')) return
+          clearInterval(timer)
+          report()
+        }, 10)
+      } else report()
     } else print(config.reply)
   }
 }
@@ -524,13 +534,138 @@ it('separates confirmed permission denial from an unconfirmed download without r
   })
   configure({ error: { ok: false, identity: 'user', error: { message: 'private account', type: 'unknown' } } })
   await expect(channel.resource!(source, video, 'img_cover', current)).rejects.toMatchObject({
-    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringMatching(/^Lark CLI .*attachment.*8 MiB/u)
+    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringMatching(/^Lark CLI .*attachment.*8 MiB.*Save/u)
   })
 })
 
 it.skipIf(process.platform === 'win32')('explains the resource limit when an oversized video hits the local write bound', async () => {
   configure({ overflow: true })
   await expect(channel.resource!(source, video, 'file_video', current)).rejects.toMatchObject({
-    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringContaining('8 MiB')
+    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringMatching(/8 MiB.*Save/)
   })
 })
+
+const outputFolder = () => readFileSync(join(dir, 'output-folder'), 'utf8')
+const movie = (controller = new AbortController()) =>
+  channel.streamResource!(source, video, 'file_video', current, controller.signal)[Symbol.asyncIterator]()
+
+it('streams an authenticated 9 MiB movie in bounded pulls and removes its private staging directory', async () => {
+  configure({ overflow: true, output: 'actual.mov' })
+  const stream = channel.streamResource!(source, video, 'file_video', current, new AbortController().signal)
+  expect(calls()).toHaveLength(0)
+  let offset = 0
+  for await (const chunk of stream) {
+    expect(chunk.length).toBeGreaterThan(0)
+    expect(chunk.length).toBeLessThanOrEqual(256 * 1024)
+    expect(Buffer.alloc(chunk.length, 1 + Math.floor(offset / 1048576)).equals(chunk)).toBe(true)
+    offset += chunk.length
+  }
+  expect(offset).toBe(9 * 1024 * 1024)
+  expect(existsSync(outputFolder())).toBe(false)
+  expect(calls().filter(({args}) => args[1] === '+messages-resources-download')).toHaveLength(1)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('releases staged bytes on consumer return, profile change and invalid receipt', async () => {
+  configure({ overflow: true })
+  const first = movie()
+  expect((await first.next()).done).toBe(false)
+  await first.return!()
+  expect(existsSync(outputFolder())).toBe(false)
+  const controller = new AbortController()
+  const paused = movie(controller)
+  expect((await paused.next()).done).toBe(false)
+  controller.abort()
+  await vi.waitFor(() => expect(existsSync(outputFolder())).toBe(false))
+  await expect(paused.next()).rejects.toMatchObject({ name: 'AbortError' })
+  const next = movie()
+  expect((await next.next()).done).toBe(false)
+  writeFileSync(join(dir, 'config.json'), 'changed')
+  await expect(next.next()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(existsSync(outputFolder())).toBe(false)
+  configure({ bytes: clip.toString('base64'), receipt: { size_bytes: 1 } })
+  await expect(movie().next()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(existsSync(outputFolder())).toBe(false)
+})
+
+it('cancels a running native download before a receipt and cleans up after process exit', async () => {
+  configure({ suspend: true, bytes: clip.toString('base64') })
+  const controller = new AbortController()
+  const pending = movie(controller).next()
+  try {
+    await vi.waitFor(() => expect(existsSync(join(dir, 'output-folder'))).toBe(true), { timeout: 10_000 })
+  } finally {
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  }
+  expect(existsSync(outputFolder())).toBe(false)
+}, 15_000)
+
+it.skipIf(process.platform === 'win32')('limits native staging during automatic archiving and accepts an exact final partial block', async () => {
+  const first = (maxBytes: number) => channel.streamResource!(source, video, 'file_video', current,
+    new AbortController().signal, { maxBytes })[Symbol.asyncIterator]()
+  configure({ overflow: true })
+  await expect(first(2 * 1024 * 1024).next()).rejects.toMatchObject({ code: 'CONTEXT_STAGING_QUOTA' })
+  expect(existsSync(join(dir, 'finished-large-write'))).toBe(false)
+  expect(existsSync(outputFolder())).toBe(false)
+  configure({ bytes: clip.toString('base64') })
+  await expect(first(clip.length - 1).next()).rejects.toMatchObject({ code: 'CONTEXT_STAGING_QUOTA' })
+  expect(existsSync(outputFolder())).toBe(false)
+  const exact = first(clip.length)
+  expect((await exact.next()).value).toEqual(clip)
+  expect((await exact.next()).done).toBe(true)
+  expect(existsSync(outputFolder())).toBe(false)
+})
+
+it('distinguishes a single unavailable CLI original from an authorization failure while streaming', async () => {
+  const reply = (type: string) => configure({ error: { ok: false, identity: 'user', error: { type } } })
+  reply('unavailable')
+  await expect(movie().next()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  reply('authorization')
+  await expect(movie().next()).rejects.toMatchObject({ code: 'FEISHU_CLI_ATTACHMENT_DENIED' })
+})
+
+
+it.skipIf(process.platform === 'win32').each(['stalled', 'slow', 'manual'])(
+  'observes only growing private files during automatic staging (%s)', async mode => {
+    configure({ output: 'resolved.mov', bytes: clip.toString('base64'), awaitFinish: true })
+    const controller = new AbortController()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const stream = channel.streamResource!(source, video, 'file_video', current, controller.signal,
+      mode === 'manual' ? undefined : { purpose: 'media-archive', maxBytes: 1024 * 1024 })[Symbol.asyncIterator]()
+    const pending = stream.next().catch(error => ({ error }))
+    try {
+      await vi.waitFor(() => expect(existsSync(join(dir, 'output-folder')) &&
+        existsSync(join(outputFolder(), 'resolved.mov'))).toBe(true), { timeout: 10_000 })
+      const output = join(outputFolder(), 'resolved.mov')
+      const outside = join(dir, 'outside')
+      if (mode === 'stalled') {
+        writeFileSync(outside, 'private')
+        symlinkSync(outside, join(outputFolder(), 'ignored'))
+      }
+      // Virtual time advances only the Host's polling interval. The fixture
+      // remains a real subprocess with a real staged file and final receipt.
+      for (let i = 0; i < 6; i++) {
+        if (mode === 'slow') appendFileSync(output, 'x')
+        if (mode === 'stalled') appendFileSync(outside, 'x')
+        vi.advanceTimersByTime(30_000)
+      }
+      writeFileSync(join(dir, 'finish'), 'ok')
+      if (mode === 'stalled') {
+        await expect(pending).resolves.toMatchObject({
+          error: { code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringMatching(/progress.*Retry/) }
+        })
+        expect(readFileSync(outside, 'utf8')).toBe('privatexxxxxx')
+      } else {
+        await expect(pending).resolves.toMatchObject({ done: false,
+          value: Buffer.concat([clip, Buffer.from(mode === 'slow' ? 'xxxxxx' : '')]) })
+        expect((await stream.next()).done).toBe(true)
+      }
+      expect(existsSync(outputFolder())).toBe(false)
+    } finally {
+      controller.abort()
+      await pending
+      await stream.return!()
+      vi.useRealTimers()
+    }
+  }, 15_000)
