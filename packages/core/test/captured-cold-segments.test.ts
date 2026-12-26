@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
-import { beginCapturedStream, capturedHistorySchema, commitCapturedMutation, readyCapturedStream } from '../src/captured-history.js'
+import { beginCapturedStream, capturedHistorySchema, commitCapturedMutation, readyCapturedStream,
+  readCapturedProcessPage, repairCapturedProcessHeaders, type CapturedProcessVersion } from '../src/captured-history.js'
 import { compressCapturedFrame, decodeCapturedFrame } from '../src/captured-body.js'
 import { coldLocatorDigest, isColdFrame, resolveColdBody } from '../src/captured-cold-file.js'
 import { collectColdSegments, forgetColdSegments, prepareColdSegment, publishColdSegment, registerColdSegment, removeUnusedColdSegments, type ColdSegment,
@@ -22,6 +23,14 @@ const originals = (db: DatabaseSync, sessionId = id) => db.prepare(`SELECT v.*, 
   JOIN captured_tool_frames f USING(session_id,epoch,sequence) WHERE v.session_id=? ORDER BY sequence`).all(sessionId) as
   { item_json: Uint8Array; revision: string; sequence: number; raw_bytes: number }[]
 
+// Low-level commits skip the FileStore's after-commit projections. Prepare
+// the same summaries through the production reader and its repair writer.
+function project(db: DatabaseSync, sessionId: string) {
+  const page = readCapturedProcessPage(db, sessionId, { limit: 200 }, Number.MAX_SAFE_INTEGER)
+  const summaries = page.records.filter((row): row is CapturedProcessVersion => 'processHeader' in row)
+  repairCapturedProcessHeaders(db, sessionId, page.stream.epoch, summaries)
+}
+
 function seed(db: DatabaseSync, sessionId: string, count: number, sample: (n: number) => string = () => output) {
   db.exec('BEGIN')
   beginCapturedStream(db, sessionId, null)
@@ -32,6 +41,7 @@ function seed(db: DatabaseSync, sessionId: string, count: number, sample: (n: nu
       item: { ...item, toolOutput: sample(index), status: 'complete' } })
   }
   db.exec('COMMIT')
+  project(db, sessionId)
 }
 
 function fixture(cleanup: (f: () => void) => void, count = 32, sample?: (n: number) => string) {
@@ -129,7 +139,11 @@ it('rejects changed bytes and identities under the lock and reclaims an interrup
     'UPDATE captured_retirement_cuts SET after_sequence=1',
     'UPDATE captured_record_heads SET latest_sequence=1 WHERE latest_sequence=2',
     "UPDATE captured_record_versions SET item_json=x'0000' WHERE sequence=2",
-    'UPDATE captured_tool_frames SET raw_bytes=100 WHERE sequence=2'
+    'UPDATE captured_tool_frames SET raw_bytes=100 WHERE sequence=2',
+    'DROP TABLE captured_process_headers',
+    'DELETE FROM captured_process_headers WHERE sequence=2',
+    "UPDATE captured_process_headers SET header_json='{}' WHERE sequence=2",
+    "UPDATE captured_process_headers SET revision='wrong' WHERE sequence=2"
   ]) {
     db.exec('BEGIN IMMEDIATE; ' + mutation)
     expect(() => publishColdSegment(db, plan)).toThrowError(/original captured segment/)
@@ -216,6 +230,7 @@ it('skips small, unprofitable and ineligible frames and does not install a direc
       item: { ...sample, status: 'complete', toolOutput: output, id: `variant-${n}-${i}`, ...extra } })
   }
   db.exec('COMMIT')
+  project(db, 'other')
   expect(prepareColdSegment(db, 'other', 39).segment!.sequences).toEqual([37, 38, 39])
   expect(warmColdFrames(db)).toBe(0)
   expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_cold_segments'").get()).toBeUndefined()
@@ -360,4 +375,30 @@ it('preserves the segment when even one version is missing without a pending del
     expect(existsSync(plan.path)).toBe(true)
     db.exec('ROLLBACK')
   }
+})
+
+it('keeps tools inline without their verified same-version summaries and warms old segments without summaries', ({ onTestFinished }) => {
+  const { db, prepare } = fixture(onTestFinished, 16)
+  const rows = db.prepare('SELECT * FROM captured_process_headers ORDER BY sequence').all()
+  expect(rows).toHaveLength(16)
+  db.exec(`DELETE FROM captured_process_headers WHERE sequence=1;
+    UPDATE captured_process_headers SET revision='other' WHERE sequence=2;
+    UPDATE captured_process_headers SET header_json='{}' WHERE sequence=3;
+    UPDATE captured_process_headers SET header_json=x'0011' WHERE sequence=4`)
+  const put = db.prepare('UPDATE captured_process_headers SET header_json=?,header_revision=? WHERE sequence=?')
+  // Valid data and digest, but from another tool.
+  put.run(rows[0]!.header_json!, rows[0]!.header_revision!, 5)
+  const header = String(rows[5]!.header_json), revision = String(rows[5]!.header_revision)
+  put.run(compressCapturedFrame(header, revision), revision, 6)
+  const plan = prepare()
+  expect(plan.sequences).toEqual(Array.from({ length: 11 }, (_, i) => i + 6))
+  register(db, plan)
+  db.exec('BEGIN IMMEDIATE')
+  expect(publishColdSegment(db, plan).frames).toBe(11)
+  db.exec('COMMIT; DROP TABLE captured_process_headers')
+  expect(prepare()).toBeUndefined()
+  db.exec('BEGIN IMMEDIATE')
+  expect(warmColdFrames(db, id)).toBe(11)
+  db.exec('COMMIT')
+  expect(originals(db).every(row => !isColdFrame(row.item_json))).toBe(true)
 })
