@@ -68,6 +68,8 @@ Core 文档保存实体、全部绑定、原 Group／Region 分割树及选择�
 
 Desktop 恢复工作面后，在后台核对已脱离布局的本机原空间投影。只有原 Core 明确确认该 Session 已退役、没有待处理的重新打开请求，且当前原图、展示和私有输入都不再需要这个单一 Agent 视图时，才从客户端快照移除该投影。原 Run 须与创建回执一致，或由 Core 的 `inspectAgentStop` 按同一 Session 和 Run 确认退役，且退役时间与历史记录一致。读取不会发起或继续 Stop。提交前再核对原实例、退役状态、当前空间图和展示。保留原件、历史输入、草稿和队列。外部设备断连、目录缺项或读取失败时保留原视图。详见 [退役投影核对](../../apps/desktop/src/renderer/src/lib/retired-source-projections.ts)。
 
+原空间和成员的观测由工作面持有。[展示状态](../../apps/desktop/src/shared/workbench-binding-status.ts)供通知中心、安装回执与按需核对共用，不写回原会话。原成员释放、关闭提交完成后，工作面只把相关空间交回同一核对流程。收到通知不代表可以删除。核对期间遇到保存、重开、实例更换或工作面退出，旧结果不得覆盖更新的工作面。
+
 ### 如何提交与合并
 
 仅当 Core 文档不存在时，Desktop 才可导入旧 Workbench。文档一旦存在，其 revision 即为权威，旧客户端副本不能覆盖它。Desktop 经受信 preload port 读写同一文档；Core ACK 之后，偏好文件不保存第二份实体或布局快照。UI 偏好与草稿由 Desktop 宿主文件持有，具体链路见下节。

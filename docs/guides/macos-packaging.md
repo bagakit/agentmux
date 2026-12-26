@@ -210,6 +210,18 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 在本机仓库按需运行 [`pnpm package:mac:bindings`](../../apps/desktop/scripts/report-package-bindings.mjs) 复核当前工作面。命令使用现有 `amux` 的 `app inspect`、`space state`、`agent ls` 和 `settings hosts` 只读接口，可向已配置的 Host 发起查询。安装不依赖这一步。需要逐项比对时加 `--details`，原始区域地址可能包含本机路径，不要直接对外分享。外部投影的可选字段 `sourceReceipt` 独立记录本次观察取得的正证据。`position` 只确认原位置，`mountedRun` 还确认同一读取器的挂载 Run 匹配。没有字段时不能推断原对象已下线。
 
+先看 `review`。`affected` 统计连接受阻或确需核实恢复的展示，`pending` 是还在核对的展示，`detached` 是已脱离布局的位置。旧客户端缺少布局时保守纳入展示侧，不能当作已脱离。安装时只看原工作面的即时证据，按需报告还会查询已配置设备及对应目录。原始控制缺口仍参与升级的安全核对，展示状态不会放宽缺失运行的交接检查。
+
+| 明细 `status` | 依据与处理 |
+| --- | --- |
+| `session` | 原读取器已匹配，或同一会话能解释原运行。查看 `runCheck` 和进程状态区分当前运行、续接前的运行与正常退出。 |
+| `history` | 已脱离布局且有退役记录。只有 Desktop 能进一步确认是否可移除本地视图。 |
+| `device` | 原连接超时或来源暂不可读。按设备处理，独立的原会话读取仍可用时优先采用当前回执。 |
+| `recovery` | 已明确授权失败、成员缺失、运行不匹配或保留展示对应的会话已退役。保留原件并核对相应操作。 |
+| `checking` | 暂无充分证据。保留请求并等待原读取、连接恢复或显式刷新，不能据此宣告失败或发起新运行。 |
+
+`review.counts` 按状态覆盖全部位置，原 `counts` 记录底层观测结果。例如已配置的主机连接失败时，独立读取器仍可能确认当前会话。此时明细仍保留连接失败，展示按 `session` 处理。核对界面参见[重启恢复告示](../design/presentation/session-recovery.md#重启恢复告示)。
+
 按 `actions` 看下一步的分布。`--details` 的 `action` 和 `cleanup` 按区域列出。报告只读。`keep` 保留原件，`desktopRecheck` 表示由 Desktop 核对脱离布局的本机私有投影。启动后及原空间刷新时，Desktop 只对原 Runtime、同一实例、确切 Session 和原 Run 复核退役记录。原图、布局、挂载、其他视图、待处理请求、重开、输入与草稿仍有引用时保留。清理只移除已确认脱离的展示副本，不删除会话或历史。证据不足可在原来源恢复后刷新重查。
 
 如果恢复时原空间或成员仍在读取，两个读取器都就绪后只补查受影响的原空间。本机连接恢复时可重新核对未能读取的凭据。并发刷新合并处理，窗口退出后不提交迟到的结果。验收时按原 Tab 和 Region 对照安装前后回执，另核实 Session、Run、草稿与队列。仅有目录退役标记或主机超时不能作为删除依据。
