@@ -39,3 +39,5 @@ export type SpaceSessionsObservation = SpaceSessionsOpening & (
 export const SPACE_SESSION_METHODS = { 'space.sessions.watch': 'long' } as const
 export type SpaceSessionsParams = { 'space.sessions.watch': { reference: SpaceAuthorityRef } }
 export type SpaceSessionsResults = { 'space.sessions.watch': SpaceSessionsOpening }
+
+export { catalogSessionRun, retiredSessionBinding, sameSessionAuthority, sessionRunBinding, type SessionBinding } from './session-binding.js'

@@ -1,3 +1,4 @@
+import { verifySessionImportBindings } from './session-import-bindings.js'
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
 import type { SessionRuntimeAddress } from './runtime-address.js'
@@ -396,7 +397,10 @@ export async function openSessionDatabase(
     db.exec('PRAGMA auto_vacuum = INCREMENTAL; BEGIN IMMEDIATE')
     db.exec(schema)
     db.prepare('INSERT INTO identity VALUES (?, ?)').run(incarnation, hash)
-    if (raw) importOriginal(db, raw)
+    if (raw) {
+      importOriginal(db, raw)
+      verifySessionImportBindings(db, raw)
+    }
     db.exec('COMMIT'); db.close(); db = undefined
     await syncSessionDatabase(candidate)
     if (hash !== null && createHash('sha256').update(await readFile(path)).digest('hex') !== hash) {
