@@ -202,6 +202,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - 热更的 `frontend_update_requested` 只说明已发请求，`frontend_already_active=true` 只说明候选与磁盘上的选择相同。核对本次 `frontend_update_applied` 或原操作状态。
 - 如原工作面含普通 Browser，重启后的核验按 [app.inspect](../design/behavior/public-control.md) 请求新 Main 的冷恢复摘要。与重启前最后保存的原 Browser、工作区、Profile 和完整地址逐项核对。首个地址不符时，即使随后跳回原网址也不能确认；首个地址匹配后的正常导航保留在实时观察中。明确的持有者冲突即使同地址也不能确认恢复。旧接口或无摘要时仍严格核对原地址。私密页面重启后仍须为 `about:blank`。
 - 用 `connectAgentMuxRpc()` 的只读 `app.inspect` 核对实际加载的 UI 身份和完整工作面，成败都释放连接。观察失败保留原状态，不能据此判定 Main、Session 或 Run 失效或停机。
+- [原工作面验收](../design/behavior/session-recovery.md#原工作面验收)时，原组末尾新增的标签可以出现在该组的最近列表中。移除这些新增项后，原顺序、布局、区域和运行绑定仍须一致。查看 `ui.workbenchContinuity.sourceProjections` 单独核对新增来源。若选中了新增标签，`originalPositions: confirmed` 仅确认原位置保留，`selectionChanges` 列出变化的选择字段，界面状态保留 `unknown`。此时核对前后观察，不因这一差异重试安装或切回旧版。回切旧版时仍须核对原选择。
 - 交付说明里的关键用户能力沿用任务验收已有的「设计约束 → 生产实现 → 测试调用者」三段证据。删除了实现文件时，指出替代实现与仍在生产路径上的调用者，或标为待人工复核；单元测试本身不能证明能力没有被并发改动从产品路径上去掉。
 
 ### 分辨绑定未确认和连接异常
