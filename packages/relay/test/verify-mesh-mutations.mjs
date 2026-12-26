@@ -8,6 +8,8 @@ await mkdir(directory,{recursive:true})
 const runDirectory=resolve(directory,randomUUID());await mkdir(runDirectory)
 await writeFile(resolve(directory,'receipt.json'),JSON.stringify({passed:false,status:'running',runDirectory})+'\n')
 const cases=[
+  ['premature-heartbeat-close','checks a queued Mesh pong'],
+  ['ignore-missing-pong','checks a missing Mesh pong'],
   ['no-device-access-forward','forwards signed device access'],
   ['eager-device-access-inspect','forwards signed device access'],
   ['origin-signature','rejects a forged origin'],['reciprocal-edge','rejects a forged origin'],['stale-revision','rejects a forged origin'],

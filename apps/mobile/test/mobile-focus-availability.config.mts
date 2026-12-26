@@ -6,6 +6,8 @@ import base from './mobile-mote-default-entry.config.mts'
 
 const name = process.env.MOBILE_FOCUS_MUTATION, trace = process.env.MOBILE_FOCUS_TRACE
 const mutations: Record<string, { before: string; after: string; target: string }> = {
+  'offline-member-alias': { before: 'row => !mobileMemberSelection(client, catalog, row.agentSessionId, undefined,', after: 'row => true || !mobileMemberSelection(client, catalog, row.agentSessionId, undefined,', target: 'reopens only original local Focus titles' },
+  'offline-keep-empty': { before: 'if (!readingScope || !focusConfirmed || !focusRows || !catalog) return', after: 'if (!readingScope || !focusConfirmed || !focusRows?.length || !catalog) return', target: 'clears the projection on confirmed empty Focus' },
   'cancel-early-preview': { before: 'finally { inFlight = false;', after: 'finally { clearTimeout(previewTimer); inFlight = false;', target: 'keeps the first title usable' },
   'miss-late-admission': { before: 'if (awaitingAdmission && sameConnection?.()) startPreview()', after: '', target: 'resumes a due preview' },
   'retarget-preview': { before: 'void readPreview(sameConnection)', after: 'void readPreview(client.captureControlConnection?.())', target: 'does not continue a title preview' },

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
 import { fixture, history as originalHistory, deferred } from './conversation-fixture'
+import { readingPages } from './device-locks'
 import { DEVICE_WORKFACE_KEY } from '../src/recovery/device-storage-lock'
 
 const ports = vi.hoisted(() => ({ connect: vi.fn(), pair: { publicKey: new Uint8Array(32).fill(7), secretKey: new Uint8Array(32).fill(9) }, roots: [] as Root[], beforeRender: null as null | (() => void) }))
@@ -32,8 +33,6 @@ beforeEach(async () => {
   ports.beforeRender = null
   vi.doUnmock('../src/recovery/device-storage-lock')
   vi.doMock('../src/MobileApp', async original => { moduleStarted(); await moduleGate.promise; if (moduleFailure) throw moduleFailure; return original() })
-  const { getDeviceWorkface, emptyDeviceWorkface } = await import('../src/recovery/device-workface')
-  await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
 })
 afterEach(async () => {
   await act(async () => { controls.resolve(); clientGate.resolve(); moduleGate.resolve(); editorGate.resolve(); await vi.dynamicImportSettled(); for (const root of ports.roots.splice(0)) root.unmount() })
@@ -196,6 +195,131 @@ it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets 
   expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['client', '工作面暂未加载', 'online'],
+  ['shell', '工作面暂时无法打开', 'online'],
+  ['conversation', '对话暂时无法打开', 'online'],
+  ['workspace', '对话控件未加载', 'visibilitychange'],
+  ['editor', '输入框未加载', 'online']
+] as const)('recovers the interrupted %s import in place without replacing the connection or replaying input', async (part, message, event) => {
+  const owner = (await import('../src/recovery/device-workface')).getDeviceWorkface()
+  const draft = JSON.stringify(['draft', 'session-original'])
+  await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
+  await owner.updateConversation({ version: 1, drafts: [[draft, 'Saved before interruption']], attempts: [], responses: [] })
+  const record = owner.recordIdentity()
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  const f = connected(), read = vi.spyOn(f.client, 'readAgentConversation')
+  f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
+  const interrupted = new Error('Module unavailable while offline')
+  // Reject the actual import, below the shared promises and any preloading.
+  if (part === 'client') vi.doMock('../src/mobile-client', () => { throw interrupted })
+  if (part === 'shell') moduleFailure = interrupted
+  if (part === 'conversation') vi.doMock('../src/conversation/conversation-content', () => { throw interrupted })
+  if (part === 'workspace') vi.doMock('../src/conversation/conversation-workspace', () => { throw interrupted })
+  if (part === 'editor') vi.doMock('../src/conversation/mobile-composer-editor', () => { throw interrupted })
+  await entry(location.origin + '/', part === 'client' ? 'standalone' : 'main')
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.body.textContent).toContain(message))
+  if (part === 'client') expect(ports.connect).not.toHaveBeenCalled()
+  else await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  const app = document.querySelector('.mobile-app'), reader = document.querySelector('.mobile-conversation')
+  if (part !== 'shell' && part !== 'client') expect(app).not.toBeNull()
+  if (part === 'workspace' || part === 'editor') expect(reader).not.toBeNull()
+  if (part === 'client') vi.doUnmock('../src/mobile-client')
+  if (part === 'shell') vi.doUnmock('../src/MobileApp')
+  if (part === 'conversation') vi.doUnmock('../src/conversation/conversation-content')
+  if (part === 'workspace') vi.doUnmock('../src/conversation/conversation-workspace')
+  if (part === 'editor') vi.doUnmock('../src/conversation/mobile-composer-editor')
+  const target = event === 'online' ? window : document
+  await act(async () => { target.dispatchEvent(new Event(event)); target.dispatchEvent(new Event(event)); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.querySelector('[contenteditable=true]')?.textContent).toBe('Saved before interruption'))
+  if (app) expect(document.querySelector('.mobile-app')).toBe(app)
+  if (reader) expect(document.querySelector('.mobile-conversation')).toBe(reader)
+  expect(document.body.textContent).not.toContain(message)
+  expect(owner.recordIdentity()).toBe(record)
+  expect(read).toHaveBeenCalledOnce()
+  expect(ports.connect).toHaveBeenCalledOnce()
+  expect(f.client.dispose).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('opens the original conversation offline, isolates other workfaces and replaces the excerpt without submitting the draft', async () => {
+  const owner = (await import('../src/recovery/device-workface')).getDeviceWorkface()
+  const draft = '请接着核对下一项'
+  const navigate = (selectedSessionId: string) => owner.updateNavigation({ selectedSessionId, panel: 'conversation', hostUrl: '' })
+  await navigate('session-original')
+  await owner.updateConversation({ version: 1, drafts: [[JSON.stringify(['draft', 'session-original']), draft]], attempts: [], responses: [] })
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  const f = connected()
+  f.setPage({ ...originalHistory(), changesCursor: 'accepted', items: [
+    { id: 'question', kind: 'user-message', contentParts: [{ kind: 'text', text: 'private answer' }],
+      questionAnswers: [{ questionId: 'opaque', answer: 'private answer' }] },
+    { id: 'diagnostic', kind: 'assistant-message', questionDiagnostic: { code: 'invalid', message: 'unsupported' },
+      contentParts: [{ kind: 'text', text: 'private payload' }] },
+    { id: 'answer', kind: 'assistant-message', contentParts: [
+      { kind: 'text', text: '原生回答private envelope', readingRange: { start: 0, end: 4 } },
+      { kind: 'text', text: 'private reasoning', contentEligibility: 'private' }
+    ] }
+  ] })
+  moduleGate.resolve()
+  await entry(location.origin + '/')
+  await wait(() => expect(JSON.stringify(readingPages.get('conversation'))).toContain('原生回答'))
+  expect(JSON.stringify(readingPages.get('conversation'))).not.toContain(draft)
+  expect(JSON.stringify(readingPages.get('conversation'))).not.toContain('private')
+  const original = owner.recordIdentity()
+  expect(original).toBeNull()
+  async function reopen() {
+    await act(async () => { for (const root of ports.roots.splice(0)) root.unmount() })
+    const { createRoot } = await import('react-dom/client')
+    const { mobileClient } = await import('../src/mobile-client')
+    await act(async () => createRoot(document.getElementById('root')!).render(mobileClient()))
+    await wait(() => expect(document.querySelector('.mobile-conversation__reading')).not.toBeNull())
+  }
+  const { offlineReadingScope } = await import('../src/recovery/offline-reading')
+  const scope = offlineReadingScope(original, owner.snapshotIdentity().host)
+  expect(scope).not.toBeNull()
+  readingPages.set('focus', { address: JSON.stringify([scope, 'directory']), value: [['session-original', '核对上线清单']] })
+  const offline = deferred<typeof f.client>()
+  ports.connect.mockReturnValue(offline.promise)
+  await navigate('other')
+  await reopen()
+  expect(document.body.textContent).not.toContain('原生回答')
+  await navigate('session-original')
+  await reopen()
+  await wait(() => expect(document.querySelector('.mobile-local-reading')?.textContent).toContain('原生回答'))
+  expect(document.querySelector('.mobile-session-title')?.textContent).toBe('核对上线清单')
+  expect(document.querySelector<HTMLButtonElement>('.composer-send')?.disabled).toBe(true)
+  expect(document.querySelector('.mobile-local-reading button')).toBeNull()
+  expect(document.querySelector('.mobile-local-reading')?.textContent).not.toContain('private')
+  expect(document.querySelector('[contenteditable=true]')?.textContent).toBe(draft)
+  const updated = connected()
+  updated.setPage({ ...originalHistory(), changesCursor: 'after-recovery' })
+  await act(async () => offline.resolve(updated.client))
+  await wait(() => {
+    expect(document.querySelector('.mobile-local-reading')).toBeNull()
+    expect(document.querySelector('.mobile-conversation')?.textContent).toContain('原生回答')
+  })
+  expect(owner.recordIdentity()).toBe(original)
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(updated.submit).not.toHaveBeenCalled()
+
+  const refused = deferred<typeof f.client>()
+  ports.connect.mockClear().mockReturnValue(refused.promise)
+  await reopen()
+  await wait(() => expect(document.querySelector('.mobile-local-reading')?.textContent).toContain('原生回答'))
+  await act(async () => refused.reject(Object.assign(new Error('device access refused'), { code: 'CONTROL_PERMISSION_DENIED' })))
+  await wait(() => expect(document.querySelector('.mobile-local-reading')).toBeNull())
+  await act(async () => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')) })
+  expect(ports.connect).toHaveBeenCalledOnce()
+  expect(owner.recordIdentity()).toBe(original)
+  expect(document.querySelector('[contenteditable=true]')?.textContent).toBe(draft)
+  await owner.replaceBackup(owner.snapshot().record)
+  expect(owner.recordIdentity()).not.toBe(original)
+  ports.connect.mockReturnValue(new Promise(() => {}))
+  await reopen()
+  expect(document.body.textContent).not.toContain('原生回答')
+})
+
 it('keeps the accepted answer through a failed controls download and retries without another read', async () => {
   const owner = (await import('../src/recovery/device-workface')).getDeviceWorkface()
   await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
@@ -260,6 +384,10 @@ it('standalone never trusts the opening selection when storage changes during do
 })
 
 it.each(['empty', 'damaged'] as const)('standalone skips speculative content on an %s device and retains the saved record', async kind => {
+  // An empty saved workface still loads the client. A fresh install instead
+  // stops at the lightweight pairing page and never requests this import.
+  const { getDeviceWorkface, emptyDeviceWorkface } = await import('../src/recovery/device-workface')
+  await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
   if (kind === 'damaged') localStorage.setItem(DEVICE_WORKFACE_KEY, 'unreadable')
   const saved = localStorage.getItem(DEVICE_WORKFACE_KEY)
   const { client, content } = holdStandaloneClient()
@@ -272,7 +400,7 @@ it.each(['empty', 'damaged'] as const)('standalone skips speculative content on 
   expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(saved)
 })
 
-it.each(['main', 'standalone'] as const)('actual %s waits for the real product module before its first App read inside the original update transaction', async mode => {
+it.each(['main', 'standalone', 'recovered editor'] as const)('actual %s waits for the real product module before its first App read inside the original update transaction', async mode => {
   const { getDeviceWorkface, emptyDeviceWorkface } = await import('../src/recovery/device-workface')
   const { prepareReloadIdentity, reloadOfferIdentity } = await import('../src/connection/reload-identity')
   const owner = getDeviceWorkface(), original = offer(), draftKey = JSON.stringify(['draft', 'session-original'])
@@ -293,9 +421,12 @@ it.each(['main', 'standalone'] as const)('actual %s waits for the real product m
   vi.spyOn(owner, 'snapshotNavigation').mockImplementation(() => { firstReads.push(active); return originalRead() })
   ports.connect.mockReturnValue(new Promise(() => {}))
   const editor = holdEditor()
+  const failedEditor = mode === 'recovered editor'
+    ? vi.spyOn(await import('../src/connection/load-mobile-editor'), 'loadMobileEditor').mockRejectedValue(new Error('Editor transfer interrupted'))
+    : undefined
   const held = mode === 'standalone' ? holdStandaloneClient() : null
   const head = localStorage.getItem(DEVICE_WORKFACE_KEY)!, parse = vi.spyOn(JSON, 'parse')
-  await entry(location.origin + '/#amux-update', mode)
+  await entry(location.origin + '/#amux-update', mode === 'standalone' ? 'standalone' : 'main')
   if (held) {
     await wait(() => { expect(held.client).toHaveBeenCalledOnce(); expect(moduleStarted).toHaveBeenCalledOnce() })
     expect(parse.mock.calls.filter(([raw]) => raw === head), 'do not decode the device before an update handoff').toHaveLength(0)
@@ -306,6 +437,13 @@ it.each(['main', 'standalone'] as const)('actual %s waits for the real product m
   await wait(() => expect(moduleStarted).toHaveBeenCalledOnce())
   expect(firstReads).toEqual([]); expect(document.querySelector('.mobile-app')).toBeNull(); expect(ports.connect).not.toHaveBeenCalled()
   await act(async () => moduleGate.resolve())
+  if (failedEditor) {
+    await wait(() => expect(document.body.textContent).toContain('工作面暂时无法打开'))
+    expect(firstReads).toEqual([])
+    expect(ports.connect).not.toHaveBeenCalled()
+    failedEditor.mockRestore()
+    await action('重试加载')
+  }
   await wait(() => expect(editor).toHaveBeenCalledOnce())
   expect(firstReads).toEqual([])
   await act(async () => { editorGate.resolve(); await vi.dynamicImportSettled() })

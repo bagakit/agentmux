@@ -66,6 +66,8 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
     const release = JSON.parse(await readFile(join(dist, 'mobile-release.json'), 'utf8'))
     const files = new Map<string, { raw: Buffer; br?: Buffer; gzip?: Buffer }>()
     let preferBrotli = false
+    // Measure uncached downloads independently of the offline installation below.
+    let allowWorker = false, styleRequests = 0
     for (const { path } of release.files) {
       const source = join(dist, path)
       const raw = await readFile(source)
@@ -78,7 +80,16 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
     const types: Record<string,string> = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
     const site = https(tls, (req, res) => {
       if (req.url === '/favicon.ico') { res.writeHead(204).end(); return }
-      const path = req.url === '/' ? '/index.html' : req.url!
+      const path = new URL(req.url!, 'https://localhost').pathname.replace(/^\/$/u, '/index.html')
+      if (path === '/mobile-release.json') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }).end(JSON.stringify(release))
+        return
+      }
+      if (allowWorker && /^\/assets\/agentmux-offline-[\w-]+\.js$/u.test(path)) res.setHeader('service-worker-allowed', '/')
+      if (allowWorker && req.headers['sec-fetch-dest'] === 'style' && /^\/assets\/MobileApp-[\w-]+\.css$/u.test(path) && ++styleRequests === 1) {
+        res.writeHead(503, { 'Cache-Control': 'no-store' }).end()
+        return
+      }
       const file = files.get(path)
       if (!file) { res.writeHead(404).end(); return }
       const br = preferBrotli && req.headers['accept-encoding']?.includes('br') && file.br
@@ -189,12 +200,13 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await editor.fill('回到原来的草稿')
       // A prepared page may exist before the write transaction commits. Only
       // close the browser once the published draft slot references this text.
-      await page.waitForFunction(() => {
+      const waitForDraft = () => page.waitForFunction(() => {
         const key = 'agentmux-mobile-workface-v1'
         const head = JSON.parse(localStorage.getItem(key) ?? 'null')
         return head?.changes?.some(([bucket, , id]: string[]) => bucket === 'drafts' && id &&
           localStorage.getItem(key + '/' + id) === JSON.stringify('回到原来的草稿'))
       })
+      await waitForDraft()
       await shot('conversation')
       await page.context().close()
       page = await launch()
@@ -343,6 +355,22 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await page.setViewportSize({ width: 390, height: 844 })
       await draft.blur()
       await shot('ready')
+      await waitForDraft()
+      allowWorker = true
+      await page.reload()
+      await page.getByRole('button', { name: '重试加载', exact: true }).first().tap()
+      await page.locator('.mobile-app[data-connection=connected]').waitFor()
+      expect(styleRequests).toBe(2)
+      expect(await page.evaluate(() => Array.from(document.styleSheets).some(sheet =>
+        sheet.href?.includes('/MobileApp-') && sheet.cssRules.length > 0))).toBe(true)
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+      expect(await page.evaluate(() => new URL(navigator.serviceWorker.controller!.scriptURL).searchParams.get('build'))).toBe(release.buildId)
+      await page.context().setOffline(true)
+      await page.reload()
+      expect(await page.locator('[contenteditable=true]:visible').first().innerText()).toContain('回到原来的草稿')
+      await page.context().setOffline(false)
+      await page.locator('.mobile-app[data-connection=connected]').waitFor()
+      await page.locator('.mobile-conversation').getByText('已核对原会话的消息。').first().waitFor()
       expect(errors).toEqual([])
       expect(f.authority.devices()).toHaveLength(1)
       expect(f.requests.filter(row => row.frame.method === 'device.hello')).toHaveLength(1)

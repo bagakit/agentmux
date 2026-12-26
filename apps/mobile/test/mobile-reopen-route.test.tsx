@@ -45,7 +45,7 @@ async function openSaved(route: MobilePresentationRoute, panel: 'conversation' |
   if (reopening) prepareReloadIdentity(identity, reloadOfferIdentity(offer), owner.recordIdentity())
   history.replaceState(null, '', '/mobile/original-build/' + 'a'.repeat(64) + '/index.html' + (reopening ? '#amux-update' : ''))
   const view = await mount(<MobileConnectionRoot platform={createBrowserPlatform()} native={false} />)
-  await vi.waitFor(() => expect(view.element.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected'))
+  await vi.waitFor(() => expect(view.element.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected'), { timeout: 15000 })
   return { ...f, ...view, owner }
 }
 

@@ -4,11 +4,20 @@ import { beforeEach } from 'vitest'
 
 let tail = Promise.resolve()
 let head: string | undefined
-beforeEach(() => { head = undefined })
+export const readingPages = new Map<string, unknown>()
+beforeEach(() => { head = undefined; readingPages.clear() })
 Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
-  open() {
+  open(database: string) {
     const opening: any = {}
     opening.result = { createObjectStore() {}, close() {}, transaction() {
+      if (database === 'agentmux-mobile-reading') return { objectStore: () => ({
+        put(value: unknown, slot: string) { readingPages.set(slot, structuredClone(value)) },
+        get(slot: string) {
+          const read: any = { result: structuredClone(readingPages.get(slot)) }
+          queueMicrotask(() => read.onsuccess?.())
+          return read
+        }
+      }) }
       const transaction: any = {}
       let aborted = false, prepared: string | undefined
       transaction.abort = () => { aborted = true }

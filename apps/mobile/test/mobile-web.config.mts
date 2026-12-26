@@ -53,6 +53,7 @@ export default defineConfig({ root: resolve(root, 'apps/mobile'), cacheDir: reso
     return code === original ? undefined : { code, map: null }
   } }],
   test: { include: ['test/mobile-web.test.tsx', 'test/mobile-web-update.test.tsx', 'test/mobile-web-standalone.test.tsx',
+    'test/mobile-reopen-route.test.tsx', 'test/mobile-reconnect-panel.test.tsx',
     'test/mobile-web-share.test.tsx', 'test/snapshot-editor.test.tsx'], env: { MOBILE_TEST_BUILD_ID: 'reviewed-page-build' },
     setupFiles: [resolve(root, 'apps/mobile/test/device-locks.ts'), resolve(root, 'apps/mobile/test/mobile-build-identity-setup.ts')],
     environment: 'happy-dom', passWithNoTests: false, maxWorkers: 1, fileParallelism: false, restoreMocks: true, testTimeout: 15000 }

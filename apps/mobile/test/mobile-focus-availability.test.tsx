@@ -8,6 +8,8 @@ import { MobileSpatialNavigation } from '../src/navigation/MobileSpatialNavigati
 import { createBrowserPlatform } from '../src/platform/browser'
 import { saveMobileHome } from '../src/navigation/home-preference'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { OfflineReadingScope } from '../src/recovery/offline-reading'
+import { readingPages } from './device-locks'
 import { button, click, fixture, mount, mounted, session } from './conversation-fixture'
 import { openPrimary } from './mobile-root-navigation'
 
@@ -255,6 +257,95 @@ it('keeps conversation availability unknown when neither SDK nor Focus has confi
 
 const activeTitle = (name = '核对上线清单'): Row => ({ ...row(name), hostId: 'local',
   group: 'working', state: 'working', stateMark: 'working', stateLabel: '正在执行' })
+
+it('reopens only original local Focus titles after a cold offline mount, without restoring controls or activity', async () => {
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+  const f = source(), owner = getDeviceWorkface()
+  const rows: Row[] = [
+    { ...activeTitle('外部同 SID'), hostId: 'remote' },
+    { ...activeTitle(), recap: { text: '仅实时显示的摘要', source: 'native-hook' } },
+    { ...activeTitle('第二个会话'), agentSessionId: 'other' },
+    { ...activeTitle('关联成员'), agentSessionId: 'member' },
+    { ...activeTitle('不可见\n下一行'), agentSessionId: 'lines' },
+    { ...activeTitle('长'.repeat(257)), agentSessionId: 'long' }
+  ]
+  const directory = catalog(rows)
+  directory.regions.push({ kind: 'agent', agentSessionId: 'member', tabId: 'tab', regionId: 'region', runId: null,
+    execution: { hostId: 'local', cwd: '', runtimeId: 'member-runtime' }, association: { operationId: 'original-association' } })
+  f.setRead(() => ({ catalog: directory }))
+  const view = await mount(<OfflineReadingScope.Provider value="original">
+    <MobileSpatialNavigation home="focus" client={f.client} connected openSession={vi.fn()} />
+  </OfflineReadingScope.Provider>)
+  await settled(() => expect(readingPages.get('focus')).toMatchObject({ value: [['peer', '核对上线清单'], ['other', '第二个会话']] }))
+  await view.render(null)
+  f.rpc.mockClear()
+  await owner.updatePresentation({ selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' },
+    { primary: 'focus', showSession: false, showGoalWork: false, identity: null, profile: null })
+  const app = (scope: string) => <OfflineReadingScope.Provider value={scope}>
+    <MobileApp client={null} connection={{ state: 'disconnected', paired: true, message: '原连接断开' }} platform={createBrowserPlatform()} />
+  </OfflineReadingScope.Provider>
+  await view.render(app('replacement'))
+  await settled(() => expect(focus(view.element).textContent).toContain('连接暂不可用'))
+  expect(opens(view.element)).toHaveLength(0)
+  await view.render(app('original'))
+  await settled(() => expect(opens(view.element).map(node => node.textContent)).toEqual(['核对上线清单', '第二个会话']))
+  const panel = focus(view.element)
+  expect(panel.closest('[hidden]')).toBeNull()
+  expect(panel.textContent).toContain('上次读取的会话')
+  expect(panel.querySelector('.mobile-row-status, .mobile-agent-row__more, .mobile-needs-you, .mobile-session-recap')).toBeNull()
+  const search = panel.querySelector<HTMLInputElement>('[aria-label="查找"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '第二个')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(opens(view.element)).toHaveLength(1)
+  await click(opens(view.element)[0]!)
+  await settled(() => expect(owner.snapshot().record.selectedSessionId).toBe('other'))
+  expect(view.element.querySelector('.mobile-session-title')?.textContent).toBe('第二个会话')
+  expect(owner.snapshot().record.presentation?.identity).toBeNull()
+  await view.render(<></>)
+  await view.render(app('original'))
+  await settled(() => expect(view.element.querySelector('.mobile-session-title')?.textContent).toBe('第二个会话'))
+  expect(f.rpc).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
+})
+
+it('keeps cold titles through an omitted read, yields to live previews and clears the projection on confirmed empty Focus', async () => {
+  const f = slowFocus()
+  const saved = { address: JSON.stringify(['original', 'directory']), value: [['peer', '上次的标题']] }
+  readingPages.set('focus', saved)
+  const render = () => <OfflineReadingScope.Provider value="original">{f.render('focus')}</OfflineReadingScope.Provider>
+  const view = await mount(render())
+  await settled(() => expect(opens(view.element)[0]?.textContent).toBe('上次的标题'))
+  expect(f.publish).not.toHaveBeenCalled()
+  await act(async () => f.full())
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  expect(opens(view.element)[0]?.textContent).toBe('上次的标题')
+  await act(async () => f.light([activeTitle('正在核对的新名称')]))
+  await settled(() => expect(opens(view.element)[0]?.textContent).toContain('正在核对的新名称'))
+  expect(readingPages.get('focus')).toEqual(saved)
+  await click(button(focus(view.element), '重新读取 Focus'))
+  await act(async () => f.full([]))
+  await settled(() => expect(focus(view.element).textContent).toContain('暂无会话'))
+  expect(opens(view.element)).toHaveLength(0)
+  expect(readingPages.get('focus')).toEqual({ ...saved, value: [] })
+})
+
+it('ignores malformed or ambiguous offline targets without turning them into an empty directory', async () => {
+  const view = await mount(null), open = vi.fn()
+  for (const value of [null, [['peer', '原名称', 'remote']], [['peer', '原名称'], ['peer', '不同名称']], [['peer', 3]],
+    [['', '非法目标']], Array.from({ length: 41 }, (_, index) => ['peer-' + index, '名称'])]) {
+    readingPages.set('focus', { address: JSON.stringify(['original', 'directory']), value })
+    await view.render(<OfflineReadingScope.Provider value="original">
+      <MobileSpatialNavigation home="focus" client={null} connected={false} openSession={open} />
+    </OfflineReadingScope.Provider>)
+    expect(opens(view.element)).toHaveLength(0)
+    expect(focus(view.element).textContent).not.toContain('暂无会话')
+    await view.render(null)
+  }
+  expect(open).not.toHaveBeenCalled()
+})
 
 function slowFocus() {
   const f = source(), publish = vi.fn(), preview = vi.fn(), open = vi.fn()

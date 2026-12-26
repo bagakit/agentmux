@@ -384,7 +384,7 @@ it.each([1, 32])('the paired mobile healthy check stays on one original reader w
       window.dispatchEvent(new Event('online'))
       document.dispatchEvent(new Event('visibilitychange'))
     })
-    await expect(Promise.all(recheck.mock.results.map(({ value }) => value))).resolves.toEqual(['retained', 'retained'])
+    await expect(Promise.all(recheck.mock.results.map(({ value }) => value))).resolves.toEqual(['retained'])
     expect(f.requests.slice(before).filter(request => request.connection === original.connection).map(request => request.frame.method))
       .toEqual(['runtime.owner.identity'])
     expect(f.requests.slice(before).some(request => request.frame.method === 'runtime.bootstrap' || request.frame.method === 'runtime.events')).toBe(false)
@@ -402,11 +402,18 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
     await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
     const client = ports.clients[0]!, recheck = vi.spyOn(client, 'recheckRelayReader')
     const original = f.requests.find(request => request.frame.method === 'runtime.events')!.connection
-    let late: (() => Promise<void>) | undefined, dropping = true
+    let late: (() => Promise<void>) | undefined, dropping = true, refusedOtherOwner = false
     f.reply(async (frame, connection, send) => {
+      const request = f.requests.find(request => request.connection === connection && request.frame.id === frame.id)
       if (dropping && connection === original) {
-        if (!late && f.requests.some(request => request.connection === connection && request.frame.id === frame.id &&
-          request.frame.method === 'runtime.owner.identity')) late = async () => { await send(frame) }
+        if (!late && request?.frame.method === 'runtime.owner.identity') late = async () => { await send(frame) }
+        return
+      }
+      if (dropping && request?.frame.method === 'runtime.bootstrap') {
+        // The address responds, but a different owner instance cannot replace this reader.
+        const result = frame.result as { owner: { ownerInstanceId: string } }
+        refusedOtherOwner = true
+        await send({ ...frame, result: { ...result, owner: { ...result.owner, ownerInstanceId: 'other-owner' } } })
         return
       }
       await send(frame)
@@ -416,6 +423,7 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
     await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('unconfirmed'))
     const firstStandby = attempts.filter(address => address === alternate.endpoint).length
     expect(firstStandby).toBeGreaterThan(0)
+    expect(refusedOtherOwner).toBe(true)
     dropping = false
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     await expect(recheck.mock.results[1]!.value).resolves.toBe('retained')
@@ -429,6 +437,47 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
     expect(new Set(proofs.map(request => request.frame.id)).size).toBe(3)
     expect(client.sessionObservation().state).toBe('ready')
     expect(ports.clients).toEqual([client])
+  } finally { await unmount() }
+})
+
+it('the paired mobile retries a half-open reader on its original address after all standbys fail without another foreground event', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const { attempts } = relayRoutes(offer.relay, new Set([alternate.endpoint]))
+  const unmount = await mountConnection({ ...offer, alternateRelays: [alternate] })
+  const indicator = () => document.querySelector('.mobile-app')?.getAttribute('data-connection')
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const client = ports.clients[0]!, workface = getDeviceWorkface().recordIdentity()
+    const readers = () => f.requests.filter(request => request.frame.method === 'runtime.events')
+    const original = readers()[0]!
+    const checks = () => f.requests.filter(request => request.frame.method === 'runtime.bootstrap')
+    const before = checks().length
+    let unavailable = true
+    f.reply(async (frame, connection, send) => {
+      // The event socket stays open but silent, even when new reads can reach the Host again.
+      if (connection === original.connection || unavailable && checks().some(request =>
+        request.connection === connection && request.frame.id === frame.id)) return
+      await send(frame)
+    })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await wait(() => expect(indicator()).toBe('unconfirmed'))
+    expect(attempts).toContain(alternate.endpoint)
+    expect(checks().slice(before)).toHaveLength(1)
+    expect(readers()).toHaveLength(1)
+    unavailable = false
+    await wait(() => expect(indicator()).toBe('connected'))
+    const resumed = readers().at(-1)!
+    expect(resumed.connection).not.toBe(original.connection)
+    expect(resumed.frame.params?.consumerId).toBe(original.frame.params?.consumerId)
+    expect(resumed.frame.params?.fence).toEqual(original.frame.params?.fence)
+    expect(checks().slice(before).map(request => request.frame.params?.agentSessionIds)).toEqual([[], []])
+    expect(client.sessionObservation().state).toBe('ready')
+    expect(ports.clients).toEqual([client])
+    expect(getDeviceWorkface().recordIdentity()).toBe(workface)
+    expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
+    expect(f.rawInput).not.toHaveBeenCalled()
   } finally { await unmount() }
 })
 
@@ -712,7 +761,7 @@ it('the original Focus and Composer distinguish a pending directory from a confi
     expect(client.sessionObservationScope()).toBeNull(); expect(client.agentSessions()).toEqual([])
     expect(element.querySelector('.mobile-focus-facet')?.textContent).not.toContain('正在读取已有会话')
     omitPresentation = false
-    const refresh = element.querySelector<HTMLButtonElement>('button[aria-label="刷新空间目录"]')!
+    const refresh = element.querySelector<HTMLButtonElement>('.mobile-focus-facet button[aria-label="重新读取 Focus"]')!
     await act(async () => refresh.click())
     await wait(() => expect(element.querySelector('.mobile-focus-facet')?.textContent).toContain('暂无会话'))
     expect(element.querySelector('[contenteditable="true"]')).toBe(editor)

@@ -35,6 +35,7 @@ afterEach(async () => {
 })
 
 it.each([false, true])('opens the first named Focus row with full catalog and point metadata pending, then returns with changed Runtime = %s', async changedRuntime => {
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
   const f = fixture(), reads: Array<true | 'status' | 'titles'> = []
   const selected = { ...session(), hostId: 'local' }
   f.sessions.clear()
@@ -71,6 +72,7 @@ it.each([false, true])('opens the first named Focus row with full catalog and po
   const original = editor(view.element)
   await paste(view.element, '已编辑')
   expect(original.textContent).toBe('已编辑')
+  expect(pane.hidden).toBe(true)
   expect(reads).toEqual(before)
   expect(counter.renders).toBe(0)
   await act(async () => { pendingMetadata.resolve(selected); pendingFull.resolve({ catalog }) })

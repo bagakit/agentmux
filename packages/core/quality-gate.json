@@ -527,6 +527,7 @@
     "managed-account-preflight": "packages/core/test/codex-managed-initialization.test.ts",
     "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
     "hosted-input-owner": "packages/core/test/hosted-input-owner.test.ts",
+    "relay-admission": "packages/core/test/relay-host-identity.test.ts",
     "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
     "hosted-history-reader": "packages/core/test/hosted-history-reader.test.ts",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
@@ -755,6 +756,7 @@
       "native-queue-source",
       "hosted-input-owner",
       "hosted-history-reader",
+      "relay-admission",
       "hosted-exact-read",
       "hook-launch-reentry",
       "native-read-policy",
@@ -1042,5 +1044,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "7b7a97d1f68960e220da353e37adfa51d1381744acc4b5256ea566f982817c74"
+  "revision": "f880ac1760b507483d407bb682ef22fc5aa4c2e9d0a5a5db728fbe65066701f0"
 }

@@ -39,6 +39,7 @@
     "original-reply": "apps/mobile/test/mobile-follow-ups.test.tsx",
     "mobile-interaction-cost": "apps/mobile/test/mobile-interaction-cost.test.tsx",
     "one-hand-navigation": "apps/mobile/test/mobile-one-hand.test.tsx",
+    "offline-shell": "apps/mobile/scripts/fixtures/mobile-gateway/offline-shell.mjs",
     "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
     "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx",
     "device-reply-address": "apps/mobile/test/device-reply-address.test.ts",
@@ -62,6 +63,7 @@
       "standalone-wss-restart",
       "appearance-backoff",
       "mobile-interaction-cost",
+      "offline-shell",
       "session-startup",
       "relay-foreground-recovery",
       "conversation-save-cost",
@@ -80,5 +82,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "88e9e8169c93d6a0e221c1bcd4081a7af1e7c1b3fc9065a0d3770ccd22963e52"
+  "revision": "2ddfc8d7a1137bdf431918ef4f0f121b6a7991e93c5f40a10a32576f9585e18f"
 }

@@ -30,6 +30,53 @@ afterEach(async ({ task }) => {
 });
 const logger: RelayLogger = { child: () => logger, info() { }, warn() { }, debug() { } };
 const keys = () => ({ ...createRelayMeshIdentity(), epoch: 1 });
+it.each(['queued', 'missing'] as const)('checks a %s Mesh pong after a delayed heartbeat before redialling', async response => {
+  // Advance only the heartbeat. Loopback TCP, WebSocket control frames, Mesh
+  // authentication, I/O polling and the reconnect timer all run normally.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  cleanup.push(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  const [device, gateway] = [keys(), keys()];
+  const members = [device, gateway].map(({ peerId, publicKey }) => ({ peerId, publicKey }));
+  const base = { networkId: 'delayed-heartbeat', members };
+  const receiver = await startRelayGateway({ port: 0, publishers: [], mesh: { ...base, identity: gateway, peers: [{ peerId: device.peerId, endpoints: [] }] } });
+  cleanup.push(() => receiver.stop());
+  const endpoint = { endpoint: `127.0.0.1:${receiver.port}`, useTls: false };
+  const dialer = createRelayGateway({ publishers: [], mesh: { ...base, identity: device, peers: [{ peerId: gateway.peerId, endpoints: [endpoint] }] } });
+  cleanup.push(() => dialer.stop());
+  const peer = () => dialer.inspectMesh().peers[0]!;
+  await vi.waitFor(() => {
+    expect(peer().state).toBe('connected');
+    expect(receiver.inspectMesh().peers[0]?.connectionId).toBe(peer().connectionId);
+  });
+  const original = peer().connectionId;
+  const ping = vi.spyOn(WebSocket.prototype, 'ping');
+  const pong = vi.spyOn(WebSocket.prototype, 'pong');
+  if (response === 'missing') pong.mockImplementation(() => {});
+  vi.advanceTimersByTime(10000);
+  const sockets = ping.mock.contexts.filter((socket): socket is WebSocket => socket instanceof WebSocket);
+  expect(sockets).toHaveLength(2);
+  const received = vi.fn();
+  // ws sends the automatic pong before emitting ping. Run the overdue
+  // heartbeat before returning to poll to read the peer's response.
+  await Promise.all(sockets.map(socket => once(socket.once('pong', received), 'ping')));
+  expect(pong).toHaveBeenCalledTimes(2);
+  expect(received.mock.calls.length).toBeLessThan(2);
+  vi.advanceTimersByTime(10000);
+  if (response === 'queued') {
+    await new Promise<void>(resolve => setImmediate(() => setImmediate(resolve)));
+    await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(2));
+    expect(sockets.map(socket => socket.readyState)).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
+    expect(peer().connectionId).toBe(original);
+  } else {
+    await vi.waitFor(() => expect(sockets.every(socket => socket.readyState === WebSocket.CLOSED)).toBe(true));
+    await vi.waitFor(() => {
+      expect(peer().state).toBe('connected');
+      expect(peer().connectionId).not.toBe(original);
+    }, { timeout: 3000 });
+    expect(received).not.toHaveBeenCalled();
+  }
+});
+
 it('relays a signed Node profile to a gateway participant without admitting the original peer', async () => {
   const [origin, gateway, viewer] = [keys(), keys(), keys()];
   const members = [origin, gateway, viewer].map(({ peerId, publicKey }) => ({ peerId, publicKey }));

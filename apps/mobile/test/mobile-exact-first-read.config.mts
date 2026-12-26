@@ -11,6 +11,12 @@ const root = resolve(import.meta.dirname, '../../..'), trace = process.env.MOBIL
 const graph = process.env.MOBILE_EXACT_GRAPH
 const mutant = process.env.MOBILE_EXACT_MUTANT
 const variants: Record<string, { file: string; before: string; after: string; test: string }> = {
+  'skip-recovered-address': { file: 'packages/core/src/relay-hosted-routes.ts',
+    before: 'if (!address) {\n            // The original address', after: 'if (address === null) {\n            // The original address',
+    test: '^the paired mobile retries a half-open reader' },
+  'stop-after-inconclusive-reader': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx',
+    before: 'timer = setTimeout(() => recheckBoundReader?.(),', after: 'timer = setTimeout(() => {},',
+    test: '^the paired mobile retries a half-open reader' },
   'lose-invalidated-status': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
     before: 'if (sameRun && readingActivity) dirty = true', after: '',
     test: '^a paired phone spends.*held status reply' },
@@ -33,7 +39,7 @@ const variants: Record<string, { file: string; before: string; after: string; te
     after: 'if (false) {', test: '^a paired mobile cold open' },
   'ignore-mobile-active-reader': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'const result = await value.recheckRelayReader?.()', after: 'const result = undefined', test: '^the paired mobile foreground.*immediate' },
   'stop-at-first-mobile-standby': { file: 'packages/core/src/relay-hosted-routes.ts',
-    before: 'firstWorkfaceRelay(eligible, concurrent, lifetime', after: 'firstWorkfaceRelay(concurrent === 1 ? eligible.slice(0, 1) : eligible, concurrent, lifetime',
+    before: 'firstAvailableRead(eligible, concurrent, lifetime', after: 'firstAvailableRead(concurrent === 1 ? eligible.slice(0, 1) : eligible, concurrent, lifetime',
     test: '^the paired mobile foreground.*immediate' },
   'drop-delayed-mobile-output': { file: 'packages/core/src/hosted-client.ts',
     before: 'const relayReadings = relayReadingsAwaitingEvents', after: 'const relayReadings = undefined',

@@ -71,6 +71,37 @@ it('the raw RPC hello refuses a foreign Host and retains the original authentica
   carrierFact({ kind: 'raw-foreign-hello-refused', originalRun: 'run-caller', originalReaderUsable: true })
 })
 
+it.each([
+  ['runtime.owner.identity', 'CONTROL_PERMISSION_DENIED', 'CONTROL_PERMISSION_DENIED'],
+  ['runtime.bootstrap', 'CONTROL_PERMISSION_DENIED', 'CONTROL_PERMISSION_DENIED'],
+  ['runtime.bootstrap', 'CONTROL_UNAVAILABLE', 'CONTROL_UNAVAILABLE']
+] as const)('initial workface admission preserves unanimous refusal but not mixed evidence at %s with %s', async (method, second, expected) => {
+  const f = await actualRelayOwner()
+  await f.rpc.call('device.hello', { name: 'original paired device' })
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const { offer } = f.options
+  const alternate = { endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:'), useTls: false }
+  let attempts = 0
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (request?.frame.method !== method) return send(frame)
+    const code = ++attempts === 1 ? 'CONTROL_PERMISSION_DENIED' : second
+    await send({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'Unavailable', data: { code } } } as typeof frame)
+  })
+  const controller = new AbortController()
+  try {
+    await expect(openRelayHostedWorkface({ ...f.options, offer: { ...offer, alternateRelays: [alternate] },
+      expectedRuntimeId: owner.runtimeId, signal: controller.signal, createWebSocket: address => {
+        const url = new URL(address)
+        url.host = offer.relay.endpoint
+        return new WebSocket(url)
+      } })).rejects.toMatchObject({ code: expected })
+    expect(attempts).toBe(2)
+    expect(f.requests.some(request => request.frame.method === 'runtime.events')).toBe(false)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { controller.abort() }
+})
+
 it('initial workface admission passes a reachable carrier that refuses the workface read', async () => {
   const f = await actualRelayOwner()
   await f.rpc.call('device.hello', { name: 'original paired device' })
