@@ -1,7 +1,8 @@
 import { AgentMuxError } from '@agentmux/core'
+import { addAbortListener } from 'node:events'
 import { connectionApiRequestDigest, parseConnectionApiIdentity, parseConnectionApiOperation, parseConnectionApiParams,
   type ConnectionApiCallContext, type ConnectionApiIdentity, type ConnectionApiIdentities, type ConnectionApiImageInput, type ConnectionApiImageResult, type ConnectionApiJson, type ConnectionApiOperation, type ConnectionApiPort, type ConnectionApiRequestInput, type ConnectionApiSelector,
-  type RoomBinding, type RoomBindingListInput, sameConnectionApplication } from '@agentmux/core/connections'
+  type ConnectionRecord, type RoomBinding, type RoomBindingListInput, sameConnectionApplication } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import { ConnectionApiRedaction } from './connection-api-redaction.js'
 
@@ -13,6 +14,7 @@ type IdentityBindings = {
 }
 type Stored = { actor: string; digest: string; operation: ConnectionApiOperation }
 const fail = (code: string, message: string): never => { throw new AgentMuxError(message, code) }
+const denied = (error: unknown) => (error as { code?: unknown } | null)?.code === 'CONTROL_PERMISSION_DENIED'
 /** One original native business effect. Its unknown durable claim is inspect-only, never a retry queue. */
 export class ConnectionApiHost implements ConnectionApiPort {
   constructor(private readonly connections: ConnectionHost, private readonly bindings: IdentityBindings) {
@@ -29,10 +31,10 @@ export class ConnectionApiHost implements ConnectionApiPort {
   private owned(binding: RoomBinding, context: ConnectionApiCallContext): boolean {
     return context.actor.kind !== 'agent' || context.session?.agentSessionId === binding.agentSessionId && context.session.hostId === binding.executionHostId
   }
-  private identity(bindingId: string, context: ConnectionApiCallContext): ConnectionApiIdentity | null {
+  private identity(bindingId: string, context: ConnectionApiCallContext, configuration = (id: string) => this.connections.readConfiguration(id)): ConnectionApiIdentity | null {
     const binding = this.bindings.current(bindingId)
     if (!binding || binding.state === 'detached' || !this.owned(binding, context)) return null
-    const connection = this.connections.readConfiguration(binding.connectionId)
+    const connection = configuration(binding.connectionId)
     if (!connection?.config.enabled || !sameConnectionApplication(binding.application, connection.config.application)) return null
     const adapter = this.connections.apiAdapter(connection.config.adapterId)
     if (!adapter) return null
@@ -50,7 +52,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
     const result: ConnectionApiIdentities = { identities: [] }
     const unavailable = (error: unknown, source: 'bindingsUnconfirmed' | 'mainUnconfirmed') => {
       context.signal?.throwIfAborted()
-      if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') throw error
+      if (denied(error)) throw error
       result[source] = true
     }
     const candidates = new Set<string>()
@@ -58,29 +60,71 @@ export class ConnectionApiHost implements ConnectionApiPort {
       try { for (const id of source(query)) candidates.add(id) }
       catch (error) { unavailable(error, 'bindingsUnconfirmed') }
     }
+    // Only this synchronous discovery pass shares a configuration observation.
+    // Binding policy, each locked Main read and every new operation resolve independently.
+    const configurations = new Map<string, ConnectionRecord | null>()
+    const configuration = (id: string) => {
+      const seen = configurations.get(id)
+      if (seen !== undefined) return seen
+      let record = null
+      try { record = this.connections.readConfiguration(id) }
+      catch (error) { unavailable(error, 'bindingsUnconfirmed') }
+      configurations.set(id, record)
+      return record
+    }
     for (const id of candidates) {
+      context.signal?.throwIfAborted()
       try {
-        const identity = this.identity(id, context)
+        const identity = this.identity(id, context, configuration)
         if (identity && identity.agentSessionId === input.agentSessionId) result.identities.push(identity)
       } catch (error) { unavailable(error, 'bindingsUnconfirmed') }
     }
+    context.signal?.throwIfAborted()
     const session = context.session ?? { hostId: 'local', agentSessionId: input.agentSessionId }
     try {
       const main = this.bindings.main
       if (main) {
         const selection = main.mainCandidates(session)
         if (selection.incomplete) result.mainUnconfirmed = true
-        for (const spaceId of selection.spaceIds) {
-          try {
-            const identity = await main.withMainBot(spaceId, { ...context, session }, read => read())
-            if (identity) result.identities.push(parseConnectionApiIdentity(identity))
-          } catch (error) { unavailable(error, 'mainUnconfirmed') }
-        }
+        if (selection.spaceIds.length) await this.readMainBots(main, new Set(selection.spaceIds), { ...context, session }, result)
       }
     } catch (error) { unavailable(error, 'mainUnconfirmed') }
     await context.assertCurrent?.()
     context.signal?.throwIfAborted()
     return result
+  }
+  private async readMainBots(main: NonNullable<IdentityBindings['main']>, spaces: Set<string>, context: ConnectionApiCallContext, result: ConnectionApiIdentities) {
+    // Independent targets own separate role locks. A slow lock should leave a reader
+    // for other targets without queuing a file read for every role at once.
+    const pending = spaces.values(), observed = new Map<string, ConnectionApiIdentity>()
+    const stop = new AbortController()
+    const signal = context.signal ? AbortSignal.any([context.signal, stop.signal]) : stop.signal
+    const worker = async () => {
+      for (const spaceId of pending) {
+        signal.throwIfAborted()
+        try {
+          const identity = await main.withMainBot(spaceId, { ...context, signal }, read => {
+            signal.throwIfAborted()
+            return read()
+          })
+          signal.throwIfAborted()
+          if (identity) observed.set(spaceId, parseConnectionApiIdentity(identity))
+        } catch (error) {
+          if (denied(error)) stop.abort(error)
+          signal.throwIfAborted()
+          result.mainUnconfirmed = true
+        }
+      }
+    }
+    // An outstanding role lock may still be waiting for its predecessor on cancellation.
+    let listener: Disposable | undefined
+    const cancelled = new Promise<never>((_, reject) => { listener = addAbortListener(signal, () => reject(signal.reason)) })
+    try { await Promise.race([Promise.all(Array.from({ length: Math.min(2, spaces.size) }, worker)), cancelled]) }
+    finally { listener?.[Symbol.dispose]() }
+    for (const space of spaces) {
+      const identity = observed.get(space)
+      if (identity) result.identities.push(identity)
+    }
   }
   private read(operationId: string): Stored | null {
     const row = this.storage(() => this.connections.database.prepare('SELECT actor_json,request_digest,result_json FROM connection_api_operation WHERE operation_id=?').get(operationId))
