@@ -1662,7 +1662,7 @@ export function SessionPane({
         </div>
         {session.kind === 'agent' && session.pendingInteraction ? (
           <div ref={interactionSourceRef} className="agent-interaction-source">
-          <AgentInteractionCard surfaceRef={interactionRef}
+          <AgentInteractionCard surfaceRef={interactionRef} foldablePermission
             key={JSON.stringify([session.hostId, session.id, session.control.run.runId, session.pendingInteraction.id])}
             request={session.pendingInteraction}
             readOnly={!hasAgentComposer}

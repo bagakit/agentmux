@@ -114,6 +114,11 @@
 .mobile-permission-answer > span:first-child { flex: none; color: var(--text-3); }
 .mobile-app .mobile-conversation__interaction .agent-interaction pre { max-height: 120px; border-radius: var(--mobile-radius); background: var(--mobile-page); font-size: var(--fs-meta); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__parameters > summary { min-block-size: 44px; align-content: center; }
+.mobile-conversation__interaction .agent-interaction__answer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2);
+}
+.mobile-conversation__interaction .agent-interaction__answer > details { margin: 0; min-width: 0; }
+.mobile-conversation__interaction .agent-interaction__answer > details[open] { flex-basis: 100%; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__options { gap: var(--sp-2); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__options button { min-height: 44px; padding: var(--sp-3) var(--sp-4); border-radius: var(--mobile-radius-sm); font-size: var(--fs-body); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions button { min-height: 44px; border-radius: var(--mobile-radius); }
@@ -124,6 +129,14 @@
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button:not(.agent-interaction__dismiss) { flex: 1 1 0; justify-content: center; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button.is-primary { order: -1; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > .agent-interaction__dismiss { order: 1; flex: 1 0 100%; margin: 0; color: var(--text-2); background: transparent; border: 0; box-shadow: none; }
+/* When the original is available, share a row with handoff so both verdicts stay in view. */
+.mobile-app .mobile-conversation__interaction .agent-interaction__decision:has(> details + .agent-interaction__actions) {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  & > details[open] { grid-column: 1 / -1; }
+  & > .agent-interaction__actions { display: contents; }
+  & > .agent-interaction__actions > button { order: 2; }
+  & > .agent-interaction__actions > .agent-interaction__dismiss { grid-column: 2; order: 1; }
+}
 /* Keep the form actions within thumb reach. The question owns one scroll area, even when
  * the keyboard shortens the viewport. Permission decisions keep their separate dismiss row. */
 .mobile-conversation__interaction[data-kind="question"] {

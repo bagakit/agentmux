@@ -27,7 +27,7 @@ import { conversationInputReading, type InputHistoryRead } from '@agentmux/clien
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
-import { PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { permissionDismissLabel, PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { MobileInteractionCard } from './MobileInteractionCard'
 import { NativeProcessObservation } from '@agentmux/client-ui/components/NativeProcessObservation'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
@@ -81,7 +81,7 @@ function permissionAnswer(attempt?: ResponseAttempt) {
   if (decision.outcome === 'selected' && !option) return null
   return <div className="mobile-permission-answer">
     <span>你的答复</span>
-    {option ? <PermissionOptionText option={option} labels={mobileInteractionLabels} /> : mobileInteractionLabels.cancel}
+    {option ? <PermissionOptionText option={option} labels={mobileInteractionLabels} /> : permissionDismissLabel(expectedRequest, mobileInteractionLabels)}
   </div>
 }
 

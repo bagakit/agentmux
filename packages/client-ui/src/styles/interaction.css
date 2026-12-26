@@ -26,6 +26,48 @@
 .agent-interaction__parameters > summary:hover { color: var(--text); }
 .agent-interaction__parameters > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
 .agent-interaction__parameters > pre { margin-top: var(--sp-1); }
+/* Keep the command, requested access and decision within one reading width. */
+.agent-interaction[data-inline-permission] { max-inline-size: 860px; container: permission / inline-size; }
+.agent-interaction[data-permission] .agent-interaction__summary { align-items: center; }
+.agent-interaction[data-permission] .agent-interaction__summary > svg { margin: 0; }
+.agent-interaction[data-permission] .agent-interaction__summary-text {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-4);
+}
+.agent-interaction[data-permission] .agent-interaction__status { margin: 0; }
+.agent-interaction[data-permission] .agent-interaction__details-toggle { min-width: 26px; }
+.agent-interaction[data-folded] { padding-block: var(--sp-2); }
+.agent-interaction__command {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4);
+  margin-block-start: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--surface-0);
+}
+.agent-interaction__command strong {
+  color: var(--amber); font-size: var(--fs-micro); font-weight: 550; background: color-mix(in srgb, currentColor 10%, transparent);
+  padding: var(--sp-1) var(--sp-3); border-radius: var(--radius-sm);
+}
+.agent-interaction .agent-interaction__command pre { flex: 1 1 32ch; min-width: 0; margin: 0; padding: 0; background: transparent; color: var(--text); font: var(--fs-meta)/1.5 var(--font-mono); }
+.agent-interaction__arguments { margin: var(--sp-2) 0 0; font: var(--fs-meta)/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.agent-interaction__arguments > div { display: flex; gap: var(--sp-3); }
+.agent-interaction__arguments dt { color: var(--text-2); }
+.agent-interaction__arguments dd { margin: 0; white-space: pre-wrap; }
+.agent-interaction[data-permission] .agent-interaction__decision {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; margin-top: var(--sp-3);
+}
+.agent-interaction__decision > .agent-interaction__parameters { min-width: 0; margin: 0; }
+.agent-interaction__decision > .agent-interaction__parameters[open] { flex-basis: 100%; }
+.agent-interaction__decision > .agent-interaction__grants { flex-basis: 100%; margin-top: 0; }
+.agent-interaction__decision > .agent-interaction__actions { margin: 0 0 0 auto; align-items: center; }
+.agent-interaction__decision .agent-interaction__actions .agent-interaction__dismiss {
+  margin: 0 var(--sp-2) 0 0; padding-inline: var(--sp-2); background: transparent; box-shadow: none; color: var(--text-2);
+}
+.agent-interaction__decision .agent-interaction__scope { font-weight: 450; }
+@container permission (width < 410px) {
+  .agent-interaction[data-permission] .agent-interaction__decision { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agent-interaction__decision > .agent-interaction__actions { display: contents; }
+  .agent-interaction__decision > .agent-interaction__parameters[open],
+  .agent-interaction__decision > .agent-interaction__grants { grid-column: 1 / -1; }
+  .agent-interaction__decision .agent-interaction__actions .agent-interaction__dismiss { grid-column: 2; justify-self: end; margin: 0; }
+  .agent-interaction__decision .agent-interaction__actions button { min-width: 0; justify-content: center; }
+}
 .agent-interaction[data-completed="true"] { padding-block: var(--sp-3); background: var(--surface-1); box-shadow: var(--hl); }
 .agent-interaction[data-completed="true"] .agent-interaction__summary { align-items: center; }
 .agent-interaction[data-completed="true"] .agent-interaction__summary > svg { color: var(--green-text); margin: 0; }

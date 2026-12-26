@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { SemanticIcon } from '../theme/icons.js'
 import { useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
-import { agentInteractionHandedToTerminal, agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch, agentPermissionDisplayCommand } from '@agentmux/core/agent-interaction-state'
+import { agentInteractionHandedToTerminal, agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch, agentPermissionDisplayInput } from '@agentmux/core/agent-interaction-state'
 import type {
   AgentMuxAgentInteractionInput,
   AgentMuxInteractionRequest,
@@ -30,6 +30,8 @@ const defaultLabels = {
   permission: 'Agent permission request', native: 'Agent interaction needs native confirmation'
 }
 const defaultRecoveryLabels = {
+  elevatedAccess: 'Elevated access requested', collapsePermission: 'Collapse request', expandPermission: 'Expand request',
+  abstain: 'Return to CLI', abstainHint: 'Return the request to the native reviewer without allowing or denying it',
   terminalReview: 'Terminal outcome unknown', showReview: 'Review original permission request', closeReview: 'Close permission details',
   retryAnswers: 'Use “Send answers” to retry.',
   unanswered: 'Unanswered', goToQuestion: (number: number) => `Go to question ${number}`,
@@ -54,27 +56,51 @@ export function PermissionOptionText({ option, labels }: { option: AgentMuxPermi
 
 type PermissionContentProps = { request: AgentMuxPermissionRequest; labels: AgentInteractionLabels }
 
-function PermissionToolSummary({ request, labels }: PermissionContentProps) {
+/** A live Hook is released without a verdict. Other requests retain native cancellation. */
+export function permissionDismissLabel(request: AgentMuxPermissionRequest, labels: AgentInteractionLabels) {
+  return request.permissionHook ? labels.abstain ?? defaultRecoveryLabels.abstain : labels.cancel
+}
+
+function PermissionToolSummary({ request, labels, inline }: PermissionContentProps & { inline?: boolean }) {
   if (!request.toolDescription) return request.toolName
     ? <p className="agent-interaction__tool">{labels.tool}: {request.toolName}</p> : null
+  const source = request.toolName ? `${request.toolName} · ${labels.toolDescription}` : labels.toolDescription
+  if (inline && request.toolName && request.title.includes(request.toolName)) {
+    return <div className="agent-interaction__tool-description" title={source}><p>{request.toolDescription}</p></div>
+  }
   return <div className="agent-interaction__tool-description">
-    <p className="agent-interaction__tool">{request.toolName ? `${request.toolName} · ` : ''}{labels.toolDescription}</p>
+    <p className="agent-interaction__tool">{source}</p>
     <p>{request.toolDescription}</p>
   </div>
 }
 
-/** Keep the exact request around the host's own controls without owning an answer or receipt. */
-export function PermissionRequestContent({ request, labels, children }: PermissionContentProps & { children: ReactNode }) {
-  const command = agentPermissionDisplayCommand(request)
-  const input = command ?? request.toolInput
+function OriginalPermission({ request, labels }: PermissionContentProps) {
   return <>
     <PermissionToolSummary request={request} labels={labels} />
-    {input ? <pre>{input}</pre> : null}
-    {children}
-    {command ? <details key={request.id} className="agent-interaction__parameters">
-      <summary>{labels.originalToolParameters}</summary>
-      <pre>{request.toolInput}</pre>
-    </details> : null}
+    {request.toolInput ? <pre>{request.toolInput}</pre> : null}
+  </>
+}
+
+/** Keep the exact request around the host's own controls without owning an answer or receipt. */
+export function PermissionRequestContent({ request, labels, children, inline = false }: PermissionContentProps & { children: ReactNode; inline?: boolean }) {
+  const display = agentPermissionDisplayInput(request)
+  const parameters = Object.entries(display?.parameters ?? {})
+  return <>
+    <PermissionToolSummary request={request} labels={labels} inline={inline} />
+    {display ? <div className="agent-interaction__command">
+      <pre>{display.command}</pre>
+      {display.elevated ? <strong>{labels.elevatedAccess ?? defaultRecoveryLabels.elevatedAccess}</strong> : null}
+    </div> : request.toolInput ? <pre>{request.toolInput}</pre> : null}
+    {parameters.length ? <dl className="agent-interaction__arguments">
+      {parameters.map(([name, value]) => <div key={name}><dt>{JSON.stringify(name)}</dt><dd>{JSON.stringify(value)}</dd></div>)}
+    </dl> : null}
+    <div className="agent-interaction__decision">
+      {display ? <details key={request.id} className="agent-interaction__parameters">
+        <summary>{labels.originalToolParameters}</summary>
+        <pre>{request.toolInput}</pre>
+      </details> : null}
+      {children}
+    </div>
   </>
 }
 
@@ -88,6 +114,7 @@ export function AgentInteractionCard({
   request,
   labels = defaultLabels,
   surfaceRef,
+  foldablePermission = false,
   disabled = false,
   readOnly = false,
   responseUnavailableReason,
@@ -105,6 +132,8 @@ export function AgentInteractionCard({
   onRespond
 }: {
   surfaceRef?: Ref<HTMLElement>
+  /** Inline surfaces can fold the request. Dedicated review panels own their own navigation. */
+  foldablePermission?: boolean
   request: AgentMuxInteractionRequest
   /** Client-owned chrome only; native request and option text stay unchanged. */
   labels?: AgentInteractionLabels
@@ -136,6 +165,7 @@ export function AgentInteractionCard({
   const requestIdentity = useRef(request)
   const currentRequest = useRef(request)
   const [questionForm, setQuestionForm] = useState(() => ({ revision: 0, answers: initialQuestionAnswers(request) }))
+  const [folded, setFolded] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -143,6 +173,7 @@ export function AgentInteractionCard({
     currentRequest.current = request
     if (agentInteractionRequestsMatch(requestIdentity.current, request)) return
     requestIdentity.current = request
+    setFolded(false)
     setQuestionForm(previous => ({ revision: previous.revision + 1, answers: initialQuestionAnswers(request) }))
     operation.current = null; submission.current = false
     setPhase('idle'); setObservation({ receipt: null, failure: null, receiptUnconfirmed: false }); setSelectedOption(null); setDetailsOpen(false)
@@ -261,8 +292,7 @@ export function AgentInteractionCard({
       {sourceNotice ? <p>{sourceNotice}</p> : null}
       {request.kind === 'permission' ? <>
         {permissionAnswer}
-        <PermissionToolSummary request={request} labels={labels} />
-        {request.toolInput ? <pre>{request.toolInput}</pre> : null}
+        <OriginalPermission request={request} labels={labels} />
       </> : request.questions.map(question => (
         <div key={question.id}>
           {question.title ? <strong>{question.title}</strong> : null}
@@ -304,17 +334,26 @@ export function AgentInteractionCard({
 
   const heading = request.kind === 'permission' ? request.title : request.questions[0]?.title || labels.question
   function card(content: ReactNode) {
-    return <section ref={surfaceRef} className="agent-interaction" aria-label={request.kind === 'permission' ? labels.permission : labels.question}
-      data-request-id={request.id} data-completed={completed}>
+    const permission = request.kind === 'permission'
+    const canFold = permission && foldablePermission && !completed && phase === 'idle' && !awaitingReceipt && !failure && responseStatus == null
+    const open = completed ? detailsOpen : !canFold || !folded
+    const foldLabel = open ? labels.collapsePermission ?? defaultRecoveryLabels.collapsePermission : labels.expandPermission ?? defaultRecoveryLabels.expandPermission
+    return <section ref={surfaceRef} className="agent-interaction" aria-label={permission ? labels.permission : labels.question}
+      data-request-id={request.id} data-completed={completed} data-permission={permission || undefined}
+      data-inline-permission={permission && foldablePermission || undefined} data-folded={canFold && folded || undefined}>
       <div className="agent-interaction__summary">
         <SemanticIcon name={completed ? 'action.confirm' : request.kind === 'permission' ? 'status.permission' : 'status.unknown'} size={15} />
         <div className="agent-interaction__summary-text"><strong>{heading}</strong>{requestStatus}</div>
+        {canFold ? <button ref={detailsRef} type="button" className="agent-interaction__details-toggle"
+          aria-label={foldLabel} title={foldLabel} aria-controls={panelId} aria-expanded={open} onClick={() => setFolded(open)}>
+          <SemanticIcon name="navigation.disclosure" size={14} />
+        </button> : null}
         {completed ? <button ref={detailsRef} type="button" className="agent-interaction__details-toggle" aria-expanded={detailsOpen}
           aria-controls={panelId} onClick={() => setDetailsOpen(!detailsOpen)}>
           {labels.details}<SemanticIcon name="navigation.disclosure" size={12} />
         </button> : null}
       </div>
-      <ConversationDisclosure id={panelId} open={!completed || detailsOpen} triggerRef={detailsRef} className="agent-interaction__body">
+      <ConversationDisclosure id={panelId} open={open} triggerRef={detailsRef} className="agent-interaction__body">
         {sourceNotice ? <p className="agent-interaction__source-notice">{sourceNotice}</p> : null}
         {reason ? <p className="agent-interaction__source-notice">{reason}</p> : null}
         {content}
@@ -326,12 +365,18 @@ export function AgentInteractionCard({
   // 取值仍然只有一处，就是下面这个 plan。
   if (request.kind === 'permission') {
     if (unavailable && permissionAnswer != null) {
-      return card(<PermissionRequestContent request={request} labels={labels}>{permissionAnswer}</PermissionRequestContent>)
+      return card(<div className="agent-interaction__answer">
+        {permissionAnswer}
+        {request.toolInput || request.toolName || request.toolDescription ? <details key={request.id} className="agent-interaction__parameters">
+          <summary>{labels.originalToolParameters}</summary>
+          <OriginalPermission request={request} labels={labels} />
+        </details> : null}
+      </div>)
     }
     // 分档由取值层算：两个以上肯定答复时它们升进竖排编号列，与 CLI 自己的提示列同形；
     // 否则塌回紧凑动作行。判据与「答的是什么」同住一处，不在这里重算。
     const { choices, allows, rejects, scoped, dismiss } = permissionPlan(request)
-    return card(<PermissionRequestContent request={request} labels={labels}>
+    return card(<PermissionRequestContent request={request} labels={labels} inline={foldablePermission}>
         {scoped ? (
           <div className="agent-interaction__grants">
             {allows.map(({ option, response }) => (
@@ -353,15 +398,15 @@ export function AgentInteractionCard({
           </div>
         ) : null}
         <div className="agent-interaction__actions">
-          {/* Dismissing the request is not a decision about the tool, so it sits apart from the
-              allow/deny pair rather than reading as a third verdict. */}
+          {/* Releasing the native callback is a real response, separate from local folding. */}
           <button
             type="button"
             className="agent-interaction__dismiss"
+            title={request.permissionHook ? labels.abstainHint ?? defaultRecoveryLabels.abstainHint : undefined}
             disabled={unavailable}
             onClick={() => void respond(dismiss)}
           >
-            {labels.cancel}
+            {permissionDismissLabel(request, labels)}
           </button>
           {/* 升列时紧凑行只剩否决；没升列时按 Core 的声明顺序画全部——顺序由取值层给，不在这里拼。 */}
           {(scoped ? rejects : choices).map(({ option, response }) => (
