@@ -214,11 +214,14 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 如果恢复时原空间或成员仍在读取，两个读取器都就绪后只补查受影响的原空间。本机连接恢复时可重新核对未能读取的凭据。并发刷新合并处理，窗口退出后不提交迟到的结果。验收时按原 Tab 和 Region 对照安装前后回执，另核实 Session、Run、草稿与队列。仅有目录退役标记或主机超时不能作为删除依据。
 
-重启时，Desktop 按保存的原 Mesh Space 做一次有限时读取，同时至多两个来源。来源已在前台打开时由现有读取器负责。可选的 `workbench.desktop.mountedChecks` 由本次启动产生，正向核对须与同次原位置回执配对，明细显示为 `restoreCheck`。它与实时 `mountedRun` 分开。
+本机目录命中且空间记录提供 Run 字段时，明细里的 `runCheck` 单独报告原绑定。`matched` 表示同一个 Session 和 Run。空间保留创建时的 Run，续接后可能与当前 Run 不同。`priorRun` 表示原 Session 的历史明确包含这条 Run，保留当前会话。`otherRun` 表示 Run 不同且未能核对这段历史。`sessionOnly` 表示原位置尚未绑定 Run。这些核对都不能证明原进程存活。
 
-- `sourceUnavailable`、`sourceTimeout` 表示没有取得原位置，先检查原设备。路由尚未发布或连接实例刚切换时，在同一 15 秒期限内最多重读一次原位置。权限拒绝不重试。
-- `matchedAtRestore` 表示在恢复时核实过同一原位置、实例、修订、Session 与 Run。查看实时状态需打开原 Space。
-- `runUnconfirmed` 表示读取未能确认原 Run。没有回执时检查原设备连接与原 Space。
+重启时，Desktop 按保存的 Mesh Space 核对原位置，同时至多读取两个来源。刷新或连接恢复时仅重新核对仍待确认的原来源，并发通知合并。前台读取器接手后取消对应的后台读取。原路由、标签或窗口换代后，迟到的结果丢弃。可选的 `workbench.desktop.mountedChecks` 由本次启动产生，正向核对须与同次原位置回执配对，明细显示为 `restoreCheck`。它与实时 `mountedRun` 分开。
+
+- `sourceUnavailable`、`sourceTimeout` 表示没有取得原位置，先检查原设备。路由尚未发布或连接实例刚切换时，在同一 15 秒期限内最多重读一次原位置。
+- `accessDenied` 表示读取位置、成员或创建回执时权限被拒绝。核对原来源授权，后台不自动重试被拒的读取。
+- `matchedAtRestore` 表示恢复时核实过同一原位置、实例、修订、Session 与 Run。`lastMatched` 表示原先匹配的前台读取器已释放。查看实时状态需打开原 Space。
+- `runUnconfirmed` 表示读取未能确认原 Run。`sessionMissing` 表示原来源本次未找到该成员，`priorRun` 和 `otherRun` 沿用上述历史核对规则。这些结果均不能授权清理或另起执行。
 - `noRun` 表示位置上没有 Run。`creationUnknown`、`creationOpened`、`creationRetired` 是原创建操作的只读核对结果。保留原请求，到原来源检查，不自动重发。
 - 本机目录没有会话时先核对[旧会话归档](../../packages/core/guides/modules/storage.md#recover-legacy-native-history)。只有归档记录时保留工作面。
 
