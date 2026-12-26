@@ -111,6 +111,10 @@ export type UserContextChannel = {
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
     options?: { automation: boolean; reactions?: true; commentId?: string; automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[] }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
       automationIssue?: string; automationWarning?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
+  /** Check at most 20 saved personal originals for newly established native topics.
+   * Missing results convey no change. Never infer a topic from a reply or root reference. */
+  recheckTopics?(source: ContextSource, originals: readonly Pick<ContextSignal,'id' | 'at' | 'senderId'>[],
+    assertCurrent: () => Promise<void>, signal: AbortSignal): Promise<{ id: string; threadId: string }[]>
   /** Read one personal topic page from a current saved message on this exact source.
    * Manual and scheduled reads have independent cursors. Neither grants delivery to a Mote. */
   collectTopic?(source: ContextSource, anchor: { id: string; threadId: string }, cursor: string | null,

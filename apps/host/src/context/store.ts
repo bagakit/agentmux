@@ -194,6 +194,9 @@ export class ContextStore {
     const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count ?? 0)
     return pageSize * pageCount
   }
+  withinQuota(db: DatabaseSync) {
+    return this.quotaBytes === undefined || this.storageBytes(db) <= this.quotaBytes
+  }
   admitContextPage(db: DatabaseSync, events: ContextSignal[]): ContextQuotaAdmission {
     const overQuota = this.quotaBytes !== undefined && this.storageBytes(db) > this.quotaBytes
     if (!overQuota) return { events, advance: true }
@@ -633,7 +636,7 @@ export class ContextStore {
       const saved = this.sources.info(source)
       if (access.retention !== 'full' || !saved.continuous) denied()
       const next = nextTopic(db, sourceKey(source), hints)
-      if (this.quotaBytes !== undefined && this.storageBytes(db) > this.quotaBytes)
+      if (!this.withinQuota(db))
         throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')
       return { saved, ...next }
     })

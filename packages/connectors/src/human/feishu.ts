@@ -8,12 +8,13 @@ import { feishuReactionEvents, feishuReactions, type ReactionQuery } from './fei
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messageContent, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, laterFeishuTopics, messageContent, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
 import { issue } from './collection-issue.js'
+import { retryAfter } from '../retry-after.js'
 
 const { id: adapterId, capabilities } = humanChannelDefinitions.larkApi
 export const feishuAccount = {
@@ -33,6 +34,12 @@ export async function request(path: string, token: string, signal?: AbortSignal,
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       ...(post ? { method: 'POST', body: post.body } : { method: 'GET' })
     })
+    if (!post && path.startsWith(messages + '/mget?') && response.status === 429) {
+      const { retryAt } = retryAfter(response.headers.get('retry-after'))
+      try { await response.body?.cancel() } catch { /* The HTTP status already confirmed the limit. */ }
+      throw Object.assign(new ContextAccessError('Feishu original read delayed. Retry the original messages later.',
+        'FEISHU_CONTEXT_READ_UNCONFIRMED'), {retryAt})
+    }
     // Bound a single decoded page before buffering it. Allow for escaped bodies plus native metadata.
     const limit = path.startsWith(messages) && !post ? messagePageBytes : 512 * 1024
     const reply = record(await readPage(response, limit))
@@ -90,6 +97,13 @@ function matchesText(body: unknown, expected: string) {
 
 /** Host-only user channel. Never consult a Bot binding, application token or the CLI's active profile. */
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
+  async function originals(ids: string[], token: string, current: () => Promise<void>, signal?: AbortSignal) {
+    const params = new URLSearchParams({ user_id_type: 'open_id', ...messageContent })
+    for (const id of ids) params.append('message_ids', id)
+    await current()
+    signal?.throwIfAborted()
+    return request(messages + '/mget?' + params, token, signal)
+  }
   async function reactionReader(source: ContextSource, current: () => Promise<void>, signal?: AbortSignal) {
     const token = await authenticate(source, directory, signal)
     return async (query: ReactionQuery) => {
@@ -163,13 +177,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
         signal?.throwIfAborted()
         return request(messages + '/search?' + new URLSearchParams(params), token, signal,
           { kind: 'search', body: JSON.stringify({ query: '', filter }) })
-      }, async ids => {
-        const params = new URLSearchParams({ user_id_type: 'open_id', ...messageContent })
-        for (const id of ids) params.append('message_ids', id)
-        await current()
-        signal?.throwIfAborted()
-        return request(messages + '/mget?' + params, token, signal)
-      })
+      }, ids => originals(ids, token, current, signal))
     },
     async discover(accountId, after, assertCurrent, signal) {
       if (!isOpenId(accountId)) throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
@@ -200,6 +208,11 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     },
     openWindow: openHistoryWindow,
     openLiveWindow,
+    async recheckTopics(input, saved, current, signal) {
+      const source = { ...input }
+      return laterFeishuTopics(source.channelId, saved, async ids =>
+        originals(ids, await authenticate(source, directory, signal), current, signal))
+    },
     async collectTopic(input, anchor, cursor, assertCurrent, signal) {
       const source = { ...input }
       const readTopic = topicPage(source, anchor, cursor)

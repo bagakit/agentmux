@@ -26,7 +26,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS by_due_topic ON personal_topic_checks(source,due);
 `
 
-function prepareQueue(db: DatabaseSync) {
+export function prepareQueue(db: DatabaseSync) {
   return db.prepare(`INSERT INTO personal_topic_checks(source,topic,anchor,active,due) VALUES (?,?,?,?,?)
     ON CONFLICT(source,topic) DO UPDATE SET
       anchor=excluded.anchor, active=MAX(active,excluded.active),

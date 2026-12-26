@@ -1,4 +1,5 @@
 import { AgentMuxError } from '@agentmux/core'
+import { retryAfter } from '../../retry-after.js'
 
 type Fields = Record<string, unknown>
 
@@ -7,10 +8,9 @@ export class SlackRateLimit extends AgentMuxError {
   readonly retryAt: number | undefined
   constructor(header: string | null) {
     super('Slack is rate-limiting this request. Retry the original operation after the platform delay.', 'SLACK_RATE_LIMITED')
-    const seconds = header && /^\d+$/u.test(header) ? Number(header) : NaN
-    const retryAt = Date.now() + seconds * 1000
-    this.retrySeconds = Number.isSafeInteger(retryAt) ? seconds : undefined
-    this.retryAt = this.retrySeconds && retryAt <= 8_640_000_000_000_000 ? retryAt : undefined
+    const delay = retryAfter(header)
+    this.retrySeconds = delay.retrySeconds
+    this.retryAt = delay.retryAt
   }
 }
 

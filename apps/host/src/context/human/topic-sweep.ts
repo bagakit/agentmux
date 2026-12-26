@@ -2,9 +2,10 @@ import type { ContextSignal, ContextSource, HumanSource, UserContextChannel } fr
 import type { ContextStore } from '../store.js'
 import { pageDelay } from './check-progress.js'
 import { sourceKey } from './sources.js'
+import { recheckTopics } from './topic-recheck.js'
 
 type ReadPage = (saved: HumanSource, anchor: number, channel: UserContextChannel, signal: AbortSignal) => Promise<HumanSource>
-type Pending = { source: ContextSource; channel: UserContextChannel; generation: number; hints: Set<string> }
+type Pending = { source: ContextSource; channel: UserContextChannel; generation: number; hints: Set<string>; probe?: 'after' | 'next' }
 
 /** One page per turn, round-robin by source. Never tie the primary check to
  * a thread's network request or leave a slow thread holding the worker. */
@@ -35,7 +36,7 @@ export class TopicSweep {
     // messages in memory. The durable scan includes all new sequences.
     const hints = new Set(events.filter(item => item.threadId && !item.deleted).map(item => item.id))
     if (!hints.size && prior?.generation === generation) return
-    this.pending.set(key, { source: saved.source, channel, generation, hints })
+    this.pending.set(key, { source: saved.source, channel, generation, hints, ...(channel.recheckTopics && {probe:'after'}) })
     this.schedule(0)
   }
 
@@ -59,10 +60,23 @@ export class TopicSweep {
     timer.unref()
     const signal = AbortSignal.any([this.store.signal, stop.signal])
     try {
+      // The first known page keeps priority. Give an optional recheck a turn
+      // even when a long import has many more pages to run.
+      if (job.probe === 'next') {
+        delete job.probe
+        this.pending.set(key, job)
+        await recheckTopics(this.store, job, signal)
+        return
+      }
       const next = this.store.nextScheduledTopic(job.source, job.generation, job.hints)
       job.hints.clear()
+      if (job.probe && next.anchor !== undefined) job.probe = 'next'
       if (next.more && !this.pending.has(key)) this.pending.set(key, job)
       if (next.anchor !== undefined) await this.read(next.saved, next.anchor, job.channel, signal)
+      else if (job.probe) {
+        delete job.probe
+        if (await recheckTopics(this.store, job, signal) && !this.pending.has(key)) this.pending.set(key, job)
+      }
     } catch {
       // A failed read retained its cursor and delayed just that thread.
       // A stale policy or local lock will be revisited on the next check.

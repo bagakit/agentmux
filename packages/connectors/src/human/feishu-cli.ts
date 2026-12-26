@@ -11,7 +11,7 @@ import { discoverFeishuInbox } from './feishu-inbox.js'
 import { classifyFeishuPage, feishuEvents } from './feishu-automation.js'
 import { feishuReactionEvents, feishuReactions, type ReactionQuery } from './feishu-reactions.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, laterFeishuTopics, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, stagingQuota, unconfirmed } from './lark-cli.js'
@@ -308,6 +308,13 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     },
     openWindow: openHistoryWindow,
     openLiveWindow,
+    async recheckTopics({adapterId:origin, accountId, channelId}, originals, current, signal) {
+      if (origin !== adapterId || !/^oc_[\w-]+$/u.test(channelId)) throw sourceInvalid()
+      return laterFeishuTopics(channelId, originals, async ids => {
+        const user = await verify(selection(accountId), signal)
+        return user.originals(ids, current)
+      })
+    },
     async collectTopic(input, anchor, cursor, assertCurrent, signal) {
       const source = { ...input }
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()

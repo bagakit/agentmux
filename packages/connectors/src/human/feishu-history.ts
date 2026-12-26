@@ -192,6 +192,30 @@ export function messagePage(source: ContextSource, cursor: string | null) {
 export type MessagePath = typeof messages | `${typeof messages}/${string}`
 type ReadMessages = (path: MessagePath, params: Record<string, string>) => Promise<Record<string, unknown>>
 
+/** A message can become a topic root after leaving the chat's creation-time window.
+ * Only native thread_id on that same original is evidence. Ignore its current body. */
+export async function laterFeishuTopics(chat: string, originals: readonly Pick<ContextSignal,'id' | 'at' | 'senderId'>[],
+  read: (ids: string[]) => Promise<Record<string,unknown>>) {
+  const saved = new Map(originals.map(({id,at,senderId}) => [id,{at,senderId}]))
+  if (!saved.size || saved.size > 20 || saved.size !== originals.length ||
+      [...saved.keys()].some(id => !/^om_[\w-]+$/u.test(id))) return invalid()
+  const { items } = await read([...saved.keys()])
+  if (!Array.isArray(items) || items.length > saved.size) return invalid()
+  const topics: { id: string; threadId: string }[] = []
+  for (const item of items) {
+    const {message_id:id,thread_id:threadId,sender,deleted,chat_id,create_time} = record(item)
+    if (typeof id !== 'string') return invalid()
+    const original = saved.get(id)
+    if (!original) return invalid()
+    saved.delete(id)
+    if (chat_id !== chat || create_time !== String(original.at) || deleted !== undefined && deleted !== false ||
+      !sender || typeof sender !== 'object' || !('id' in sender) || sender.id !== original.senderId ||
+      typeof threadId !== 'string' || !/^omt?_[\w-]+$/u.test(threadId)) continue
+    topics.push({id, threadId})
+  }
+  return topics
+}
+
 /** Older local groupings can use root_id as threadId. Confirm the native
  * thread_id on the original message before opening a new topic traversal. */
 export function topicPage(source: ContextSource, { id, threadId }: { id: string; threadId: string }, cursor: string | null) {
