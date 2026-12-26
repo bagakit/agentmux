@@ -10573,15 +10573,15 @@ export class AgentMuxClient {
         throw error
       }
       try {
-        const selected = await this.currentStoredAgentSession(key.agentSessionId).catch(targetReadFailed)
-        selectedRun = { ...selected.run }
-        const deliveryKey = context.continueGate ? agentInputDeliveryKey(saved.control) : { ...agentInputDeliveryKey(saved.control), expectedRun: { ...selected.run } } as AgentPromptInputKey
+        // Select the durable local Run and refresh its registry projection in one
+        // serialized read. Dispatch still rechecks the target under the journal gate.
+        const current = await this.registry.refresh(key.agentSessionId, 'stored-local').catch(targetReadFailed)
+        selectedRun = { ...current.run }
+        const deliveryKey = context.continueGate ? agentInputDeliveryKey(saved.control) : { ...agentInputDeliveryKey(saved.control), expectedRun: { ...current.run } } as AgentPromptInputKey
         const assertTarget = (value: AgentMuxAgentSession) => {
           targetChanged = !sameRun(value.run, deliveryKey.expectedRun) || !matchesTarget(value)
           if (targetChanged) throw new AgentMuxError('The saved input is not authorized for this Session recovery target. Its original intent is retained.', 'AGENT_PROMPT_SOURCE_CHANGED')
         }
-        assertTarget(selected)
-        const current = await this.registry.refresh(key.agentSessionId, selected.run).catch(targetReadFailed)
         assertTarget(current)
         const assertCurrentTarget = async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId).catch(targetReadFailed)) }
         try { await authority?.assertCurrent() } catch (error) {
