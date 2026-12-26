@@ -78,8 +78,7 @@ export function focusWorkThrough(segment: FocusWorkInterval, now: number) {
 
 export function clipFocusWorkInterval(segment: FocusWorkInterval, window: FocusTimeWindow, now: number) {
   const through = focusWorkThrough(segment, now)
-  if (segment.startAt > Math.min(now, window.end) || through < window.start) return null
   const left = timePosition(Math.max(window.start, segment.startAt), window)
   const right = timePosition(Math.min(window.end, through), window)
-  return { left, width: Math.max(0, right - left), through }
+  return { segment, left, width: Math.max(0, right - left), through }
 }

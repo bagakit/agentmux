@@ -748,7 +748,9 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
   const messageGroups = useMemo(() => messages.length ? focusMessageMarkers(messages, window, scaleWidth) : EMPTY_MARKERS, [messages, window, scaleWidth])
   // Keep the hit list with the projection. Parked controls depend on the
   // original intervals and clipped starts, not their positions in pixels.
-  const visibleWork = source.workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? source.workSegments
+  const through = Math.min(now, window.end)
+  const visibleWork = source.workIndex?.query({ start: window.start, end: through }) ??
+    source.workSegments.filter(({ segment }) => segment.startAt <= through && focusWorkThrough(segment, now) >= window.start)
   const visits = useMemo(() => row.track.segments.map(visit => projectFocusVisit(visit, window)), [row.track.segments, window])
   return <TrackMarks.Provider value={{ messages: messageGroups, visits, start: window.start }}>
     <TrackSurface row={row} source={source} localClips={localClips} window={window} hasNow={hasNow}
@@ -776,13 +778,11 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   const { dateClock } = time
   const { current: context, identity, sessionId } = track
   const { segments } = track
-  const workIntervals: Array<(typeof workSegments)[number] & NonNullable<ReturnType<typeof clipFocusWorkInterval>>> = []
-  for (const { segment, identity } of visibleWork) {
-    const clipped = clipFocusWorkInterval(segment, window, now)
-    if (clipped) workIntervals.push({ segment, identity, ...clipped })
-  }
+  // Window membership owns the native stops. Only the painted rows need
+  // pixel placement, caption fitting and collision checks.
+  const workIntervals = skipped ? [] : visibleWork.map(({ segment }) => clipFocusWorkInterval(segment, window, now))
   const work = focusWorkSegment(source.currentStart, window, now)
-  const needsCues = !!work || workIntervals.length > 0
+  const needsCues = !!work || visibleWork.length > 0
   const recipients = useContext(TraceRecipients)
   const tracing = !!trackKey && recipients?.has(trackKey)
   const markerRecords = localClips?.messages ?? trackRecords
@@ -827,10 +827,10 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
       [entry.key, entry.direction, entry.at, entry.peer, entry.excerpt])])), [mailBySegment])
   const imageVersion = useMemo(() => messagesById?.size ? JSON.stringify(Array.from(messagesById,
     ([id, cue]) => [id, cue.text, cue.source, cue.frames?.map(frame => frame.key)])) : '', [messagesById])
-  const gapAt = workHistory.coverage.gaps && !workIntervals.length ? workItems.at(-1)?.createdAt : undefined
+  const gapAt = workHistory.coverage.gaps && !visibleWork.length ? workItems.at(-1)?.createdAt : undefined
   const gapVisible = gapAt !== undefined && gapAt >= window.start && gapAt <= Math.min(now, window.end)
   const gapPosition = gapVisible ? focusTimePosition(gapAt!, window) : undefined
-  const present = !!(segments.length || messages.length || liveNow || work || workIntervals.length || gapVisible)
+  const present = !!(segments.length || messages.length || liveNow || work || visibleWork.length || gapVisible)
   useLayoutEffect(() => {
     onPresence(track.key, present)
     if (selected) onCurrentPresence(present)
@@ -890,7 +890,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   const currentInsets = work ? labelInsets(work.left, work.width, currentCue) : undefined
   // A zoom can add or remove the first clip. Keep the same local origin
   // across that cut for short histories inside the bounded overscan.
-  const rowBounds = skipped || workIntervals.length < 3 ? undefined
+  const rowBounds = workIntervals.length < 3 ? undefined
     : timelineRowBounds(workIndex ? visibleWork : workSegments, window, item => item.segment.startAt,
       ({ segment }) => focusWorkThrough(segment, now))
   // In a compressed row the gaps change on every zoom. Let one grid
@@ -905,10 +905,10 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   const latestVisit = segments.at(-1)
   const status = liveNow ? currentStateLabel ?? 'Online'
     : gapVisible ? 'Observation gap'
-    : workIntervals.length ? 'Work recorded'
+    : visibleWork.length ? 'Work recorded'
     : latestVisit ? 'Focused ' + time.minuteClock(latestVisit.focusedAt)
     : 'History'
-  const liveLabel = working && !work && !workIntervals.some(item => item.segment.end === 'current')
+  const liveLabel = working && !work && !visibleWork.some(item => item.segment.end === 'current')
     ? `${currentStateLabel} · Work start unknown` : currentStateLabel
   const currentFact = `Run alive · ${liveLabel} · Run start unknown`
   const firstWorkAt = workHistory.coverage.gaps || workHistory.coverage.truncated || retainedWork?.trimmed
@@ -937,14 +937,15 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
           onClick={() => onSelect(context.id, context)}>
           <FocusWorkLabel fit={currentFit} insets={currentInsets} text={currentCaption} formatted={currentMarkdown?.formatted} cue={currentCue} query={currentQuery} />
         </button> : null}
-        {workIntervals.length > 0 && <div className="recent-focus__work-row" style={rowStyle}>
-          {workIntervals.map(({ segment, identity, left, width, through }, index) => {
+        {visibleWork.length > 0 && <div className="recent-focus__work-row" style={rowStyle}>
+          {visibleWork.map(({ segment, identity }, index) => {
             // A clipped leading cut exposes the current window start to the guide.
             if (parked && segment.startAt >= window.start) return parked.get(segment)
+            const placement = workIntervals[index]
             const cue = matches.get(segment)
-            const insets = messageGroups.length || coverEdges ? labelInsets(left, width, cue) : undefined
+            const insets = placement && (messageGroups.length || coverEdges) ? labelInsets(placement.left, placement.width, cue) : undefined
             const shared = captions?.[captionIndex]
-            const fit = skipped || shared && index >= shared.first ? 'shared' : captionFit(width, scaleWidth, insets, cue)
+            const fit = !placement || shared && index >= shared.first ? 'shared' : captionFit(placement.width, scaleWidth, insets, cue)
             if (shared?.last === index) captionIndex++
             let neighbor: string | undefined
             if (cue && !cue.image && (shortCaption(fit) || (fit === 'normal' && scaleWidth > 0))) {
@@ -959,12 +960,12 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
                 break
               }
             }
-            const placement = skipped ? NO_PLACEMENT
+            const position = !placement ? NO_PLACEMENT
               : gridTemplateColumns ? { left: '0%', width: '100%', gridColumn: `${index * 2 + 2} / span 1` }
-              : rowBounds?.place(segment.startAt, through) ?? { left: `${left}%`, width: `${width}%` }
-            return <FocusHistoryClip key={`${segment.run.runId}:${segment.startAt}`} {...placement}
+              : rowBounds?.place(segment.startAt, placement.through) ?? { left: `${placement.left}%`, width: `${placement.width}%` }
+            return <FocusHistoryClip key={`${segment.run.runId}:${segment.startAt}`} {...position}
               track={track} name={name} project={project} time={time} now={now} hoverEvent={hoverEvent}
-              segment={segment} workIdentity={identity} start={Math.max(window.start, segment.startAt)} through={through}
+              segment={segment} workIdentity={identity} start={Math.max(window.start, segment.startAt)} through={placement?.through ?? focusWorkThrough(segment, now)}
               cue={cue} matchedMail={mailBySegment?.get(segment)} insets={insets} fit={fit} sharedLabel={fit === 'shared' ? shared?.text : undefined}
               neighbor={neighbor} onSelect={onSelect} onInspectWork={onInspectWork} />
           })}
@@ -993,23 +994,12 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   if (!before.skipped || !after.skipped || before.row !== after.row || before.source !== after.source ||
       before.localClips !== after.localClips || before.trackLayer !== after.trackLayer) return false
   if (before.hasNow !== after.hasNow) return false
-  const { workIndex, workHistory, currentStart } = after.source
+  const { workHistory, currentStart } = after.source
   if (workHistory.coverage.gaps || currentStart !== null) return false
   if (!sameMessageGroups(before.messageGroups, after.messageGroups)) return false
-  if (workIndex) {
-    const start = Math.max(before.window.start, after.window.start)
-    return before.visibleWork.length === after.visibleWork.length &&
-      after.visibleWork.every((item, i) => item === before.visibleWork[i] && item.segment.startAt >= start)
-  }
-  for (const { segment } of after.visibleWork) {
-    const start = segment.startAt
-    if (start > after.row.now) continue
-    const end = focusWorkThrough(segment, after.row.now)
-    const visible = start <= before.window.end && end >= before.window.start
-    if (visible !== (start <= after.window.end && end >= after.window.start)) return false
-    if (visible && start < Math.max(before.window.start, after.window.start)) return false
-  }
-  return true
+  const start = Math.max(before.window.start, after.window.start)
+  return before.visibleWork.length === after.visibleWork.length &&
+    after.visibleWork.every((item, i) => item === before.visibleWork[i] && item.segment.startAt >= start)
 })
 
 const FocusTimeProject = memo(function FocusTimeProject({ project, creation, registered, currentContext, onCurrentPresence, onEvent, onEventChanged, messagesByTrack, messagesByReference, recordedMessageTracks, workByReference, observeWork, observing, now, scaleWidth, lanesByContext, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork }: {
