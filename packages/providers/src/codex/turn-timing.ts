@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { join, resolve, sep } from 'node:path'
 import { codexHome, codexTranscriptRoots } from './native-catalog.js'
 import { codexTimingKey } from './decode-timing.js'
@@ -7,7 +8,7 @@ import { readCodexResponseEvents, type CodexResponseEvent } from './response-eve
 
 type Row = Record<string, unknown>
 type Marker = { at: number; type: string; turn?: string; item?: string; call?: string;
-  response?: string; tokens?: number; firstTokenMs?: number }
+  toolDigest?: string; response?: string; tokens?: number; firstTokenMs?: number }
 type Clock = (key: string) => { generationMs: number; engineMs?: number } | undefined
 type Turn = { turnId: string; from: number; to: number; markers: Marker[] }
 const id = (v: unknown) => typeof v === 'string' && /^[!-~]{1,512}$/u.test(v) ? v : undefined
@@ -42,7 +43,13 @@ function marker(row: Row, source: RolloutUsage): Marker | null | undefined {
   }
   if (!itemTypes.has(type) && !resultTypes.has(type) || type === 'message' && payload.role !== 'assistant') return
   const item = id(payload.id), call = id(payload.call_id)
-  return { at, type, ...(turn && { turn }), ...(item && { item }), ...(call && { call }) }
+  // Compare native envelopes byte for byte. Embedded programs stay opaque. An
+  // identical call may still be necessary (for instance, observing a changed state).
+  const input = type === 'function_call' ? payload.arguments : type === 'custom_tool_call' ? payload.input : undefined
+  const toolDigest = typeof input === 'string' && id(payload.name) && (payload.namespace == null || id(payload.namespace))
+    ? createHash('sha256').update(JSON.stringify([type, payload.namespace, payload.name])).update(input, 'utf16le').digest('hex')
+    : undefined
+  return { at, type, ...(toolDigest && { toolDigest }), ...(turn && { turn }), ...(item && { item }), ...(call && { call }) }
 }
 
 function toolTimes(calls: Marker[], results: Map<string, number>, events: Map<string, CodexResponseEvent | null>): {
@@ -66,11 +73,10 @@ function toolTimes(calls: Marker[], results: Map<string, number>, events: Map<st
     { toolDispatchMs: dispatch, toolHandlerMs: handler }) }
 }
 
-function beforeOutput(events: CodexResponseEvent[], first: Marker | undefined, after: number | undefined) {
+function beforeOutput(events: CodexResponseEvent[], pairs: Map<string, ItemPair | null>, first: Marker | undefined, after: number | undefined) {
   if (!first?.item || after === undefined) return {}
-  const starts = events.filter(e => e.kind === 'first' && e.itemId === first.item && e.at >= after && e.at <= first.at)
-  if (starts.length !== 1) return {}
-  const start = starts[0]!.at
+  const start = pairs.get(first.item)?.first?.at
+  if (start === undefined || start < after || start > first.at) return {}
   const window = events.filter(e => e.at >= after && e.at <= start)
   const preparations = window.filter(e => e.kind === 'prepare')
   const ready = preparations[0]
@@ -83,10 +89,45 @@ function beforeOutput(events: CodexResponseEvent[], first: Marker | undefined, a
       { connectMs: ack.at - open.at }) }
 }
 
+type OutputEvent = Extract<CodexResponseEvent, { itemId: string }>
+type ItemPair = { first?: OutputEvent | null; done?: OutputEvent | null }
+
+// Match every item of this kind in the original response. A gap or overlap
+// cannot be treated as zero or silently shrink the measured interval.
+function itemTiming(pending: Marker[], pairs: Map<string, ItemPair | null>, type: 'reasoning' | 'message', from: number) {
+  let matched = false, observed = 0, received: number | undefined = 0
+  for (const item of pending) {
+    if (item.type !== type) continue
+    const pair = item.item && pairs.get(item.item)
+    if (!pair || pair.first?.itemType !== type || pair.done?.itemType !== type ||
+        pair.first.at < from || pair.done.at < pair.first.at || pair.done.at > item.at) return {}
+    const duration = pair.done.at - pair.first.at
+    observed += duration
+    // Trace timestamps are floored to milliseconds. The native wait is fractional.
+    const wait = pair.done.receiveWaitMs
+    if (received !== undefined && wait !== undefined && wait <= duration + 1) received += wait
+    else received = undefined
+    from = pair.done.at
+    matched = true
+  }
+  if (!matched) return {}
+  if (received !== undefined && received > observed + 1) received = undefined
+  if (type === 'message') return received === undefined ? {} : { messageReceiveWaitMs: received }
+  return { reasoningObservedMs: observed, ...(received !== undefined && { reasoningReceiveWaitMs: received }) }
+}
+
 function project(turn: Turn, thread: string, events: CodexResponseEvent[], clock: Clock, keep: number) {
   const results = new Map<string, number>(), tools = new Map<string, CodexResponseEvent | null>()
   const receipts = new Set<string>(), calls = new Set<string>(), items = new Set<string>()
-  for (const event of events) if (event.kind === 'tool') tools.set(event.callId, tools.has(event.callId) ? null : event)
+  const pairs = new Map<string, ItemPair | null>()
+  for (const event of events) {
+    if (event.kind === 'tool') tools.set(event.callId, tools.has(event.callId) ? null : event)
+    if (event.kind === 'first' || event.kind === 'done') {
+      const pair = pairs.get(event.itemId)
+      if (pair === null || event.kind === 'first' && pair?.done !== undefined) pairs.set(event.itemId, null)
+      else pairs.set(event.itemId, { ...pair, [event.kind]: pair?.[event.kind] === undefined ? event : null })
+    }
+  }
   let lastAt = turn.from, ended = false
   for (const row of turn.markers) {
     if (ended || row.at < lastAt || row.turn && row.turn !== turn.turnId) return
@@ -112,30 +153,43 @@ function project(turn: Turn, thread: string, events: CodexResponseEvent[], clock
   let after: number | undefined = turn.from
   const ttft = turn.markers.at(-1)?.firstTokenMs
   let ordinal = 0
+  let previousReceipt = turn.from
+  const invoked = new Set<string>()
+  let comparable = true
   let pending: Marker[] = []
   for (const row of turn.markers) {
     if (itemTypes.has(row.type)) pending.push(row)
     if (!row.response) continue
     const linked = pending.filter(m => m.type === 'function_call' || m.type === 'custom_tool_call')
+    let repeatedToolCalls = 0
+    for (const { toolDigest } of linked) {
+      if (!toolDigest) comparable = false
+      else if (invoked.has(toolDigest)) repeatedToolCalls++
+      else invoked.add(toolDigest)
+    }
     const { end, ...tool } = toolTimes(linked, results, tools)
     if (++ordinal <= receipts.size - keep) {
       after = end
+      previousReceipt = row.at
       pending = []
       continue
     }
     const key = codexTimingKey(thread, turn.turnId, row.response)
-    const { start, ...local } = beforeOutput(events, pending[0], after)
+    const { start, ...local } = beforeOutput(events, pairs, pending[0], after)
     const last = pending.at(-1)
-    const done = last?.item && events.filter(e => e.kind === 'done' && e.itemId === last.item)
-    const finish = done && done.length === 1 ? done[0]?.at : undefined
+    const finish = last?.item ? pairs.get(last.item)?.done?.at : undefined
     output.push({ turnStartedAt: turn.from, ordinal, reportedAt: row.at,
       outputTokens: row.tokens!, toolCalls: linked.length, ...local, ...tool,
+      ...(comparable && linked.length > 0 && { repeatedToolCalls }),
       ...(ordinal === 1 && ttft !== undefined && ttft <= row.at - turn.from && { firstTokenMs: ttft }),
       ...(start !== undefined && last && { outputWindowMs: last.at - start }),
       ...(start !== undefined && finish !== undefined && finish >= start && finish <= row.at && { streamMs: finish - start }),
+      ...itemTiming(pending, pairs, 'reasoning', previousReceipt),
+      ...itemTiming(pending, pairs, 'message', previousReceipt),
       ...(key && row.tokens! > 1 ? clock(key) : undefined) })
     // A tool gap is never a preparation or transport sample.
     after = end
+    previousReceipt = row.at
     pending = []
   }
   return output

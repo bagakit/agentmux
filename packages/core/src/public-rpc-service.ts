@@ -648,7 +648,7 @@ const NATIVE_FIELDS = {
   'agent.history.record.tier': SESSION_TIER_FIELDS,
   'agent.history.record.inspect': ['hostId', 'agentSessionId', 'operationId', 'checkOriginalSession'],
   'agent.history.record.delete': ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'],
-  'agent.history': ['hostId', 'agentSessionId', 'source', 'nativeSource', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'caseSensitive', 'scanLimit', 'expectedRun'],
+  'agent.history': ['hostId', 'agentSessionId', 'source', 'nativeSource', 'limit', 'cursor', 'maxBytes', 'kind', 'timingDetails', 'query', 'caseSensitive', 'scanLimit', 'expectedRun'],
   'agent.reopen': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId', 'args', 'env', 'commandOverride', 'launchOptions', 'cols', 'rows'], 'agent.reopen.check': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId'], 'agent.role.ls': ['workspacePath'],
   'agent.role.register': ['role', 'providerId'], 'agent.role.resolve': ['role', 'workspacePath'],
   'agent.input.changes': ['hostId', 'agentSessionId', 'limit', 'cursor', 'after'],

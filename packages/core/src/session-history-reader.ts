@@ -3,6 +3,7 @@ import { AgentMuxError } from './errors.js'
 import type { AgentMuxClient } from './client.js'
 import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage, AgentSessionHistoryPage, AgentSessionHistoryPageOptions } from './types.js'
 import { readAgentSessionHistoryQuery } from './session-history-query.js'
+import { basicResponseTiming } from './turn-timing.js'
 import { observeModelUsage, type AgentModelUsage } from './model-usage.js'
 import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
@@ -97,7 +98,7 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
       options.signal?.throwIfAborted()
       if (!page.turnTiming) return fail('No response timing observations from the original Provider.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
       const budgetBytes = input.maxBytes ?? 64 * 1024
-      const { responses } = page.turnTiming
+      const responses = input.timingDetails ? page.turnTiming.responses : page.turnTiming.responses.map(basicResponseTiming)
       // Reserve the same envelope allowance as usage; keep a contiguous recent tail.
       let remaining = budgetBytes - 2048, start = responses.length
       while (start && (remaining -= Buffer.byteLength(JSON.stringify(responses[start - 1])) + 1) >= 0) start--

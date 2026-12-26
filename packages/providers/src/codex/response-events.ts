@@ -4,13 +4,13 @@ import { isAbsolute } from 'node:path'
 export type CodexResponseEvent = { at: number } & (
   | { kind: 'prepare'; resumedMs?: number }
   | { kind: 'connect' | 'connected' }
-  | { kind: 'first' | 'done'; itemId: string }
+  | { kind: 'first' | 'done'; itemId: string; itemType?: 'reasoning' | 'message'; receiveWaitMs?: number }
   | { kind: 'tool'; callId: string; dispatchMs: number; handlerMs: number }
 )
 type Window = { turnId: string; from: number; to: number }
 const identifier = /^[\w.:-]{1,512}$/u
 const spanField = /^(?:thread[._]id|conversation\.id|turn[._]id|websocket\.warmup|from|aborted|call_id)$/u
-const receiptField = /^(?:thread_id|turn_id|conversation\.id|item_id|call_id|event\.name|execution_started|dispatch_duration_ms|handler_duration_ms|resumed_us)$/u
+const receiptField = /^(?:thread_id|turn_id|conversation\.id|item_id|item_type|call_id|event\.name|execution_started|dispatch_duration_ms|handler_duration_ms|resumed_us)$/u
 const session = 'codex_core::session'
 const websocket = 'codex_api::endpoint::responses_websocket'
 const stream = 'codex_core::stream_events_utils'
@@ -48,8 +48,20 @@ function parse(target: string, body: string, thread: string, turn: string, at: n
   if (target === stream && message.startsWith('Output item ')) {
     const itemId = fields.get('item_id')
     if (!itemId || !identifier.test(itemId)) return
-    if (/:try_run_sampling_request\{[^{}]*\}$/u.test(span)) return { at, kind: 'first', itemId }
-    if (span.endsWith(':handle_output_item_done') && fields.get('from') === 'output_item_done') return { at, kind: 'done', itemId }
+    const type = fields.get('item_type')
+    const itemType = type === 'reasoning' || type === 'message' ? type : undefined
+    if (/:try_run_sampling_request\{[^{}]*\}$/u.test(span)) return { at, kind: 'first', itemId, ...(itemType && { itemType }) }
+    if (span.endsWith(':handle_output_item_done') && fields.get('from') === 'output_item_done') {
+      // The wait belongs to this completion event alone. Ignore unrelated
+      // spans and never infer a transport or server interval from this value.
+      const scope = /:handle_responses\{([^{}]*)\}:handle_output_item_done$/u.exec(span)?.[1]
+      const waits = scope?.match(/(?:^| )codex\.response\.receive_wait_ms=[^ ]*/gu)
+      const raw = waits?.length === 1 ? waits[0]!.slice(waits[0]!.indexOf('=') + 1) : undefined
+      const wait = raw && /^\d+(?:\.\d+)?$/u.test(raw) ? Number(raw) : NaN
+      return { at, kind: 'done', itemId, ...(itemType && { itemType }),
+        ...(itemType && scope && /(?:^| )from="output_item_done"(?: |$)/u.test(scope) &&
+          wait <= Number.MAX_SAFE_INTEGER && { receiveWaitMs: wait }) }
+    }
   }
   if (target === tool && message.startsWith('tool call completed ') && message.includes(' call_id=') &&
       fields.get('event.name') === 'codex.tool_call' &&
