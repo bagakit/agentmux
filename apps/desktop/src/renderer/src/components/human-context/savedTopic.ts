@@ -23,12 +23,12 @@ function earlier(a: Message, b: Message) {
 
 // One graph drives the stream, quotes and thread counts. Replies outside the
 // loaded interval belong to the thread only: never imply we read the gap.
-function readingWindow(items: Message[], extra: Supplement | undefined, hasEarlier: boolean, anchored: boolean, held?: string) {
+function readingWindow(adapterId: string, items: Message[], extra: Supplement | undefined, hasEarlier: boolean, anchored: boolean, held?: string) {
   const first = items.at(-1)
   const last = items[0]
   const ids = held && extra?.topics.get(held)?.ids
   const messages = ids && extra ? new Map([...extra.messages].filter(([id]) => ids.has(id))) : extra?.messages
-  const timeline = messageTimeline(items, messages)
+  const timeline = messageTimeline(items, messages, adapterId)
   if (!extra || !first || !last) return { ...timeline, paged: timeline.byId }
   const paged = new Set(items.map(row => row.id))
   for (const [topicId, page] of extra.topics)
@@ -111,12 +111,12 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
     (!original.threadId || original.threadId === previous.topicId) ? previous.topicId : undefined
   const extra = loaded?.scope === scope || held ? loaded : undefined
   const discard = !!loaded && !seeking && !extra
-  const timeline = useMemo(() => readingWindow(items, extra, hasEarlier, anchored, held),
-    [items, extra, hasEarlier, anchored, held])
+  const timeline = useMemo(() => readingWindow(adapterId, items, extra, hasEarlier, anchored, held),
+    [adapterId, items, extra, hasEarlier, anchored, held])
   const reply = selected && timeline.paged.has(selected) ? timeline.byId.get(selected) : undefined
   const topic = reply && timeline.byMessage.get(reply.id)
   const pageRows = useMemo(() => topic?.rows.filter(row => timeline.paged.has(row.id)), [topic, timeline])
-  const topicId = pageRows?.find(row => row.threadId)?.threadId
+  const topicId = pageRows?.find(row => row.threadId && (topic?.kind !== 'reply' || row !== topic.root))?.threadId
   const target = (reply?.rich === 'detailed' || reply?.rich === 'structured') && item.canReadRichHistory === reply.rich && reply.parentId &&
     !reply.deleted && !reply.retained && reply.kind !== 'document' ? reply : undefined
   const missing = !!target?.parentId && !timeline.paged.has(target.parentId)

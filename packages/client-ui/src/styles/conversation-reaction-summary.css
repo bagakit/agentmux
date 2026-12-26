@@ -1,0 +1,17 @@
+.conversation-reaction-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-6);
+  margin-block: var(--sp-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2);
+}
+.conversation-reaction, .conversation-reaction > [role='img'] {
+  display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; max-width: 100%;
+  overflow-wrap: anywhere; white-space: normal; font-variant-numeric: tabular-nums;
+}
+.conversation-reaction__icon { font-size: var(--fs-prose); align-self: flex-start; }
+.conversation-reaction svg { flex: none; align-self: center; }
+.conversation-reaction[data-self] { color: var(--green-text); }
+.conversation-reaction > [role='img'] > span + span { flex: none; }
+.conversation-reaction-summary .conversation-reaction > button {
+  flex: none; padding: 0; min-height: 24px; min-width: 24px; border: 0; background: transparent;
+  color: var(--green-text); font: inherit; cursor: pointer; text-underline-offset: 3px;
+}
+.conversation-reaction > button:is(:hover, :focus-visible) { text-decoration: underline; }

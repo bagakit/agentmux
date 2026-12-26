@@ -1,8 +1,11 @@
 import { hasContextAuthor } from '@agentmux/core/context-capabilities'
+import { humanThreadKind } from '@agentmux/connectors/human-catalog'
 import type { Message } from './inboxPages'
 
 export type MessageThread = {
   rows: Message[]
+  kind: ReturnType<typeof humanThreadKind>
+  preview?: Message[]
   root?: Message
   /** Count replies only when the root or a direct parent is recorded. */
   replies?: number
@@ -45,7 +48,7 @@ function sharePhotos(byId: Map<string, Message>, items: Message[], extra?: Reado
 
 /** One saved source. Local sequence paginates changes, including edits and
  * backfills. Native IDs connect messages, and send time orders them. */
-export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Message>) {
+export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Message>, adapterId?: string) {
   const byId = new Map<string, Message>()
   mergeMessages(byId, items)
   if (extra) mergeMessages(byId, extra.values())
@@ -58,17 +61,25 @@ export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Me
   const referenced = new Map<string, MessageThread | null>()
   for (const row of rows) {
     if (!row.threadId) continue
-    const thread = native.get(row.threadId) ?? { rows: [] }
+    const thread = native.get(row.threadId) ?? {
+      rows: [], kind: humanThreadKind(adapterId, row.threadId, byId.get(row.threadId))
+    }
     native.set(row.threadId, thread)
     byMessage.set(row.id, thread)
-    if (row.parentId) {
+    if (row.parentId && thread.kind !== 'reply') {
       const known = referenced.get(row.parentId)
       referenced.set(row.parentId, known === undefined || known === thread ? thread : null)
     }
   }
   for (const [id, thread] of native) {
     const root = byId.get(id)
-    if (root && (!root.threadId || root.threadId === id)) {
+    if (root && thread.kind === 'reply') {
+      // One message may have ordinary chat replies and a separate topic.
+      // Only the original is shared, never the replies or their cursors.
+      thread.root = root
+      const explicit = referenced.get(id)
+      if (!root.threadId) byMessage.set(id, explicit?.kind === 'topic' ? explicit : thread)
+    } else if (root && (!root.threadId || root.threadId === id)) {
       byMessage.set(id, thread)
       thread.root = root
     }
@@ -86,11 +97,16 @@ export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Me
       chain.add(id)
       id = parent
     }
-    const thread = byMessage.get(id) ?? native.get(id) ?? referenced.get(id) ?? { rows: [] }
+    const thread: MessageThread = byMessage.get(id) ?? native.get(id) ?? referenced.get(id) ?? { rows: [], kind: 'reply' }
     byMessage.set(id, thread)
     for (const message of chain) byMessage.set(message, thread)
   }
-  for (const row of rows) byMessage.get(row.id)?.rows.push(row)
+  for (const row of rows) {
+    const owner = byMessage.get(row.id)
+    owner?.rows.push(row)
+    const ordinary = native.get(row.id)
+    if (ordinary?.kind === 'reply' && owner !== ordinary) ordinary.rows.push(row)
+  }
   for (const thread of new Set(byMessage.values())) {
     if (!thread.root) {
       const heads = thread.rows.filter(row => !row.parentId)
@@ -102,6 +118,16 @@ export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Me
     }
     if (thread.root) thread.replies = thread.rows.length - 1
     else if (thread.rows.every(row => row.parentId)) thread.replies = thread.rows.length
+    // Pick once per graph. A quoted message may share the parent without
+    // belonging to the native topic. Never read a body just to group it.
+    if (thread.kind === 'topic') {
+      const preview: Message[] = []
+      for (let i = thread.rows.length - 1; i >= 0 && preview.length < 5; i--) {
+        const row = thread.rows[i]!
+        if (row.threadId && row !== thread.root) preview.unshift(row)
+      }
+      if (preview.length) thread.preview = preview
+    }
   }
   return { rows, byId, byMessage }
 }
@@ -121,7 +147,7 @@ export function chatWindow(rows: Message[], byMessage: Map<string, MessageThread
   }
   const messages = rows.filter(row => {
     const thread = byMessage.get(row.id)
-    if (!thread || !row.threadId || row.id === pinned) return true
+    if (thread?.kind !== 'topic' || !row.threadId || row.id === pinned) return true
     const lead = leads.get(thread)
     if (lead === row) return true
     if (lead) {

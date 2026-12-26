@@ -15,7 +15,7 @@ const sections = ['Messages','Media','Files','Links','Threads','Hooks'] as const
 type Section = typeof sections[number]
 export type ArchiveSearch = { query: string; hooks: boolean; author?: { id: string; label: string } }
 type Filter = { text: string; sender: string; author?: ArchiveSearch['author']; from: string; until: string; section: Section }
-export type Location = Pick<Message, 'id' | 'sequence'>
+export type Location = Pick<Message, 'id' | 'sequence'> & { hitTerm?: string }
 type Cursor = { after: number; beforeAt: number }
 type Results = { pages: number; newest?: number | undefined; matches: Message[]; checked: number; missing: number; cursor?: Cursor | undefined }
 
@@ -206,7 +206,7 @@ function ResultsList({ item, filter, open, findSender, snapshot }: {
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
         {(!index || timeLabel(event.at, day)!==timeLabel(result.matches[index-1]!.at, day)) && <div className="hi-day">{timeLabel(event.at, day)}</div>}
         <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
-          continuation={false} showInChat={() => open({ id: event.id, sequence: event.sequence })}>
+          continuation={false} showInChat={() => open({ id: event.id, sequence: event.sequence, hitTerm: filter.text })}>
           {resultBody(event)}
         </HumanMessage>
       </div>)}</div></MatchTerm.Provider>

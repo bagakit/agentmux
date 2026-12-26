@@ -1,4 +1,4 @@
-import type { ContextCapability } from '@agentmux/core'
+import type { ContextCapability, ContextSignal } from '@agentmux/core'
 
 // Local defaults for the built-ins. Only the original Host can confirm available operations.
 function channel<const T extends { id: string; capabilities: readonly ContextCapability[] }>(definition: T) {
@@ -26,3 +26,14 @@ export const humanChannelDefinitions = Object.freeze({
     capabilities: ['account', 'document', 'automation']
   })
 })
+
+/** Personal display only. Feishu retained both thread_id and the root_id
+ * fallback as threadId. A named message can itself advertise its own thread.
+ * Unknown handles stay readable without changing the original lookup key. */
+export function humanThreadKind(adapterId: string | undefined, threadId: string,
+  root?: Pick<ContextSignal, 'id' | 'threadId'>): 'topic' | 'reply' | 'unknown' {
+  if (adapterId !== larkApi.id && adapterId !== humanChannelDefinitions.larkCli.id) return 'topic'
+  if (/^omt_[\w-]+$/u.test(threadId) || root?.id === threadId && root.threadId === threadId) return 'topic'
+  if (/^om_[\w-]+$/u.test(threadId) && root?.id === threadId) return 'reply'
+  return 'unknown'
+}

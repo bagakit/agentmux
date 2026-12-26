@@ -53,14 +53,16 @@ export function MessageEdits({ id, source, sequence, close }: {
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
     <div className="hi-edit-bar">
       <strong>Edit history</strong>
-      <button type="button" title="Older edit" aria-label="Older edit" aria-disabled={earlier === undefined}
-        onClick={() => { if (earlier !== undefined) move([...positions, earlier]) }}>
-        <SemanticIcon name="navigation.back" size={14} />
-      </button>
-      <button type="button" title="Newer edit" aria-label="Newer edit" aria-disabled={!positions.length}
-        onClick={() => { if (positions.length) move(positions.slice(0, -1)) }}>
-        <SemanticIcon name="navigation.forward" size={14} />
-      </button>
+      {(positions.length > 0 || earlier !== undefined) && <>
+        <button type="button" title="Older edit" aria-label="Older edit" aria-disabled={earlier === undefined}
+          onClick={() => { if (earlier !== undefined) move([...positions, earlier]) }}>
+          <SemanticIcon name="navigation.back" size={14} />
+        </button>
+        <button type="button" title="Newer edit" aria-label="Newer edit" aria-disabled={!positions.length}
+          onClick={() => { if (positions.length) move(positions.slice(0, -1)) }}>
+          <SemanticIcon name="navigation.forward" size={14} />
+        </button>
+      </>}
       <button type="button" title="Close edit history" aria-label="Close edit history" onClick={close}>
         <SemanticIcon name="action.close" size={14} />
       </button>
@@ -68,7 +70,7 @@ export function MessageEdits({ id, source, sequence, close }: {
     <div key={before ?? 'latest'} className="hi-edit-content" aria-live="polite">
       {error || mismatch ? <div role="alert">{error || 'Could not verify the message.'} <button type="button" className="hi-link" onClick={reload}>Retry</button></div>
         : !page ? <div role="status">Reading edit history…</div>
-        : !older || !newer ? <div role="status">No earlier version saved.</div>
+        : !older || !newer ? <div role="status">No earlier text was saved on this device.</div>
         : <EditComparison older={older} newer={newer} latest={!positions.length} />}
     </div>
   </section>

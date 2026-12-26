@@ -1,0 +1,32 @@
+.conversation-thread-preview {
+  display: grid;
+  min-width: 0;
+  width: min(100%, 60ch);
+  box-sizing: border-box;
+  margin-block: var(--sp-2) var(--sp-1);
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--line);
+}
+.conversation-thread-preview__reply {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 28px;
+  min-width: 0;
+  padding: var(--sp-1);
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  text-align: start;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.conversation-thread-preview__reply:is(:hover, :focus-visible) { background: var(--surface-2); color: var(--text); }
+.conversation-thread-preview__reply:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
+.conversation-thread-preview__avatar { flex: none; width: 20px; height: 20px; }
+.conversation-thread-preview__avatar > * { width: 100%; height: 100%; font-size: var(--fs-micro); }
+.conversation-thread-preview__sender,
+.conversation-thread-preview__excerpt { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-thread-preview__sender { max-width: 32%; flex: none; color: var(--text); font-weight: 550; }
+.conversation-thread-preview__excerpt { min-width: 0; }

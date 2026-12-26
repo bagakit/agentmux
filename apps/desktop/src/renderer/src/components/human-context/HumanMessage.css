@@ -57,28 +57,6 @@
 .hi-profile-card > button { min-height: 28px; margin-top: var(--sp-3); background: var(--green-bg); color: var(--green-text); }
 .hi-profile-card code { user-select: text; }
 
-.hi-reactions {
-  display: flex; flex-wrap: wrap; align-items: start; gap: var(--sp-2); margin: var(--sp-2) 0;
-}
-.hi-reactions .hi-reaction {
-  display: flex; align-items: center; max-width: 100%; box-sizing: border-box; gap: var(--sp-2);
-  min-height: 24px; padding: 1px var(--sp-3); border-radius: var(--radius-lg); font: inherit;
-  border: 1px solid var(--line); background: var(--surface-1); color: var(--text-2);
-  font-size: var(--fs-meta); line-height: 1.4; font-variant-numeric: tabular-nums;
-}
-.hi-reaction > bdi { min-width: 0; font-size: var(--fs-prose); overflow-wrap: anywhere; white-space: normal; }
-.hi-reaction > span { font-weight: 600; }
-.hi-reaction > :is(span, svg) { flex: none; white-space: nowrap; }
-.hi-reactions [data-self] { background: var(--green-bg); border-color: var(--green-line); color: var(--green-text); }
-.hi-reactions button { cursor: pointer; }
-.hi-reactions button:is(:hover, :focus-visible, [aria-expanded="true"]) { border-color: var(--green); }
-.hi-reactions button[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
-.hi-reaction-names {
-  flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-body); color: var(--text-2);
-  padding-inline-start: var(--sp-3); border-inline-start: 2px solid var(--green-line);
-}
-.hi-reaction-names bdi + bdi::before { content: ' · '; color: var(--hi-muted); }
-
 .hi-reference, .hi-forward {
   box-sizing: border-box; inline-size: min(100%, 50ch); margin-block: var(--sp-1);
   padding: var(--sp-5); border-radius: var(--radius-lg); border: 1px solid var(--line);

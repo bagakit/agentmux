@@ -4,7 +4,9 @@ import type { ConversationSpeaker } from '../lib/conversation-speaker.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
 
+export { ConversationReactionSummary } from './ConversationReactionSummary.js'
 export { ConversationProfileTrigger } from './ConversationPersonIdentity.js'
+export { ConversationThreadPreview } from './ConversationThreadPreview.js'
 export { ConversationAttachment, type ConversationAttachmentGallery } from './ConversationAttachment.js'
 export { ConversationLink, ConversationQuote, conversationLinkTarget } from './ConversationProse.js'
 

@@ -1,13 +1,13 @@
 import { hasContextAuthor } from '@agentmux/core/context-capabilities'
 import { createContext, useContext, useId, useRef, useState } from 'react'
 import './HumanMessage.css'
-import type { ContextReaction, ContextSource } from '@agentmux/core'
+import type { ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
 import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
 import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { ConversationMessageBody, ConversationMessageSurface, ConversationMessageText,
+import { ConversationReactionSummary, ConversationMessageBody, ConversationMessageSurface, ConversationMessageText, ConversationThreadPreview,
   ConversationSpeechCard, ConversationQuote, ConversationProfileTrigger } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
@@ -95,35 +95,6 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   </>
 }
 
-function MessageReactions({ groups }: { groups: ContextReaction[] }) {
-  const [expanded, show] = useState<string>()
-  const panel = useId()
-  const selected = groups.find(group => group.key === expanded)
-  return <div className="hi-reactions" role="group" aria-label="Reactions">
-    {groups.map(({ key, label, emoji, count, names, self }) => {
-      const description = label + ' · ' + count + (count === 1 ? ' person' : ' people') + (self ? ', including you' : '')
-      const content = <>
-        <bdi>{emoji || label}</bdi>
-        <span>{count}</span>
-        {self && <SemanticIcon name="action.confirm" size={12} aria-hidden="true" />}
-      </>
-      if (!names?.length) return <span key={key} className="hi-reaction" data-self={self}
-        role="img" aria-label={description} title={description}>{content}</span>
-      const open = expanded === key
-      const hint = description + (open ? ' · Hide names' : ' · View names')
-      return <button key={key} className="hi-reaction" data-self={self} type="button"
-        title={description + ' · ' + names.join(', ')}
-        aria-label={hint} aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => show(open ? undefined : key)}>
-        {content}<SemanticIcon name="navigation.down" size={11} aria-hidden="true" />
-      </button>
-    })}
-    {!!selected?.names?.length && <div id={panel} className="hi-reaction-names">
-      {selected.names.length < selected.count && 'Known names · '}
-      {selected.names.map((name, index) => <bdi key={index}>{name}</bdi>)}
-    </div>}
-  </div>
-}
-
 function HookActivity({ event }: { event: Message }) {
   return <>{event.hooks?.map(hit => <details className="hi-hook" key={hit.receiptId}>
     <summary>Hook · {hookLabels[hit.event]} · {hookStatus[hit.status]} · Batch {timeLabel(hit.at)}</summary>
@@ -203,31 +174,34 @@ export function threadCount(thread: MessageThread) {
   return count + (count === 1 ? ' reply' : ' replies')
 }
 
-type OpenThread = { thread: MessageThread; selected: boolean; open(trigger: HTMLButtonElement): void }
+type OpenThread = { thread: MessageThread; selected: boolean; preview: boolean; open(trigger: HTMLButtonElement, id?: string): void }
 
 function quotePreview(parent: Message) {
   return parent.parts?.length && !parent.deleted && !parent.retained && parent.kind !== 'document'
     ? quotedText(parent.parts, 200) : messageLabel(parent).slice(0, 200)
 }
 
-export function ThreadLink({ thread, event, account, parent, selected, open, summary }: OpenThread & {
+export function ThreadLink({ thread, event, account, parent, selected, open, summary, preview }: OpenThread & {
   summary?: boolean
   event: Message; account: string | undefined; parent: Message | undefined
 }) {
-  const title = 'View thread · ' + threadCount(thread) + ' loaded'
-  if (event.parentId) return <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title} onOpen={open}>
+  const ordinary = thread.kind === 'reply'
+  const title = (ordinary ? 'View replies' : 'View thread') + ' · ' + threadCount(thread) + ' loaded'
+  const quote = event.parentId && <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title}
+    onOpen={button => open(button, ordinary ? parent?.id : undefined)}>
     {summary && <>{threadCount(thread)} · </>}
     {parent ? <><bdi>{senderLabel(parent, account)}</bdi>{(!selected || parent !== thread.root) && <> · {quotePreview(parent)}</>}</>
       : summary ? 'View thread' : 'Reply · Parent not loaded'}
   </ConversationQuote>
 
   const lead = (thread.root ?? thread.rows[0]) === event
+  const replies = preview && (lead || summary) ? thread.preview?.filter(row => summary || row !== event) : undefined
   const authors = new Map<string, Message>()
-  if (lead) for (const row of thread.rows) {
+  if (!quote && lead && !replies?.length) for (const row of thread.rows) {
     if (row !== event && hasContextAuthor(row) && !authors.has(row.senderId)) authors.set(row.senderId, row)
     if (authors.size === 3) break
   }
-  return <button className="hi-open-thread" aria-label={title} title={title} aria-expanded={selected}
+  const action = quote || <button className="hi-open-thread" aria-label={title} title={title} aria-expanded={selected}
     onClick={e => open(e.currentTarget)}>
     {authors.size > 0 && <AvatarGroup label="Participants" items={[...authors].map(([sender, row]) => ({
       key: sender, label: senderLabel(row, account), avatar: <Avatar event={row} self={account} />
@@ -235,6 +209,13 @@ export function ThreadLink({ thread, event, account, parent, selected, open, sum
     {lead && thread.replies !== 0 ? threadCount(thread) : 'View thread'}
     <SemanticIcon name="navigation.forward" size={11} aria-hidden="true" />
   </button>
+  if (!replies?.length) return action
+  return <ConversationThreadPreview label={title} expanded={selected} onOpen={open} action={action}
+    replies={replies.map(row => ({
+      id: row.id, excerpt: quotePreview(row), ...(hasContextAuthor(row) && {
+        sender: senderLabel(row, account), avatar: <Avatar event={row} self={account} />
+      })
+    }))} />
 }
 
 export function HumanMessage({ event, source, revision, canReadEdits, self, parent, topic, continuation, showInChat, findSender, children }: SenderSearch & {
@@ -247,6 +228,7 @@ export function HumanMessage({ event, source, revision, canReadEdits, self, pare
   const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
   const missing = missingBody(event)
   const edited = editedMessage(event)
+  const changeLabel = event.edited || event.updatedAtUs !== undefined ? 'Edited' : 'Updated'
   const editTime = edited && event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined
   const showEdits = edited && canReadEdits && !event.retained && event.kind !== 'document'
   const [expanded, expand] = useState(false)
@@ -267,7 +249,7 @@ export function HumanMessage({ event, source, revision, canReadEdits, self, pare
         {showEdits ? <button type="button" className="hi-edit-trigger" ref={trigger} aria-expanded={expanded}
           aria-controls={expanded ? panel : undefined} title={editTime ? 'Edit history · ' + editTime : 'Edit history'}
           onKeyDown={e => { if (expanded && e.key === 'Escape') { e.stopPropagation(); close() } }}
-          onClick={() => expand(!expanded)}>Edited</button> : edited && <small title={editTime}>Edited</small>}
+          onClick={() => expand(!expanded)}>{changeLabel}</button> : edited && <small title={editTime}>{changeLabel}</small>}
         {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
       </>}
       senderIdentity={null} bodyFirst={false} actions={showInChat && <button className="hi-show-chat" title="Show in chat" aria-label="Show in chat"
@@ -280,7 +262,7 @@ export function HumanMessage({ event, source, revision, canReadEdits, self, pare
         {event.deleted ? body : <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
           {body}
         </CopyContextLink>}
-        {!!event.reactions?.length && <MessageReactions groups={event.reactions} />}
+        {!!event.reactions?.length && <ConversationReactionSummary groups={event.reactions} />}
         <HookActivity event={event} />
         {!event.parentId && link}
       </ConversationMessageBody>} />

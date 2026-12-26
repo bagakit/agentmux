@@ -116,7 +116,7 @@
 @media (max-width: 720px) {
   .hi-log, .hi-thread-log, .hi-archive-results { margin-bottom: var(--sp-6); }
 }
-.hi-thread-log [data-reply='true'] { margin-left: var(--sp-6); padding-left: var(--sp-2); border-left: 1px solid var(--line); }
+.hi-thread-log [data-reply='true'] { max-width: calc(100% - var(--sp-6)); margin-left: var(--sp-6); padding-left: var(--sp-2); border-left: 1px solid var(--line); }
 .hi-thread-log [data-reply='false'] { padding-bottom: var(--sp-2); }
 .hi-thread-log .hi-message .log-turn__text { max-width: 100%; }
 @container hi-timeline (max-width: 690px) {

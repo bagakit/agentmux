@@ -108,14 +108,14 @@ export function MessageTimeline(props: TimelineProps) {
         origin.current = document.activeElement as HTMLElement
         browse({ ...archive, target })
       }}/>}
-    {archive && target && <LocatedMessages {...props} memory={undefined} onImport={undefined} anchor={target}
+    {archive && target && <LocatedMessages {...props} memory={undefined} onImport={undefined} anchor={target} hitTerm={target === 'unavailable' ? undefined : target.hitTerm}
       onExpired={() => browse({ ...archive, target: 'unavailable' })}
       back={backToArchive} latest={() => { restart(n => n + 1); close() }} />}
   </MessageMediaSession>
 }
 
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
-type LocationOptions = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string; onExpired?(): void }
+type LocationOptions = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string | undefined; onExpired?(): void }
 
 export function LocatedMessages({ back, latest, heading, anchor, linked, ...props }: TimelineProps & LocationOptions & {
   anchor: Location | 'unavailable'; linked?: boolean; back(): void; latest?(): void; heading?: React.ReactNode
@@ -152,7 +152,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   useLayoutEffect(() => { visible.current = !hidden }, [hidden])
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean) =>
     readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
-      initial && current ? () => visible.current && current() : undefined, expectedVersion),
+      (initial || anchor?.hitTerm !== undefined) && current ? () => visible.current && current() : undefined, expectedVersion),
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
   const { canReadRichHistory } = item
   const readingRevision = published ?? item.revision
@@ -231,7 +231,15 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
     select(undefined)
     search.back()
   }
-  const thread = useReadingPosition('thread', active?.rows ?? emptyRows, selected, saved?.thread)
+  // When a quoted original also owns a separate topic, focus it here
+  // without switching the selected reply into that other conversation.
+  const focus = selected && active?.kind === 'reply' && active.root && byMessage.get(active.root.id) !== active &&
+    savedTopic.timeline.byId.get(selected)?.parentId === active.root.id ? active.root.id : selected
+  // Only an explicit excerpt click requests a new landing. A refresh or
+  // restored selection must leave the reader's current offset alone.
+  const [threadLanding, landThread] = useState<{ id: string; offset: number }>()
+  const thread = useReadingPosition('thread', active?.rows ?? emptyRows, focus, saved?.thread,
+    selected && threadLanding?.id === selected ? threadLanding : undefined)
   const filteredHit = useRef(saved?.filteredHit)
   const reading = useRef(saved)
   useLayoutEffect(() => {
@@ -359,10 +367,12 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
             const thread = byMessage.get(event.id)
             const summary = chat?.summaries.has(event)
             const topic = thread && {
-              thread, selected: active === thread, open(button: HTMLButtonElement) {
+              thread, selected: active === thread, preview: !!chat, open(button: HTMLButtonElement, id?: string) {
                 scan.stop()
                 trigger.current = button
-                select(event.id)
+                const target = id && paged.has(id) && byMessage.get(id) === thread ? id : undefined
+                landThread(target ? { id: target, offset: 40 } : undefined)
+                select(target ?? event.id)
               }
             }
             const prior = messages[index - 1]
@@ -389,7 +399,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
       <header>
         <button ref={back} className="hi-link" aria-label="Back to messages" title="Back to messages"
           onClick={() => select(undefined)}><SemanticIcon name="navigation.back" size={16} aria-hidden="true" />Messages</button>
-        <h3>Thread</h3>
+        <h3>{active.kind === 'reply' ? 'Replies' : 'Thread'}</h3>
         <small>{threadCount(active)} loaded</small>
         {thread.jump && <ConversationLatestButton label={thread.jump === 'Latest' ? 'Latest reply' : thread.jump} onClick={thread.latest} />}
       </header>
@@ -404,7 +414,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
           <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
-            data-selected={event.id === selected} data-message-id={event.id}>
+            data-selected={event.id === focus} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
             {highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
               continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />)}

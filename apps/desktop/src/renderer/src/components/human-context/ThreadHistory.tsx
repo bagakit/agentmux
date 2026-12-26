@@ -67,15 +67,18 @@ export function ThreadHistory({ item, lookup, selected, canBrowse, stop, refresh
   if (!topicId || !pageRows) return parent
   const anchor = pageRows.find(row=>row.id === selected && row.threadId === topicId) ??
     pageRows.find(row=>row.threadId === topicId && !row.deleted)
-  const canImport = item.enabled && item.retention === 'full' && item.canCollectTopic && anchor && !anchor.deleted
+  const ordinary = lookup.topic?.kind === 'reply'
+  const label = ordinary ? 'replies' : 'thread'
+  const canImport = !ordinary && item.enabled && item.retention === 'full' &&
+    item.canCollectTopic && anchor && !anchor.deleted
   if (!canBrowse && !canImport && !current) return parent
   return <><div className="hi-topic-lookup">
     {current?.error && <span role="alert">{current.error}</span>}
     {(current || canBrowse) && (!current || current.cursor || current.error || current.busy ?
       <button className="hi-link" disabled={current?.busy} onClick={() => {stop();read()}}>
-        {current?.busy ? 'Reading thread…' : current?.error ? 'Retry thread' :
-          current ? 'Earlier thread messages' : 'Browse saved thread'}
-      </button> : <span>End of saved thread</span>)}
+        {current?.busy ? 'Reading ' + label + '…' : current?.error ? 'Retry ' + label :
+          current ? ordinary ? 'Earlier replies' : 'Earlier thread messages' : 'Browse saved ' + label}
+      </button> : <span>End of saved {label}</span>)}
     {canImport && anchor && <ImportReplies key={anchor.sequence} item={item} row={anchor} reload={reload}/>}
   </div>{parent}</>
 }

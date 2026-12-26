@@ -228,3 +228,6 @@
     }
   }
 }
+
+.log-turn__system-body { display: contents; }
+.log-turn__system-body[hidden] { display: none; }

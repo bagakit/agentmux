@@ -1,4 +1,6 @@
+@import './conversation-reaction-summary.css';
 @import './conversation-parts.css';
+@import './conversation-thread-preview.css';
 @import './conversation-attachment.css';
 @import './conversation-turn.css';/* Variants style their own slots; an embedded original remains a separate message. */
 /* Explicit compact records share the conversation body, without the ordinary bubble lane. */
@@ -395,6 +397,3 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .conversation-progressive-body__placeholder { min-height: 80px; display: flex; align-items: center; user-select: none; }
 .conversation-progressive-body__placeholder button { border: 0; border-radius: var(--radius-sm); padding: var(--sp-1) var(--sp-2); background: var(--surface-2); color: var(--text-3); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
 .conversation-progressive-body__placeholder button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
-
-.log-turn__system-body { display: contents; }
-.log-turn__system-body[hidden] { display: none; }
