@@ -152,14 +152,14 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
         }
       }, current, signal, authors)
     },
-    async senderProfiles(source, senderIds, current, signal) {
+    async senderProfiles(source, senderIds, current, signal, options) {
       return feishuProfiles(senderIds, async ids => {
         const token = await authenticate(source, directory, signal)
         const params = new URLSearchParams({user_id_type:'open_id'})
         for (const id of ids) params.append('user_ids',id)
         await current()
         return request(contactsPath + '?' + params, token, signal)
-      }, current, signal)
+      }, current, signal, options?.skipAvatarFor)
     },
     async conversationAvatar(source, assertCurrent, signal) {
       const token = await authenticate(source, directory, signal)

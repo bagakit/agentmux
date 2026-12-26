@@ -61,9 +61,12 @@ export type UserContextChannel = {
   backgroundSource?(source: ContextSource): ContextSource | undefined
   /** Optional local thumbnail for the exact user conversation. Return static raster data only, never a URL to fetch. */
   conversationAvatar?(source: ContextSource, assertCurrent: () => Promise<void>, signal: AbortSignal): Promise<string | undefined>
-  /** Optional batch observation of original message authors, using this user account only.
+  /** Optional batch observation of original message authors on this account. Scheduled
+   * full-message collection may use this to cache avatars for current and saved authors.
+   * For a manual profile refresh, omit image requests for senders with fresh cached avatars.
    * Names are display hints. Images must be static local raster data, never remote URLs. */
-  senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
+  senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal,
+    options?: { skipAvatarFor: readonly string[] }):
     Promise<ContextSenderProfile[]>
   /** This channel can include reactions with a personal page without fetching each message. */
   inlineReactions?: true
@@ -93,8 +96,8 @@ export type UserContextChannel = {
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
     options?: { automation: boolean; reactions?: true }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
       automationIssue?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
-  /** Explicit personal read of one topic page. The Host supplies a current saved
-   * message and its thread on this exact source. Separate from collection windows and automation. */
+  /** Read one personal topic page from a current saved message on this exact source.
+   * Manual and scheduled reads have independent cursors. Neither grants delivery to a Mote. */
   collectTopic?(source: ContextSource, anchor: { id: string; threadId: string }, cursor: string | null,
     assertCurrent: () => Promise<void>, signal?: AbortSignal, options?: { reactions?: true }):
     Promise<{ events: ContextSignal[]; cursor: string; more: boolean; reactions?: import('./reactions.js').ContextMessageReactions[] }>

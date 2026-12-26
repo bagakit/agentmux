@@ -52,12 +52,15 @@ function profileText(value: unknown) {
 // page. Contact details and original URLs never leave the adapter.
 export const contactsPath = '/contact/v3/users/batch'
 export async function feishuProfiles(senderIds: readonly string[], read: (ids: string[]) => Promise<Record<string, unknown>>,
-  current: () => Promise<void>, signal: AbortSignal) {
+  current: () => Promise<void>, signal: AbortSignal, skipAvatarFor?: readonly string[]) {
   const ids = [...new Set(senderIds.filter(id => /^ou_[\w-]{1,128}$/u.test(id)))]
   if (!ids.length || ids.length > 8) return []
   const { items } = await read(ids)
   if (!Array.isArray(items) || items.length > ids.length) return []
   const pending = new Set(ids)
+  // Give the CDN its own window after account and directory checks. Let
+  // completed images return when one download stalls, without aborting the caller.
+  const photos = AbortSignal.any([signal, AbortSignal.timeout(6_000)])
   // Give each selected contact its first thumbnail before spending spare
   // requests on a different key. Variants can all refer to the same small image.
   let remaining = 8
@@ -65,12 +68,12 @@ export async function feishuProfiles(senderIds: readonly string[], read: (ids: s
     if (!avatar) return
     const tried = new Set<string>()
     for (const value of [avatar.avatar_72, avatar.avatar_240, avatar.avatar_640, avatar.avatar_origin]) {
-      if (!remaining || tried.size === 2 || signal.aborted) return
+      if (!remaining || tried.size === 2 || photos.aborted) return
       const url = thumbnailUrl(value)
       if (!url || tried.has(url.href)) continue
       tried.add(url.href)
       remaining--
-      const image = await thumbnail(url, current, signal)
+      const image = await thumbnail(url, current, photos)
       if (image === null) return
       if (image) return image
     }
@@ -81,7 +84,7 @@ export async function feishuProfiles(senderIds: readonly string[], read: (ids: s
     const name = profileText(row.name)
     const alternateName = profileText(row.en_name)
     const jobTitle = profileText(row.job_title)
-    const avatarDataUrl = await photo(row.avatar).catch(() => undefined)
+    const avatarDataUrl = skipAvatarFor?.includes(senderId) ? undefined : await photo(row.avatar).catch(() => undefined)
     if (name || alternateName || jobTitle || avatarDataUrl) return {
       senderId, ...(name && { name }), ...(alternateName && { alternateName }),
       ...(jobTitle && { jobTitle }), ...(avatarDataUrl && { avatarDataUrl })

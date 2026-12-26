@@ -265,12 +265,12 @@ export function createFeishuCliContextChannel(): UserContextChannel {
         return input => user.reactions(input, current)
       }, current, signal, authors)
     },
-    async senderProfiles(source, senderIds, current, signal) {
+    async senderProfiles(source, senderIds, current, signal, options) {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
       return feishuProfiles(senderIds, async ids => {
         const user = await verify(selection(source.accountId), signal)
         return user.profiles(ids, current)
-      }, current, signal)
+      }, current, signal, options?.skipAvatarFor)
     },
     async conversationAvatar(source, assertCurrent, signal) {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
