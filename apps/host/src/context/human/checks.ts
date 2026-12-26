@@ -24,6 +24,7 @@ export class PersonalChecks {
   }
 
   changed(saved: HumanSource) {
+    this.human.changed(saved)
     const task = this.active.get(sourceKey(saved.source))
     if (task && (!saved.continuous || !saved.enabled || task.retention !== saved.retention)) task.stop.abort()
     if (saved.continuous) this.wake()

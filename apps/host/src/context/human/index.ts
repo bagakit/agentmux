@@ -1,10 +1,11 @@
 import { addAbortListener } from 'node:events'
-import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
+import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type HumanSource, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { contextCollectionIssue } from '@agentmux/connectors'
 import { supportsRange, supportsReactions, supportsTopic } from '../connectors/human.js'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
+import { TopicSweep } from './topic-sweep.js'
 import { cacheCollectedImages } from './message-resource.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
@@ -33,7 +34,15 @@ async function scheduledRead<T>(signal: AbortSignal, read: () => Promise<T>): Pr
 export class HumanContext {
   private readonly collecting = new Map<string, Promise<UserContextResultMap['context.collect'] | undefined>>()
 
-  constructor(private readonly options: HumanContextOptions, private readonly store: ContextStore) {}
+  private readonly topics: TopicSweep
+
+  constructor(private readonly options: HumanContextOptions, private readonly store: ContextStore) {
+    this.topics = new TopicSweep(store, (saved, anchor, channel, signal) =>
+      this.collectTopic(saved.source, { anchor }, saved.revision,
+        { signal, assertCurrent: async () => signal.throwIfAborted() }, channel))
+  }
+
+  changed(saved: HumanSource) { this.topics.changed(saved) }
 
   async profile(sharedOnly: boolean) {
     const { displayName, about, shareWithAgents } = resolveUserProfile(await this.options.profile())
@@ -58,17 +67,18 @@ export class HumanContext {
     return receipt ?? this.store.sources.info(input.source)
   }
 
-  // A topic is user initiated and owns its own page. It never joins the
-  // regular checker, a dated backfill or a shared subscription.
+  // Manual import and scheduled collection authenticate the same original
+  // topic. Each owns its continuation, independently of chat history.
   private async collectTopic(source: Collection['source'], topic: NonNullable<UserContextParamsMap['context.collect']['topic']>,
-    expectedRevision: string, caller: UserContextCaller) {
-    const channel = this.options.channel(source.adapterId)
+    expectedRevision: string, caller: UserContextCaller, scheduledChannel?: UserContextChannel) {
+    caller.signal?.throwIfAborted()
+    const channel = scheduledChannel ?? this.options.channel(source.adapterId)
     if (!supportsTopic(channel))
       throw new AgentMuxError('This connector does not support importing topic replies.', 'CONTROL_UNAVAILABLE')
-    const request = { source, anchor: topic.anchor, expectedRevision }
+    const request = { source, anchor: topic.anchor, expectedRevision, ...(scheduledChannel && { scheduled: true as const }) }
     const position = this.store.beginTopic(request)
     const { id, threadId } = position
-    const reactions = supportsReactions(channel) && this.store.extras.available
+    const reactions = !scheduledChannel && supportsReactions(channel) && this.store.extras.available
     const inline = reactions && channel.inlineReactions === true
     const cursor = topic.restart ? null : position.cursor
     const current = async () => {
@@ -78,10 +88,12 @@ export class HumanContext {
     try {
       let response: Awaited<ReturnType<typeof channel.collectTopic>>
       try {
-        response = await channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal,
+        const read = () => channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal,
           ...(inline ? [{ reactions: true as const }] : []))
+        response = scheduledChannel && caller.signal ? await scheduledRead(caller.signal, read) : await read()
       } catch (error) {
         await current()
+        if (scheduledChannel) throw error
         throw new AgentMuxError(contextCollectionIssue(error) ?? 'Topic page unavailable. Retry this topic or restart from its first page.', 'CONTROL_UNAVAILABLE')
       }
       await caller.assertCurrent()
@@ -89,12 +101,13 @@ export class HumanContext {
       if (page.events.some(event => event.threadId !== threadId))
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
       const saved = this.store.appendTopic(request, position, page, channel.resourceKeys)
-      if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal)
-      void this.store.extras.refresh(saved, page.events, channel, inline ? response : undefined,
+      if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal,
+        scheduledChannel ? 'scheduled' : 'manual')
+      if (!scheduledChannel) void this.store.extras.refresh(saved, page.events, channel, inline ? response : undefined,
         caller.signal, threadId)
       return saved
     } catch (error) {
-      this.store.abandonTopic(request, position)
+      this.store.abandonTopic(request, position, error)
       throw error
     }
   }
@@ -183,10 +196,15 @@ export class HumanContext {
     // can derive their pixels from it instead of prefetching the same file twice.
     if (saved?.page.written && 'generation' in access && access.check && !this.options.archiving?.(access.source))
       cacheCollectedImages(this.store, channel, saved, page.events, access.generation)
-    // Scheduled pages may reuse local signatures but have no directory authority.
-    // Only an ordinary manual empty page may supplement the recent archive.
-    if (saved && !isDocumentOnlyChannel(channel.capabilities) && (page.events.length || explicit && !range))
-      void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
+    if (saved && !isDocumentOnlyChannel(channel.capabilities)) {
+      if ('generation' in access && access.check && saved.continuous && saved.retention === 'full') {
+        // Even an empty page can make progress on previously saved authors and threads.
+        void this.store.people.refresh(saved, page.events, channel, signal, 'scheduled')
+        if (supportsTopic(channel)) this.topics.wake(saved, channel, page.events, access.generation)
+      } else if (page.events.length || explicit && !range) {
+        void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
+      }
+    }
     if (saved && explicit && (page.events.length || !range))
       void this.store.extras.refresh(saved, page.events, channel, inline ? result : undefined, signal)
     return saved

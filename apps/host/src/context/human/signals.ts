@@ -208,8 +208,11 @@ function rememberDisplay(db: DatabaseSync, sequence: number, base: ContextSignal
   return true
 }
 
+export type AddedTopic = { sequence: number; threadId: string; at: number }
+
 /** One current version per native item. A change retires the old position in the same transaction. */
-export function appendSignals(db: DatabaseSync, key: string, access: Collection | 'existing', events: ContextSignal[], resourceKeys?: ResourceKeys) {
+export function appendSignals(db: DatabaseSync, key: string, access: Collection | 'existing', events: ContextSignal[],
+  resourceKeys?: ResourceKeys, addedTopics?: AddedTopic[]) {
   if (!events.length) return 0
   const personal = access !== 'existing' && 'generation' in access
   // Every writer uses this exact source's ceiling in the write transaction. Grants only
@@ -272,6 +275,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
             if (combined) {
               update ??= db.prepare(`UPDATE ${table} SET data=? WHERE seq=?`)
               update.run(JSON.stringify(combined),prior.seq!)
+              if (!saved.threadId && combined.threadId && combined.kind !== 'document')
+                addedTopics?.push({ sequence: Number(prior.seq), threadId: combined.threadId, at: combined.at })
               completed++
             }
             if (withheld && allowsSummaryText(saved)) {

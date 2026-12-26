@@ -14,17 +14,18 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hookFactSchema, restoreHookPreparations } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
+import { claimScheduledTopic, commitScheduledTopic, delayScheduledTopics, lastSequence, nextTopic, rememberAddedTopics } from './human/topic-progress.js'
 import { PersonalPeople } from './human/people.js'
 import { PersonalMessageExtras } from './human/message-extras.js'
 import { PersonalMediaFiles } from './human/media-files.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, personalDisplay, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
+import { type AddedTopic, appendSignals, personalDisplay, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
-type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
+type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string; scheduled?: true }
 type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
-type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null }
+type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null; sourceGeneration: number }
 type Grant = UserContextParamsMap['context.subscribe']
 export type HookSubscription = Pick<ContextSubscription, 'subscriptionId' | 'target' | 'source' | 'scope' | 'active' | 'receiving' | 'deliveryRevision'>
 type Approval = UserContextParamsMap['context.approve']
@@ -441,9 +442,10 @@ export class ContextStore {
         if (!db.prepare('SELECT 1 FROM channels WHERE source=? AND cursor IS ?').get(key,prior)) conflict()
       }
       let written = 0
+      const addedTopics: AddedTopic[] = []
       const admission = this.runContextPage(db,page.events,
         pageEvents => {
-          written = appendSignals(db,key,access,pageEvents,resourceKeys)
+          written = appendSignals(db,key,access,pageEvents,resourceKeys,addedTopics)
           if ('generation' in access) {
             if (!access.check?.recent) this.sources.commit(access.source,prior,page)
             if (access.check) this.sources.progress.finish(key, access.check, {
@@ -461,6 +463,7 @@ export class ContextStore {
         } else if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
           .run(admission.issue ?? contextQuotaIssue,key,prior).changes) conflict()
       } else if ('generation' in access) {
+        rememberAddedTopics(db,key,addedTopics,() => this.quotaBytes === undefined || this.storageBytes(db) <= this.quotaBytes)
         // Bind the counts to this commit, not to a subsequent check of the same source.
         return { ...this.sources.info(access.source), page: { received: page.events.length, written } }
       }
@@ -561,9 +564,24 @@ export class ContextStore {
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
     return personalSignal(personalDisplay(this.db, sequence, JSON.parse(String(row.data))))
   }
+  nextScheduledTopic(source: ContextSource, generation: number, hints: Set<string>) {
+    return this.transaction(db => {
+      const access = this.sources.access(source, generation)
+      const saved = this.sources.info(source)
+      if (access.retention !== 'full' || !saved.continuous) denied()
+      const next = nextTopic(db, sourceKey(source), hints)
+      if (this.quotaBytes !== undefined && this.storageBytes(db) > this.quotaBytes)
+        throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')
+      return { saved, ...next }
+    })
+  }
   beginTopic(request: TopicRequest) {
     return this.transaction(db => {
       const { position } = this.topicPosition(request)
+      if (request.scheduled) {
+        position.generation = claimScheduledTopic(db,sourceKey(request.source),position.threadId,request.anchor)
+        return position
+      }
       // Claim an empty first page before reading. A newer first read can
       // replace this claim even after a crash. Its completion must never
       // make an older read look current again by deleting the last cursor.
@@ -576,23 +594,38 @@ export class ContextStore {
       return position
     })
   }
-  abandonTopic(request: TopicRequest, position: TopicPosition) {
-    if (position.cursor !== null || this.signal.aborted) return
+  abandonTopic(request: TopicRequest, position: TopicPosition, error?: unknown) {
+    if (this.signal.aborted) return
+    if (request.scheduled) {
+      const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
+      if (typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000)
+        this.transaction(db => {
+          this.topicPosition(request, position)
+          delayScheduledTopics(db,sourceKey(request.source),retry)
+        })
+      return
+    }
+    if (position.cursor !== null) return
     this.db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=? AND generation=? AND cursor IS NULL')
       .run(sourceKey(request.source), position.threadId, position.generation)
   }
   // A local sequence identifies an exact current message, never a platform cursor.
   // Another message in the same topic may resume its page after a restart.
-  topicPosition({ source, anchor, expectedRevision }: TopicRequest, prior?: TopicPosition) {
-    const access = this.sources.access(source, undefined, expectedRevision)
+  topicPosition({ source, anchor, expectedRevision, scheduled }: TopicRequest, prior?: TopicPosition) {
+    // A normal check can advance during a slow automatic topic read. Its
+    // cursor is independent, but a policy change must invalidate that read.
+    const access = scheduled && prior ? this.sources.access(source, prior.sourceGeneration)
+      : this.sources.access(source, undefined, expectedRevision)
+    if (scheduled && !this.sources.info(source).continuous) denied()
     if (access.retention !== 'full')
       throw new AgentMuxError('Enable full messages for this source before importing replies.', 'CONTROL_PERMISSION_DENIED')
     const { id, threadId, deleted } = this.currentSignal(source, anchor)
     if (deleted || !threadId)
       throw new AgentMuxError('Choose a current message with a confirmed topic.', 'INVALID_CONTROL_REQUEST')
-    const row = this.db.prepare('SELECT generation,cursor FROM personal_topic_pages WHERE source=? AND topic=?')
+    const table = scheduled ? 'personal_topic_checks' : 'personal_topic_pages'
+    const row = this.db.prepare(`SELECT generation,cursor FROM ${table} WHERE source=? AND topic=?`)
       .get(sourceKey(source), threadId) as { generation: string; cursor: string | null } | undefined
-    const position = { id, threadId, cursor: row?.cursor ?? null, generation: row?.generation ?? null }
+    const position = { id, threadId, cursor: row?.cursor ?? null, generation: row?.generation ?? null, sourceGeneration: access.generation }
     if (prior && (prior.id !== id || prior.threadId !== threadId || prior.generation !== position.generation)) sourceConflict()
     return { access, position }
   }
@@ -605,13 +638,18 @@ export class ContextStore {
       const { access } = this.topicPosition(request, prior)
       const key = sourceKey(request.source)
       let written = 0
+      const addedTopics: AddedTopic[] = []
       const admission = this.runContextPage(db, page.events, events => {
-        written = appendSignals(db, key, access, events, resourceKeys)
-        if (page.more) db.prepare('UPDATE personal_topic_pages SET generation=?,cursor=? WHERE source=? AND topic=?')
+        const before = request.scheduled ? lastSequence(db,key) : 0
+        written = appendSignals(db, key, access, events, resourceKeys, addedTopics)
+        if (request.scheduled) commitScheduledTopic(db,key,prior.threadId,page.more ? page.cursor : null,before,events)
+        else if (page.more) db.prepare('UPDATE personal_topic_pages SET generation=?,cursor=? WHERE source=? AND topic=?')
           .run(randomUUID(), page.cursor, key, prior.threadId)
         else db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=?').run(key, prior.threadId)
       }, deleted => { withdrawn = appendSignals(db, key, access, deleted) })
       if (!admission.advance) return
+      if (!request.scheduled)
+        rememberAddedTopics(db,key,addedTopics,() => this.quotaBytes === undefined || this.storageBytes(db) <= this.quotaBytes)
       return { ...this.sources.info(request.source),
         topicPage: { anchor: request.anchor, received: page.events.length, written, more: page.more } }
     })
