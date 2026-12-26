@@ -761,6 +761,8 @@ it('Mote closeout reconciles an unconfirmed original execution from the board wi
   const checked = await cli(['goal', 'discuss', '--goal', goalId, '--mode', 'closeout', '--basis', handoff.basis, '--operation-id', handoff.operationId])
   expect(checked.code, checked.stderr + checked.stdout).toBe(0)
   expect(fixture.core.writes).toHaveLength(writes)
+  evidence.push({ phase: 'board-recheck', handoff, originalSupervisor, originalDispatches: before.dispatches,
+    savedDispatches: saved.dispatches, additionalWrites: fixture.core.writes.length - writes })
 })
 
 it('opens the original proposal for confirmation directly from the Goal row', async () => {
@@ -948,6 +950,8 @@ it('Mote closeout continues a proven unsubmitted input on the same Session and r
   expect((await fixture.host.rpc.call('goal.inspect', { goalId })).goal?.closeoutHandoff).toBeUndefined()
   await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toThrow(/no longer has current scope/)
   expect(submit.mock.calls).toHaveLength(submissions)
+  evidence.push({ phase: 'scope-revoked', before: prepared, confirmed: receipt.goal.closeoutHandoff,
+    originalSession: original.agentSessionId, additionalSubmissions: submit.mock.calls.length - submissions })
 
   await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'done' } })
   const marked = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
@@ -999,6 +1003,9 @@ it('Mote closeout reconciles a late Core acknowledgement after exit without star
   expect(start).toHaveBeenCalledTimes(starts)
   expect(sent).toHaveBeenCalledTimes(1)
   expect(writes).toEqual(written)
+  evidence.push({ phase: 'late-receipt', before: saved.closeoutHandoff, after: receipt.goal.closeoutHandoff,
+    checkedRuns: inspect.mock.calls.map(([key]) => key.expectedRun.runId), additionalStarts: start.mock.calls.length - starts,
+    recoveries: recover.mock.calls.length, totalSubmissions: sent.mock.calls.length, additionalWrites: writes.length - written.length })
 })
 
 it('Mote closeout restores the original exited recipient only after proving the exact handoff never entered Core', async () => {
@@ -1039,6 +1046,8 @@ it('Mote closeout restores the original exited recipient only after proving the 
   expect(recover).not.toHaveBeenCalled()
   expect(sent).toHaveBeenCalledTimes(1)
   expect(writes).toHaveLength(0)
+  evidence.push({ phase: 'uncertain-admission-and-changed-journal', key, recoveries: recover.mock.calls.length,
+    starts: start.mock.calls.length - starts, nativeSends: send.mock.calls.length, terminalWrites: writes.length })
 
   await useAppStore.getState().refreshDemand(goalId)
   useAppStore.setState({ selectedDemandId: goalId })
@@ -1060,7 +1069,8 @@ it('Mote closeout restores the original exited recipient only after proving the 
   expect(sent).toHaveBeenCalledTimes(2)
   expect(sent.mock.calls[1]![0]).toMatchObject({ agentSessionId: row.agentSessionId, expectedRun: resumed.run,
     operationId: request.operationId, prompt: original.prompt, agentMuxNote: original.agentMuxNote })
-  expect((await core.inspectAgentPromptSubmission({ ...key, expectedRun: resumed.run }))?.admission?.acknowledged).toBe(true)
+  const admission = (await core.inspectAgentPromptSubmission({ ...key, expectedRun: resumed.run }))?.admission
+  expect(admission?.acknowledged).toBe(true)
   expect(send).toHaveBeenCalledTimes(1)
   expect(writes).toHaveLength(0)
   ended.add(resumed.run.runId)
@@ -1072,5 +1082,9 @@ it('Mote closeout restores the original exited recipient only after proving the 
   expect(send).toHaveBeenCalledTimes(1)
   expect(sent).toHaveBeenCalledTimes(2)
   expect(fixture.core.stop).not.toHaveBeenCalled()
-  evidence.push({ phase: 'recovered-original-handoff', key, newRun: resumed.run, native, original: original.operationId, nativeSends: send.mock.calls.length, writes })
+  evidence.push({ phase: 'recovered-original-handoff', key, newRun: resumed.run, native: resumed.nativeHandle,
+    original: original.operationId, detailRequests: requests.map(item => item.requestId),
+    acknowledged: admission?.acknowledged, recovered: result.goal!.closeoutHandoff, rechecked: checked.goal.closeoutHandoff,
+    starts: start.mock.calls.length - starts, recoveries: recover.mock.calls.length, stops: fixture.core.stop.mock.calls.length,
+    nativeSends: send.mock.calls.length, writes })
 })
