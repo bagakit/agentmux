@@ -214,14 +214,42 @@ it('shows additional checks, missing current checks, unknown results and absent 
   expect((await host.demands.get('review-reading'))!.grounding!.checks).toHaveLength(2)
 })
 
-it('keeps a durable report without a definition readable through the public reload, without claiming current criteria', async () => {
+it.each(['en-US', 'zh-CN'])('keeps a durable report without a definition readable through the public reload, without claiming current criteria (%s)', async language => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue(language)
   await seed({ confirmed: true, grounding: report() })
   const snapshot = await host.demands.snapshot(); delete snapshot.demands[0]!.alignment
   await writeFile(host.demands.storePath, JSON.stringify(snapshot)); await useAppStore.getState().refreshDemand('review-reading'); await mount()
-  await expandEvidence(await expandReport())
+  const zh = language === 'zh-CN'
+  expect(body().querySelector('.goal-outcome')?.textContent).toContain(zh ? '本轮暂无报告' : 'No report for this round')
+  await click(action('[data-goal-open-report]'))
+  expect(disclosure().open).toBe(true)
+  expect(body().querySelector('.goal-review--report h2')?.textContent).toBe(zh ? '以往成果' : 'Goal result')
+  await expandEvidence(disclosure())
   expect(criteria()).toHaveLength(0); expect(checks()).toHaveLength(2); expect(evidence()).toHaveLength(2)
-  expect(body().textContent).toContain('Define the goal and success criteria before accepting this report.')
+  expect(body().textContent).toContain(zh ? '请先明确目标和验收标准，再验收报告。' : 'Define the goal and success criteria before accepting this report.')
   expect(action('[data-goal-accept]')).toBeNull()
+})
+
+it('keeps an accepted report readable after reopening without attributing acceptance to the new round', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN')
+  const grounding = report()
+  grounding.checks[0]!.evidence = ['https://example.invalid/original']
+  await seed({ confirmed: true, grounding }); await mount()
+  await click(action('[data-goal-finish]'))
+  const accepted = current().grounding!
+  expect(accepted.acceptedAt).toBeGreaterThan(0)
+  expect(body().querySelector('.goal-review__status')?.textContent).toBe('本轮已验收')
+  await host.demands.update('review-reading', { status: 'in_progress' })
+  await act(async () => useAppStore.getState().refreshDemand('review-reading'))
+  expect(current()).toMatchObject({ workRound: 1, grounding: accepted })
+  expect(body().querySelector('.goal-review--report h2')?.textContent).toBe('目标成果')
+  expect(body().querySelector('.goal-review__status')?.textContent).toBe('已验收')
+  expect(body().querySelector('.goal-outcome .goals-evidence')?.getAttribute('aria-label')).toBe('成果报告的证据')
+  await click(action('[data-goal-open-report]'))
+  expect(disclosure().open).toBe(true)
+  expect(action('[data-goal-accept]')).toBeNull()
+  expect(action('[data-goal-finish]').textContent).toContain('结束目标')
+  expect(host.executed('demand.accept')).toHaveLength(1)
 })
 
 it('presents a normal confirmed goal without a report as one closed compact reading, preserving its secondary recovery actions', async () => {
