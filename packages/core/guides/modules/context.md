@@ -58,6 +58,7 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 <!-- amux:generated command:context.resolve-link -->
 <!-- amux:generated command:context.history -->
 <!-- amux:generated command:context.item -->
+<!-- amux:generated command:context.versions -->
 <!-- amux:generated command:context.resource -->
 <!-- amux:generated command:context.media-archive -->
 
@@ -89,6 +90,14 @@ source. History sorts by descending event time (`at`), then descending local
 `sequence` for ties. Start without a cursor. To continue when `next` is non-null,
 pass both `after` set to `next` and `beforeAt` set to the last event's `at`.
 Keep the same source, order and range. A later edit keeps the original event time.
+
+To compare locally observed edits as the local user, pass
+`{"source":SOURCE,"sequence":CURRENT_SEQUENCE}` to versions for a current
+message in an enabled full-message source. Keep that anchor and pass a
+non-null `next` as the exclusive `before` for older versions. Results use
+descending local sequence and bounded text previews. Missing observations,
+including edits between checks, cannot be reconstructed. Withdrawn messages
+and shared Mote reads do not expose edit history.
 
 For one saved topic, add `topicId` to sent order and keep it across pages.
 It matches a native thread ID, or the direct parent when no thread ID is

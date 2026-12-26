@@ -112,6 +112,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ### 正文与附件
 
+本人通过 `context.versions` 或 `amux context versions --input FILE|-` 查询已启用且保留全文的来源。传入 `{source,sequence,before?,limit?}`，固定当前消息的本机序号 `sequence`。首读包含当前版。结果 `{source,sequence,versions,next}` 按本机序号降序，每页默认 10 条，最多 20 条。用非空的 `next` 作下一页不含端点的 `before`。每项含 `sequence`、创建时间 `at`、可选更新时间 `updatedAt` 和 `text`，时间为 Unix 毫秒。单版至多 16384 个 UTF-16 单元，缺失或不完整时标 `truncated:true`。只查本机实际观察到的版本，不返回附件、已撤回正文或仅存详情的版本。当前序号失效须重新定位。Agent 与 Mote 不可调用。
+
 倒序 `context.history` 加 `bodies:true` 返回预算内的正文。截断时用 `context.item` 按原 `source` 和 `sequence` 点读当前版本。两者都不访问平台。完整记录可带 `parts`，分别位于历史行或单项结果根部，按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。
 
 `context.sources` 的 `rich` 用于协商本人阅读格式。客户端首读请求 `rich:"structured"`，按每个来源返回的 `canReadRichHistory` 原值读取倒序正文或 `context.item`。仅当 Host 明确拒绝该参数时，依次尝试 `"detailed"`、`"styled"`、`true` 和省略。续页沿用已确认的格式。只有确认 `"detailed"` 或 `"structured"` 才自动补读页外引用。省略时沿用原部件类型。
