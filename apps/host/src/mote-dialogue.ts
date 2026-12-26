@@ -26,7 +26,7 @@ export function createHostMoteMainReader(options: {
   files: AgentMuxRpcFilesOwner
 }) {
   const roles = createMoteMainObservation()
-  async function readCurrentMoteMain(target: MotePreferencesTarget, signal?: AbortSignal): Promise<MoteMainSnapshot> {
+  async function readMainWithBaseline(target: MotePreferencesTarget, signal?: AbortSignal) {
     const snapshot: MoteMainSnapshot = { target, identity: null, status: 'unconfirmed', resource: null,
       documentRevision: null, roleRevision: null, current: null, issue: null }
     try {
@@ -56,15 +56,19 @@ export function createHostMoteMainReader(options: {
       snapshot.roleRevision = moteMainRoleRevision(defaults, snapshot.documentRevision)
       if(defaults.conversationTransition)snapshot.transition=defaults.conversationTransition
       snapshot.status = 'ready'
-      return snapshot
+      const baseline = snapshot.resource && { resource: snapshot.resource, document: file.document, defaults }
+      return { main: snapshot, baseline }
     } catch (error) {
       signal?.throwIfAborted()
       snapshot.issue = error instanceof Error ? error.message : String(error)
-      return snapshot
+      return { main: snapshot, baseline: null }
     }
   }
+  async function readCurrentMoteMain(target: MotePreferencesTarget, signal?: AbortSignal) {
+    return (await readMainWithBaseline(target, signal)).main
+  }
   const tails=new Map<string,Promise<void>>()
-  return { readCurrentMoteMain, roles, async withRole<T>(target:MotePreferencesTarget,work:()=>Promise<T>):Promise<T> {
+  return { readCurrentMoteMain, readMainWithBaseline, roles, async withRole<T>(target:MotePreferencesTarget,work:()=>Promise<T>):Promise<T> {
     const key=moteTargetKey(target),prior=tails.get(key)??Promise.resolve();let release!:()=>void
     const next=new Promise<void>(done=>{release=done});tails.set(key,next);await prior
     try{return await work()}finally{release();if(tails.get(key)===next)tails.delete(key)}

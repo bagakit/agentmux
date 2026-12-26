@@ -6197,10 +6197,13 @@ export class AgentMuxRpcService {
 
   private async startMoteMainForCreator(target: MotePreferencesTarget, assertCurrent: () => void | Promise<void>): Promise<void> {
     const mainInput = this.ports.moteDialogue?.mainInput
-    const main = await mainInput?.readCurrentMoteMain(target)
-    if (!main?.identity || main.status !== 'ready' || !main.roleRevision) return
-    const preferences = await this.ports.moteQuickPreferences?.read({ kind: 'quick', target, includeChoices: false })
-    const baseline = preferences && moteQuickBaseline(preferences)
+    if (!mainInput) return
+    const observed = await mainInput.readMainWithBaseline?.(target)
+    const main = observed ? observed.main : await mainInput.readCurrentMoteMain(target)
+    if (!main.identity || main.status !== 'ready' || !main.roleRevision) return
+    const preferences = this.ports.moteQuickPreferences
+    const baseline = preferences && (observed ? observed.baseline : moteQuickBaseline(
+      await preferences.read({ kind: 'quick', target, includeChoices: false })))
     if (!baseline || main.documentRevision !== (baseline.document?.revision ?? null) ||
       !isDeepStrictEqual(main.current, baseline.defaults.conversation ?? null)) {
       if (main.current) return
@@ -6215,7 +6218,7 @@ export class AgentMuxRpcService {
       // Connector qualifies its original Session and authority before admission.
       const session = await original?.client.readAgentSession(main.current.sessionId).catch(() => null)
       if (!original || this.endpointUnverified(original.client) || session?.agentSessionId !== main.current.sessionId) return
-      await mainInput!.assertCurrent(main)
+      await mainInput.assertCurrent(main)
       const selected = await this.selectedExecutorForCurrentMain(main, baseline.defaults, session).catch(() => undefined)
       if (!selected || session.executorId === selected) return
     }

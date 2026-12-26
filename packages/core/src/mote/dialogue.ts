@@ -33,6 +33,10 @@ export function moteMainRoleRevision(defaults: { conversationRevision?: string; 
 export type MoteMainReader = {
   /** Original Host role writes and logical input intake share this scoped linearization point. */
   withRole?<T>(target:MotePreferencesTarget, work:()=>Promise<T>):Promise<T>
+  /** Same original Files observation. Keep launch defaults and document content off the public role snapshot. */
+  readMainWithBaseline?(target: MotePreferencesTarget, signal?: AbortSignal): Promise<{
+    main: MoteMainSnapshot; baseline: import('./preferences.js').MoteQuickBaseline | null
+  }>
   readCurrentMoteMain(target: MotePreferencesTarget, signal?: AbortSignal): Promise<MoteMainSnapshot>
   assertCurrent(snapshot: MoteMainSnapshot, signal?: AbortSignal): Promise<void>
 }
