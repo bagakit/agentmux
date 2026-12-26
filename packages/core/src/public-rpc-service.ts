@@ -71,7 +71,7 @@ import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spa
 import { agentTakeoverInput } from './agent-takeover-context.js'
 import { agentDeriveDefinition, agentDeriveRoutes, composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, requireAgentDerivedExecutor } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
-import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
+import { isMoteDialogueMethod, moteMainNeedsExecutorSelection, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
 import { recoverablePromptStage } from './agent-session-recovery/continuity-contract.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
   type MoteHandsonCallContext, type MoteHandsonPlacement } from './mote/handson.js'
@@ -6762,7 +6762,7 @@ export class AgentMuxRpcService {
     if (!defaults.executorId) return undefined
     // Availability qualifies a new launch, not input to an existing Session.
     // An unchanged first choice needs no environment refresh or inventory probe.
-    if (session?.executorId === defaults.executorId) return session.executorId
+    if (session && !moteMainNeedsExecutorSelection(defaults, session.executorId)) return session.executorId
     const creationKey = session?.creation?.createOperationId
     if (session && creationKey && moteExecutorPriority(defaults).includes(session.executorId)) {
       const original = (await this.spatial.readMoteMainSetup(creationKey)).record

@@ -30,6 +30,12 @@ export function moteMainRoleRevision(defaults: { conversationRevision?: string; 
   return defaults.conversationRevision ?? `legacy:${documentRevision ?? 'missing'}`
 }
 
+/** A bound Session needs no launch selection when there is no requested
+ * replacement or it already runs the first choice. This grants no input authority. */
+export function moteMainNeedsExecutorSelection(defaults: Pick<import('./preferences.js').MoteQuickDefaults, 'executorId'>, executorId: string): boolean {
+  return !!defaults.executorId && defaults.executorId !== executorId
+}
+
 export type MoteMainReader = {
   /** Original Host role writes and logical input intake share this scoped linearization point. */
   withRole?<T>(target:MotePreferencesTarget, work:()=>Promise<T>):Promise<T>

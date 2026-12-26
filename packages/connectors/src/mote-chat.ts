@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
+import { moteMainNeedsExecutorSelection, type MoteMainReader } from '@agentmux/core/mote-dialogue'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, opensMoteChatRoute, moteMainAccount, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
@@ -758,14 +758,15 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         return fail('MOTE_CHAT_ROUTE_CHANGED', 'The original creator intake or chat policy changed. Its original message is retained.')
       this.assertService(incoming.connectionId)
     }
-    if (!this.store.admissionByIngress(incoming.ingressId)) {
-      assertCreator()
-      await owner.prepare(configuration.target, assertCreator)
-    }
-    return await main.withRole(configuration.target, async () => {
+    // Select and qualify an unchanged Main from one fenced Session read.
+    // Setup can itself write the role, so it must run outside this lock.
+    const admit = (prepared: boolean) => main.withRole!(configuration.target, async () => {
       const saved = this.store.admissionByIngress(incoming.ingressId)
       if (saved) return saved.kind === 'main' ? this.mainBinding(saved) : await this.ready(saved.generationId)
-      const source = await main.readCurrentMoteMain(configuration.target)
+      assertCreator()
+      const observation = !prepared && await main.readMainWithBaseline?.(configuration.target)
+      if (!prepared && (!observation || !observation.baseline || observation.main.status !== 'ready' || !observation.main.current)) return
+      const source = observation ? observation.main : await main.readCurrentMoteMain(configuration.target)
       if (source.status !== 'ready' || !source.identity || !source.roleRevision || !source.current)
         return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main binding is awaiting confirmation. Its incoming message is retained.')
       // A cold endpoint can learn its original Runtime only through an exact Session read.
@@ -781,7 +782,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       if (!session || session.agentSessionId !== source.current.sessionId || session.hostId !== 'local' && session.hostId !== source.current.hostId)
         return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main Session is unavailable. This message and Main reference are retained.')
       if (executionRuntimeId !== this.options.executionRuntimeId?.(source.current.hostId)) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main execution owner changed during this read. Its message and Agent are retained.')
+      if (observation && observation.baseline && moteMainNeedsExecutorSelection(observation.baseline.defaults, session.executorId)) return
       await main.assertCurrent(source)
+      assertCreator()
       this.assertMainInputAudience(source.current.hostId, source.current.sessionId, executionRuntimeId)
       return this.store.transaction(() => {
         const original = this.store.admissionByIngress(incoming.ingressId)
@@ -806,6 +809,10 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         return binding
       })
     })
+    const existing = await admit(false)
+    if (existing) return existing
+    await owner.prepare(configuration.target, assertCreator)
+    return (await admit(true))!
   }
   private mainActive(admission: MoteChatMainAdmission): boolean {
     const current = this.store.configuration(admission.target.spaceId), connection = this.options.connections.readConfiguration(admission.binding.connectionId)
