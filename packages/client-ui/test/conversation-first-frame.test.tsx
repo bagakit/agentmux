@@ -138,10 +138,11 @@ it.each([false, true])('finishes the new native opening behind a focused origina
 })
 
 it.each([
-  { slow: 'native', changed: false },
-  { slow: 'captured', changed: false },
-  { slow: 'captured', changed: true }
-] as const)('continues a protected refresh while $slow is still opening (changed epoch $changed)', async ({ slow, changed }) => {
+  { slow: 'native', changed: false, earlyBlur: false },
+  { slow: 'captured', changed: false, earlyBlur: false },
+  { slow: 'captured', changed: true, earlyBlur: false },
+  { slow: 'captured', changed: true, earlyBlur: true }
+] as const)('continues refresh when $slow opens last (changed epoch $changed, early blur $earlyBlur)', async ({ slow, changed, earlyBlur }) => {
   const f = await fixture(), wait = gate(), agentSessionId = f.session.agentSessionId
   const commit = await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
     id: 'captured-original', agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
@@ -171,8 +172,8 @@ it.each([
     const opening = slow === 'native' ? pauseNativeOpening(f.client, wait.promise) : pauseCaptured(wait.promise)
     const reads = vi.spyOn(f.client, 'readAgentConversation')
     await act(async () => { void f.view().refresh() })
-    await until(() => opening.mock.calls.length > 0 && f.view().held)
-    const first = f.view().inspect().pending!
+    await until(() => opening.mock.calls.length > 0 && reads.mock.settledResults[0]?.type === 'fulfilled')
+    const first: Awaited<ReturnType<typeof f.client.readAgentConversation>> = await reads.mock.results[0]!.value
     expect(first.window.id).not.toBe(displayed.window.id)
     expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual([slow === 'native' ? 'captured' : 'native'])
     const cursor = first.coverage.find(source => source.source.kind === slow)?.gaps
@@ -181,13 +182,26 @@ it.each([
     await until(() => reads.mock.calls.some(([request]) => request.cursor === cursor))
     expect(f.view().snapshot).toBe(displayed)
     expect(document.activeElement).toBe(action)
+    if (earlyBlur) {
+      await act(async () => action.blur())
+      expect(f.view().snapshot).toBe(displayed)
+    }
     wait.release()
     await until(() => !f.view().inspect().inFlight)
     expect(reads.mock.calls.filter(([request]) => request.cursor === cursor)).toHaveLength(1)
     if (changed) {
       expect(f.view().error).toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+      if (!earlyBlur) {
+        expect(document.activeElement).toBe(action)
+        await act(async () => action.blur())
+      }
       expect(f.view().snapshot).toBe(displayed)
-      expect(document.activeElement).toBe(action)
+      expect(f.view().inspect().pending).toBeNull()
+      expect(f.view().inspect().watch.windowId).toBe(displayed.window.id)
+      expect(f.host.textContent).toContain('Captured original.')
+      await act(async () => { await f.view().retry!() })
+      await until(() => !f.view().loading && !f.view().error && f.view().snapshot !== displayed)
+      expect(f.view().snapshot!.scope.sources.find(source => source.kind === 'captured')?.epoch).toBe(commit.stream.epoch)
       return
     }
     await act(async () => action.blur())

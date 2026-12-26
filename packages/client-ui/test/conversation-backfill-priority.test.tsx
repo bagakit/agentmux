@@ -55,7 +55,7 @@ async function fixture(mode: 'coverage' | 'inputs' | 'shared' = 'shared') {
   let raw!: ReturnType<typeof useConversationView>, snapshot: typeof raw.snapshot = null, loading = false, hold = false
   function present(reading: ReturnType<typeof useSessionConversationWindow>['projection']) {
     return <ClientUiProvider platform={platform}>{reading ? <ConversationView sessionId={ref.agentSessionId} executionHostId="local"
-      page={reading.historyPage} timeline={reading.captured} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
+      page={reading.historyPage ?? null} timeline={reading.captured} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
   }
   function Shared() {
     raw = useConversationView(f.client, ref, true, { beforeCommit: () => !hold })
