@@ -90,20 +90,26 @@ function measuredMediaRows(store: PublicationStore, minimumSize: number, run: ()
   return materialized
 }
 
+function nativeMediaPage(kind: 'image' | 'file', bytes: Array<Buffer | null>, cursor = 'multi') {
+  const page = publicationPage(boundary, { ...native, cursor }, [{
+    id: 'multi', kind: 'assistant-message', messagePhase: 'final',
+    contentParts: bytes.map(() => ({ kind: 'resource', resourceType: kind,
+      reference: 'same-bytes-at-different-positions', contentEligibility: 'public' })),
+  }])
+  const unit = page.units[0]!
+  for (const [index, slot] of unit.event.content.entries()) {
+    const key = publicationPartKey({ record: unit.records[0]!.reference!, selector: slot.selector })
+    const value = bytes[index]
+    page.resolvedText.set(key, value ? resource(kind, value) : { kind: `${kind}-unavailable` })
+  }
+  return page
+}
+
 for (const kind of ['image', 'file'] as const) {
   it(`${kind} successive exact part recovery keeps one operation per distinct original`, () => {
     const { store, bytes, qualify, retained, upload } = fixture(kind, 24 * 1024)
     const count = 6
-    const page = publicationPage(boundary, { ...native, cursor: 'multi' }, [{
-      id: 'multi', kind: 'assistant-message', messagePhase: 'final',
-      contentParts: Array.from({ length: count }, () => ({ kind: 'resource', resourceType: kind,
-        reference: 'same-bytes-at-different-positions', contentEligibility: 'public' })),
-    }])
-    const unit = page.units[0]!
-    for (const slot of unit.event.content) {
-      const key = publicationPartKey({ record: unit.records[0]!.reference!, selector: slot.selector })
-      page.resolvedText.set(key, { kind: `${kind}-unavailable` })
-    }
+    const page = nativeMediaPage(kind, Array(count).fill(null)), unit = page.units[0]!
     store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
     const ids: string[] = []
     for (let index = 0; index < count; index++) {
@@ -131,6 +137,62 @@ for (const kind of ['image', 'file'] as const) {
     }
     expect(store.list(boundary).every(value => value.state === 'confirmed')).toBe(true)
     console.info({ kind, recoveredParts: count, retained: retained(store) })
+  })
+
+  it(`${kind} reuses the unattempted second part when the first recovers across a restart`, () => {
+    const { store, open, bytes, qualify, retained, upload } = fixture(kind, 128 * 1024)
+    const page = nativeMediaPage(kind, [null, bytes])
+    store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
+    const original = store.next(boundary)!
+    expect(original.fragment).toEqual({ ordinal: 0, count: 1 })
+    expect(qualify(store, original)).toBe('qualified')
+    const gap = store.recoverableGaps(boundary)[0]!.gap
+    const parts = new Map(page.resolvedText).set(publicationPartKey(gap.part!), resource(kind, bytes))
+    store.database.close()
+    const owner = open()
+    expect(owner.recoverPart(boundary, gap, page.units[0]!, parts, allow, 4096)).toBe(true)
+    expect(owner.recoverPart(boundary, gap, page.units[0]!, parts, allow, 4096)).toBe(false)
+    expect(qualify(owner, original), 'the former single-part snapshot cannot qualify the updated pair').toBe('unavailable')
+    const history = owner.list(boundary)
+    expect(history.map(value => value.state)).toEqual(['pending', 'pending'])
+    expect(history[0]).toEqual({ ...original, fragment: { ordinal: 1, count: 2 }, sourceRevision: history[1]!.sourceRevision })
+    expect(history[1]).toMatchObject({ fragment: { ordinal: 0, count: 2 }, payload: { kind, part: { selector: { partIndex: 0 } } } })
+    expect(retained(owner).copies).toBe(2)
+    expect(owner.database.prepare('SELECT fragment_ordinal,source_revision FROM connector_publication_operation WHERE operation_id=?')
+      .get(original.operationId)).toEqual({ fragment_ordinal: 1, source_revision: history[1]!.sourceRevision })
+    const repeat = nativeMediaPage(kind, [bytes, bytes], 'repeat')
+    owner.commitPage(boundary, owner.checkpoint(boundary, 'local'), repeat.page, allow, repeat)
+    expect(owner.list(boundary)).toEqual(history)
+    owner.database.close()
+    const reopened = open()
+    for (const value of history) {
+      const next = reopened.next(boundary)!
+      expect(next.operationId).toBe(value.operationId)
+      expect(qualify(reopened, next)).toBe('qualified')
+      reopened.claimResourceUpload(value.operationId, allow)
+      reopened.settleResourceUpload(value.operationId, 1, upload)
+      reopened.claimNext(boundary, value.operationId, allow, adapter)
+      reopened.settle(value.operationId, 1, { state: 'confirmed', mapping: { messageId: value.operationId } })
+    }
+    expect(reopened.list(boundary).map(value => value.state)).toEqual(['confirmed', 'confirmed'])
+    expect(retained(reopened).copies).toBe(2)
+  })
+
+  it(`${kind} does not reuse a pending second part with different admission evidence`, () => {
+    const { store, bytes } = fixture(kind)
+    const page = nativeMediaPage(kind, [null, bytes])
+    store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
+    const original = store.next(boundary)!
+    const changed = store.database.prepare(`UPDATE connector_publication_operation
+      SET operation_json=json_set(operation_json,'$.sourceProofs[0].revision','another-observation') WHERE operation_id=?`).run(original.operationId)
+    expect(changed.changes).toBe(1)
+    const gap = store.recoverableGaps(boundary)[0]!.gap
+    const parts = new Map(page.resolvedText).set(publicationPartKey(gap.part!), resource(kind, bytes))
+    expect(store.recoverPart(boundary, gap, page.units[0]!, parts, allow, 4096)).toBe(true)
+    expect(store.inspect(original.operationId)).toMatchObject({ fragment: original.fragment, sourceRevision: original.sourceRevision, state: 'superseded' })
+    const replacement = store.next(boundary)!
+    expect(replacement.state).toBe('pending')
+    expect(replacement.operationId).not.toBe(original.operationId)
   })
 
   it.each(['caption', 'replacement'] as const)(`${kind} keeps the second recovered upload across a %s`, change => {

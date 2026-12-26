@@ -194,6 +194,43 @@ it('reversed image reads in one batch preserve exactly two operations in source 
   expect(imageWrites(f).map(call => call.method)).toEqual(['POST', 'POST'])
 }, 20_000)
 
+it('an unattempted later native image keeps its original operation when the first arrives after the batch', async () => {
+  const f = await fixture(), host = f.services.publication!, read = f.port.resource.bind(f.port)
+  const recordId = 'delayed-native-first', second = imageBlock(), secondBytes = recordedRaster(2).bytes
+  second.source.data = secondBytes.toString('base64')
+  let release!: () => void
+  const held = new Promise<void>(done => { release = done }); closes.push(() => release())
+  vi.spyOn(f.port, 'resource').mockImplementation(async (...args) => {
+    const value = await read(...args)
+    if (args[1].recordId === recordId && args[1].partIndex === 0) await held
+    return value
+  })
+  const pause = vi.spyOn(host.store, 'claimResourceUpload').mockReturnValue(null)
+  await append(f, native(recordId, [imageBlock(), second]))
+  host.refresh()
+  await vi.waitFor(() => expect(pause).toHaveBeenCalled(), { timeout: 8_000 })
+  const original = imageOperation(f)!
+  expect(original).toMatchObject({ state: 'pending', fragment: { ordinal: 0, count: 1 }, payload: { part: { selector: { partIndex: 1 } } } })
+  expect(f.remote.uploads).toEqual([])
+  release()
+  await vi.waitFor(() => expect(host.store.coverage(f.binding).gaps).toEqual([]), { timeout: 8_000 })
+  const history = contentOperations(host.store, f.binding)
+  expect(history.map(value => value.state)).toEqual(['pending', 'pending'])
+  expect(history[0]).toEqual({ ...original, fragment: { ordinal: 1, count: 2 }, sourceRevision: history[1]!.sourceRevision })
+  pause.mockRestore()
+  host.refresh()
+  await vi.waitFor(() => expect(contentOperations(host.store, f.binding).map(value => value.state)).toEqual(['confirmed', 'confirmed']), { timeout: 8_000 })
+  const sent = contentOperations(host.store, f.binding)
+  expect(sent.map(value => value.operationId)).toEqual(history.map(value => value.operationId))
+  expect(f.remote.uploads).toEqual([secondBytes, png])
+  expect(imageWrites(f).map(call => call.method)).toEqual(['POST', 'POST'])
+  await append(f, native(recordId, [{ type: 'text', text: 'Shorter original revision' }]))
+  host.refresh()
+  await vi.waitFor(() => expect(f.remote.calls.filter(call => ['PATCH', 'DELETE'].includes(call.method)).map(call => [call.method, call.path])).toEqual([
+    ['PATCH', '/open-apis/im/v1/messages/' + sent[1]!.mapping!.messageId], ['DELETE', '/open-apis/im/v1/messages/' + sent[0]!.mapping!.messageId],
+  ]), { timeout: 8_000 })
+}, 25_000)
+
 it('one unavailable original preserves both image targets and leaves another record independent', async () => {
   const f = await fixture(), host = f.services.publication!, inspect = f.port.inspect.bind(f.port)
   const missingId = 'missing-image-pair'
