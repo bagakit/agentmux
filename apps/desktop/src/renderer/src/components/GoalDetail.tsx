@@ -438,7 +438,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     : fact.action === 'review-results' ? zh ? '审阅报告和证据' : 'Review results'
     : fact.action === 'verify-scope' ? zh ? '核对报告范围' : 'Check coverage'
     : !demand.alignment ? zh ? '查看以往结果' : 'Read results' : undefined
-  const outcome = <GoalOutcome embedded={resultsFirst} goal={demand} reportAction={reportAction}
+  const renderOutcome = (primary: boolean) => <GoalOutcome embedded={resultsFirst} primary={primary} goal={demand} reportAction={reportAction}
     onBrief={() => { setFullBrief(true); revealWork(overviewRef.current) }}
     onReport={() => {
       const report = currentReport()
@@ -449,7 +449,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     onHistory={() => revealWork(activityRef.current)} />
   const definition = <div key="results" ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
     {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
-    <GoalAlignment reportTools={resultsFirst && outcome} findings={findings} onRevealAttempt={revealAttempt} emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
+    <GoalAlignment renderReportTools={resultsFirst ? renderOutcome : undefined} findings={findings} onRevealAttempt={revealAttempt} emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
       feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
       demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
       closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
@@ -546,7 +546,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           </header>
           {decision && <GoalDecision key={JSON.stringify([demand.id, decision.id])} demand={demand} request={decision} />}
           <div className="goal-summary" data-handoff={Boolean(!resultsFirst && closeoutAction && demand.closeoutHandoff) || undefined}>
-            {!resultsFirst && outcome}
+            {!resultsFirst && renderOutcome(false)}
             <div className="goal-summary__responsibility">
               {!goalConclusion(demand).closed && <GoalOwner goal={demand} />}
               {!closeoutAction && demand.closeoutHandoff && !finished && <GoalReviewer handoff={demand.closeoutHandoff} />}

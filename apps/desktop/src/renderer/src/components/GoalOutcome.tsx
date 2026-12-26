@@ -56,8 +56,8 @@ function firstEvidence(report: DemandGrounding) {
   }
 }
 
-export function GoalOutcome({ goal, embedded, reportAction, onReport, onBrief, onHistory }: {
-  goal: DemandRecord; embedded: boolean; reportAction: string | undefined; onReport(): void; onBrief(): void; onHistory(): void
+export function GoalOutcome({ goal, embedded, primary, reportAction, onReport, onBrief, onHistory }: {
+  goal: DemandRecord; embedded: boolean; primary: boolean; reportAction: string | undefined; onReport(): void; onBrief(): void; onHistory(): void
 }) {
   const zh = navigator.language.startsWith('zh')
   const { grounding, alignment } = goal
@@ -82,7 +82,7 @@ export function GoalOutcome({ goal, embedded, reportAction, onReport, onBrief, o
       <div className="goal-outcome__line">
         {!embedded && <strong>{label}</strong>}
         {!current && alignment?.confirmedAt != null && <span>{zh ? '目标已确认' : 'Goal confirmed'}</span>}
-        {grounding && <Button type="button" variant="secondary" onClick={onReport} data-goal-open-report>
+        {grounding && <Button type="button" variant={primary ? 'primary' : 'secondary'} onClick={onReport} data-goal-open-report>
           {reportAction ?? (current ? zh ? '查看报告和证据' : 'Report and evidence' : zh ? '查看旧报告' : 'Previous report')}
         </Button>}
         {!current && goal.description.trim() && <Button type="button" onClick={onBrief} data-goal-open-brief>

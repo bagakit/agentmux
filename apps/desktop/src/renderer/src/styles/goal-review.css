@@ -28,6 +28,8 @@
 .goal-review__counts > :is(span, button) { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .goal-review--report > .goals-inline-actions { margin-block: var(--sp-3); align-items: flex-start; }
 .goals-detail__definition > .goal-review--report:focus-visible { outline-offset: var(--sp-2); }
+.goal-review__approval { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); min-width: 0; }
+.goal-review__approval .goals-caption { flex-basis: 100%; margin: 0; line-height: 1.5; }
 .goal-review--report > .goals-inline-actions:empty { display: none; }
 .goal-review__scope { margin: 0; max-width: 60ch; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; text-wrap: pretty; }
 .goal-review--report > .goal-review__disclosure { margin-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
