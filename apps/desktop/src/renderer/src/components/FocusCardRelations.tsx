@@ -88,6 +88,7 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
   const windows = useMemo(() => reading.sources.flatMap(source => {
     if (!source.history || !source.events.length) return []
     const relations = createCollaborationProjector()([source]).relations
+    if (!relations.some(relation => relation.kind === 'communication')) return []
     const window = source.history.before === null ? 'Loaded message window' : 'Latest recorded window · Earlier events exist'
     const coverage = source.issues.events ? 'Last loaded message window · Refresh needed' : source.observationIssue
       ? `${window} · Live updates unconfirmed` : window
@@ -118,8 +119,11 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
     if (local && local.cut === localCut && local.host === localHost && local.runtimeId) result.set('local', local.runtimeId)
     return result
   }, [runtimeByHost, transports, local, localCut, localHost])
+  // Recap updates replace contexts even when no message needs a peer.
+  const needsEndpoints = windows.length > 0
   const originalCards = useMemo(() => {
     const hosts = new Map<string, Endpoint | null>(), runtimes = new Map<string, Endpoint | null>()
+    if (!needsEndpoints) return { hosts, runtimes }
     const add = (index: typeof hosts, key: string, context: Endpoint) => index.set(key, index.has(key) ? null : context)
     for (const context of contexts) {
       if (context.kind !== 'agent') continue
@@ -131,7 +135,7 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
       if (runtimeId) add(runtimes, JSON.stringify([runtimeId, agentSessionId]), context)
     }
     return { hosts, runtimes }
-  }, [contexts, confirmedRuntimes])
+  }, [contexts, confirmedRuntimes, needsEndpoints])
   const endpoints = useMemo(() => {
     const archived: Endpoint[] = [...visible.values()].filter(card => !card.current)
     for (const [key, card] of retained) {
