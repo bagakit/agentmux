@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { flushSync } from 'react-dom'
 import { FocusTrackMessages, sameMessageGroups, type InspectTimelineEvent, type InspectTimelineMessage } from './FocusTrackMessages'
 import { focusSpeakerResolver, useFocusSpeakerResolver } from './FocusTimelineSpeaker'
@@ -96,6 +97,7 @@ const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
 function focusTrackPresenceCleanup(key: string, onPresence: (key: string, present: boolean) => void, selected: boolean, onCurrentPresence: (present: boolean) => void) {
   return () => { onPresence(key, false); if (selected) onCurrentPresence(false) }
 }
+type EventChanged = (trackKey: string, previous?: typeof EMPTY_MARKERS, next?: typeof EMPTY_MARKERS) => void
 function focusTrackEventCleanup(key: string, onEventChanged: (key: string) => void) {
   return () => onEventChanged(key)
 }
@@ -166,27 +168,35 @@ function shortCaption(fit: ReturnType<typeof captionFit> | 'shared') {
   return fit === 'narrow' || fit === 'compact' || fit === 'short' || fit === 'line'
 }
 
+// Matching rebuilds the story when the clock moves. The underlying excerpt
+// still owns the same text, in the button and in the borrowed caption.
+function storyMarkdown(cue: FocusClip) {
+  const source = cue.source === 'Reply' ? cue.reply : cue.source === 'Query' ? cue.query : undefined
+  return sharedClipMarkdown(source ?? cue)
+}
+
 // Share only the printed caption. Separate time boxes, original labels,
 // keyboard stops and hover targets remain on the underlying buttons.
 type CaptionSpan = { first: number; last: number; left: number; width: number; text: string; formatted?: ReactNode }
 
-function sharedCaptions(
+function laneCaptions(
   intervals: readonly { segment: FocusWorkInterval; left: number; width: number }[],
-  matches: Pick<ReadonlyMap<FocusWorkInterval, FocusClip>, 'get'>, scaleWidth: number
+  matches: Pick<ReadonlyMap<FocusWorkInterval, FocusClip>, 'get'>, scaleWidth: number, rightEdge: number, canGroup: boolean
 ) {
-  if (!scaleWidth || intervals.length < 2) return
+  if (!scaleWidth) return
   const unit = scaleWidth / 100
   let result: CaptionSpan[] | undefined
   let first = 0
   while (first < intervals.length) {
     const item = intervals[first]!
-    const cue = item.width * unit < 44 && matches.get(item.segment)
+    const pixels = item.width * unit
+    const cue = pixels < 80 && matches.get(item.segment)
     if (!cue || !cue.text || cue.image || !item.segment.startKnown || item.segment.end !== 'state-change') {
       first++
       continue
     }
     let last = first, end = item.left + item.width
-    while (last + 1 < intervals.length) {
+    while (canGroup && pixels < 44 && last + 1 < intervals.length) {
       const next = intervals[last + 1]!
       if (next.width * unit >= 44 || (next.left - end) * unit > 9 || next.left < end - 1e-7 ||
           !next.segment.startKnown || next.segment.end !== 'state-change' || next.segment.run.runId !== item.segment.run.runId) break
@@ -195,11 +205,30 @@ function sharedCaptions(
       end = next.left + next.width
       last++
     }
-    const width = end - item.left
-    if (last > first && width * unit >= 44) {
+    // Let an isolated short caption use half the clear space on either
+    // side. Its centre stays over the original cut, away from Now and the
+    // adjacent caption. The underlying button never owns the borrowed area.
+    let left = item.left, width = end - left
+    if (first === last) {
+      const previous = intervals[first - 1]
+      const before = previous ? (left - previous.left - previous.width) / 2 : left
+      const next = intervals[first + 1]
+      const after = next ? (next.left - end) / 2 : rightEdge - end
+      const room = Math.min(before, after) * unit
+      // Stay inside a busy cluster. In a clear gap keep the same line
+      // through intermediate zoom steps until the button can take over.
+      if (room < 8) {
+        first++
+        continue
+      }
+      const extra = Math.min(room - 2, (80 - pixels) / 2) / unit
+      left -= extra
+      width += 2 * extra
+    }
+    if (width * unit >= 44) {
       result ??= []
-      const markdown = sharedClipMarkdown(cue)
-      result.push({ first, last, left: item.left, width, text: markdown?.plain ?? cue.text, formatted: markdown?.formatted })
+      const markdown = storyMarkdown(cue)
+      result.push({ first, last, left, width, text: markdown?.plain ?? cue.text, formatted: markdown?.formatted })
     }
     first = last + 1
   }
@@ -214,6 +243,12 @@ function clipQuery(fit: ReturnType<typeof captionFit> | 'shared', cue: FocusClip
   const markdown = sharedClipMarkdown(query)
   const plain = markdown?.plain ?? query.text
   if (plain !== text) return { plain, formatted: markdown?.formatted ?? plain }
+}
+
+// On one line the end punctuation distinguishes a question from a result.
+function singleLineCaption(body: ReactNode) {
+  return typeof body === 'string' && /[?？]$/u.test(body)
+    ? <><span className="recent-focus__question-stem">{body.slice(0, -1)}</span>{body.slice(-1)}</> : body
 }
 
 function FocusWorkLabel({ text, cue, insets, fit, formatted, query, distinct }: {
@@ -258,13 +293,11 @@ function FocusWorkLabel({ text, cue, insets, fit, formatted, query, distinct }: 
     const tight = token && (fit === 'compact' || fit === 'short' && label.length > 4)
     const mark = (fit === 'wide' || fit === 'dialogue') && !captionBelow
     const body = dialogue ?? (compact ? label : formatted ?? label)
-    // Ellipsize the words, not the question mark, on the one-line strip.
-    const question = captionBelow && !compact && !cue?.image && typeof body === 'string' && /[?？]$/u.test(body)
     return <span aria-hidden="true" className="recent-focus__clip-body" data-plain={fit}
       data-token={stack ? 'stack' : tight ? 'tight' : token ? 'balance' : undefined}
       data-caption-below={captionBelow} dir="auto" style={captionBelow ? undefined : offsets}>
       {!dialogue && (cue?.image || mark) && <Mark size={cue?.image ? 11 : 10} />}
-      {question ? <><span className="recent-focus__question-stem">{body.slice(0, -1)}</span>{body.slice(-1)}</> : body}
+      {captionBelow && !compact && !cue?.image ? singleLineCaption(body) : body}
     </span>
   }
   const caption = fit !== 'mark' && fit !== 'hidden' && text && <span aria-hidden="true" className="recent-focus__clip-body">
@@ -358,7 +391,7 @@ type FocusTimeTrackProps = {
   band: ReturnType<typeof projectActivityBand>
   track: FocusTimelineTrack; selected: boolean; now: number; scaleWidth: number
   onEvent: InspectTimelineEvent
-  onEventChanged(trackKey: string): void
+  onEventChanged: EventChanged
   onCurrentPresence(present: boolean): void
   nativeMessages?: readonly ConversationRecord[] | undefined
   mountedMessages: boolean
@@ -472,7 +505,8 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
   const caption = !cue && (segment.end === 'state-change' || segment.end === 'run-ended') && recorded === name ? undefined : recorded
   const mail = !cue && !caption ? matchedMail : undefined
   const sent = mail?.latest.direction === 'sent' ? mail.latest : undefined
-  const markdown = useClipMarkdown(fit !== 'shared' && fit !== 'hidden' ? cue?.text ?? sent?.excerpt : undefined)
+  const mailMarkdown = useClipMarkdown(sent?.excerpt)
+  const markdown = cue?.text && fit !== 'shared' && fit !== 'hidden' ? storyMarkdown(cue) : mailMarkdown
   const plain = markdown?.plain ?? sharedLabel ?? caption ?? sent?.excerpt
   const query = clipQuery(fit, cue, plain)
   const nearby = useClipMarkdown(neighbor)?.plain ?? neighbor
@@ -787,9 +821,6 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   const tracing = !!trackKey && recipients?.has(trackKey)
   const markerRecords = localClips?.messages ?? trackRecords
   useMailSource(trackKey, context?.access?.executionHostId ?? trackHost, canonicalSessionId ?? sessionId, markerRecords)
-  // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
-  const messageGroupVersion = useMemo(() => messageGroups.length && JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
-    group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
   const liveNow = context?.processState === 'running' && hasNow
   const directInputs = useMemo(() => {
     if (!nativeMessages) return localClips?.inputs
@@ -842,7 +873,15 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   useLayoutEffect(() => {
     onEventChanged(track.key)
     return focusTrackEventCleanup(track.key, onEventChanged)
-  }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, clipVersion, imageVersion, mailVersion, time.zone, onEventChanged])
+  }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, clipVersion, imageVersion, mailVersion, time.zone, onEventChanged])
+  // Compare only committed groups. A zoom changes screen positions every
+  // frame, but it need not serialize the records or dismiss a pending hover.
+  const priorGroups = useRef(messageGroups)
+  useLayoutEffect(() => {
+    const prior = priorGroups.current
+    priorGroups.current = messageGroups
+    if (prior !== messageGroups) onEventChanged(track.key, prior, messageGroups)
+  }, [messageGroups, track.key, onEventChanged])
   const hoverEvent = useTrackHover(track.key, onEvent, onDismiss)
   const project = context ? laneProject ?? context.workspaceName : identity?.project?.name
   // Offscreen controls must remain in native Tab order. Reuse their immutable
@@ -897,7 +936,8 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
   // update position the native buttons without mutating each one's style.
   const gridTemplateColumns = rowBounds?.gridColumns?.(workIntervals, item => item.segment.startAt, item => item.through)
   const rowStyle = gridTemplateColumns ? { ...rowBounds!.style, display: 'grid', gridTemplateColumns } : rowBounds?.style
-  const captions = !skipped && (localClips || !messageGroups.length) && !work ? sharedCaptions(workIntervals, matches, scaleWidth) : undefined
+  const captions = workIntervals.length && !work
+    ? laneCaptions(workIntervals, matches, scaleWidth, hasNow ? focusTimePosition(now, window) : 100, !!localClips || !messageGroups.length) : undefined
   let captionIndex = 0
   const currentCaption = currentMarkdown?.plain ?? (work ? clipCaption(currentCue, 'current') : undefined)
   const currentFit = work ? captionFit(work.width, scaleWidth, currentInsets, currentCue) : 'normal'
@@ -971,8 +1011,8 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, visib
           })}
         </div>}
         {captions?.map(({ first, last, left, width, text, formatted }) =>
-          <span key={first} className="recent-focus__shared-caption" aria-hidden="true" style={{ left: `${left}%`, width: `${width}%` }}>
-            <span dir="auto">{formatted ?? text}</span>{width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
+          <span key={first} className="recent-focus__shared-caption" data-single={first === last || undefined} aria-hidden="true" style={{ left: `${left}%`, width: `${width}%` }}>
+            <span dir="auto">{singleLineCaption(formatted ?? text)}</span>{first !== last && width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
           </span>)}
         {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (focusTimePosition(now, window) - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
         {liveNow && context ? <TrackLive className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
@@ -1007,7 +1047,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, creation, reg
   project: FocusTimelineProject; registered: boolean; currentContext: Pick<FocusContext, 'id' | 'hostId'> | null
   onCurrentPresence(present: boolean): void
   onEvent: InspectTimelineEvent
-  onEventChanged(trackKey: string): void
+  onEventChanged: EventChanged
   messagesByTrack: ReadonlyMap<string, { messages: readonly ConversationRecord[]; runtimeId: string | null | undefined }>; messagesByReference: ReadonlyMap<string, readonly ConversationRecord[]>
   recordedMessageTracks: ReadonlyMap<string, ReadonlyMap<string, string>>
   workByReference: ReadonlyMap<string, FocusWorkFacts>
@@ -1335,7 +1375,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     if (immediate) { previewTransit.cancel(); open() }
     else previewTransit.enter(key, open, trackKey)
   }, [previewTransit])
-  const eventChanged = useCallback((trackKey: string) => {
+  const eventChanged = useCallback<EventChanged>((trackKey, previous, next) => {
+    if (previewTransit.eventTrack !== trackKey && previewRef.current?.eventTrack !== trackKey) return
+    // Compare only the track with an active preview. A refreshed reader may
+    // replace equal records, or update a body without changing the message ID.
+    if (previous && next && sameMessageGroups(previous, next, dequal)) return
     if (previewTransit.eventTrack === trackKey) previewTransit.cancel()
     setPreview(current => current?.eventTrack === trackKey ? null : current)
   }, [previewTransit])
@@ -1504,11 +1548,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       const recipient = interactive && origin && originalRecipient(contexts, origin, message)
       // Selecting the recipient can replace this marker in the same commit.
       const initialBounds = recipient ? target.getBoundingClientRect() : undefined
-      setPreview(current => !interactive && current?.interactive ? current : { message, interactive, anchor: target, initialBounds, records, nearby, origin })
+      setPreview(current => !interactive && current?.interactive ? current : { message, interactive, anchor: target, initialBounds, records, nearby, origin, ...(!interactive && { eventTrack: track.key }) })
       if (recipient) selectContext(recipient.id, recipient)
     }
     if (interactive || immediate) { previewTransit.cancel(); open() }
-    else previewTransit.enter(message.id, open)
+    else previewTransit.enter(message.id, open, track.key)
   }, [previewTransit])
   // A viewport filters facts, not the page's established display order.
   const orderCandidates = useMemo(() => focusTimelineOrderCandidates(orderSubjects, lanes ?? [], entries, readInputTracks), [orderSubjects, lanes, entries, readInputTracks])

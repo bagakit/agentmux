@@ -16,7 +16,7 @@ import { timelineClipRouter, timelineObstacleIndex, timelineSeams, type Timeline
 
 // Work timestamps and displayed message positions already belong to the
 // ruler. Reading these values avoids a layout query for each clip or avatar.
-function laneObstacles(lane: Element, range: TimeWindow, left: number, width: number) {
+function laneObstacles(lane: Element, range: TimeWindow, left: number, width: number, watch: MutationObserver) {
   const spans: TimelineObstacle[] = []
   const add = (a: number, b: number) => {
     if (a < left + width && b > left) spans.push({ left: Math.max(left, a), right: Math.min(left + width, b) })
@@ -35,6 +35,8 @@ function laneObstacles(lane: Element, range: TimeWindow, left: number, width: nu
     else add(x, x + 12)
   }
   for (const caption of lane.getElementsByClassName('recent-focus__shared-caption')) {
+    // Now can change only the space beside the caption, even with a fixed ruler.
+    watch.observe(caption, { attributes: true, attributeFilter: ['style'] })
     const style = (caption as HTMLElement).style
     const start = left + parseFloat(style.left) * width / 100
     add(start, start + parseFloat(style.width) * width / 100)
@@ -67,12 +69,21 @@ function clipInset(box: DOMRect, x: number, radius = 4) {
 type Track = { node: HTMLElement; index: number; top: number; center: number; anchors?: ReturnType<typeof indexAnchors> }
 type Visibility = { min: number; max: number; visible: boolean }
 
-// Only measure the related tracks. The shared ruler is the horizontal
-// origin, including for exponential scales and after a name-column resize.
-function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: HTMLElement, lanes: Map<Element, RelationPoint>,
-  order: HTMLElement[], watch: MutationObserver, selectedKey?: string) {
-  const viewport = port.getBoundingClientRect(), scale = ruler.getBoundingClientRect()
-  const offset = port.scrollTop, top = Math.max(viewport.top, scale.bottom)
+// A ruler change moves the endpoints horizontally, but the tracks have
+// fixed heights. Keep only the measured frame and the boxes actually read.
+// Scroll, resize and row changes discard the frame as a unit.
+function measureFrame(layer: SVGSVGElement, port: HTMLElement, ruler: HTMLElement) {
+  return {
+    layer: layer.getBoundingClientRect(), viewport: port.getBoundingClientRect(),
+    scale: ruler.getBoundingClientRect(), offset: port.scrollTop, boxes: new WeakMap<Element | Track, DOMRect>()
+  }
+}
+
+function clipPaths(range: TimeWindow, svg: SVGSVGElement, port: HTMLElement, ruler: HTMLElement, lanes: Map<Element, RelationPoint>,
+  order: HTMLElement[], watch: MutationObserver, previous?: ReturnType<typeof measureFrame>, selectedKey?: string) {
+  const frame = previous ?? measureFrame(svg, port, ruler)
+  const { layer, viewport, scale, offset } = frame
+  const top = Math.max(viewport.top, scale.bottom)
   const checks: Visibility[] = []
   // A verified input can sit on top of its receiving clip. Preserve its
   // individual button even when the route is bundled with a reply.
@@ -87,11 +98,43 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     }
     return link.members.flatMap(({ message }) => markers.get(message) ?? [])
   }
-  const boxes = new Map<Element, DOMRect>()
-  const measure = (node: Element) => {
-    let box = boxes.get(node)
-    if (!box) { box = node.getBoundingClientRect(); boxes.set(node, box) }
+  // If a track enters the projection after the panel moved on the page,
+  // express the new measurement in the original layer's coordinate system.
+  let current = previous ? undefined : layer
+  const measure = (node: Element, key: Element | Track = node) => {
+    const prior = frame.boxes.get(key)
+    if (prior) return prior
+    const box = node.getBoundingClientRect()
+    current ??= svg.getBoundingClientRect()
+    box.x += layer.left - current.left
+    box.y += layer.top - current.top
+    if (box.width && box.height) frame.boxes.set(key, box)
     return box
+  }
+  // Only the vertical bounds survive a zoom. Reproject both the cut and
+  // the displaced marker from this commit, including the minimum width.
+  const endpoints = new Map<HTMLElement, DOMRect>()
+  const projectX = (at: number) => scale.left + timePosition(at, range) * scale.width / 100
+  const endpoint = (node: HTMLElement, row: Track) => {
+    const prior = endpoints.get(node)
+    if (prior) return prior
+    // Every work button shares its row's inset, even when an older cut
+    // enters the window. Markers occupy a different vertical band.
+    const fraction = node.dataset.displayFraction
+    const key = fraction === undefined ? row : node
+    const box = frame.boxes.get(key)
+    let next: DOMRect
+    if (!box) next = measure(node, key)
+    else if (fraction !== undefined) {
+      const center = scale.left + scale.width * Number(fraction)
+      next = new DOMRect(center - box.width / 2, box.top, box.width, box.height)
+    } else {
+      const start = projectX(Math.max(range.start, Number(node.dataset.workingEnteredAt)))
+      const end = projectX(Math.min(range.end, Number(node.dataset.workingThrough)))
+      next = new DOMRect(start, box.top, Math.max(2, end - start), box.height)
+    }
+    endpoints.set(node, next)
+    return next
   }
   const occupied = new Map<HTMLElement, TimelineCrossing>()
   const left = scale.left - layer.left
@@ -134,7 +177,7 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
         const content = lane.closest('.recent-focus__track-content')
         const box = measure(content ?? lane)
         const y = box.top - layer.top
-        boxes = { top: y, bottom: box.bottom - layer.top, obstacles: laneObstacles(lane, range, left, scale.width) }
+        boxes = { top: y, bottom: box.bottom - layer.top, obstacles: laneObstacles(lane, range, left, scale.width, watch) }
         occupied.set(row, boxes)
         below.set(y, row)
         lanes.set(lane, { x: left, y })
@@ -153,7 +196,6 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
   }
   // Only read a row when a relationship falls inside this time window.
   const measureRow = (row: Track) => {
-    if (boxes.has(row.node)) return
     const box = measure(row.node)
     row.top = box.top - layer.top
     row.center = box.width && box.height ? row.top + box.height / 2 : NaN
@@ -184,9 +226,9 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     if (!destination) return
     const { node: b, target } = destination
     if (target.at < range.start || target.at > range.end) return
-    const first = measure(a), last = measure(b)
-    const x = scale.left + timePosition(at, range) * scale.width / 100
-    const toX = target.at === at ? x : scale.left + timePosition(target.at, range) * scale.width / 100
+    const first = endpoint(a, from), last = endpoint(b, to)
+    const x = projectX(at)
+    const toX = target.at === at ? x : projectX(target.at)
     // DOMRect rounding can differ from the ruler by a fraction of a pixel.
     if (!first.width || !last.width || !first.height || !last.height || x < viewport.left || toX > viewport.right ||
         x < first.left - .5 || x > first.right + .5 || toX < last.left - .5 || toX > last.right + .5) return
@@ -214,7 +256,7 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
         b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap, toX - layer.left, hasReturnArrow(link))
     }) }
   }
-  return { project, checks, inView, width: scale.width }
+  return { project, checks, inView, width: scale.width, frame }
 }
 
 type TimelineScope = {
@@ -252,6 +294,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   const svg = useRef<SVGSVGElement>(null)
   const lanes = useRef(new Map<Element, RelationPoint>())
   const [paths, setPaths] = useState<readonly Connection[]>([])
+  const layout = useRef<ReturnType<typeof measureFrame> | undefined>(undefined)
   const rowsRef = useRef(new Map<string, Track | null>())
   const match = useContext(FocusTimelineMatchContext)
   const recipient = match?.origin?.presentationReference
@@ -283,6 +326,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
       const first = Math.min(a.top, b.top), last = Math.max(a.bottom, b.bottom)
       // Reveal both rows when possible, otherwise start with the sender.
       if (first < top || last > box.bottom) {
+        layout.current = undefined
         port.scrollTop += last - first <= box.bottom - top ? (first < top ? first - top : last - box.bottom) : a.top - top
       }
     }
@@ -333,6 +377,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   const currentRange = useRef(range)
   const refresh = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => {
+    if (selected.current !== selectedKey) layout.current = undefined
     selected.current = selectedKey
     currentRange.current = range
     refresh.current?.()
@@ -370,7 +415,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
         } else if (!edge.origin || edge.origin.at < range.start || edge.origin.at > range.end) return []
         // Read the shared geometry once, only after a pair survives the time
         // and identity checks. Empty frames must still retire the old paths.
-        const clips = geometry ??= clipPaths(range, layer.getBoundingClientRect(), port, ruler, lanes.current, order, crossings, selected.current)
+        const clips = geometry ??= clipPaths(range, layer, port, ruler, lanes.current, order, crossings, layout.current, selected.current)
         if (clips.width <= 0 || !clips.inView(from, to)) return []
         if (journal) {
           return projectTimelineMessages<Connection>(journal, first, range, clips.width,
@@ -379,15 +424,20 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
         const placement = clips.project(edge, from, to)
         return placement ? [placement.draw(edge)] : []
       })
+      if (geometry) layout.current = geometry.frame
       checks = geometry?.checks ?? []
       if (previous && previous.length === next.length && previous.every((path, i) => sameProjection(path, next[i]!))) return
       previous = next
       setPaths(next)
     }
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
+    const schedule = () => {
+      layout.current = undefined
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
     // Scrolling moves the layer and both endpoints together. Read no rects
     // until at least one pair crosses the visible ruler or viewport edge.
     const scroll = () => {
+      layout.current = undefined
       const offset = port.scrollTop
       if (checks.some(check => check.visible !== (offset >= check.min && offset <= check.max))) schedule()
     }
@@ -398,6 +448,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
         if (change.type === 'childList' && ![...change.addedNodes, ...change.removedNodes].some(node =>
           node instanceof Element && node.matches('.recent-focus__work-row, .recent-focus__working, .recent-focus__message, .recent-focus__message--group'))) continue
         if (change.attributeName === 'class' && !target.matches('.recent-focus__working, .recent-focus__message, .recent-focus__message--group')) continue
+        if (change.attributeName === 'data-clips-deferred') layout.current = undefined
         if (change.attributeName === 'data-display-fraction') {
           if (target.hasAttribute('data-direct-message-id')) changed = true
           continue
@@ -411,12 +462,26 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
       return changed
     }
     const clips = new MutationObserver(records => { if (invalidate(records)) schedule() })
+    // Only project and track containers own lane order. A changing
+    // overview or a batch of buttons inside a lane cannot move a row.
+    const structure = new MutationObserver(() => {
+      if (frame) cancelAnimationFrame(frame)
+      index()
+      flushSync(measure)
+    })
     const index = () => {
+      layout.current = undefined
       rows.clear()
       order.length = 0
       clips.disconnect()
+      structure.disconnect()
+      structure.observe(tracks, { childList: true })
+      for (const group of tracks.querySelectorAll('.recent-focus__project, .recent-focus__project-tracks')) {
+        structure.observe(group, { childList: true, attributes: true, attributeFilter: ['hidden', 'data-collapsed'] })
+      }
       for (const item of tracks.getElementsByClassName('recent-focus__track')) {
         const node = item as HTMLElement, key = node.dataset.focusTimelineKey
+        structure.observe(node, { attributes: true, attributeFilter: ['hidden', 'data-focus-timeline-key'] })
         if (node.closest('[hidden], [data-collapsed=true]')) continue
         const index = order.push(node) - 1
         if (!key || !keys.has(key)) continue
@@ -427,24 +492,13 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
     }
     index()
     measure()
-    const structureChanged = (records: MutationRecord[]) => records.some(record =>
-      (record.target as Element).matches('.recent-focus__tracks, .recent-focus__project, .recent-focus__project-tracks, .recent-focus__track'))
-    const observer = new MutationObserver(records => {
-      if (!structureChanged(records)) return
-      // A presence update can hide a whole project in a second commit
-      // without changing the range. Re-index before this frame paints.
-      if (frame) cancelAnimationFrame(frame)
-      index()
-      flushSync(measure)
-    })
-    observer.observe(tracks, { attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-timeline-key'], childList: true, subtree: true })
     const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     size?.observe(tracks)
     // React has committed every clip, but mutation callbacks run later.
     // Consume this commit once so the ruler, tracks and SVG paint together.
     refresh.current = () => {
       if (frame) cancelAnimationFrame(frame)
-      if (structureChanged(observer.takeRecords())) index()
+      if (structure.takeRecords().length) index()
       else invalidate(clips.takeRecords())
       measure()
     }
@@ -453,10 +507,11 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
     port.addEventListener('scroll', scroll, { passive: true })
     return () => {
       rows.clear()
+      layout.current = undefined
       refresh.current = undefined
       if (frame) cancelAnimationFrame(frame)
       port.removeEventListener('scroll', scroll)
-      observer.disconnect(); clips.disconnect(); crossings.disconnect(); size?.disconnect()
+      structure.disconnect(); clips.disconnect(); crossings.disconnect(); size?.disconnect()
     }
   }, [edges])
   return <>

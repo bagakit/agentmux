@@ -72,6 +72,16 @@
   color: var(--text);
   font: 450 var(--fs-micro)/14px var(--font-sans);
 }
+/* The single caption shares the lower baseline with in-clip text.
+   Its width includes clear space beside the button, never a larger hit box. */
+.recent-focus__shared-caption[data-single] {
+  bottom: 5px;
+  justify-content: center;
+  padding-inline: 0;
+  font-size: 9.5px;
+  line-height: 11px;
+  letter-spacing: -.2px;
+}
 .recent-focus__shared-caption span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent-focus__shared-caption small { flex: none; color: var(--text-2); font: inherit; font-variant-numeric: tabular-nums; }
 

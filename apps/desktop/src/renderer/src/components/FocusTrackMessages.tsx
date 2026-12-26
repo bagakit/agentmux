@@ -159,8 +159,8 @@ function sameMembers(a: readonly ConversationRecord[], b: readonly ConversationR
   return a.length === b.length && a.every((record, i) => record === b[i])
 }
 
-export function sameMessageGroups(a: readonly FocusMessageMarker[], b: readonly FocusMessageMarker[]) {
-  return a === b || (a.length === b.length && a.every(({ records }, i) => sameMembers(records, b[i]!.records)))
+export function sameMessageGroups(a: readonly FocusMessageMarker[], b: readonly FocusMessageMarker[], equal = sameMembers) {
+  return a === b || (a.length === b.length && a.every(({ records }, i) => equal(records, b[i]!.records)))
 }
 
 export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, originalSource, messages, messageGroups, needsCues, messagesById, coverEdges, skipped }: {
