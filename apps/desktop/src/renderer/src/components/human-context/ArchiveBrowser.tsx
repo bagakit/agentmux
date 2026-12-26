@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextRange, HumanSource } from '@agentmux/core'
-import { HumanMessage } from './HumanMessage'
+import { HumanMessage, ReadingVisible } from './HumanMessage'
 import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
 import { readFullMessage, readHistory, rejectedRead, timeLabel, type Message } from './inboxPages'
@@ -63,11 +63,12 @@ const day = new Intl.DateTimeFormat(undefined, { year:'numeric',month:'short',da
 
 // Read the original sent-order cursor. Do not retain the pages that failed the
 // filter, or create another index of personal text in the renderer.
-function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
+function ResultsList({ item, filter, open, findSender, snapshot }: {
   snapshot: string
-  item: HumanSource; filter: Filter; open(row: Location): void; visible: boolean
+  item: HumanSource; filter: Filter; open(row: Location): void
   findSender(id: string, label: string): void
 }) {
+  const visible = useContext(ReadingVisible)
   const [result, publish] = useState(empty)
   const { log, entries, scroll, window } = useReadingPosition('archive', result.matches)
   const [request, read] = useState<Read | undefined>({ from: empty })
@@ -260,8 +261,10 @@ export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }
       <button className="hi-link" onClick={() => edit(undefined)}>Restore previous filters</button>
     </div>}
     <div className="hi-archive-page" hidden={changed}>
-      <ResultsList key={run} snapshot={snapshot} item={item} filter={filter} open={open} visible={visible && !changed}
-        findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
+      <ReadingVisible.Provider value={visible && !changed}>
+        <ResultsList key={run} snapshot={snapshot} item={item} filter={filter} open={open}
+          findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
+      </ReadingVisible.Provider>
     </div>
   </section>
 }
