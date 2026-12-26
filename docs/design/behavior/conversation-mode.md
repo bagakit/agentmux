@@ -620,7 +620,7 @@ Desktop 对话正文的 Markdown 表格、代码块与 Mermaid 图共用复制�
 
 三类块的主复制按钮始终复制当前块的完整源码，不带相邻正文。表格保留 Markdown 对齐行、转义、链接和行内格式。代码和 Mermaid 复制围栏内的原代码或图表定义，保留缩进与换行，不带语言标签、高亮标记或渲染结果。图表渲染失败不影响复制源码。
 
-Desktop 的 Settings → Messages → Conversation 可预览和保存图片模板。示例只取内置表格。表格、代码和 Mermaid 的复制图片与保存图片在触发时读取同一个已保存模板和应用图标，预览内切换模板只影响本次导出，不写设置。各模板单独保留本次标注与裁切，切回后可继续编辑，关闭前确认舍弃任何尚未交付的标注。切换失败保留上一张可用图，允许重试。未设置使用 Aurora，未知选择保留原值并暂用 Aurora。模板不改变消息正文或文本复制。设置沿既有 `settings.get`、`settings.set` 与 `amux settings inspect/set` 暴露 `appearance.conversationImageTemplate`，可选 `aurora`、`sunrise`、`orbit`、`bloom`、`blueprint`、`paper`。
+Desktop 的 Settings → Messages → Conversation 可预览和保存图片模板。示例只取内置表格。表格、代码和 Mermaid 的复制图片与保存图片在触发时读取同一个已保存模板和应用图标，预览内切换模板只影响本次导出，不写设置。各模板单独保留本次标注与裁切，切回后可继续编辑，关闭前确认舍弃任何尚未交付的标注。预览中按 Esc 请求关闭，舍弃确认出现后再按 Esc 仅返回预览，保留当前模板和所有标注。长按不连续触发。切换失败保留上一张可用图，允许重试。未设置使用 Aurora，未知选择保留原值并暂用 Aurora。模板不改变消息正文或文本复制。设置沿既有 `settings.get`、`settings.set` 与 `amux settings inspect/set` 暴露 `appearance.conversationImageTemplate`，可选 `aurora`、`sunrise`、`orbit`、`bloom`、`blueprint`、`paper`。
 
 同一菜单中的“复制为图片”直接把该块的 PNG 写入剪贴板，跳过预览与另存。仅表格另提供复制到电子表格，按单元格文字用制表符分列、换行分行，转义字段内的制表符、换行和引号。选择只对本次生效。各格式均含视口外的行列，保留阅读位置，按宿主回执反馈结果，失败可重试原格式。复制文本、打开或取消菜单不生成图片，整条消息仍可复制原文。
 
