@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
-import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -152,6 +152,23 @@ it('keeps the original error and recovers on the original channel after an incar
   await writeFile(marker, original)
   await f.write()
   expect(f.bytes).toEqual(['x', 'x'])
+})
+
+it.runIf(process.platform === 'darwin')('invalidates an empty namespace if a lifecycle record appears outside the profile', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-empty-store-'))
+  const profile = join(root, 'profile')
+  const path = join(profile, 'agent-sessions.json')
+  try {
+    await mkdir(profile)
+    await prepareTerminalInputRevision()
+    const empty = terminalStoreRevision(path)
+    expect(empty).toMatch(/^empty:/)
+    await rename(profile, join(root, 'blank'))
+    await new AgentMuxFileAgentSessionStore(path).initializeRuntimeAddress(async () => ({ runtimeId: 'registered', signerPublicKey: null }))
+    await rename(profile, join(root, 'saved'))
+    await rename(join(root, 'blank'), profile)
+    expect(terminalStoreRevision(path, empty)).toBeUndefined()
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
 
 it.runIf(process.platform === 'darwin')('follows the managed SQLite alias and refuses reuse with unfinished journals', async () => {
