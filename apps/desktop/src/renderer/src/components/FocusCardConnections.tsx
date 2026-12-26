@@ -2,6 +2,7 @@ import { layoutFocusCardLinks, type CardLinkLayout } from '../lib/focus-card-lin
 import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusCreationPort } from '../lib/focus-agent-creations'
+import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { FocusRelationSymbol } from './FocusRelationMark'
 import { type CardPortSide, FocusCardLinkObstacles } from '../lib/focus-card-link-path'
 import { FocusConnectionDrawing, hasReturnArrow, relationKey, ringRadius, sameEndpoints, type Connection, type FocusCardConnection } from './FocusConnectionDrawing'
@@ -27,14 +28,32 @@ export function rememberFocusCardPlacement(event: MouseEvent<HTMLElement>) {
   if (card && port && event.currentTarget.contains(port)) openedPlacement.set(port, new WeakRef(card))
 }
 
-export function FocusCreationMarks({ incoming, createdAgents }: {
+function relationGap(anchor: Element, placement: string) {
+  const card = anchor.closest('[data-focus-card-key]')?.getBoundingClientRect()
+  if (!card) return 6
+  const mark = anchor.getBoundingClientRect()
+  return 6 + (placement.startsWith('top') ? mark.top - card.top : card.bottom - mark.bottom)
+}
+
+function CreationMark({ title, incoming, embedded }: { title: string; incoming?: FocusCreationPort['kind']; embedded: boolean }) {
+  const hint = useWorkbenchNameTooltip(title, null, false, { placement: 'bottom-end', gap: relationGap, tabIndex: -1, pointerPassThrough: true })
+  const props = { className: 'focus-creation-mark', title: '', 'data-focus-creation-port': incoming ? 'incoming' : 'outgoing',
+    'aria-label': title, ...hint.props }
+  const symbol = incoming ? <FocusRelationSymbol kind={incoming} /> : <CreatedOthersIcon size={12} strokeWidth={2} />
+  // List marks are inside the task button. Its accessible description already carries the relationship.
+  return <>{embedded ? <span role="img" {...props}>{symbol}</span> :
+    <button type="button" {...props} onClick={event => hint.showFor(event.currentTarget)}>{symbol}</button>}{hint.content}</>
+}
+
+export function FocusCreationMarks({ incoming, createdAgents, embedded = false }: {
   incoming?: FocusCreationPort | undefined
   createdAgents?: string | undefined
+  embedded?: boolean
 }) {
   if (!incoming && !createdAgents) return null
-  return <span className="focus-creation-marks" aria-hidden="true">
-    {createdAgents ? <span className="focus-creation-mark" data-focus-creation-port="outgoing" title={createdAgents}><CreatedOthersIcon size={12} strokeWidth={2} /></span> : null}
-    {incoming ? <span className="focus-creation-mark" data-focus-creation-port="incoming" title={incoming.title}><FocusRelationSymbol kind={incoming.kind} /></span> : null}
+  return <span className="focus-creation-marks">
+    {createdAgents ? <CreationMark title={createdAgents} embedded={embedded} /> : null}
+    {incoming ? <CreationMark title={incoming.title} incoming={incoming.kind} embedded={embedded} /> : null}
   </span>
 }
 

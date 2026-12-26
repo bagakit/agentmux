@@ -18,6 +18,10 @@ type Creation = Partial<RecordedCreation> & {
 }
 
 type ParentKind = AgentMuxAgentParent['kind']
+const originLabel = {
+  spawn: 'Created by', fork: 'Forked from', takeover: 'Took over from',
+  custom: 'Derived from', experience: 'Derived from'
+} satisfies Record<ParentKind, string>
 type DirectKind = 'creation' | 'derivation'
 const directKind = (source: ParentKind): DirectKind => source === 'spawn' ? 'creation' : 'derivation'
 type CreationStep = { from: string; to: string; kind: DirectKind; source: ParentKind }
@@ -200,7 +204,7 @@ export function focusAgentCreations({ index, endpoints, originalKey, created }: 
     if (child === null || child && contextKey(child) === creator) continue
     if (child) {
       const kind = directKind(edge.relation.kind)
-      const incoming = { kind, title: `${kind === 'creation' ? 'Created by' : 'Derived from'} ${label(edge.parent)}` }
+      const incoming = { kind, title: `${originLabel[edge.relation.kind]} ${label(edge.parent)}` }
       parents.set(contextKey(child), { creator, creatorContext, incoming, child, kind: edge.relation.kind, parent: edge.relation,
         ...created.get(edge.child) })
     }

@@ -60,7 +60,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const metadata = <>
     {!explanation && !detailAction ? state : null}
     {context.recovery === 'pending' ? <FocusRecoveryMark context={context} /> : null}
-    <FocusCreationMarks incoming={incoming} createdAgents={createdAgents} />
+    <FocusCreationMarks embedded incoming={incoming} createdAgents={createdAgents} />
     {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
       <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
       <span className="focus-task-list__subagent-states">{subagents.summary}</span>

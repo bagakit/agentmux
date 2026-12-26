@@ -205,6 +205,11 @@
   margin-inline-end: 6px;
 }
 .focus-creation-mark { display: inline-flex; flex: none; color: var(--text-2); }
+button.focus-creation-mark {
+  align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: var(--radius-sm); background: transparent; cursor: help;
+}
+button.focus-creation-mark:is(:hover, :focus-visible) { background: var(--surface-3); }
 .focus-creation-connections {
   position: absolute;
   inset: 0 auto auto 0;
