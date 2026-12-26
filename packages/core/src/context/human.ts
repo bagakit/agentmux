@@ -9,7 +9,7 @@ export type ContextSource = { adapterId: string; accountId: string; channelId: s
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
 const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'document', 'other'] as const
-export const contextEvents = ['group', 'mention', 'direct', 'document'] as const
+export const contextEvents = ['group', 'mention', 'direct', 'document', 'command', 'broadcast', 'document-mention', 'reaction'] as const
 export const hookStatuses = ['pending','accepted','unknown','cancelled','completed','failed'] as const
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; senderName?: string; at: number; text: string
@@ -18,6 +18,8 @@ export type ContextSignal = {
   /** Native inbound candidate on a live automation check. A mention is also a group message.
    * Not a delivery receipt or proof of freshness, authorization or subscription. */
   automationEvent?: typeof contextEvents[number]
+  /** Verified routing token of a native command or reaction, never user-visible message data. */
+  automationKey?: string
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
   /** Personal full-text display only. Native placeholders are never identities or automation evidence. */
   mentionLabels?: { key: string; name: string }[]
@@ -51,6 +53,14 @@ export type UserContextChannel = {
   streamResource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal: AbortSignal, staging?: { maxBytes: number; purpose?: 'media-archive' }): AsyncIterable<Uint8Array>
   resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
+  /** Account-scoped discovery, separately authorized. Only verified native originals qualify. */
+  discoverAutomation?(accountId: string, events: readonly ('command' | 'direct')[], since: number,
+    cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal):
+    Promise<{ items: { source: ContextSource; event: ContextSignal }[]; cursor: string | null; more: boolean }>
+  /** Only the signed-in person's native actions on the specified originals. No snapshot inference. */
+  reactionEvents?(source: ContextSource, messageIds: readonly string[], cursor: string | null,
+    assertCurrent: () => Promise<void>, signal?: AbortSignal):
+    Promise<{events: ContextSignal[]; cursor: string | null; more: boolean; automationWarning?: string}>
   /** Optional local display hint for messages from this exact account. No lookup or cross-account identity. */
   selfSenderId?(accountId: string): string | undefined
   /** Pure identity for local archive comparison and matching a proposed, independently verified background source.
@@ -94,8 +104,8 @@ export type UserContextChannel = {
   /** Recheck the original authority immediately before each channel read. Only live checks may
    * request native classification. An unconfirmed lookup leaves history usable, with a safe issue. */
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
-    options?: { automation: boolean; reactions?: true }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
-      automationIssue?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
+    options?: { automation: boolean; reactions?: true; commentId?: string; automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[] }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
+      automationIssue?: string; automationWarning?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
   /** Read one personal topic page from a current saved message on this exact source.
    * Manual and scheduled reads have independent cursors. Neither grants delivery to a Mote. */
   collectTopic?(source: ContextSource, anchor: { id: string; threadId: string }, cursor: string | null,
@@ -128,8 +138,13 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
   return { from, to }
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
+export function validAutomationKey(event: 'command' | 'reaction', key: string) {
+  return event === 'command' ? /^!(?:[A-Za-z][A-Za-z0-9_-]{0,31})?$/u.test(key) :
+    key.length <= 64 && !/\s/u.test(key)
+}
+
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','mentionLabels','nativeType','resources','automationEvent'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','mentionLabels','nativeType','resources','automationEvent','automationKey'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   if ('nativeType' in p && (p.kind !== 'other' || p.deleted || p.retained || typeof p.nativeType !== 'string' ||
       !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(p.nativeType))) invalid()
@@ -142,7 +157,11 @@ export function parseContextSignal(value: unknown): ContextSignal {
   if ('automationEvent' in p && (p.edited || p.deleted || p.retained || 'updatedAtUs' in p ||
     'updatedAt' in p && p.updatedAt !== p.at ||
     !contextEvents.some(event => event === p.automationEvent) ||
-    (p.kind === 'document') !== (p.automationEvent === 'document'))) invalid()
+    (p.kind === 'document') !== (p.automationEvent === 'document' || p.automationEvent === 'document-mention'))) invalid()
+  if (p.automationEvent === 'command' || p.automationEvent === 'reaction') {
+    if (!validAutomationKey(p.automationEvent, id(p.automationKey))) invalid()
+    if (p.automationEvent === 'reaction' && (!p.parentId || p.kind !== 'other' || p.text !== '')) invalid()
+  } else if ('automationKey' in p) invalid()
   if ((p.deleted || p.retained || p.kind === 'document') && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
   for (const field of ['parentId','threadId']) if (field in p) id(p[field])
   for (const list of [p.mentions,p.resources]) if (list !== undefined) {
@@ -168,7 +187,7 @@ export function parseContextSignal(value: unknown): ContextSignal {
 /** Validate a wire event after stripping personal adapter hints at the owner. */
 export function parsePublicContextSignal(value: unknown) {
   const event = parseContextSignal(value)
-  if ('nativeType' in event || 'mentionLabels' in event) invalid()
+  if ('nativeType' in event || 'mentionLabels' in event || 'automationKey' in event) invalid()
   return event
 }
 

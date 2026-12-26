@@ -3,7 +3,7 @@ import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
-import { contextEvents, hookStatuses, id, integer, parsePublicContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
+import { validAutomationKey, contextEvents, hookStatuses, id, integer, parsePublicContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
 import type { UserContextCaller } from './context/amux.js'
 
@@ -13,11 +13,19 @@ export type AutomationHookEvent = typeof contextEvents[number]
 export type DelegatedHookObservation = 'main' | 'hits' | 'around'
 
 export type AutomationHookRule = AutomationConversationChoice & {
+  /** Only the person may select triage in their private Main. Omission preserves original rules. */
+  triage?: {
+    followUpMs: number
+    shortcuts?: { key: string; prompt: string }[]
+    excludedSenderIds?: string[]
+  }
   access?: 'hits' | 'around'
   event: AutomationHookEvent; prompt: string
   debounceMs: number; maxWaitMs: number; revision: number
 }
 export type AutomationHookExecution = {
+  observingUntil?: number
+  following?: number
   destination?: AutomationConversationTarget
   event: AutomationHookEvent; count: number; revision: number
   status: typeof hookStatuses[number]
@@ -32,6 +40,7 @@ export type AutomationHook = {
   subscriptionId: string; source: ContextSource; enabled: boolean
   /** If omitted, this source uses the standard chat events. */
   eventTypes?: AutomationHookEvent[]
+  triageSupported?: true
   executable?: boolean; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
   rules?: (AutomationHookRule & { enabled: boolean; issue?: string; managedByMain?: true })[] }
 export type AutomationHookReceipt = {
@@ -40,7 +49,13 @@ export type AutomationHookReceipt = {
 export type AutomationHookBucket = { from: number; count: number; firstAt: number; lastAt: number }
 type HitAddress = Home & { receiptId:number }
 export type AutomationHit = { sequence:number; state:'current'|'unavailable'; preview?:string; issue?:string; truncated?:boolean }
+type IntakeAddress = { adapterId:string; accountId:string; event:'command'|'direct' }
+export type AutomationIntakePolicy = {
+  enabled:boolean; revision:number; mode:'continuous'|'snapshot'|'temporary'
+  prompt:string; triage:NonNullable<AutomationHookRule['triage']>
+}
 export type AutomationHookParamsMap = {
+  'automation.intake': Home & IntakeAddress & {policy?:AutomationIntakePolicy}
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
   'automation.hooks': Home & { after?: string; subscriptionId?: string }
@@ -48,10 +63,14 @@ export type AutomationHookParamsMap = {
     subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
     /** A local user can require a new live rule to match the reviewed subscription limits at commit. */
     expectedContext?: HookContext
+    followUp?: { receiptId: number; action: 'stop' | 'renew' }
   }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number; subscriptionId?: string }
 }
 export type AutomationHookResultMap = {
+  'automation.intake': IntakeAddress & {
+    supported:boolean; policy?:AutomationIntakePolicy; active:number; checkedAt?:number; issue?:string
+  }
   'automation.hits': { receiptId:number; source:ContextSource; items:AutomationHit[]; next:number|null }
   'automation.hit': { receiptId:number; source:ContextSource; hit:AutomationHit; event?:ContextSignal; neighbors?:AutomationHit[] }
   'automation.hooks': { hooks: AutomationHook[]; next: string | null }
@@ -64,6 +83,7 @@ export type AutomationHookPort = {
     caller: UserContextCaller): Promise<AutomationHookResultMap[M]>
 }
 export const AUTOMATION_HOOK_METHODS = {
+  'automation.intake':'short',
   'automation.hits':'short', 'automation.hit':'short', 'automation.hooks': 'short', 'automation.hook': 'short', 'automation.history': 'short'
 } as const satisfies Record<AutomationHookMethod, 'short'>
 export const isAutomationHookMethod = (value: unknown): value is AutomationHookMethod =>
@@ -83,16 +103,21 @@ function checkDelegation(item: Record<string, unknown>, code: typeof request | t
 
 export function parseAutomationHookParams<M extends AutomationHookMethod>(method: M, value: unknown): AutomationHookParamsMap[M] {
   const keys = {
+    'automation.intake':['target','adapterId','accountId','event','policy'],
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
     'automation.hooks': ['target', 'after', 'subscriptionId'],
-    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation', 'expectedContext'],
+    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation', 'expectedContext', 'followUp'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit', 'subscriptionId']
   }
   if (!isAutomationHookMethod(method)) invalid(request)
   const p = rpcRecord(value, keys[method])
   if (parseMotePreferencesTarget(p.target).expectedResource.hostId !== 'local') invalid(request)
-  if (method === 'automation.hits' || method === 'automation.hit') {
+  if (method === 'automation.intake') {
+    id(p.adapterId,request); id(p.accountId,request)
+    if (p.event !== 'direct' && p.event !== 'command') invalid(request)
+    if ('policy' in p) intakePolicy(p.policy,p.event,request)
+  } else if (method === 'automation.hits' || method === 'automation.hit') {
     integer(p.receiptId,request,1)
     if (method === 'automation.hit') {
       integer(p.sequence,request,1)
@@ -105,6 +130,12 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     id(p.subscriptionId, request)
     checkDelegation(p, request)
     if (typeof p.enabled !== 'boolean' || 'delegated' in p && 'rule' in p) invalid(request)
+    if ('followUp' in p) {
+      if (!p.enabled || 'rule' in p || 'delegated' in p || 'expectedContext' in p) invalid(request)
+      const operation = rpcRecord(p.followUp, ['receiptId', 'action'])
+      integer(operation.receiptId, request, 1)
+      if (operation.action !== 'stop' && operation.action !== 'renew') invalid(request)
+    }
     if ('rule' in p) checkRule(p.rule, request)
     if ('expectedContext' in p) {
       const expected = checkContext(p.expectedContext, request)
@@ -139,7 +170,7 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
 }
 
 function checkRule(value: unknown, code: typeof request | typeof response) {
-  const item = rpcRecord(value, ['event','access','thread','destination','prompt','debounceMs','maxWaitMs','revision',
+  const item = rpcRecord(value, ['event','access','thread','destination','prompt','debounceMs','maxWaitMs','revision','triage',
     ...(code === response ? ['enabled','issue','managedByMain'] : [])], code)
   let destination: AutomationConversationTarget | undefined
   if ('destination' in item) {
@@ -147,6 +178,10 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
     destination = parseAutomationConversationTarget(item.destination, code)
   } else if (!isMoteScheduleThreadPolicy(item.thread)) invalid(code)
   if ('access' in item && (item.thread !== 'reuse' || item.access !== 'hits' && item.access !== 'around')) invalid(code)
+  if ('triage' in item) {
+    if (destination?.kind !== 'mote' || 'managedByMain' in item) invalid(code)
+    checkTriage(item.triage, item.event, code)
+  } else if (typeof item.event!=='string' || ['command','reaction','broadcast','document-mention'].includes(item.event)) invalid(code)
   if (!contextEvents.some(key => key === item.event) ||
       typeof item.prompt !== 'string' ||
       !item.prompt.trim() || item.prompt.length > 8192 || item.prompt.includes('\0') ||
@@ -157,6 +192,49 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
       !item.access && destination?.kind !== 'mote')) invalid(code)
   if ('issue' in item) id(item.issue,code)
   return item.event
+}
+
+function checkTriage(value: unknown, event: unknown, code: typeof request | typeof response) {
+  const options = rpcRecord(value, ['followUpMs','shortcuts','excludedSenderIds'], code)
+  const duration = integer(options.followUpMs,code)
+  if (duration && (duration < 60_000 || duration > 86_400_000)) invalid(code)
+  if ('excludedSenderIds' in options) {
+    const ids = options.excludedSenderIds
+    if (event !== 'direct' || !Array.isArray(ids) || !ids.length || ids.length > 100 ||
+        new Set(ids.map(entry => id(entry,code))).size !== ids.length) invalid(code)
+  }
+  if (event === 'command' || event === 'reaction') {
+    const choices = options.shortcuts
+    if (!Array.isArray(choices) || !choices.length || choices.length > 20) invalid(code)
+    const seen = new Set<string>()
+    for (const choice of choices) {
+      const item = rpcRecord(choice, ['key','prompt'], code)
+      const key = id(item.key, code)
+      if (!validAutomationKey(event, key) || seen.has(key) || typeof item.prompt !== 'string' ||
+          !item.prompt.trim() || item.prompt.length > 2000 || item.prompt.includes('\0')) invalid(code)
+      seen.add(key)
+    }
+  } else if ('shortcuts' in options) invalid(code)
+}
+
+function sameTriage(a: AutomationHookRule['triage'], b: AutomationHookRule['triage']) {
+  if (!a || !b) return a === b
+  const { shortcuts = [], excludedSenderIds = [] } = a
+  return a.followUpMs === b.followUpMs &&
+    shortcuts.length === (b.shortcuts?.length ?? 0) &&
+    shortcuts.every(({key, prompt}, i) => key === b.shortcuts?.[i]?.key && prompt === b.shortcuts[i]!.prompt) &&
+    excludedSenderIds.length === (b.excludedSenderIds?.length ?? 0) &&
+    excludedSenderIds.every((key,i) => key === b.excludedSenderIds?.[i])
+}
+
+function intakePolicy(value:unknown,event:unknown,code:typeof request|typeof response) {
+  const p=rpcRecord(value,['enabled','revision','mode','prompt','triage'],code)
+  integer(p.revision,code,code===response ? 1 : 0)
+  if (typeof p.enabled!=='boolean' || !['continuous','snapshot','temporary'].includes(id(p.mode,code)) ||
+      typeof p.prompt!=='string' || !p.prompt.trim() || p.prompt.length>8192 || p.prompt.includes('\0')) invalid(code)
+  checkTriage(p.triage,event,code)
+  if (!(p.triage as AutomationIntakePolicy['triage']).followUpMs) invalid(code)
+  return p as AutomationIntakePolicy
 }
 
 function checkContext(value: unknown, code: typeof request | typeof response): HookContext {
@@ -173,7 +251,8 @@ export function sameAutomationHookContext(expected: HookContext, current: HookCo
 }
 
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context'], response)
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context','triageSupported'], response)
+  if ('triageSupported' in item && item.triageSupported !== true) invalid(response)
   if ('context' in item) checkContext(item.context, response)
   checkDelegation(item, response)
   if (typeof item.enabled !== 'boolean' ||
@@ -189,7 +268,8 @@ function hook(value: unknown): AutomationHook {
 }
 
 function execution(value: unknown) {
-  const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue','destination'],response)
+  const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue','destination','observingUntil','following'],response)
+  for (const key of ['observingUntil','following']) if (key in e) integer(e[key], response, 1)
   if (!contextEvents.some(key => e.event === key) ||
       !hookStatuses.some(key => e.status === key)) invalid(response)
   integer(e.count,response,1)
@@ -239,6 +319,19 @@ function history(value: unknown, input: AutomationHookParamsMap['automation.hist
 
 export function parseAutomationHookResult<M extends AutomationHookMethod>(method: M, value: unknown,
   input: AutomationHookParamsMap[M]): AutomationHookResultMap[M] {
+  if (method==='automation.intake' && 'accountId' in input) {
+    const result=rpcRecord(value,['adapterId','accountId','event','policy','active','supported','checkedAt','issue'],response)
+    if (result.adapterId!==input.adapterId || result.accountId!==input.accountId || result.event!==input.event ||
+        typeof result.supported!=='boolean') invalid(response)
+    integer(result.active,response)
+    if ('checkedAt' in result) integer(result.checkedAt,response)
+    if ('issue' in result) id(result.issue,response)
+    const saved='policy' in result ? intakePolicy(result.policy,input.event,response) : undefined
+    const expected=input.policy
+    if (expected && (!saved || saved.revision!==expected.revision+1 || saved.enabled!==expected.enabled ||
+        saved.mode!==expected.mode || saved.prompt!==expected.prompt || !sameTriage(saved.triage,expected.triage))) invalid(response)
+    return result as AutomationHookResultMap[M]
+  }
   if ('receiptId' in input) {
     const one = 'sequence' in input
     const data = rpcRecord(value,['receiptId','source',...(one ? ['hit','event','neighbors'] : ['items','next'])],response)
@@ -293,10 +386,10 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     if (input.rule) {
       const saved = result.rules?.find(rule => rule.event === input.rule!.event)
       if (!saved || saved.enabled !== input.enabled || saved.revision !== input.rule.revision + 1 ||
-          saved.access !== input.rule.access || saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
+          !sameTriage(saved.triage,input.rule.triage) || saved.access !== input.rule.access || saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
           !sameAutomationConversation(saved.destination, input.rule.destination) ||
           saved.debounceMs !== input.rule.debounceMs || saved.maxWaitMs !== input.rule.maxWaitMs) invalid(response)
-    } else if (input.delegated === undefined && result.enabled !== input.enabled) invalid(response)
+    } else if (!input.followUp && input.delegated === undefined && result.enabled !== input.enabled) invalid(response)
     return result as AutomationHookResultMap[M]
   }
   if (method !== 'automation.hooks') invalid(response)
