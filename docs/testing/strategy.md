@@ -357,6 +357,8 @@ pnpm --filter @agentmux/desktop benchmark:terminal-screen "$APP_BUNDLE" "$RECEIP
 
 逐场核对 20 个原按键和顺序。以之前各场显示上界 p95 约 27–32 ms、最慢约 36 ms 为参照，本机回归预算取[各场上界 p95 ≤ 50 ms、p99 ≤ 100 ms](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)。20 键的 p99 即最慢一键，保留首键。超限以 `window-server-latency` 失败，列出超限的键。若从派发到首次匹配之间没有可确认的有效帧，另列这些键，不能仅凭该读数判定画面持续卡顿。缺权限、缺原键、失焦、清理失败和未跑完都不能签通过。检查命令退出状态、`screenBudgetMs`、`foregroundPassed` 和 `cleanup`，失败另列。原 `--foreground --screen` 不加 `--check` 可单独采样，无屏幕观测的环境仍可做其他定向检查。
 
+**普通终端首次输入归属。** 在新进程分别验证创建后接入、接入原 Run 和直接写入原 Run。记录启动与接入耗时、首键到 PTY、写入回执、显示上界、连续键的事件循环空档和索引查询次数。macOS 的原生代次读取器只做可选加速。首次加载期间和加载失败时，仍查原 Store，异步授权后复核归属。用[原通道与跨客户端测试](../../packages/core/test/terminal-input-ownership.test.ts)验证读取器就绪后稳定通道不逐键查库，绑定、撤销或代次变化能立即阻止错投。
+
 **定位首键。** 关闭每组采样和后台负载后，通过原私有 Desktop 的 `system.metrics.watch` [核对输入记录](../../apps/desktop/scripts/fixtures/terminal-product-response/input-trace.mjs)。在同一窗口代次、原 Run 与 daemon 下，用观察者、来源和序号匹配 Renderer、Main、Host，逐键对照子进程实际收字节和首次显示。检查 `inputTrace` 的覆盖数，记录被淘汰、重复、身份不符或序列断裂时保留未知。各阶段可能嵌套，不能依次相加。`hostCallOutsideRecorderMs` 还包括调度、传输和输入记录以外的工作，不能单独当成网络延迟。
 
 **核对系统显示时间。** 每组只读[原窗口标记区域](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.swift)，不保存像素。以 ScreenCaptureKit 完整帧的 `displayTime` 和[采样前后时钟夹测](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)给出派发到首次观测到匹配帧的 `windowServerMsBound`，分场列出上下界的分位数。核对前一有效帧间隔与跳过数。按键检查 `windowServerSampling` 的回调间隔、回调相对显示时间的有符号差值、上一帧处理耗时、空闲帧与其他跳过数。用 `sharedMatches` 标出首次同帧出现的键。回调延迟不能平移显示时间，共帧也不能补造缺失的中间帧。标记仍留在历史时，漏采可能使测量偏晚。该时间不代表面板发光时刻。缺帧、窗口变化、时钟冲突或失焦不能报前台通过。原探针逐键等回显和像素回调，不能外推连续打字吞吐量。
