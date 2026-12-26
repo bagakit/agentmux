@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
+import { readSpaceSnapshot } from '@agentmux/core'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands'
 import { inspectDesktopClient } from '../src/main/client-observation'
 import { parseDesktopClientObservation, parseDesktopClientObservationForInstall } from '../src/shared/client-observation'
 import { useAppStore } from '../src/renderer/src/store'
-import { useSpaceSourceReader } from '../src/renderer/src/components/SpaceSourceReaders'
+import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
+import { useSpaceSourceReader } from '../src/renderer/src/lib/use-space-mount-reader'
 import { originalSourceMember } from '../src/renderer/src/lib/original-space-navigation'
 import { observeSourceTabProjections } from '../src/renderer/src/lib/mounted-space-observation'
 import type { MountedSessionFact, MountedSessionObservation } from '../src/renderer/src/lib/space-mount-sessions'
@@ -24,6 +26,7 @@ import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
 import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
+import { openMountedSpaceReader } from '../src/renderer/src/lib/mounted-space-reader'
 import { createSourceBindingLifecycle, createSourceReaders } from '../src/renderer/src/lib/source-binding-lifecycle'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
@@ -97,7 +100,10 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   expect(projected).toEqual({ regionId: position.regionId, sourceRegionId: admission.address.regionId })
   const observed = parseDesktopClientObservation(payload).workbench
   expect(observed.desktop.mountedRunMatches).toEqual([position])
-  const readStatus = [{ tabId: position.tabId, phase: 'observed', attempts: 1 }]
+  const readStatus = [{ tabId: position.tabId, phase: 'foreground', attempts: 1, foreground: {
+    space: { phase: 'observed', attempts: 2, lastFailure: { stage: 'opening', code: 'MESH_LINK_UNAVAILABLE' } },
+    sessions: { phase: 'retrying', attempts: 1, lastFailure: { stage: 'opening', code: 'CONTROL_TIMEOUT' } }
+  } }]
   const withReads = { ...payload, workbench: { ...observed, desktop: { ...observed.desktop, mountedReads: readStatus } } }
   expect(parseDesktopClientObservation(withReads).workbench.desktop.mountedReads).toEqual(readStatus)
   expect(() => parseDesktopClientObservation({ ...payload, workbench: { ...observed, desktop: { ...observed.desktop,
@@ -317,9 +323,9 @@ it('checks three saved dormant Mesh agents through one original source and relea
 
   // Real hook cleanup hands an interrupted foreground read back to the
   // existing workbench. Its last descriptor cannot keep the source busy.
-  const readers = createSourceReaders(() => handoff)
+  const readers = createSourceReaders(() => handoff, (source, signal, views) => openMountedSpaceReader(source, signal, useAppStore.getState(), views))
   const handoff: ReturnType<typeof createSourceBindingLifecycle> =
-    createSourceBindingLifecycle(useAppStore.getState, useAppStore.setState, readers.active)
+    createSourceBindingLifecycle(useAppStore.getState, useAppStore.setState, readers)
   cleanup.push(() => handoff.dispose())
   useAppStore.setState({ trackSpaceMountReader: readers.track, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
   const hold = (signal?: AbortSignal) => new Promise<never>((_, reject) => {
@@ -359,4 +365,78 @@ it('checks three saved dormant Mesh agents through one original source and relea
   await vi.waitFor(() => expect(handoff.diagnostics()[0]?.phase).toBe('observed'), { timeout: 6000 })
   expect(sessions).not.toHaveBeenCalled()
   expect(observeSourceTabProjections(useAppStore.getState()).mountedChecks.map(item => item.check)).toEqual(Array(3).fill('accessDenied'))
+})
+
+function FocusSourceList() {
+  return useFocusSources({ visible: true, contexts: [], onCloseOriginal: () => {} }).readers
+}
+
+it('recovers two cold Focus Spaces on one Mesh device without a Host event or a surface change', async () => {
+  const f = await createSpaceSessionsFixture(cleanup)
+  const { runtimeId } = f.reference
+  const first = await f.admit('local', runtimeId, 'first', 'first-open')
+  await f.admit('local', runtimeId, 'pending', 'pending-open')
+  const second = await f.b.spatial.registerFolder({ id: 'second', hostId: 'local', name: 'Second', path: '/b/second' })
+  await f.b.spatial.admitAgentOpen({ request: { schemaVersion: 5, requestId: 'third-open', operation: 'agent.open',
+    content: { kind: 'new-agent', executorId: 'test-executor' },
+    destination: { spaceId: second.spaceId, zoneId: second.zoneId, newTab: true }, focus: false }, agentSessionId: 'third',
+    execution: { hostId: 'local', runtimeId, executorRevision: 'original-executor-revision', workspacePath: '/b/second', workspaceId: 'second' },
+    regionResource: {} })
+  const hostId = meshSpaceSourceId({ runtimeId, domain: 'mesh-original', peerId: 'a'.repeat(64),
+    serverId: 'mesh-endpoint', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' })
+  const targets = [
+    { hostId, reference: f.reference, zoneId: first.address.zoneId!, workspaceId: first.address.workspaceId! },
+    { hostId, reference: { runtimeId, spaceId: second.spaceId }, zoneId: second.zoneId, workspaceId: 'second' }
+  ]
+  // Hold the first device publication until both channels of both Spaces joined it.
+  const unavailable = Promise.withResolvers<never>()
+  const open = vi.fn(async () => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.b.server.path } }))
+    .mockImplementationOnce(() => unavailable.promise)
+  const mesh = new MeshSpaceConnections(open)
+  cleanup.push(() => mesh.dispose())
+  const desktop = spaceMountTransport(cleanup, [], structuredClone(DEFAULT_CONFIG))
+  Object.assign(desktop.runtime, { meshSpace: mesh })
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockImplementation(desktop.api.watch)
+  const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(desktop.api.sessions)
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(desktop.api.call)
+  const readers = createSourceReaders(() => owner, (source, signal, views) => openMountedSpaceReader(source, signal, useAppStore.getState(), views))
+  const owner: ReturnType<typeof createSourceBindingLifecycle> =
+    createSourceBindingLifecycle(useAppStore.getState, useAppStore.setState, readers)
+  cleanup.push(() => owner.dispose())
+  useAppStore.setState({ sessions: [], tabs: {}, layouts: {}, mountedSpaceInputs: {}, mountedSpaceObservations: {},
+    mountedSpaceSessions: {}, trackSpaceMountReader: readers.track, agentComposerDrafts: { keep: 'Unsent' } })
+  for (const target of targets) {
+    useAppStore.getState().openOriginalSpaceLocation({ target })
+    const snapshot = await readSpaceSnapshot(f.b.rpc, target.reference)
+    useAppStore.getState().observeSpaceMount(target, { snapshot, reading: false })
+  }
+  const stored = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+  const saved = JSON.parse(JSON.stringify(stored))
+  useAppStore.setState({ ...saved.restoredWorkbench, mountedSpaceInputs: saved.mountedSpaceInputs,
+    mountedSpaceObservations: {}, mountedSpaceSessions: {} })
+  await dom.render(createElement(FocusSourceList))
+  await owner.start()
+  expect(watch).toHaveBeenCalledTimes(2)
+  expect(sessions).toHaveBeenCalledTimes(2)
+  expect(open).toHaveBeenCalledOnce()
+  expect(owner.diagnostics()).toHaveLength(3)
+  unavailable.reject(Object.assign(Error('Original path not published yet'), { code: 'MESH_LINK_UNAVAILABLE' }))
+  await vi.waitFor(() => {
+    for (const item of owner.diagnostics()) expect(item.foreground?.space.lastFailure?.code).toBe('MESH_LINK_UNAVAILABLE')
+  })
+  await vi.waitFor(() => {
+    expect(observeSourceTabProjections(useAppStore.getState()).sourceTabProjections).toHaveLength(3)
+    for (const item of owner.diagnostics()) expect(item).toMatchObject({ phase: 'foreground', attempts: 0, foreground: {
+      space: { phase: 'observed', attempts: 2 }, sessions: { phase: 'observed', attempts: 2 }
+    } })
+  }, { timeout: 7000 })
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(watch).toHaveBeenCalledTimes(4)
+  expect(sessions).toHaveBeenCalledTimes(4)
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(Array(3).fill('memberNameInspect'))
+  expect(useAppStore.getState().agentComposerDrafts.keep).toBe('Unsent')
+  owner.dispose()
+  await dom.render(null)
+  expect(watch.mock.calls.every(call => call[2]?.aborted)).toBe(true)
+  expect(sessions.mock.calls.every(call => call[2]?.aborted)).toBe(true)
 })

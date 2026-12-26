@@ -2,6 +2,7 @@
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createSourceNoticeSelector, sourceBindingNotices } from '../src/renderer/src/lib/source-binding-notices'
 import { afterEach, expect, it, vi } from 'vitest'
+import { openMountedSpaceReader } from '../src/renderer/src/lib/mounted-space-reader'
 import { useAppStore } from '../src/renderer/src/store'
 import { createSourceBindingLifecycle, createSourceReaders } from '../src/renderer/src/lib/source-binding-lifecycle'
 import { api } from '../src/renderer/src/lib/api'
@@ -31,10 +32,11 @@ function fixture(entries = [saved('one')]) {
   const publish = vi.fn((patch: Partial<Pick<ReturnType<typeof useAppStore.getState>, 'mountedSpaceObservations' | 'mountedSpaceSessions'>>) => {
     state = { ...state, ...patch }
   })
-  const readers = createSourceReaders(() => owner)
-  const owner: ReturnType<typeof createSourceBindingLifecycle> = createSourceBindingLifecycle(() => state, publish, readers.active)
+  const open = vi.fn(() => ({ status: undefined, refresh: vi.fn() }))
+  const readers = createSourceReaders(() => owner, open)
+  const owner: ReturnType<typeof createSourceBindingLifecycle> = createSourceBindingLifecycle(() => state, publish, readers)
   const read = vi.spyOn(api.spaceMounts, 'call')
-  return { readers, owner, read, publish, entries, get: () => state }
+  return { readers, owner, open, read, publish, entries, get: () => state }
 }
 
 it('coalesces a recovery signal racing a failure and reads only the deferred original route', async () => {
@@ -213,5 +215,92 @@ it('coalesces repeated effect replacement and wakes only that source, leaving ot
   await vi.waitFor(() => expect(f.publish).toHaveBeenCalledTimes(3))
   expect(f.read).toHaveBeenCalledTimes(3)
   expect(f.read.mock.calls[2]![1]).toEqual({ hostId: target.hostId, reference: target.reference })
+  expect(f.open).toHaveBeenCalledOnce()
   f.owner.dispose()
+})
+
+it('recovers a stalled Mesh opening without renewing a healthy peer or reviving a late receipt', async () => {
+  const { target } = saved('late')
+  const opening = { reference: target.reference, source: { runtimeId: 'peer', ownerInstanceId: 'original' }, revision: 1 }
+  const snapshot = { ...opening, scope: { space: null, zones: [], tabs: [], regions: [], bindings: [] } }
+  const late = deferred<Awaited<ReturnType<typeof api.spaceMounts.watch>>>(), staleDispose = vi.fn()
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockImplementationOnce(() => late.promise)
+    .mockResolvedValue({ initial: snapshot, dispose: vi.fn() })
+  const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockResolvedValue({ initial: opening, dispose: vi.fn() })
+  const publish = vi.fn(), controller = new AbortController()
+  vi.useFakeTimers()
+  try {
+    const reader = openMountedSpaceReader(target, controller.signal, { observeSpaceMount: publish, observeSpaceMountSessions: vi.fn() })
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(reader.status.space).toMatchObject({ attempts: 2, phase: 'observed', lastFailure: { code: 'CONTROL_TIMEOUT', stage: 'opening' } })
+    expect(watch.mock.calls[0]![2]?.aborted).toBe(true)
+    const count = publish.mock.calls.length
+    late.resolve({ initial: { ...snapshot, revision: 9 }, dispose: staleDispose })
+    watch.mock.calls[0]![1]({ type: 'snapshot', snapshot: { ...snapshot, revision: 10 } })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(publish).toHaveBeenCalledTimes(count)
+    expect(staleDispose).toHaveBeenCalledOnce()
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(sessions).toHaveBeenCalledOnce()
+    expect(sessions.mock.calls[0]![2]?.aborted).toBe(false)
+  } finally { controller.abort(); vi.useRealTimers() }
+})
+
+it('paces repeated short Mesh streams, keeps a denied sibling closed and cancels pending recovery on release', async () => {
+  const { target } = saved('offline')
+  const initial = { reference: target.reference, source: { runtimeId: 'peer', ownerInstanceId: 'original' }, revision: 1 }
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockRejectedValue(Object.assign(Error('Access denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockResolvedValue({ initial, dispose: vi.fn() })
+  const disconnect = () => sessions.mock.calls.at(-1)![1]({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'offline' } })
+  const controller = new AbortController()
+  vi.useFakeTimers()
+  try {
+    const reader = openMountedSpaceReader(target, controller.signal, { observeSpaceMount: vi.fn(), observeSpaceMountSessions: vi.fn() })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reader.status.space.phase).toBe('denied')
+    for (const seconds of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      const count = sessions.mock.calls.length
+      disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+      disconnect()
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
+      expect(sessions).toHaveBeenCalledTimes(count + 1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(sessions).toHaveBeenCalledTimes(count + 2)
+    }
+    disconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    disconnect()
+    const count = sessions.mock.calls.length
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sessions).toHaveBeenCalledTimes(count)
+    expect(watch).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { controller.abort(); vi.useRealTimers() }
+})
+
+it('rejects the queued opening of a released route before a different device takes the same Space', async () => {
+  const { target } = saved('moved')
+  const replacement = { ...target, hostId: 'mesh-space:other-device' }
+  const late = deferred<Awaited<ReturnType<typeof api.spaceMounts.watch>>>(), dispose = vi.fn()
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockImplementationOnce(() => late.promise)
+    .mockImplementation(() => new Promise(() => {}))
+  vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(() => new Promise(() => {}))
+  const publish = vi.fn()
+  const readers = createSourceReaders(() => undefined, (source, signal, views) =>
+    openMountedSpaceReader(source, signal, { observeSpaceMount: publish, observeSpaceMountSessions: vi.fn() }, views))
+  const first = new AbortController(), next = new AbortController()
+  try {
+    readers.track(target, first.signal)
+    late.resolve({ initial: { reference: target.reference, source: { runtimeId: 'peer', ownerInstanceId: 'old' },
+      revision: 10, scope: { space: null, zones: [], tabs: [], regions: [], bindings: [] } }, dispose })
+    first.abort()
+    readers.track(replacement, next.signal)
+    expect(watch.mock.calls[0]![2]?.aborted).toBe(true)
+    await Promise.resolve()
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(publish.mock.calls.some(([, update]) => update.snapshot)).toBe(false)
+    expect(watch.mock.calls[1]![2]?.aborted).toBe(false)
+  } finally { first.abort(); next.abort(); await Promise.resolve() }
 })

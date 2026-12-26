@@ -14,7 +14,7 @@ import { hostedAgentSessionSummary } from '../../../packages/core/src/hosted-ses
 import * as mountedTerminal from '../src/renderer/src/components/MountedSpaceAgent'
 import { OrdinarySpaceMemberViewport } from '../src/renderer/src/components/OrdinarySpaceMemberViewport'
 import { ordinarySpaceMember } from '../src/renderer/src/lib/ordinary-space-member'
-import { SpaceSourceReaders, useSpaceSourceReader } from '../src/renderer/src/components/SpaceSourceReaders'
+import { useSpaceSourceReader } from '../src/renderer/src/lib/use-space-mount-reader'
 import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
 import { spaceMountKey } from '../src/shared/space-mount'
 import type { SpaceMountRecord } from '../src/shared/space-mount'
@@ -158,11 +158,11 @@ it('ordinary source readers share the existing real Main/Core scope and only the
   useAppStore.setState({ mountedSpaceInputs: { [spaceMountKey(target.reference)]: { target: { ...target, reference: { spaceId: target.reference.spaceId, runtimeId: target.reference.runtimeId } }, drafts: {} } } })
   const state = useAppStore.getState()
   const node = document.createElement('div'); document.body.append(node); root = createRoot(node)
-  const view = (first: boolean, second: boolean, mounted = false) => <SpaceSourceReaders>
+  const view = (first: boolean, second: boolean, mounted = false) => <>
     <FocusReaders visible={mounted} />
     <VisibleConsumer target={target} visible={first} label="First Region" />
     <VisibleConsumer target={target} visible={second} label="Second Region" />
-  </SpaceSourceReaders>
+  </>
   await act(async () => root!.render(view(true, true, true)))
   await vi.waitFor(() => { expect(metadata).toHaveBeenCalledOnce(); expect(business).toHaveBeenCalledOnce() })
   await act(async () => root!.render(view(false, true)))
@@ -198,10 +198,10 @@ async function recoveryFixture() {
   const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(main.api.sessions)
   const target = { hostId: 'original-B', reference: f.reference, zoneId: 'original-zone', workspaceId: 'original-b-project' }
   const node = document.createElement('div'); document.body.append(node); root = createRoot(node)
-  const render = (visible = true) => act(async () => root!.render(<SpaceSourceReaders>
+  const render = (visible = true) => act(async () => root!.render(<>
     <VisibleConsumer target={target} visible={visible} label="First Region" />
     <VisibleConsumer target={target} visible={visible} label="Second Region" />
-  </SpaceSourceReaders>))
+  </>))
   const key = spaceMountKey(target.reference)
   useAppStore.setState({ mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {}, agentComposerDrafts: { original: 'Keep my unsent work' } })
   const effects = (['createAgent', 'resumeAgent', 'restartAgent', 'stopAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(f.b.core, method))
@@ -240,17 +240,19 @@ it.each([false, true])('failed shared source observations rejoin their exact rec
   expect(h.watch).toHaveBeenCalledTimes(2)
 })
 
-it('a recovery preceding the old opening failure is consumed once, with late hidden results discarded', async () => {
+it('a recovery while topology is opening retries only failed metadata until topology fails', async () => {
   const h = await recoveryFixture()
   let reject!: (cause: Error) => void
   h.watch.mockImplementationOnce(() => new Promise((_yes, no) => { reject = no }))
   h.sessions.mockRejectedValueOnce(new Error('Metadata unavailable'))
   await h.render()
   await h.emit()
-  await vi.waitFor(() => expect(h.watch).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(h.sessions).toHaveBeenCalledTimes(2))
+  expect(h.watch).toHaveBeenCalledOnce()
   await act(async () => reject(new Error('Late old project failure')))
   await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceObservations[h.key]?.snapshot).toBeDefined())
   expect(h.watch).toHaveBeenCalledTimes(2)
+  expect(h.sessions).toHaveBeenCalledTimes(2)
   expect(useAppStore.getState().mountedSpaceObservations[h.key]?.error).toBeUndefined()
   h.assertPreserved()
 })
@@ -265,7 +267,8 @@ it('ready during an otherwise pending opening retries its later failure without 
   await act(async () => reject(new Error('The old opening finally failed')))
   await vi.waitFor(() => expect(h.watch).toHaveBeenCalledTimes(2))
   await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceObservations[h.key]?.error).toBeUndefined())
-  expect(h.sessions).toHaveBeenCalledTimes(2)
+  expect(h.sessions).toHaveBeenCalledOnce()
+  expect(h.sessions.mock.calls[0]![2]!.aborted).toBe(false)
   h.assertPreserved()
 })
 

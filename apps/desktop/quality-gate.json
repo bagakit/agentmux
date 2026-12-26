@@ -1225,6 +1225,7 @@
     "performance-storage": "apps/desktop/test/performance-storage.test.tsx",
     "performance-storage-bridge": "apps/desktop/test/performance-storage-bridge.test.ts",
     "recall-timeline": "apps/desktop/test/recall-trajectory.test.tsx",
+    "source-read-lifecycle": "apps/desktop/test/source-binding-lifecycle.test.ts",
     "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts",
     "package-semantic-host-reload": "apps/desktop/test/package-semantic-host-reload.test.ts",
     "host-core-maintenance-public": "apps/desktop/test/host-core-maintenance-public.test.tsx",
@@ -1503,6 +1504,7 @@
       "framework-resource-sharing",
       "desktop-control-bridge",
       "project-workface-migration",
+      "source-read-lifecycle",
       "mounted-session-diagnostics",
       "package-semantic-host-reload",
       "normal-install-quit",
@@ -1609,6 +1611,7 @@
       "original-input-difference",
       "terminal-grid-recovery",
       "terminal-refresh-continuity",
+      "source-read-lifecycle",
       "source-member-rebind",
       "toolkit-original-run",
       "knowledge-draft-continuity",
@@ -1972,6 +1975,7 @@
       "gap": "performance-storage 与 performance-storage-bridge 核对了按需读数、缺测、应用级复用和结束观察，磁盘共享块计量由 Core 的 storage-scan 验证。project-workface-migration 核对了工作面备份先行、损坏保护、重复执行复用和丢回执恢复。app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
     },
     "memory": [
+      "source-read-lifecycle",
       "space-device-path",
       "project-navigation-cost",
       "device-home-navigation",
@@ -2043,5 +2047,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "c95decbb4ab6e3211d554bdd478db05a77f04b305a5919866dde80c1fa4ca27a"
+  "revision": "8c85bad5740bdc3ec67f004fa55041a8807ead6ce775356d32c25d7e923b04af"
 }

@@ -173,10 +173,19 @@ it('keeps an attached Agent addressable after another Zone in the same Space bec
   const snapshot = await readSpaceSnapshot(f.rpc, reference)
   useAppStore.setState({ config: { ...composerConfig, workspaces: [] }, mountedSpaceInputs: {}, mountedSpaceObservations: {},
     tabs: {}, layouts: {}, activeWorkspaceId: null, workbenchSpaceSelection: null, spaceZoneBindings: {} })
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockResolvedValue({ initial: snapshot, dispose: vi.fn() })
+  vi.spyOn(api.spaceMounts, 'sessions').mockResolvedValue({ initial: snapshot, dispose: vi.fn() })
   for (const target of targets) {
+    const view = new AbortController()
+    cleanup.push(() => view.abort())
     useAppStore.getState().mountSpace(target, false)
-    useAppStore.getState().observeSpaceMount(target, { snapshot, reading: false })
+    useAppStore.getState().trackSpaceMountReader(target, view.signal)
+    await vi.waitFor(() => expect(useAppStore.getState().layouts[originalSourceWorkspaceId(target)]).toBeDefined())
   }
+  expect(watch).toHaveBeenCalledOnce()
+  watch.mock.calls[0]![1]({ type: 'snapshot', snapshot: { ...snapshot, revision: snapshot.revision + 1,
+    scope: { ...snapshot.scope, tabs: snapshot.scope.tabs.map(tab => ({ ...tab, name: 'updated-' + tab.zoneId })) } } })
+  for (const tab of Object.values(useAppStore.getState().tabs)) expect(tab.name).toBe('updated-' + tab.source?.zoneId)
   const confirmed = await inspectSourceWorkbench(), state = useAppStore.getState()
   expect(mountedSpaceInput(state.mountedSpaceInputs, spaceMountKey(reference))?.target).toEqual(targets[1])
   expect(confirmed.sourceTabProjections).toHaveLength(2)
