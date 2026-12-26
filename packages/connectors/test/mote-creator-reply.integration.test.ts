@@ -40,7 +40,7 @@ it('discovers the exact reply capability in trusted input and sends through the 
   const mid = source.input!.messageId
   await delivered(f, source.ingressId)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
-  for (const text of ['amux connection reply --source ' + mid, `amux connection reply inspect --source ${mid} --operation-id ID`, 'Reply like a colleague in chat'])
+  for (const text of ['amux connection reply --source ' + mid, `amux connection reply inspect --source ${mid} --operation-id ID`, 'avoid polling in series', 'report uncertainty', 'Reply like a colleague in chat'])
     expect(f.inner.kernel.input).toHaveProperty('mock.calls.0.1.data', expect.stringContaining(text))
   await f.reply('original-main', 'private-internal-result', 'Internal Main work stays private')
   await f.services.publication!.refresh()

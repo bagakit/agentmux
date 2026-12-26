@@ -33,6 +33,7 @@ it('delivers the available facts and the one-shot private route without a prelim
   expect(promptWire).toContain('Quote: absent')
   expect(promptWire).not.toContain('original-binding')
   expect(promptWire).toContain('connection reply --source original-mid --operation-id ID --text TEXT --wait-ms 3000')
+  expect(promptWire).toContain('report the current state now unless asked to wait')
   const inline = { bodyCopies: promptWire.split(envelope.body).length - 1,
     requiredFieldReads: Number(representation.body === 'reference') + Number(representation.quote === 'reference'),
     bytes: Buffer.byteLength(promptWire) }

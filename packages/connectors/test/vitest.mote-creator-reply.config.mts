@@ -4,6 +4,8 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const variants: Record<string, { path: string; before: string; after: string; also?: { before: string; after: string }[] }> = {
+  'no-rejoin': { path: 'packages/core/src/public-rpc-client.ts', before: 'const rejoin = caller', after: 'const rejoin = false' },
+  'retry-refusal': { path: 'packages/core/src/public-rpc-client.ts', before: '!isAgentMuxRpcReplyUnconfirmed(error) || !(error instanceof AgentMuxError)', after: '!(error instanceof AgentMuxError)' },
   fence: { path: 'packages/core/src/public-rpc-service.ts', before: 'if (isMoteChatMethod(method)) {', after: 'if (isMoteChatMethod(method)) {', also: [{ before: '      await this.assertRuntimeFence(context)\n      if (!owner)', after: '      if (!owner)' }, { before: 'await context.assertCurrent?.(); await this.assertRuntimeFence(context); if (caller)', after: 'await context.assertCurrent?.(); if (caller)' }] },
   recipient: { path: 'packages/connectors/src/mote-chat.ts', before: 'this.assertReplyCaller(source, context, true)', after: 'void 0' },
   delivered: { path: 'packages/connectors/src/mote-chat.ts', before: 'this.replyProof(source, delivery.inputReceipt)\n    const proof = { key: delivery.inputReceipt!.key, status: delivery.inputReceipt!.status }',

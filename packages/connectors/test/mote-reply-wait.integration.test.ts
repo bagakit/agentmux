@@ -1,3 +1,6 @@
+import { createConnection, createServer, type Socket } from 'node:net'
+import { join } from 'node:path'
+import { connectAgentMuxRpc } from '@agentmux/core'
 import { getEventListeners } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { moteChatJourneyFixture } from './fixtures/mote-chat-journey.js'
@@ -67,3 +70,78 @@ it('waits on the admitted reply only, releasing timed out, cancelled and no long
     expect(effects).toHaveBeenCalledOnce()
   } finally { release(); effects.mockRestore() }
 }, 15000)
+
+// Break only the CLI's local byte stream. The real owner, authorization,
+// publication store and platform adapter must decide the single effect.
+it.each(['before', 'after', 'twice', 'refusal'] as const)('rejoins only the original private reply on a lost Unix channel (%s)', async fault => {
+  const f = await moteChatJourneyFixture(4, 60_000, 'headless', false, 'grok', undefined, 'bound', fault === 'after' ? 'feishu' : 'signed-room')
+  expect(await f.wire.post(f.message('local-cut'))).toBe(202)
+  const source = await f.claimed('local-cut')
+  await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: source.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
+  const credentials = { ...f.credentials(0) }
+  const input = { operationId: 'single-reply', body: 'only this text', sourceMessageId: source.input!.messageId, waitMs: 3000 }
+  const frozen = { ...input }
+  const clientPath = join(f.root, 'cut.sock')
+  const effects = vi.spyOn(f.adapter.publication!, 'dispatch')
+  const sockets = new Set<Socket>()
+  const requests: unknown[] = []
+  const proxy = createServer(socket => {
+    sockets.add(socket)
+    socket.on('error', () => {})
+    let line = ''
+    socket.on('data', chunk => {
+      line += chunk.toString()
+      if (!line.includes('\n')) return
+      if (fault !== 'refusal') socket.removeAllListeners('data')
+      const frame = JSON.parse(line)
+      requests.push(frame.params)
+      if (fault === 'twice' || fault === 'before' && requests.length === 1) {
+        input.body = 'changed after dispatch'
+        credentials.capability = 'changed'
+        socket.end()
+        return
+      }
+      if (fault === 'refusal') {
+        // Keep the channel open so an erroneous retry on the same carrier
+        // is counted just like one opening a second connection.
+        line = ''
+        socket.write(JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'owner refused',
+          data: { code: 'CONTROL_CONNECTION_FAILED', controlFailure: { disposition: 'unknown', confirmedInputBytes: null } } } }) + '\n')
+        return
+      }
+      const owner = createConnection(f.endpoint.path)
+      sockets.add(owner)
+      owner.on('error', () => socket.destroy())
+      socket.once('close', () => owner.destroy())
+      owner.write(line)
+      if (fault === 'after' && requests.length === 1) owner.once('data', () => socket.end())
+      else owner.pipe(socket)
+    })
+  })
+  await new Promise<void>((resolve, reject) => proxy.once('error', reject).listen(clientPath, resolve))
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: clientPath }, credentials })
+  try {
+    const result = client.call('connection.reply', input)
+    if (fault === 'refusal' || fault === 'twice') {
+      await expect(result).rejects.toMatchObject({ code: 'CONTROL_CONNECTION_FAILED' })
+      if (fault === 'refusal') await expect(result).rejects.toThrow('owner refused')
+      expect(requests).toHaveLength(fault === 'twice' ? 2 : 1)
+      expect(effects).not.toHaveBeenCalled()
+      return
+    }
+    const admitted = await result
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual(requests[0])
+    expect(admitted).toMatchObject({ operationId: frozen.operationId, sourceMessageId: frozen.sourceMessageId,
+      deliveries: [{ state: 'confirmed', receipt: { state: 'confirmed' } }] })
+    const saved = await f.sdk.call('connection.reply.inspect', { sourceMessageId: frozen.sourceMessageId, operationId: frozen.operationId }, { credentials: f.credentials(0) })
+    expect(saved.deliveryOperationIds).toEqual(admitted.deliveryOperationIds)
+    if (f.feishu) expect(f.feishu.messageCalls().filter(call => !/\/reactions(?:\/|$)/u.test(call.path))).toHaveLength(1)
+    else expect(effects).toHaveBeenCalledOnce()
+  } finally {
+    await client.dispose()
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>(resolve => proxy.close(() => resolve()))
+    effects.mockRestore()
+  }
+}, 20000)
