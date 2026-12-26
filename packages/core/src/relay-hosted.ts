@@ -14,7 +14,7 @@ import { assertSpaceTitlePreview } from './space-title-preview.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
-import { createHostedRelayRoutes, type HostedRelayReader, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
+import { createHostedRelayRoutes, HOSTED_RELAY_REPLY_MS, type HostedRelayReader, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
 import type { ConnectionFailure } from './remote-transport-observation.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
@@ -76,7 +76,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
       }
       const abort = () => finish(cancelled())
       const deadline = setTimeout(() => finish(new AgentMuxError(
-        'The Host reply is unconfirmed. Inspect the original operation before another explicit write; it is not resent.', 'CONTROL_TIMEOUT')), 60_000)
+        'The Host reply is unconfirmed. Inspect the original operation before another explicit write; it is not resent.', 'CONTROL_TIMEOUT')), HOSTED_RELAY_REPLY_MS)
       const receive = (frame: unknown) => {
         if (ended) return
         try {

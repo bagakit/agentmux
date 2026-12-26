@@ -10,11 +10,18 @@ import { createAgentMuxRpcRelayClient, type AgentMuxRelayOpening, type AgentMuxR
 import type { AgentMuxHostedRelayRecheck, AgentMuxRuntimeFence } from './hosted-client-contract.js'
 import type { ConnectionFailure } from './remote-transport-observation.js'
 
+// Route qualification bypasses the Hosted exchange. Both reads must still
+// release an unresponsive reader so that the original caller can reconnect.
+export const HOSTED_RELAY_REPLY_MS = 60_000
+
 async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: object, signal: AbortSignal): Promise<unknown> {
   const id = randomClientRequestId()
   let opening: Promise<AgentMuxRpcRelayReader> | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
   try {
     const frame = await new Promise<unknown>((resolve, reject) => {
+      deadline = setTimeout(() => reject(new AgentMuxError(
+        'Relay route qualification is unconfirmed.', 'CONTROL_TIMEOUT')), HOSTED_RELAY_REPLY_MS)
       opening = relay.open({ jsonrpc: '2.0', id, method, params },
         resolve, error => reject(error ?? unavailable()), signal, false)
       void opening.catch(reject)
@@ -25,6 +32,7 @@ async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: 
     if (error) throw error
     return response.result
   } finally {
+    clearTimeout(deadline)
     await opening?.then(reader => reader.dispose(), () => {})
   }
 }

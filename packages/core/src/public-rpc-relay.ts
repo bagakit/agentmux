@@ -28,6 +28,7 @@ type Carrier = {
   sendRequest(): void
 }
 const PROMPT_HANDSHAKE_MS = 5_000
+const OWNER_HANDSHAKE_MS = 10_000
 function clearOpeningDeadline(carrier: Carrier): void {
   if (carrier.openingDeadline === undefined) return
   clearTimeout(carrier.openingDeadline)
@@ -202,7 +203,7 @@ function relayClient(options: AgentMuxRpcRelayOptions, prepare: boolean): AgentM
   }
   // A gateway expects the first encrypted frame within 10 s. Use at most half
   // for speculative work, including time spent suspended before timers resume.
-  const expires = prepare ? Date.now() + 5_000 : 0
+  const expires = prepare ? Date.now() + OWNER_HANDSHAKE_MS / 2 : 0
   if (prepare) {
     preparing = createCarrier()
     const unused = preparing
@@ -235,13 +236,14 @@ function relayClient(options: AgentMuxRpcRelayOptions, prepare: boolean): AgentM
       const retryOpening = !stream && !reuseOnly ? retry : undefined
       const attach = () => {
         carrier.lease = lease
-        // A socket can stay open forever without completing the handshake.
-        // Bound only this carrier's opening, never the reply to an admitted write.
-        if (retryOpening && !carrier.ready) {
+        // The owner read may inherit a half-open socket across a network
+        // change. Release its slot even when no other ingress is available.
+        // sendRequest clears the deadline before any request bytes leave.
+        if (!carrier.ready && (retryOpening || request.method === 'runtime.owner.identity')) {
           const opening = carrier
           opening.openingDeadline = setTimeout(() => close(opening, new AgentMuxError(
             'Relay handshake timed out before dispatch.', 'CONTROL_UNAVAILABLE', undefined,
-            { disposition: 'not_applied', confirmedInputBytes: null })), PROMPT_HANDSHAKE_MS)
+            { disposition: 'not_applied', confirmedInputBytes: null })), retryOpening ? PROMPT_HANDSHAKE_MS : OWNER_HANDSHAKE_MS)
         }
         signal.addEventListener('abort', lease.abort, { once: true })
         carrier.sendRequest()
