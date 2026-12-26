@@ -1,3 +1,4 @@
+import { isConversationName } from './context/discovery.js'
 import { parseAutomationConversationTarget, sameAutomationConversation, type AutomationConversationChoice, type AutomationConversationTarget } from './automation-conversation.js'
 import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
@@ -5,6 +6,10 @@ import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
 import { validAutomationKey, contextEvents, hookStatuses, id, integer, parsePublicContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
+import { checkMatterQuery, checkMatterRequest, parseMatter, parseMatters,
+  type AutomationMatter, type AutomationMatterPage, type AutomationMatterQuery, type AutomationMatterRequest } from './automation-matters.js'
+export type { AutomationCommitment, AutomationMatterPlan, AutomationMatter, AutomationMatterFilter, AutomationMatterQuery,
+  AutomationMatterRequest, AutomationMatterPage } from './automation-matters.js'
 import type { UserContextCaller } from './context/amux.js'
 
 export type AutomationHookEvent = typeof contextEvents[number]
@@ -35,6 +40,7 @@ export type AutomationHookExecution = {
 type Home = { target: MotePreferencesTarget }
 type HookContext = { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
 export type AutomationHook = {
+  displayName?: string
   /** The local user's current limits on future arrivals. Saved rules alone do not start delivery. */
   context?: HookContext
   subscriptionId: string; source: ContextSource; enabled: boolean
@@ -55,6 +61,8 @@ export type AutomationIntakePolicy = {
   prompt:string; triage:NonNullable<AutomationHookRule['triage']>
 }
 export type AutomationHookParamsMap = {
+  'automation.matters': Home & AutomationMatterQuery
+  'automation.matter': Home & AutomationMatterRequest
   'automation.intake': Home & IntakeAddress & {policy?:AutomationIntakePolicy}
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
@@ -68,6 +76,8 @@ export type AutomationHookParamsMap = {
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number; subscriptionId?: string }
 }
 export type AutomationHookResultMap = {
+  'automation.matters': AutomationMatterPage
+  'automation.matter': AutomationMatter
   'automation.intake': IntakeAddress & {
     supported:boolean; policy?:AutomationIntakePolicy; active:number; checkedAt?:number; issue?:string
   }
@@ -83,7 +93,7 @@ export type AutomationHookPort = {
     caller: UserContextCaller): Promise<AutomationHookResultMap[M]>
 }
 export const AUTOMATION_HOOK_METHODS = {
-  'automation.intake':'short',
+  'automation.matters':'short', 'automation.matter':'short', 'automation.intake':'short',
   'automation.hits':'short', 'automation.hit':'short', 'automation.hooks': 'short', 'automation.hook': 'short', 'automation.history': 'short'
 } as const satisfies Record<AutomationHookMethod, 'short'>
 export const isAutomationHookMethod = (value: unknown): value is AutomationHookMethod =>
@@ -103,6 +113,8 @@ function checkDelegation(item: Record<string, unknown>, code: typeof request | t
 
 export function parseAutomationHookParams<M extends AutomationHookMethod>(method: M, value: unknown): AutomationHookParamsMap[M] {
   const keys = {
+    'automation.matters':['target','filter','before','limit'],
+    'automation.matter':['target','receiptId','change'],
     'automation.intake':['target','adapterId','accountId','event','policy'],
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
@@ -113,7 +125,9 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
   if (!isAutomationHookMethod(method)) invalid(request)
   const p = rpcRecord(value, keys[method])
   if (parseMotePreferencesTarget(p.target).expectedResource.hostId !== 'local') invalid(request)
-  if (method === 'automation.intake') {
+  if (method === 'automation.matters') checkMatterQuery(p)
+  else if (method === 'automation.matter') checkMatterRequest(p)
+  else if (method === 'automation.intake') {
     id(p.adapterId,request); id(p.accountId,request)
     if (p.event !== 'direct' && p.event !== 'command') invalid(request)
     if ('policy' in p) intakePolicy(p.policy,p.event,request)
@@ -251,7 +265,8 @@ export function sameAutomationHookContext(expected: HookContext, current: HookCo
 }
 
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context','triageSupported'], response)
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'displayName', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context','triageSupported'], response)
+  if ('displayName' in item && !isConversationName(item.displayName)) invalid(response)
   if ('triageSupported' in item && item.triageSupported !== true) invalid(response)
   if ('context' in item) checkContext(item.context, response)
   checkDelegation(item, response)
@@ -319,6 +334,8 @@ function history(value: unknown, input: AutomationHookParamsMap['automation.hist
 
 export function parseAutomationHookResult<M extends AutomationHookMethod>(method: M, value: unknown,
   input: AutomationHookParamsMap[M]): AutomationHookResultMap[M] {
+  if (method==='automation.matters') return parseMatters(value,input as AutomationMatterQuery) as AutomationHookResultMap[M]
+  if (method==='automation.matter' && 'receiptId' in input) return parseMatter(value,input) as AutomationHookResultMap[M]
   if (method==='automation.intake' && 'accountId' in input) {
     const result=rpcRecord(value,['adapterId','accountId','event','policy','active','supported','checkedAt','issue'],response)
     if (result.adapterId!==input.adapterId || result.accountId!==input.accountId || result.event!==input.event ||
@@ -364,9 +381,10 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
         if (left > (input.before ?? 0) || right > (input.after ?? 0)) invalid(response)
       }
     } else {
-      const limit = input.limit ?? 10
+      const query = input as AutomationHookParamsMap['automation.hits']
+      const limit = query.limit ?? 10
       if (!Array.isArray(data.items) || data.items.length>limit) invalid(response)
-      let last = input.after ?? 0
+      let last = query.after ?? 0
       for (const hit of data.items) {
         const seq = check(hit)
         if (seq<=last) invalid(response)

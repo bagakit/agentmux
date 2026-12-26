@@ -2342,6 +2342,7 @@ export class AgentMuxRpcService {
       const caller = await this.authenticated(context, true)
       const input = parseAutomationHookParams(method, params)
       if (caller ? context.transport !== 'unix' || context.routeDelegation || caller.hostId !== 'local' ||
+          method === 'automation.matter' && 'change' in input && input.change?.action !== 'propose' ||
           method !== 'automation.hooks' && !('receiptId' in input) && !('rule' in input) && !('followUp' in input) : !isOriginalLocalUser(context))
         throw new AgentMuxError('Use the original local user or a delegated private Mote Main.', 'CONTROL_PERMISSION_DENIED')
       if (!this.ports.automationHooks)
