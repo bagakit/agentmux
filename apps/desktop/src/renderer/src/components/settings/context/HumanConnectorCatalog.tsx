@@ -26,6 +26,7 @@ const larkCli = {
   ...lark, ...channels.larkCli, page: 'human-lark-cli', name: 'Lark CLI', mode: 'CLI', description: 'Local sign-in · read only',
   keywords: 'feishu lark-cli profile local sign-in 飞书命令行 本地登录 配置',
   profileHelp: 'Install Lark CLI and configure your app on this Host. Replace NAME with your profile.',
+  statusCheck: 'lark-cli auth status --json --profile NAME',
   scopeCheck: 'lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"',
   directCheck: `lark-cli auth check --profile NAME --scope "${lark.directScope}"`,
   profileGrantHelp: 'To grant access, replace auth check with auth login and keep only the scopes you need. Then refresh profiles.',

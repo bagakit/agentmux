@@ -234,6 +234,15 @@
 }
 .context-settings .source-facts > p { max-width: none; margin: 0; }
 .source-facts .saved-coverage[open] { flex-basis: 100%; }
+.source-recovery {
+  margin-inline-start: var(--source-inset);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+}
+.context-settings .source-recovery p { margin: 0; font-size: var(--fs-meta); max-width: none; }
+.source-recovery > div { min-width: 0; overflow-wrap: anywhere; }
 .context-settings .source-overview .source-policy-line, .source-checked { margin: 0; font-size: var(--fs-meta); }
 .source-policy-line .source-hint:not(:hover, :focus-visible) { text-decoration: none; }
 .source-checked { font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.3; }

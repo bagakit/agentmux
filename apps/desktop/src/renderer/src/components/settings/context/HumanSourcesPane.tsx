@@ -265,7 +265,7 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
         {scheduled && pendingRange && (progress ? 'Automatic checks run separately from the date backfill · ' : 'Date backfill pending · ')}
         {progress ? checkDetails(progress, outdated)
           : item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
-        {progress && item.collectedAt !== null && item.collectedAt !== progress.lastSuccessAt &&
+        {progress && item.collectedAt !== null && (progress.lastSuccessAt == null || item.collectedAt > progress.lastSuccessAt) &&
           <> · Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
         {document && ' · Latest edit only'}{more && !progress?.more && ' · More available'}
       </p>
@@ -276,16 +276,22 @@ function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, 
       {item.savedSpan === null && <SavedSpan span={null} />}
     </div>
     {range && <p hidden={!pendingRange && !expanded}>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
-    {issue && <p role="alert">{issue}</p>}
-    {automaticIssue && automaticIssue !== issue && <p role="alert">Automatic check failed. {automaticIssue}</p>}
+    {(issue || automaticIssue || tool === 'account') && <div className="source-recovery">
+      <div>
+        {issue && <p role="alert">{issue}</p>}
+        {automaticIssue && automaticIssue !== issue && <p role="alert">Automatic check failed. {automaticIssue}</p>}
+      </div>
+      {accountPage && <SourceAction detail="Verify the original account without changing this source."
+        disabled={action.saving || changed} aria-expanded={tool === 'account'} onClick={() => choose('account')}>
+        {tool === 'account' ? 'Close account review' : 'Review account'}
+      </SourceAction>}
+    </div>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
       <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
       <Button onClick={discard}>Use saved settings</Button>
     </p>}
     <fieldset disabled={action.saving || changed} hidden={!expanded && !tool}>
       <div className="context-actions source-extra" hidden={!expanded}>
-        {(issue || automaticIssue) && accountPage && <SourceAction detail="Verify the original account without changing this source."
-          aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
         {enabled && issue && more && <SourceAction disabled={changingTiming} detail="Read the same period again from its first page. Keep saved records."
           onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
         {pendingRange ? <SourceAction disabled={changingTiming} detail="Review before stopping this date range. Saved records and regular progress stay in place."

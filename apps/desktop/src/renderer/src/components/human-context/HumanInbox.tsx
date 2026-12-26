@@ -12,6 +12,7 @@ import { checkDetails, shortCheck } from '../settings/context/SourceCheck'
 import { collectionTiming, hasPendingBackfill, sourceKey } from '../../lib/context-source'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
+import { ConversationChoice, ConversationList } from './ConversationList'
 import { ConversationAvatar } from './ConversationAvatar'
 import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
@@ -60,22 +61,24 @@ function ConversationRow({ row, selected, disambiguate, account, choose, collect
   const adapter = humanConnectorName(source.adapterId)
   const identity = [row.displayName, adapter, source.accountId, source.channelId].filter(Boolean).join(' · ')
   const author = previewAuthor(row)
-  return <button className="hi-row" aria-current={selected ? 'true' : undefined} onClick={choose}
-    title={identity} aria-label={disambiguate ? identity : undefined}>
-    <ConversationMark row={row} />
-    <span className="hi-label">
-      <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
-      {disambiguate && <small>{adapter} · <bdi>{account}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
-      <span className="hi-preview">
-        {collecting ? 'Collecting…' : <>
-          {row.checkStatus?.issue ? <strong className="hi-retry-mark" title={row.checkStatus.issue}>Auto check failed · </strong> :
-            row.issue ? <strong className="hi-retry-mark" title={row.issue}>Retry · </strong> :
-            author && author !== row.displayName && <><bdi title={author}>{author}</bdi> · </>}
-          <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
-        </>}
+  return <ConversationChoice row={row} label={disambiguate ? identity : conversationTitle(row)}>
+    <button className="hi-row" type="button" aria-keyshortcuts="Shift+F10" aria-current={selected ? 'true' : undefined} onClick={choose}
+      title={identity} aria-label={disambiguate ? identity : undefined}>
+      <ConversationMark row={row} />
+      <span className="hi-label">
+        <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
+        {disambiguate && <small>{adapter} · <bdi>{account}</bdi></small>}
+        <span className="hi-preview">
+          {collecting ? 'Collecting…' : <>
+            {row.checkStatus?.issue ? <strong className="hi-retry-mark" title={row.checkStatus.issue}>Auto check failed · </strong> :
+              row.issue ? <strong className="hi-retry-mark" title={row.issue}>Retry · </strong> :
+              author && author !== row.displayName && <><bdi title={author}>{author}</bdi> · </>}
+            <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
+          </>}
+        </span>
       </span>
-    </span>
-  </button>
+    </button>
+  </ConversationChoice>
 }
 
 export function HumanInbox({ active = true }: { active?: boolean }) {
@@ -203,18 +206,27 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
   }, [list.items, pinned, key, selected, receipts, linkedPreview])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
-  const { titleCounts, accountLabel } = useMemo(() => {
+  const { titleCounts, accountLabel, accountCaption } = useMemo(() => {
     const titleCounts = new Map<string, number>()
     const accounts = new Map<string, string | null>()
+    const accountTitles = new Map<string, number>()
+    const nameKey = (row: Conversation) => JSON.stringify([row.source.adapterId, row.source.accountId, conversationTitle(row)])
     for (const row of rows) {
       const title = conversationTitle(row)
       titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
+      const name = nameKey(row)
+      accountTitles.set(name, (accountTitles.get(name) ?? 0) + 1)
       const { accountId } = row.source
       const compact = shortId(accountId)
       if (!accounts.has(compact)) accounts.set(compact, accountId)
       else if (accounts.get(compact) !== accountId) accounts.set(compact, null)
     }
-    return { titleCounts, accountLabel: (id: string) => accounts.get(shortId(id)) === null ? id : shortId(id) }
+    const accountLabel = (id: string) => accounts.get(shortId(id)) === null ? id : shortId(id)
+    function accountCaption(row: Conversation) {
+      const label = accountLabel(row.source.accountId)
+      return (accountTitles.get(nameKey(row)) ?? 0) > 1 ? label + ' · ' + shortId(row.source.channelId) : label
+    }
+    return { titleCounts, accountLabel, accountCaption }
   }, [rows])
   const [platform, filterBy] = useState('')
   const platforms = [...new Set(rows.map(row => row.source.adapterId))]
@@ -359,8 +371,13 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         <span>{visible.length} {needle || platform ? 'matched' : 'loaded'}</span>
       </div>
       {list.legacy && <small>Older Host · previews by last change</small>}
-      <div className="hi-rows">
-        {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row} account={accountLabel(row.source.accountId)}
+      <ConversationList rows={visible} caption={accountCaption} active={!hidden} open={(row, details) => {
+        setLink(undefined)
+        searchChats(undefined)
+        choose(row)
+        settings(details ? sourceKey(row.source) : undefined)
+      }}>
+        {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row} account={accountCaption(row)}
           disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={!across && key === sourceKey(row.source)}
           collecting={receipts.get(sourceKey(row.source))?.state === 'collecting'}
           choose={() => {
@@ -378,7 +395,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           list.next && !list.error && (scope
             ? <Button onClick={() => { tried.current = scope; scan.start() }}>Search more conversations</Button>
             : <Button onClick={list.more}>Load more conversations</Button>)}
-      </div>
+      </ConversationList>
       <button className="hi-link hi-search-all" aria-pressed={!!across} onClick={event => {
         if (across) searchChats(undefined)
         else searchChats({ query: filter, origin: event.currentTarget })

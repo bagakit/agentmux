@@ -6,6 +6,7 @@ import { describeError } from '@agentmux/client-ui/error-presentation'
 import type { UserContextResultMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { useContextRead } from './useContextRead'
+import { humanProfileName } from '@agentmux/connectors/human-catalog'
 import { HumanConnectorIcon, type HumanAdapter, TokenSetup, SetupHelp, tokenVariable } from './HumanConnectorCatalog'
 
 type Account = UserContextResultMap['context.account']
@@ -33,6 +34,9 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
   const { adapter, file } = selection
   const profile = adapter.mode === 'CLI'
   const fixed = profile ? original?.accountId ?? selection.accountId : undefined
+  const profileLabel = fixed && humanProfileName(adapter.id, fixed)
+  // Never interpolate a shell metacharacter or a leading option into a copyable example.
+  const profileArg = profileLabel && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u.test(profileLabel) ? profileLabel : undefined
   const [managed, bind] = useState(selection.accountId ?? (profile ? initialAccount : undefined))
   const [verified, setVerified] = useState<Account | undefined>(() => initialAccount ? { adapterId: adapter.id, accountId: initialAccount } : undefined)
   // Reuse the directory only to present this editor. Verification always asks
@@ -127,6 +131,8 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
           selection.expectedFileAccount && (!failure || failure.fileMismatch) ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
+          profile && original ? <p>Verify this source’s original account. Saved messages and collection settings stay in place.</p> :
+          profile && fixed ? <p>Check the selected profile on this Host.</p> :
           profile ? <p>Choose a local profile to read messages. Credentials stay with the CLI.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
@@ -142,7 +148,10 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     }}>Stop waiting</Button></div>}
     {failure && <p role="alert">{failure.message.trim() || 'Account verification failed. Check the original account and try again.'}</p>}
     {!verified && profile && <>
-      {fixed ? <p>Original profile <code>{fixed}</code></p> : error ? <div className="context-line context-notice" role="alert">
+      {fixed ? profileLabel ? <details>
+        <summary>{original ? 'Original profile' : 'Selected profile'} <code>{profileLabel}</code></summary>
+        Account ID <code>{fixed}</code>
+      </details> : <p>Account ID <code>{fixed}</code></p> : error ? <div className="context-line context-notice" role="alert">
         <div><strong>Could not load local profiles</strong><p>{error}</p></div>
         {refreshProfiles}
       </div> :
@@ -153,11 +162,14 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
             {profiles.map(id => <option key={id} value={id}>{id}</option>)}
           </NativeSelect>
         </label> : <p>No user profiles found. Sign in with <code>{adapter.command}</code> on this Host, then refresh.</p>}
-      <SetupHelp title="How do I sign in?" guide={adapter.guide}
-        text={<>{adapter.profileHelp}
-          <ProfileCommand command={adapter.scopeCheck} />
+      <SetupHelp title={fixed ? 'How do I check this sign-in?' : 'How do I sign in?'} guide={adapter.guide}
+        text={<>{!profileArg && adapter.profileHelp}
+          {fixed && <>Check the user identity on this Host. A working bot does not confirm user access.
+            <ProfileCommand command={adapter.statusCheck.replace('NAME', profileArg ?? 'NAME')} />
+          </>}
+          <ProfileCommand command={adapter.scopeCheck.replace('NAME', profileArg ?? 'NAME')} />
           Only check contact access if you want to find direct chats by name.
-          <ProfileCommand command={adapter.directCheck} />
+          <ProfileCommand command={adapter.directCheck.replace('NAME', profileArg ?? 'NAME')} />
           {adapter.profileGrantHelp}</>} />
       <div className="context-actions">
         {(fixed || !!profiles.length) && checkButton}

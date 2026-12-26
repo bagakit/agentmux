@@ -1,6 +1,6 @@
 .human-inbox {
   --hi-muted: var(--text-2);
-  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(258px, 24vw, 314px) minmax(0, 1fr);
+  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(262px, 25vw, 328px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); font-size: var(--fs-prose); line-height: 1.5; background: var(--surface-0);
 }
 .human-inbox[hidden] { display: none; }
@@ -29,16 +29,50 @@
 .hi-rail-actions button { min-height: 28px; white-space: nowrap; }
 .hi-rail .hi-find { flex: 1; }
 .hi-rail-actions > button:not(.hi-find, :hover, :active) { box-shadow: none; background: transparent; }
-.hi-filters h3 { font-size: var(--fs-body); color: var(--text-2); }
+.hi-rail .hi-filters { margin: var(--sp-2) 0 var(--sp-1); }
+.hi-rail .hi-filters h3 { font-size: var(--fs-body); color: var(--text-2); }
+.hi-rail .hi-filters > span { color: var(--text-3); }
 .hi-rows { flex: 1; overflow-y: auto; padding-inline: var(--sp-1); margin-inline: calc(-1 * var(--sp-4)); overscroll-behavior: contain; }
 .hi-rows > p { padding: var(--sp-6) var(--sp-4); color: var(--hi-muted); overflow-wrap: anywhere; }
-.human-inbox button.hi-row {
-  display: flex; border: none; border-radius: var(--radius); width: 100%; align-items: center; text-align: left; gap: var(--sp-5);
-  font: inherit; background: transparent; padding: var(--sp-3); color: var(--text); cursor: pointer;
+.hi-choice {
+  position: relative; margin-block: var(--sp-1); border-radius: var(--radius);
+  --hi-row-bg: var(--surface-1);
 }
-.human-inbox button.hi-row:hover { background: var(--surface-2); }
-.human-inbox button.hi-row[aria-current] { background: color-mix(in srgb, var(--green) 14%, var(--surface-1)); }
-.hi-row[aria-current] .hi-label > span:first-child { color: var(--green-text); }
+.hi-choice:is(:hover, [data-context-target]) { --hi-row-bg: var(--surface-2); }
+.hi-choice:has(.hi-row[aria-current]) { --hi-row-bg: color-mix(in srgb, var(--green) 11%, var(--surface-1)); }
+.human-inbox button.hi-row {
+  display: flex; align-items: center; gap: var(--sp-5); width: 100%; text-align: start;
+  font: inherit; line-height: 1.4; padding: var(--sp-4) var(--sp-5); border: 0; border-radius: inherit;
+  color: var(--text); background: var(--hi-row-bg); cursor: pointer;
+}
+.hi-row[aria-current]::before {
+  content: ""; position: absolute; left: var(--sp-1); width: 3px; height: 22px; background: var(--green); border-radius: var(--radius);
+}
+.hi-row .hi-avatar { height: 36px; width: 36px; }
+.hi-row .hi-mark .human-connector-icon { background: var(--hi-row-bg); border-color: var(--hi-row-bg); }
+.hi-label > span:first-child { padding-inline-end: 24px; }
+.hi-label > span:first-child:has(time) { padding-inline-end: 0; }
+.hi-choice .hi-more {
+  position: absolute; right: var(--sp-4); top: var(--sp-3); width: 24px; height: 22px;
+  border-radius: var(--radius-sm); color: var(--text-2); opacity: 0; pointer-events: none;
+}
+.hi-choice:is(:hover, [data-context-target], :has(.hi-more:focus-visible)) .hi-more { opacity: 1; pointer-events: auto; }
+.hi-choice:is(:hover, [data-context-target], :has(.hi-more:focus-visible)) time { opacity: 0; }
+.hi-choice .hi-more:is(:hover, :focus-visible), .hi-choice[data-context-target] .hi-more {
+  background: var(--wash-2); color: var(--text);
+}
+.hi-row-menu { max-width: min(248px, 92vw); }
+.hi-menu-target { display: grid; padding: var(--sp-2) var(--sp-4) var(--sp-3); gap: var(--sp-1); }
+.hi-menu-target bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.hi-menu-target > bdi { font-weight: 600; font-size: var(--fs-body); color: var(--text); }
+.hi-menu-target > div { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; white-space: nowrap; font-size: var(--fs-meta); color: var(--text-2); }
+.hi-menu-target .human-connector-icon { min-width: 0; padding: 0; }
+.hi-menu-target .human-connector-icon > span { display: none; }
+.hi-row-menu .tab-context-menu__item { color: var(--text); }
+.hi-row-menu .tab-context-menu__item > svg { color: var(--text-2); }
+.hi-row-copy { font-size: var(--fs-body); color: var(--green-text); overflow-wrap: anywhere; }
+.hi-row-copy[data-copy-state="failed"] { color: var(--red-text); }
+.hi-row-copy button { margin-inline-start: var(--sp-3); }
 .hi-mark { position: relative; display: flex; flex: none; }
 .hi-mark .human-connector-icon {
   position: absolute; padding: 0; min-width: 0; right: -4px; bottom: -4px; border: 2px solid var(--surface-1);
@@ -46,13 +80,13 @@
 }
 .hi-mark .human-connector-icon span { display: none; }
 .hi-label { flex: 1; min-width: 0; }
-.hi-label > span:first-child { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: baseline; font-weight: 600; }
-.hi-label time { flex: none; font-weight: 400; font-variant-numeric: tabular-nums; }
+.hi-label > span:first-child { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: baseline; font-weight: 600; font-size: var(--fs-title); }
+.hi-label time { flex: none; min-width: 24px; text-align: end; font-weight: 400; font-variant-numeric: tabular-nums; }
 .hi-label > span bdi, .hi-label > small, .hi-preview > span {
   display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hi-preview { display: flex; gap: var(--sp-2); color: var(--hi-muted); margin-top: var(--sp-1); font-size: var(--fs-body); }
-.hi-preview bdi { flex: none; max-width: 35%; font-weight: 550; }
+.hi-preview { display: flex; gap: var(--sp-2); color: var(--hi-muted); margin-top: var(--sp-2); font-size: var(--fs-body); }
+.hi-preview bdi { flex: none; max-width: 35%; font-weight: 450; }
 .hi-preview strong { flex: none; }
 .hi-welcome { justify-content: center; align-items: center; text-align: center; gap: var(--sp-4); padding: var(--sp-8); }
 .hi-welcome p { color: var(--hi-muted); max-width: 36ch; margin-bottom: var(--sp-3); text-wrap: balance; }
@@ -136,6 +170,8 @@
   }
   .hi-room-heading { grid-column: 1 / -1; grid-row: 2; }
   .hi-collect-actions { grid-column: 2; grid-row: 1; max-width: none; gap: var(--sp-2); }
+  .hi-row .hi-avatar { width: 42px; height: 42px; }
+  .hi-row .hi-preview { font-size: var(--fs-prose); }
   .hi-room-head .hi-avatar { width: 32px; height: 32px; }
 }
 @media (max-width: 410px) {
