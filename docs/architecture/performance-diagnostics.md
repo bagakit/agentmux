@@ -86,6 +86,24 @@ GUI 与离线分析共用 `agentmux.v8-profile-analysis.v1` 技术摘要。派�
 - 跨线程 timeline 使用 [Perfetto UI／Trace Processor](https://perfetto.dev/docs/analysis/perfetto-sql-getting-started)；固定查询和原材料能够复现分析，避免临时手工累加嵌套事件。无原调度数据时不输出推测的线程 CPU。
 - source map 只有与实际 bundle 内容绑定才可用于源码归因；当前构建未生成这样的映射，不能拿当前 checkout 解释旧包的行列。
 
+## 逐轮响应耗时
+
+用 `amux agent history --host HOST --session SID --source native --kind turn-timing --limit 30` 查询。先按 `turnStartedAt` 区分原生回合，再看其中从 1 开始的响应序号 `ordinal`。即使只返回尾部，序号仍相对原回合。时间戳为 Unix 毫秒，时长为毫秒。下表给出 Codex 证据口径。
+
+| 字段 | 观测区间与限制 |
+| --- | --- |
+| `reportedAt`、`outputTokens`、`toolCalls` | 原生响应计量回执时刻、输出量和关联的函数或自定义工具调用数。回执时刻可以早于工具完成。 |
+| `engineMs`、`generationMs` | 同线程、回合与响应的非预热单引擎关键路径。分别取 `engine_iapi_total_ms` 和其中的 `sampling_and_stream_total_ms`。后者含流式阶段。旧受管进程可能只报告后者。 |
+| `firstTokenMs` | 完成回执的整轮首 token 时长，仅列于首响应。 |
+| `localResumeMs`、`preparationResumedMs` | 回合开始或前组工具最后一个结果至准备事件的墙钟，以及该事件单独报告的 `resumed_us` 换算值。前者含未细分的本地等待。 |
+| `firstOutputWaitMs`、`connectMs` | 准备事件到同一首项开始。其间只认一对非预热连接开始与 101 确认。握手无法代表整轮网络耗时，连接复用也不能记成零延迟。 |
+| `outputWindowMs`、`streamMs` | 同一首项开始至最后一项的原件记录时间，可能含本地落盘。另有唯一末项完成事件时，另报首项至该事件的流式区间。 |
+| `toolWallMs`、`toolDispatchMs`、`toolHandlerMs` | 调用至原结果的区间并集。所有调用均有原执行回执时另报派发与处理总和，并发时总和可能超过墙钟。 |
+
+回合与响应依据原件确定，日志只能补充计时。建连、首项等待、引擎和输出区间有交叠。缺少传输两端的同步证据时，不能从差额分离服务端排队、推理或网络往返。见[三次渠道回复的实测](../casestudy/feishu-silent-after-host-update.md)。
+
+按原件截点逆读最近 32 MiB，最多处理 4096 条候选记录，只对请求尾部查[响应摘要](../design/behavior/persistence.md#引擎计时缓存)。仅当原件在原执行环境的原生目录内，才按线程与时间索引只读查询原生日志。最多 64 个窗口、共 1024 行和一条越界探针，每条相关日志上限 4096 字节。窗口不完整时不取局部匹配。无索引、来源不可读或日志已过期时保留其余可证指标。普通历史和用量采样不走这条日志读取路径。
+
 ## 当前可观测边界
 
 内置函数采集覆盖 Renderer V8 主目标。Main 尚无对应入口；原生栈里的匿名 JIT 地址不足以定位 JS 函数。Worker、GPU 和系统压力各查对应来源。一次 RSS 回落或对象计数稳定也不足以判断长期泄漏。

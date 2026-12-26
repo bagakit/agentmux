@@ -223,6 +223,12 @@ Hosted SDK 通过同一服务管理远端 Core 的 Session。包消费者、Host
 
 Hosted consumer 可为 `runtime.bootstrap` 与 `runtime.events` 选择 `sessions: 'summary'`，缺省仍为完整 Session。[`AgentMuxHostedAgentSessionSummary`](../../packages/core/src/hosted-session-summary.ts) 明确排除冻结的 prompt intent 正文，保留原 submission／operation、输入阶段和 UTF-8 正文字节数；SDK 的摘要缓存与事件持续采用同一投影，精确的 `readAgentSession` 始终返回完整 Session，且不把正文重新填入摘要缓存。摘要模式的初始进程观察只读取既有 `listRuns`，避免从全局 RuntimeProjection 再传一遍完整 Session；操作回执也先按同一投影比较，未变化的读取不重复发布。这只改变该 consumer 的传输投影，不改持久 Session 或其他 consumer。参数、类型和字段的准确合同归 [Hosted contract](../../packages/core/src/hosted-client-contract.ts)，投影与序列化由同一 Hosted service 持有。
 
+### 逐响应计时
+
+SDK `readAgentSessionHistory`、JSON-RPC `agent.history` 和 CLI `agent history --host HOST --session SID --source native --kind turn-timing` 共用原生历史读取授权与来源校验。这里只接受原生来源，不接受游标或检索条件。默认最近 30 次响应，`limit` 为 1 至 100，沿用历史页字节预算。返回 `items: []`、`nextCursor: null` 和 `turnTiming`。其中 `responses` 按时间正序排列，缺测字段省略。记录不完整、损坏或超预算时 `truncated` 为真。此标志不保证每份可选日志都存在。
+
+[计时字段](../architecture/performance-diagnostics.md#逐轮响应耗时)不携带消息、参数、原生日志、响应或工具标识。沿用页级原生来源。无此能力的 Provider 报 `AGENT_SESSION_HISTORY_UNSUPPORTED`，原历史与用量请求仍可独立使用。
+
 ### 帧、回压与观察成本
 
 JSON-lines 单帧编解码和字节上限由 [public-rpc-frame.ts](../../packages/core/src/public-rpc-frame.ts) 持有；官方 [Performance 脚本](../../apps/desktop/resources/toolkit/performance.mjs) 复用该实现，并顺序等待 stdout drain。CLI 的同步订阅回调由 [agentmux.ts](../../packages/core/src/agentmux.ts) 限制实际待发送的字节：正常的 highWaterMark 回压仍接纳合法帧，积压超限才报告并释放这个读取者。显式取消或积压失败时，释放订阅后丢弃自身待发送的输出；正常结束时完整 flush。
