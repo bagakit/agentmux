@@ -696,7 +696,9 @@ export class DurableIngressHost implements ConnectionIngressPort {
     }
     if (work && intake.state === 'received' && intake.group?.target && !intake.group.mote && !intake.group.recorded &&
       !intake.group.recording && intake.code !== 'INGRESS_CONTENT_UNSUPPORTED') work.capture = this.captureGroup(intake)
-    if (intake.state === 'claimed' && intake.group?.recording && this.database.prepare('SELECT input_settled FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)?.input_settled)
+    // A duplicate callback cannot undo a previous exact observation. The
+    // index prevents replay; it never substitutes for the current Core receipt.
+    if (intake.state === 'claimed' && this.inputSettled(ingressId))
       return await this.inspect({ ingressId })
     if (intake.state !== 'received') return intake.state === 'claimed'
       ? custodyOnly ? await this.ensureOriginalInput(intake) : await this.continueInput(ingressId, intake, receiverSignal)
@@ -815,9 +817,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
     if (!claimed.own) return await this.inspect({ ingressId })
     return await this.ensureOriginalInput(claimed.record, !custodyOnly)
   }
+  private inputSettled(ingressId: string): boolean {
+    return this.database.prepare('SELECT input_settled FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)?.input_settled === 1
+  }
   /** Ensure custody of one frozen request; Core alone decides its original effect. */
   private async ensureOriginalInput(record: ConnectionIngressMessage, surfaceRefusal = false): Promise<ConnectionIngressInspection> {
-    if (!record.input?.admissionIntent) return await this.inspect({ ingressId: record.ingressId })
+    if (!record.input?.admissionIntent || this.inputSettled(record.ingressId)) return await this.inspect({ ingressId: record.ingressId })
     const retained = this.transaction(() => {
       const current = this.read(record.ingressId)
       if (!current || current.kind === 'action' || !current.input) fail('INGRESS_INPUT_MISMATCH')
@@ -1017,7 +1022,9 @@ export class DurableIngressHost implements ConnectionIngressPort {
         // operation is observation-only and is never automatically resubmitted.
         try {
           const observed = await this.inspectAction(record, client)
-          if (observed.started) return observed.inspection
+          // Once an execution receipt was seen, a later empty read cannot
+          // authorize even an identical card event to call the responder again.
+          if (observed.started || !this.permissions.recoveryIngressId(input.operationId)) return observed.inspection
         } catch { return this.unavailableAction(record) }
       }
       const assertCurrent = async (intent: import('./conversation-actions.js').ExternalActionInput) => {
@@ -1056,9 +1063,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
   private async inspectRecord(input: ConnectionIngressInspectInput, ingress: ConnectionIngressRecord | null,
     context?: ConnectionIngressReadContext, reconcile = false): Promise<ConnectionIngressInspection> {
     await context?.authorize(ingress)
-    const source = ingress && ingress.kind !== 'action' ? this.rejoinSource(ingress) : undefined
+    const continuation = () => {
+      const source = ingress && ingress.kind !== 'action' ? this.rejoinSource(ingress) : undefined
+      return source ? { rejoinSource: source } : {}
+    }
     const preparation = ingress && ingress.kind !== 'action' ? this.preparationObservation(ingress) : undefined
-    if (!ingress?.input) return parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt: null, observation: 'not-started', ...(preparation ? { preparation } : {}), ...(source ? { rejoinSource: source } : {}) }, input)
+    if (!ingress?.input) return parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt: null, observation: 'not-started', ...(preparation ? { preparation } : {}), ...continuation() }, input)
     if (ingress.kind === 'action') {
       try {
         const client = this.options.core(ingress.input.hostId, ingress.input.author.authoritySource?.executionRuntimeId)
@@ -1069,7 +1079,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
 
     try {
       const client = this.options.core(ingress.input.hostId, ingress.input.author.authoritySource?.executionRuntimeId)
-      if (!client) return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...(source ? { rejoinSource: source } : {}) }
+      if (!client) return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...continuation() }
       let inputReceipt = await client.inspectAgentInput({ kind: 'message-control', originalControlOperationId: ingress.input.operationId })
       // Only unresolved native claims warrant a Provider history read. This is
       // outside intake, ordinary inspection and delivery of unrelated messages.
@@ -1093,14 +1103,14 @@ export class DurableIngressHost implements ConnectionIngressPort {
         }
       }
       const context = this.inspectContext(ingress, inputReceipt)
-      const result = parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt, observation: 'observed', ...(context ? { context } : {}), ...(preparation ? { preparation } : {}), ...(!inputReceipt && source ? { rejoinSource: source } : {}) }, input)
+      const result = parseIngressResult('connection.ingress.inspect', { ingress, inputReceipt, observation: 'observed', ...(context ? { context } : {}), ...(preparation ? { preparation } : {}), ...(inputReceipt ? {} : continuation()) }, input)
       if (inputReceipt && receiverAction(inputReceipt) === 'settled') {
         try { this.database.prepare('UPDATE connection_ingress_message SET input_settled=1 WHERE ingress_id=? AND input_settled=0').run(ingress.ingressId) }
         catch { /* A failed work-index update leaves extra observation work, never erases a valid Core receipt. */ }
         this.recoveryDelay.delete(ingress.ingressId)
       }
       return result
-    } catch { return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...(source ? { rejoinSource: source } : {}) } }
+    } catch { return { ingress, inputReceipt: null, observation: 'unavailable', ...(preparation ? { preparation } : {}), ...continuation() } }
   }
   private unavailableAction(ingress: ConnectionIngressAction): ConnectionIngressInspection {
     return { ingress, inputReceipt: null, ...(ingress.input?.responseKind === 'question' ? { questionReceipt: null } : { interactionReceipt: null }), observation: 'unavailable' }
@@ -1304,7 +1314,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
         : { kind: 'received', preparationRevision: preparation?.revision ?? 0 }
     }
     const ref = record.input
-    return record.state === 'claimed' && ref?.admissionIntent ? { kind: 'firstsave', messageOperationId: ref.operationId, messageId: ref.messageId, expectedRun: ref.expectedRun } : undefined
+    return record.state === 'claimed' && ref?.admissionIntent && !this.inputSettled(record.ingressId) ? { kind: 'firstsave', messageOperationId: ref.operationId, messageId: ref.messageId, expectedRun: ref.expectedRun } : undefined
   }
   /** Read newest original group events, independently of local receiver aliases or claim success. */
   async listAudience(input: import('@agentmux/core/connections').ConnectionIngressAudienceInput): Promise<import('@agentmux/core/connections').ConnectionIngressAudiencePage> {
