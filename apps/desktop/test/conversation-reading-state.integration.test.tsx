@@ -10,6 +10,8 @@ import { ConversationView } from '@agentmux/client-ui/components/ConversationVie
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
+import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { LoadedConversationProseScope } from '../src/renderer/src/lib/loaded-conversation-prose'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import type { AgentSessionControl, SessionSnapshot } from '../src/shared/contracts'
@@ -332,6 +334,48 @@ afterEach(async () => {
 })
 
 describe('Conversation reading state through current Core and presentation owners', () => {
+  it('waits for the visible conversation before requesting follow-ups and keeps terminal input independent', async () => {
+    const f = await fixture([native('reply')])
+    const base = nativeParentSession(fixturePath('conversation'), f.actualControl)
+    const session = { ...base, capabilities: { ...base.capabilities, followUpPrompts: 'assistant-reply' as const },
+      nativeHandle: { kind: 'provider' as const, providerId: base.providerId, sessionId: nativeSource.nativeSessionId } }
+    useAppStore.setState({ sessions: [session] })
+    const read = vi.mocked(api.conversation.readAgentConversation)
+    const original = read.getMockImplementation()!
+    read.mockRejectedValue(new Error('Original conversation unavailable'))
+    const history = api.sessions.readHistory
+    const requests: AbortSignal[] = []
+    vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => {
+      if (args[1].kind !== 'follow-ups') return history(...args)
+      requests.push(args[2]!.signal!)
+      return new Promise((_, reject) => args[2]!.signal!.addEventListener('abort', () => reject(args[2]!.signal!.reason)))
+    })
+    const render = (terminal = false, hostId = session.control.hostId) => act(async () => {
+      root.render(<LoadedConversationProseScope terminal={terminal}>
+        {!terminal && <ActivityView {...activityReadingProps({ control: f.actualControl })} executionHostId={hostId} />}
+        <AgentSessionComposer sessionId={session.id} />
+      </LoadedConversationProseScope>)
+    })
+    await render()
+    await wait(() => expect(host.querySelector('[aria-label="Retry reading"]')).not.toBeNull())
+    expect(requests).toHaveLength(0)
+    expect(host.querySelector('.composer-follow-ups')).toBeNull()
+    const editor = host.querySelector('[contenteditable="true"]')
+    expect(editor).not.toBeNull()
+    read.mockImplementation(original)
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Retry reading"]')!.click())
+    await wait(() => {
+      expect(host.textContent).toContain('Message body for reply')
+      expect(requests).toHaveLength(1)
+    })
+    await render(false, 'other-host')
+    expect(requests[0]?.aborted).toBe(true)
+    expect(requests).toHaveLength(1)
+    expect(host.querySelector('[contenteditable="true"]')).toBe(editor)
+    await render(true)
+    await wait(() => expect(requests).toHaveLength(2))
+  })
+
   it('preserves the actual Header Portal and Header/Lifecycle observation refresh ownership and busy state across read-only presentation', async () => {
     observation.enabled = true
     const originalRefresh = useAppStore.getState().refreshSession
