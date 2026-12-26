@@ -111,10 +111,9 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
   const statuses: string[] = []
   let warning = ''
   const counts = { withdrawn: 0, pending: 0, omitted: 0, inspect: 0 }
-  const paths = new Set<string>()
-  const rows = text.split(lineBreak)
   let projected = text
   if (text.includes(markerStart)) {
+    const rows = text.split(lineBreak)
     const unknown = '[memory status unknown]'
     try {
       const { ordered, disputed } = markers(rows)
@@ -136,19 +135,10 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
       warning = unknown
     }
   }
-  // Hints only. Do not resolve links, read targets or infer the meaning of a title.
-  for (const row of rows) {
-    if (paths.size === 12) break
-    if (row.includes(markerStart)) continue
-    for (const link of row.matchAll(/(?<![!`])\[[^\[\]\n]{0,256}\]\((?:\.\/)?([\p{L}\p{N}_-][\p{L}\p{N}_.\/-]{0,115}\.md)(?:#[^\s)]{0,128})?\)/giu)) {
-      if (!link[1]!.split('/').includes('..')) paths.add(link[1]!)
-      if (paths.size === 12) break
-    }
-  }
   const managed = statuses.join('\n')
   const compact = new TextEncoder().encode(managed).length <= 8192 ? managed :
     Object.entries(counts).map(([key, count]) => '[' + key + '] × ' + count).join(', ')
-  return { text: projected, compact: [compact, warning, ...paths].filter(Boolean).join('\n') }
+  return { text: projected, compact: [compact, warning].filter(Boolean).join('\n') }
 }
 
 export function memoryIndexForLaunch(text: string): string {

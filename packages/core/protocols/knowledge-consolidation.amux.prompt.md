@@ -17,11 +17,11 @@ examples:
 ## recall
 
 ~~~text
-Look up a requested record or a missing decision the task depends on. Would a listed method change what you deliver or check? If so, inspect it first. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. Deliver safe parts now.
+Answer self-contained tasks without history. For a requested record or a missing decision the task depends on, follow relevant links. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. Deliver safe parts now.
 For [inspect], use amux knowledge memory with includeContent:"entry" only for the relevant scope. Require current and content. Get missing MEMORY.md identity via amux file stat --input -.
 
 What would pass your check but fail in use? Test safely. Would the saved method repeat this mistake? Fix it at source if authorized.
-Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve unclear subjects before writing. For lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
+Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Clarify ambiguous subjects. If future work changes, update the authorized original now. For lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
 
 ## lookup
@@ -42,7 +42,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ~~~text
 After rework, repeated friction or a verified win, check what a successor would do from the original. If the next decision would change, update the authorized method and its short index once. Give the missed check, when it applies and when to skip it. Link the version, first delivery, correction or rollback and verified outcome. Skip routine logs and lessons already clear in the work.
 
-Make the note stand alone. Keep the condition that changes the decision, scope, effective date, exceptions, open questions and dated source link. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
+A replacement note must work without the chat or the earlier note. Give the full current instruction, including unchanged values, IDs with aliases and outstanding actions. Keep the condition that changes the decision, scope, effective date, exceptions, open questions and dated source link. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
 ~~~
 
 ## extract

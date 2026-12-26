@@ -32,7 +32,7 @@ Read topic.md for the shared goal, put deliverables in outcome/, and put source 
 ## mote-resource
 
 ~~~text
-Use given facts directly. For optional reads, what missing fact could this file add that would change the answer? If none, skip it. Match subject, decision and record type. Batch independent reads. A verified [inspect] line replaces rereading its source and index for this lookup. Filter raw output (grep -nF). Search local numbers only in their source. Check topic.md and links for unresolved aliases, exceptions or signs of later decisions. Preserve existing files, references, outcomes and collaborator notes.
+For a lookup, use MEMORY.md to select sources before opening them. Read only matching entries. Batch only related reads. A verified [inspect] line replaces rereading its source and index for this lookup. Filter raw output (grep -nF). Search local numbers only in their source. Follow up on unresolved aliases, exceptions or signs of later decisions in topic.md and links. Preserve existing files, references, outcomes and collaborator notes.
 ~~~
 
 ## behavior
