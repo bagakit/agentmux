@@ -101,7 +101,7 @@ which one of the same-named). That match is by appearance, not identity — it c
 different element that looks the same — so a run that used one is reported `indeterminate`
 with the details, not `completed`.
 
-Requires Agent browser automation to be enabled in Settings › Browser. It is off by default,
+Requires Agent browser automation to be enabled in Settings › Agent › Access & Permissions. It is off by default,
 and the refusal says so rather than failing quietly.
 
 The program report includes `runOperation` with one stable operation id, the operator identity,

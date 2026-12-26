@@ -55,10 +55,10 @@ them. A saved route/template is not a connected Host, running Agent or human app
 Read amux settings --help to select the configuration domain. Use amux --help settings ACTION
 for its fields, authority, revision and save receipt. Discovering settings saves nothing.
 
-Creation-source trust and message-source trust are separate approvals that only the
-authenticated person can grant, one direction at a time. amux --help --full settings defines their
-reads, exact input fields and authority; [message](message.md "amux:ref") explains when a remote reply
-needs message-source trust and how the original sender synchronizes it.
+Verified creation sources can send signed Agent messages by default. The receiving
+person can turn off each direction in Settings → Agent → Access & Permissions.
+Message access never grants Agent creation. See [message](message.md "amux:ref")
+for direct replies and synchronization.
 
 ## Focus personal project routes
 

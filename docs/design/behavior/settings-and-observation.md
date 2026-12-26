@@ -418,6 +418,8 @@ Toolkit 包是独立本地扩展目录，manifest 声明名称、图标、脚本
 
 ## 设置页的信息架构
 
+**Access & Permissions 是 Agent 权限总入口。** 本机页面、浏览器截图与脚本、逐 Profile 开关、[跨 Host 协作](a2a-collaboration.md#跨-runtime-原消息与回报)、创建来源和 Mote 分享在同页按对象管理。浏览器全局权限单独保存，不提交其他页面的草稿。逐 Profile 沿本身的修订立即保存。只在选中已保存的 Host 时读取双方身份，改方向前核对原值，拒绝旧快照覆盖。失效只影响原对象。来源、Profile 和 Host 原操作就地定位到权限页，保留原途径进入的对象与草稿。
+
 Browser 设置承载统一页面资源目录及自动闲置回收偏好，复用原设置模块、搜索、保存和作用范围表达；状态栏 Performance 提供直达同一管理面的入口。Performance 仍是只读观测工具，释放及恢复由原 Browser 公共 owner 执行，不能把观测脚本变成清理脚本。目录的真实存续、进程归属、保护与动作回执只见[Browser 资源管理](browser-workface.md#管理页面与核对操作回执)，配置保存不立即关闭健康页面或绕过保护判定。
 
 设置的层级按用户任务、对象和真实作用范围组织；单个轻量偏好与复杂资源编辑要有合适的轻重，不能按组件或配置键逐个增加一级页面。重组须保留全部既有入口、未保存草稿、原保存范围、对象直达与搜索；GUI 的导航结构不改变 CLI 的对象、配置键或唯一 owner。不把参考产品的作用域或插件平台自动变成 AgentMux 的运行时要求。
@@ -508,9 +510,9 @@ Providers 概览分开读取三种事实。沿所选 Host 的路由在打开、�
 
 Browser Profile 的名称和备注草稿按该 Profile 的原身份与编辑基线保全，保存被拒或结果未知后切换 Profile、关闭 Settings 或重启仍可回到原输入。重新读取当前版本不覆盖草稿。恢复草稿不重放保存，原编辑仍沿 Browser Profile 的准确修订与确认结果。
 
-Infra 的 Browser 组包含 Pages & Resources、Browser Profiles 与 Agent Takeover Feedback。Browser Use 从 Pages & Resources 页内索引、搜索和具体 Profile 的 Agents 分区定位到同一全局开关。跳转保留草稿，不改变全局或 Profile 权限。Capsule 在 User Interface 独立管理托管页面。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
+Infra 的 Browser 组包含 Pages & Resources、Browser Profiles 与 Agent Takeover Feedback。Browser Use 从 Pages & Resources、搜索和具体 Profile 的 Agents 分区定位到 Agent → Access & Permissions 内的同一全局开关。跳转保留草稿，不改变全局或 Profile 权限。Capsule 在 User Interface 独立管理托管页面。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
 
-Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访问；Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器由 Browser 页直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
+Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 权限入口，Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器由 Browser 页直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
 
 - Agent 操作呈现可配置虚拟鼠标、操作者标签与讨论浮窗的显示，指针移动与点击波纹的动效，以及内发光的外观与动画。完整字段、合法值、默认与实际范围由 `apps/desktop/src/shared/browser-agent-control.ts` 与公开配置查询持有，页面清单见[设置目录](../../settings-catalog.md)；修改这些偏好不取得或撤销控制权，不停止 Agent，不延长实际动作或改变任务结果。虚拟鼠标、波纹和执行反馈仍只消费原 Browser 的准确动作事实，位置未知不伪造。
 - 显示偏好不是能力门禁。隐藏鼠标或讨论浮窗仍保留操作者与控制状态、可发现的消息和显式接管入口；关闭浮窗不清草稿或在途输入，用户可以明确重新打开。tween 关闭时保留真实静态目标，减少动态效果下保留可读身份与状态，不由配置强行恢复运动。输入隔离与本人批准仍只沿[Browser 控制合同](browser-workface.md#agent-操作可见性与输入隔离)。
@@ -585,8 +587,8 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | --- | --- |
 | Preferences | General、Appearance、Notifications、Keyboard shortcuts 和诊断恢复。Copied paths 在 General 内保留单字段草稿、`expected` 和保存范围。 |
 | User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。Capsule 独立管理托管、运行与隔离、页面库。[Toolkit](#toolkit-与官方-performance-工具) 管理底栏工具与自动化。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
-| Agent | Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
-| Organization | Human 管理 About Me、Human Context、Access & Permissions。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。[Connectors](#个人账号与来源) 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
+| Agent | Access & Permissions 统一管理本地页面、浏览器、跨 Host 协作和 Mote 资料授权。Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
+| Organization | Human 管理 About Me、Human Context。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。[Connectors](#个人账号与来源) 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
 | Attention Operations | Focus、Survey、Goals 与 Recall。Recall 直接打开阅读、找回笔记与存储设置。搜索和原字段链接仍可定位到 Daily、ThoughtCard 和 BiLink 的页内说明，保留未保存的编辑。 |
 | Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
 

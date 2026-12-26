@@ -74,6 +74,7 @@
 
 | 能力 | 定义入口 | 第一方消费链 |
 | --- | --- | --- |
+| 跨 Host 消息方向 | [Host 设置协议](../../packages/core/src/public-rpc-host-settings.ts) | `settings hosts message-trusted-sources` 返回方向决定和可核验的创建来源 `knownSources`。`settings hosts trust-message-source` 由接收端认证用户提交 `disabled: true` 关闭或 `disabled: false` 恢复。修改已有决定须带原 `expectedSourceKeyFingerprint`。Desktop、CLI 和同名 RPC 沿原用户身份写回。`storage authority history` 以 `disabled` 和 `enabled` 区分关闭与恢复。 |
 | 跨 Runtime 原消息与单次递送批准 | [签名包、签名回执与 Inbox 授权](../../packages/core/src/agent-message-federation.ts) | `message federation outbox` 检查准确原包，`message federation approve` 由接收端原用户或设备经公共服务批准该包入 Inbox。行为见 [跨 Runtime 原消息与回报](../design/behavior/a2a-collaboration.md#跨-runtime-原消息与回报) |
 | 原信的直接回复 | [原邮件查询](../../packages/core/src/agent-message-query.ts)、[严格结果解析](../../packages/core/src/rpc-native-codec.ts) | `message ls --direction incoming --reply-to MID` 与 Desktop [发件详情](../../apps/desktop/src/renderer/src/components/MailboxReplies.tsx)按同一原 MID 读取原 journal，正文沿 `message read`。邮件归属及回复范围见[原信 journal](../design/behavior/a2a-collaboration.md#a2a-身份信封与持久化全局消息队列)。 |
 | Client 待发草稿的查询、编辑和明确发送 | [公共 RPC](../../packages/core/src/public-rpc.ts)引用的 [pending 控制类型](../../packages/core/src/control.ts)、[严格解析](../../packages/core/src/control-codec.ts) | `message pending` CLI → 公共服务 → Client [Store](../../apps/desktop/src/renderer/src/store.ts) 与 [Composer](../../apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx) 共用的队列；它与 Core 的消息 envelope journal 是不同 owner，正文修改与发送需要可信用户或设备来源，托管 Agent 不能冒充用户改写草稿 |

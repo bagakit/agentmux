@@ -82,11 +82,13 @@ the projected `tabId` with `--to-tab` for one unique recipient. Omit `--host`.
 The original Space must confirm the member and its local execution. Check
 `recipientInbox` or read the original operation for `peerInbox` before retrying.
 
-The receiving user checks both fingerprints and approves that direction for
-`agent-message` via `settings hosts trust-message-source`. Inspect with
-`settings hosts message-trusted-sources --host HOST`. Creation trust is separate.
-Replies require reverse approval. Missing approval preserves the operation, signed
-Outbox and healthy Agents.
+A receiving Core accepts signed messages from a Host whose exact source key it
+already verified for Agent creation. A confirmed signed Inbox receipt also supports
+direct replies and their Dispatch reports in the original thread, without a reverse
+grant. Inspect `settings hosts message-trusted-sources --host HOST`. An explicit
+direction setting takes precedence, including a block on replies. If the source is
+unknown, the person can check both fingerprints in Settings → Agent → Access &
+Permissions or approve one exact message. Keep the original MID and operation.
 
 ### Approve one exact message
 

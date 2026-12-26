@@ -118,7 +118,7 @@ describes creation and registration separately. Read `app focus --help` for vali
 Local managed Agents can open, scroll and capture Human Context by default.
 Use the original local Unix endpoint and your own running Session. No advance grant or
 approval prompt is needed. Check `amux settings inspect humanContext.agentPage` for the
-saved defaults. Only the person can change them in Settings → Human Context →
+saved defaults. Only the person can change them in Settings → Agent →
 Access & Permissions or with `amux settings set humanContext.agentPage.capture false`
 (substitute focus or scroll). Restoring access with true requires confirmation in Desktop.
 Never change your own permissions.

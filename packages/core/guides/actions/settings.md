@@ -49,14 +49,14 @@ match the reviewed values when it accepts approval. Managed Agents and devices c
 approve source trust. Opening a remote Agent never silently trusts a key or copies the
 caller capability to the target Host.
 
-Message-source trust uses the same Runtime identity with a separate `agent-message`
-approval: `settings hosts message-trusted-sources --host <id>` reads its authority
-and message pins; `settings hosts trust-message-source --host <id> --input <file|->`
-accepts the same four exact identity fields. Creation approval never enables messages.
-Only the authenticated person can approve either purpose. Approve each message
-direction explicitly when replies are needed; a network return route is unnecessary
-because the original sender can synchronize the worker's signed outbox. These reads
-do not prove delivery, Agent adoption or completion.
+Use `settings hosts message-trusted-sources --host <id>` to read explicit message
+decisions and known creation sources. A verified source can send signed messages
+by default. Only the authenticated person can set a direction with
+`settings hosts trust-message-source --host <id> --input <file|->`. Use the same
+four identity fields and add `disabled: true` to block or `disabled: false` to restore.
+When changing a saved decision include its `expectedSourceKeyFingerprint`.
+An explicit block also stops new direct replies. A signed Inbox receipt enables
+replies to that message without granting permission to start other conversations.
 
 Use one literal executable name or path in command. Leave paths with spaces unquoted.
 Put each launch argument in args, preserving empty strings. Never supply a shell command line.

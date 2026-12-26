@@ -30,7 +30,7 @@ including the persistent default environment; it keeps the original destination 
 not select or create a whole research. Registration/save failure retains the healthy page.
 Read [space](space.md "amux:ref args code") for the creation → exact registration → `app focus --surface survey`
 selection workflow and its SDK calls. `browser create` belongs to standalone Browser hosts;
-Local `browser capture` uses the Screenshots switch in Settings → Browser.
+Local `browser capture` uses the Allow page screenshots switch in Settings → Agent → Access & Permissions.
 It works independently of script permission. Existing disabled automation stays
 disabled for screenshots until a person enables them. Profile restrictions apply.
 Remote capture still uses the full script permission. Scripts can also read page content.
