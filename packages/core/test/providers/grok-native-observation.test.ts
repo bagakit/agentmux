@@ -2,6 +2,7 @@ import { appendFile, mkdir, mkdtemp, open, readFile, rename, rm, writeFile } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AgentProviderRegistry } from '../../src/agent-provider.js'
 import { AgentMuxClient } from '../../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
 import { encodeCwdDirname } from '../../../providers/src/grok/native-history.js'
@@ -123,4 +124,79 @@ it('Grok source replacement reports unavailable, preserves the old cut and relea
   await expect(f.client.sessionHistoryPage('grok-original', { ...f.options, cursor: page.nextCursor! })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
   controller.abort(); handle.dispose()
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
+})
+
+async function agentHostFixture() {
+  const f = await fixture('id', false)
+  const host = join(f.root, 'agent-host'), id = 'native-grok'
+  const project = f.session.workspacePath.split(/[^a-zA-Z0-9]+/u).filter(Boolean).join('-')
+  const transcript = join(host, 'projects', project, 'agent-transcripts', id)
+  const session = join(host, 'sessions', id)
+  await mkdir(transcript, { recursive: true })
+  await mkdir(session, { recursive: true })
+  const path = join(transcript, id + '.jsonl'), metadata = join(session, 'meta.json')
+  const identity = { sessionId: id, workspacePaths: [f.session.workspacePath] }
+  const message = (role: string, text: string) => ({ role, message: { content: [{ type: 'text', text }] } })
+  await writeFile(metadata, JSON.stringify(identity))
+  await writeFile(path, jsonl([message('user', 'Inspect the report'),
+    { role: 'assistant', message: { content: [{ type: 'tool_use', id: 'call', name: 'read', input: { file: 'report' } }] } },
+    message('assistant', 'Reading the report')]))
+  return { ...f, path, identity, metadata, message }
+}
+
+it('reads an Agent Host transcript by original identity, pages through tools and observes the same file', async () => {
+  const f = await agentHostFixture()
+  const provider = new AgentProviderRegistry().get('grok')
+  const context = { agentSessionId: f.session.agentSessionId, source: { providerId: 'grok', nativeSessionId: f.identity.sessionId },
+    command: 'grok', args: [], ...f.options, workspacePath: f.session.workspacePath, limit: 100, signal: new AbortController().signal }
+  const checkpoint = await provider.readConversationChanges!({ ...context, tail: true })
+  const page = await f.client.sessionHistoryPage(f.session.agentSessionId, { ...f.options, limit: 1 })
+  expect(page.items).toMatchObject([{ kind: 'assistant-message', contentParts: [{ text: 'Reading the report' }] }])
+  expect(page.items[0]?.messagePhase).toBeUndefined()
+  const older = await f.client.sessionHistoryPage(f.session.agentSessionId, { ...f.options, cursor: page.nextCursor! })
+  expect(older.items).toMatchObject([{ kind: 'user-message', contentParts: [{ text: 'Inspect the report' }] },
+    { kind: 'activity', contentParts: [{ kind: 'tool-call', name: 'read', callId: 'call' }] }])
+  const events: AgentSessionHistoryObservation[] = []
+  const handle = await f.client.observeSessionHistory(f.session.agentSessionId, event => events.push(event), f.options)
+  try {
+    await appendFile(f.path, jsonl([f.message('assistant', 'Read the report')]))
+    await vi.waitFor(() => expect(events.some(event => event.kind === 'invalidated')).toBe(true))
+    const fresh = await f.newClient().client.sessionHistoryPage(f.session.agentSessionId, f.options)
+    expect(fresh.items.slice(0, 3)).toEqual([...older.items, ...page.items])
+    expect(fresh.items.at(-1)?.contentParts).toMatchObject([{ text: 'Read the report' }])
+    const changes = await provider.readConversationChanges!({ ...context, after: checkpoint.cursor })
+    expect(changes.items).toEqual(fresh.items.slice(3))
+    const recordId = changes.items[0]!.id
+    expect(await provider.readSessionHistoryRecord!({ ...context, recordId })).toEqual(changes.items[0])
+    await expect(provider.readSessionHistoryRecord!({ ...context, recordId: 'grok-update:0' }))
+      .rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD' })
+  } finally { handle.dispose() }
+  for (const control of f.controls) expect(control).not.toHaveBeenCalled()
+})
+
+it('rejects a replaced Agent Host identity or a colliding project slug even with readable transcript bytes', async () => {
+  const f = await agentHostFixture()
+  for (const change of [{ sessionId: 'unrelated' }, { workspacePaths: [f.session.workspacePath + '-'] }]) {
+    await writeFile(f.metadata, JSON.stringify({ ...f.identity, ...change }))
+    await expect(f.client.sessionHistoryPage(f.session.agentSessionId, f.options)).rejects.toMatchObject({
+      code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
+    })
+  }
+})
+
+it('observes the first Agent Host write after registration and keeps the original identity on replacement', async () => {
+  const f = await agentHostFixture()
+  await rm(f.path)
+  const events: AgentSessionHistoryObservation[] = []
+  const handle = await f.client.observeSessionHistory(f.session.agentSessionId, event => events.push(event), f.options)
+  try {
+    await writeFile(f.path, jsonl([f.message('user', 'First input')]))
+    await vi.waitFor(() => expect(events.some(event => event.kind === 'invalidated')).toBe(true))
+    const page = await f.client.sessionHistoryPage(f.session.agentSessionId, f.options)
+    expect(page.items).toMatchObject([{ kind: 'user-message', contentParts: [{ text: 'First input' }] }])
+    await writeFile(f.metadata, JSON.stringify({ ...f.identity, sessionId: 'other' }))
+    await expect(f.client.sessionHistoryPage(f.session.agentSessionId, f.options)).rejects.toMatchObject({
+      code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
+    })
+  } finally { handle.dispose() }
 })
