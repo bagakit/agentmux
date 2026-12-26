@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { demandAgentReferenceLabel, type DemandAgentReference } from '@agentmux/demand/relations'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
@@ -54,7 +55,7 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
       const { version, goalUrl, addressIssue } = reading.source, observed = result.demand
       if (observed && (observed.id !== goalId || goalUrl && observed.address?.goalUrl !== goalUrl) ||
           result.goalContinuations.some(loop => loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== goalId)) {
-        throw new Error('Could not match the progress record to this goal. Refresh status to check again.')
+        throw new Error(goalText('Could not match the progress record to this goal. Refresh status to check again.', '无法确认进展记录属于这个目标，请刷新状态后重试。'))
       }
       reading.confirmed = Boolean(version && !addressIssue && observed?.id === goalId && !observed.addressIssue &&
         (!goalUrl || observed.address?.goalUrl === goalUrl) && loopVersion(observed.goalLoop) === version &&
@@ -99,7 +100,7 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
     if (flight.current || mutation.current) return
     const alignment = demand.alignment
     if (!retry) {
-      if (supervisorId && typeof supervisorId !== 'string') { setError('Ongoing progress is not available for this Source-qualified Supervisor. Its relation and existing Agent remain retained; finite Start has its own explicit action.'); return }
+      if (supervisorId && typeof supervisorId !== 'string') { setError(goalText('Ongoing progress is not available for this Source-qualified Supervisor. Its relation and existing Agent remain retained; finite Start has its own explicit action.', '当前负责人通过原空间关联，暂不支持持续推进。已保留关联和原 Agent，仍可单独发起一次性任务。')); return }
       if (attempt.current || alignment?.confirmedAt == null || !supervisorId || !assigneeSessionIds.includes(supervisorId)) return
       attempt.current = { goalId: demand.id, sessionId: supervisorId, continuation: { alignmentRevision: alignment.revision, ...draft?.value }, operationId: mintObjectId() }
     }
@@ -164,58 +165,60 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
     const sourceChanged = loop.status === 'paused' && loop.pause?.reason === 'source-changed'
     const changed = sourceChanged && typeof supervisorId === 'string' && loop.agentSessionId !== supervisorId
     const stateKind = loop.status === 'active' ? 'active' : loop.status === 'stopped' ? 'stopped' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
-    const stateLabel = sourceChanged ? 'Paused' : stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
+    const stateLabel = sourceChanged ? goalText('Paused', '已暂停') : stateKind === 'active' ? goalText('Active', '进行中') : stateKind === 'stopped' ? goalText('Stopped', '已停止') : stateKind === 'paused' ? goalText('Paused', '已暂停') : goalText('Waiting', '等待中')
     return <div className="goals-continuation__saved" key={loop.loopId}>
       <div className="goals-continuation__status-row">
         <span className="goals-continuation__status" data-goal-loop-pill={stateKind}><strong>{stateLabel}</strong></span>
-        {loop.status === 'active' ? <small>Next check {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
+        {loop.status === 'active' ? <small>{goalText('Next check', '下次检查')} {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
       </div>
       <div className="goals-continuation__original-agent"><GoalContinuationAgent agentSessionId={loop.agentSessionId} hostId={loop.hostId} active={active} size={18} /></div>
-      {changed ? <p>This loop keeps its original Agent. The Supervisor changed, so automatic requests are paused. You can review results without ending this loop.</p>
-        : loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.</p> : null}
-      {held ? <p>Delivery is uncertain. Check whether the original Agent received the last request. This will not send it again.</p>
-        : changed && loop.lastDecision && loop.initialDelivery?.state === 'confirmed' ? <details><summary>Why the loop paused</summary><p>{loop.lastDecision}</p></details>
-        : loop.lastDecision || loop.initialDelivery?.state !== 'confirmed' ? <p>{loop.lastDecision ?? 'Original start receipt unconfirmed.'}</p> : null}
-      {loop.status !== 'stopped' && loop.initialDelivery && loop.initialDelivery.state !== 'confirmed' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => checkSavedStart(loop)}>Check original start</Button> : null}
+      {changed ? <p>{goalText('This loop keeps its original Agent. The Supervisor changed, so automatic requests are paused. You can review results without ending this loop.', '负责人已变更，自动请求已暂停，仍保留原 Agent。你可以直接查看成果，无需结束持续推进。')}</p>
+        : loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">{goalText('This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.', '本轮仍由原 Agent 处理。请先结束本轮，再交给新负责人持续推进。')}</p> : null}
+      {held ? <p>{goalText('Delivery is uncertain. Check whether the original Agent received the last request. This will not send it again.', '尚未确认送达。请核对原 Agent 是否收到上次请求，核对不会重发。')}</p>
+        : changed && loop.lastDecision && loop.initialDelivery?.state === 'confirmed' ? <details><summary>{goalText('Why the loop paused', '暂停原因')}</summary><p>{loop.lastDecision}</p></details>
+        : loop.lastDecision || loop.initialDelivery?.state !== 'confirmed' ? <p>{loop.lastDecision ?? goalText('Original start receipt unconfirmed.', '尚未确认原启动请求是否送达。')}</p> : null}
+      {loop.status !== 'stopped' && loop.initialDelivery && loop.initialDelivery.state !== 'confirmed' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => checkSavedStart(loop)}>{goalText('Check original start', '核对原启动请求')}</Button> : null}
       <div className="goals-continuation__actions">
-        {held ? <Button type="button" variant="primary" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>Check delivery</Button> : null}
-        {loop.status === 'active' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>Check now</Button> : null}
-        {loop.status !== 'stopped' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'stop')}>End Loop</Button> : null}
+        {held ? <Button type="button" variant="primary" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>{goalText('Check delivery', '核对送达情况')}</Button> : null}
+        {loop.status === 'active' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>{goalText('Check now', '立即检查')}</Button> : null}
+        {loop.status !== 'stopped' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'stop')}>{goalText('End Loop', '结束持续推进')}</Button> : null}
       </div>
     </div>
   }
-  const loopSwitch = <Switch aria-label="Loop" checked={enabled} disabled={busy || observedGoal !== demand.id || Boolean(mutation.current || attempt.current)
+  const loopSwitch = <Switch aria-label={goalText('Loop', '持续推进')} checked={enabled} disabled={busy || observedGoal !== demand.id || Boolean(mutation.current || attempt.current)
           || (loop ? !enabled && (loop.agentSessionId !== supervisorId || loop.initialDelivery?.state !== 'confirmed') : !eligible || !isGoalLoopDefaults(value))}
           onChange={() => { if (loop) mutate(loop, enabled ? 'pause' : 'resume'); else start() }} />
-  return <section className="goals-continuation" tabIndex={-1} aria-label="Goal continuous progress">
+  return <section className="goals-continuation" tabIndex={-1} aria-label={goalText('Goal continuous progress', '持续推进目标')}>
     <div className="goals-continuation__heading">
-      <label className="goal-loop-mark"><GoalLoopIcon size={16} aria-hidden="true" />Loop
+      <label className="goal-loop-mark"><GoalLoopIcon size={16} aria-hidden="true" />{goalText('Loop', '持续推进')}
         {!sourcePaused && loopSwitch}
       </label>
-      <Button type="button" disabled={busy} onClick={() => void run()}>Refresh status</Button>
+      <Button type="button" disabled={busy} onClick={() => void run()}>{goalText('Refresh status', '刷新状态')}</Button>
     </div>
     {error || inspectionIssue ? <p className="goals-service" role="status">{error ?? inspectionIssue}</p> : null}
-    {observedGoal !== demand.id && !error && !inspectionIssue ? <p className="goals-service">Checking the original continuation…</p> : null}
+    {observedGoal !== demand.id && !error && !inspectionIssue ? <p className="goals-service">{goalText('Checking the original continuation…', '正在核对原持续推进记录…')}</p> : null}
     {running.map(progressRecord)}
     {stopped.length ? <details className="goals-continuation__history">
-      <summary>Previous loops ({stopped.length})</summary>
+      <summary>{goalText('Previous loops (', '以往的持续推进 (')}{stopped.length})</summary>
       {stopped.map(progressRecord)}
     </details> : null}
     {!loop && observedGoal === demand.id && !eligible && !ended ? <div className="goals-supervisor-identity">
-      {typeof supervisorId !== 'string' ? <Button type="button" onClick={openSupervisor}>{supervisorId ? 'Read Supervisor' : 'Choose Supervisor'}</Button>
-        : <p>Confirm the current Goal scope to enable Loop.</p>}
+      {typeof supervisorId !== 'string' ? <Button type="button" onClick={openSupervisor}>{supervisorId ? goalText('Read Supervisor', '查看负责人') : goalText('Choose Supervisor', '选择负责人')}</Button>
+        : <p>{goalText('Confirm the current Goal scope to enable Loop.', '请先确认当前目标范围，再启用持续推进。')}</p>}
     </div> : null}
-    {editable ? <details className="goals-continuation__configure"><summary>{loop ? `Every ${loop.intervalMs / 60_000} min · Loop settings` : 'Loop settings'}</summary>
-      {sourcePaused ? <label className="goal-loop-mark">{loopSwitch}Allow automatic checks when the original source is available</label> : null}
+    {editable ? <details className="goals-continuation__configure"><summary>{loop ? goalText(`Every ${loop.intervalMs / 60_000} min · Loop settings`, `每 ${loop.intervalMs / 60_000} 分钟 · 持续推进设置`) : goalText('Loop settings', '持续推进设置')}</summary>
+      {sourcePaused ? <label className="goal-loop-mark">{loopSwitch}{goalText('Allow automatic checks when the original source is available', '原来源可用时允许自动检查')}</label> : null}
       <form className="goal-loop-fields" onSubmit={event => { event.preventDefault(); if (loop) mutate(loop, 'update'); else start() }}>
-        <label>Minutes between checks<TextInput aria-label="Goal continuation minutes" type="number" min="1" value={Number.isNaN(value.intervalMs) ? '' : value.intervalMs / 60_000}
+        <label>{goalText('Minutes between checks', '检查间隔（分钟）')}<TextInput aria-label={goalText('Goal continuation minutes', '持续推进检查间隔（分钟）')} type="number" min="1" value={Number.isNaN(value.intervalMs) ? '' : value.intervalMs / 60_000}
           disabled={busy || Boolean(attempt.current)} onChange={event => edit({ intervalMs: event.currentTarget.valueAsNumber * 60_000 })} /></label>
-        <label>Additional instruction<ComposerTextarea syntax="markdown" value={value.instruction} onValueChange={instruction => edit({ instruction })} /></label>
-        {staleDraft ? <p role="status">The original Loop changed. <button type="button" onClick={() => setDraft(undefined)}>Use saved settings</button></p> : null}
-        <Button type="submit" disabled={busy || Boolean(mutation.current || attempt.current) || staleDraft || !isGoalLoopDefaults(value) || Boolean(loop && !draft)}>{loop ? 'Save future checks' : 'Enable Loop'}</Button>
+        <label>{goalText('Additional instruction', '补充说明')}<ComposerTextarea syntax="markdown" value={value.instruction} onValueChange={instruction => edit({ instruction })} /></label>
+        {staleDraft ? <p role="status">{goalText('The original Loop changed.', '原持续推进设置已变更。')} <button type="button" onClick={() => setDraft(undefined)}>{goalText('Use saved settings', '使用已保存的设置')}</button></p> : null}
+        <Button type="submit" disabled={busy || Boolean(mutation.current || attempt.current) || staleDraft || !isGoalLoopDefaults(value) || Boolean(loop && !draft)}>{loop ? goalText('Save future checks', '保存后续检查设置') : goalText('Enable Loop', '启用持续推进')}</Button>
       </form></details> : null}
-    {error && mutation.current?.goalId === demand.id ? <Button type="button" disabled={busy} onClick={() => { const saved = mutation.current, loop = currentLoops.find(item => item.loopId === saved?.loopId); if (saved && loop) mutate(loop, saved.action, true) }}>Inspect and retry original {mutation.current.action}</Button> : null}
-    {error && attempt.current?.goalId === demand.id && !currentLoops.some(loop => loop.creationOperationId === attempt.current?.operationId && loop.status !== 'stopped') ? <Button type="button" disabled={busy} onClick={() => start(true)}>Inspect and retry original start</Button> : null}
+    {error && mutation.current?.goalId === demand.id ? <Button type="button" disabled={busy} onClick={() => { const saved = mutation.current, loop = currentLoops.find(item => item.loopId === saved?.loopId); if (saved && loop) mutate(loop, saved.action, true) }}>{goalText(
+      `Inspect and retry original ${mutation.current.action}`,
+      `核对并重试${{ pause: '暂停', resume: '恢复', stop: '结束', check: '检查', update: '更新设置' }[mutation.current.action]}`)}</Button> : null}
+    {error && attempt.current?.goalId === demand.id && !currentLoops.some(loop => loop.creationOperationId === attempt.current?.operationId && loop.status !== 'stopped') ? <Button type="button" disabled={busy} onClick={() => start(true)}>{goalText('Inspect and retry original start', '核对并重试原启动请求')}</Button> : null}
   </section>
 }
 
@@ -226,8 +229,8 @@ function continuationAgentPresentation(state: ReturnType<typeof useAppStore.getS
   const session = goalAgentPresentation(matches, agentSessionId)
   const hosts = [...new Set(matches.map(source => source.hostId))].sort().join(', ')
   return {
-    name: session ? agentDisplayName({ userName: state.agentNames[session.id], firstPrompt: firstPrompt(state, session.id), fallbackLabel: session.label, providerLabel: session.providerId }) : `Session ${agentSessionId}${matches.length > 1 ? ` · Hosts ${hosts}` : hostId ? ` · Host ${hostId}` : ''}`,
-    identity: `${agentSessionId}\nHost ${(hostId ?? hosts) || 'unconfirmed'}${!session && matches.length > 1 ? '\nPresentation is ambiguous' : ''}`,
+    name: session ? agentDisplayName({ userName: state.agentNames[session.id], firstPrompt: firstPrompt(state, session.id), fallbackLabel: session.label, providerLabel: session.providerId }) : `${goalText('Session', '会话')} ${agentSessionId}${matches.length > 1 ? ` · ${goalText('Hosts', '主机')} ${hosts}` : hostId ? ` · ${goalText('Host', '主机')} ${hostId}` : ''}`,
+    identity: `${agentSessionId}\n${goalText('Host', '主机')} ${(hostId ?? hosts) || goalText('unconfirmed', '未确认')}${!session && matches.length > 1 ? goalText('\nPresentation is ambiguous', '\n无法确定对应会话') : ''}`,
     executorId: session?.executorId,
     providerId: session?.providerId,
     appearance: session ? state.config?.executors[session.executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[session.executorId] : undefined

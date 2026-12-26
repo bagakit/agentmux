@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { useKeyframes, type Keyframe } from '../lib/timeline-keyframes'
 import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -53,7 +54,6 @@ function timelineRowKey(row: Row): string {
   return row.original?.kind === 'delegation' ? `delegation:${row.id}` : row.id
 }
 const eventTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' })
-const unknownActor = 'Unknown author'
 const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const seconds = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
@@ -74,14 +74,22 @@ function timelineExcerpt(text: string) {
 
 function participantIdentity(author: Pick<GoalPlanReviewer, 'kind' | 'id'> | undefined) {
   if (!author || author.kind === 'agent') return undefined
-  return { participant: author.kind, actor: `${author.kind === 'user' ? 'User' : 'Device'} ${author.id}` }
+  return { participant: author.kind, actor: `${author.kind === 'user' ? goalText('User', '用户') : goalText('Device', '设备')} ${author.id}` }
 }
 
-const approvalDecision = { approved: 'Approved', denied: 'Denied', cancelled: 'Cancelled', recorded: 'Response recorded' }
+const approvalDecision = {
+  get approved() { return goalText('Approved', '已批准') },
+  get denied() { return goalText('Denied', '已拒绝') },
+  get cancelled() { return goalText('Cancelled', '已取消') },
+  get recorded() { return goalText('Response recorded', '已记录答复') }
+}
 const approvalDelivery: Record<ApprovalObservation['delivery'], string> = {
-  saved: 'Response saved', unknown: 'Delivery unconfirmed', 'bytes-accepted': 'Input accepted',
-  'hook-written': 'Response written to Provider connection', 'acp-acknowledged': 'Provider acknowledged receipt',
-  'native-rpc-written': 'Response written to Provider RPC'
+  get saved() { return goalText('Response saved', '已保存答复') },
+  get unknown() { return goalText('Delivery unconfirmed', '尚未确认送达') },
+  get 'bytes-accepted'() { return goalText('Input accepted', '已接收输入') },
+  get 'hook-written'() { return goalText('Response written to Provider connection', '已将答复写入服务商连接') },
+  get 'acp-acknowledged'() { return goalText('Provider acknowledged receipt', '服务商已确认收到答复') },
+  get 'native-rpc-written'() { return goalText('Response written to Provider RPC', '已将答复写入服务商的 RPC 接口') }
 }
 
 function OriginalApproval({ approval }: { approval: ApprovalObservation }) {
@@ -107,16 +115,16 @@ function OriginalApproval({ approval }: { approval: ApprovalObservation }) {
     } catch { setReading('unavailable') }
   }
   return <>
-    <dl ref={originalReading} tabIndex={loaded ? -1 : undefined} aria-label={loaded ? 'Original permission receipt' : undefined}>
+    <dl ref={originalReading} tabIndex={loaded ? -1 : undefined} aria-label={loaded ? goalText('Original permission receipt', '原权限回执') : undefined}>
       {loaded ? <>
-        <div><dt>Permission request</dt><dd><code>{requestId}</code></dd></div>
-        <div><dt>Goal Start</dt><dd><code>{attribution.dispatchOperationId}</code></dd></div>
+        <div><dt>{goalText('Permission request', '权限请求')}</dt><dd><code>{requestId}</code></dd></div>
+        <div><dt>{goalText('Goal Start', '目标启动记录')}</dt><dd><code>{attribution.dispatchOperationId}</code></dd></div>
       </> : null}
-      <div><dt>Delivery</dt><dd>{approvalDelivery[loaded?.delivery ?? approval.delivery]}</dd></div>
-      {(loaded?.nativeCompleted ?? approval.nativeCompleted) ? <div><dt>Provider</dt><dd>Native completion observed</dd></div> : null}
+      <div><dt>{goalText('Delivery', '送达状态')}</dt><dd>{approvalDelivery[loaded?.delivery ?? approval.delivery]}</dd></div>
+      {(loaded?.nativeCompleted ?? approval.nativeCompleted) ? <div><dt>{goalText('Provider', '服务商')}</dt><dd>{goalText('Native completion observed', '已确认原生操作完成')}</dd></div> : null}
     </dl>
-    {reading === 'unavailable' ? <p className="goals-service" role="status">The original permission receipt is unavailable.</p> : null}
-    {loaded ? null : <Button type="button" disabled={reading === 'loading'} onClick={() => void read()}>{reading === 'loading' ? 'Reading original response…' : 'Open original response'}</Button>}
+    {reading === 'unavailable' ? <p className="goals-service" role="status">{goalText('The original permission receipt is unavailable.', '无法读取原权限回执。')}</p> : null}
+    {loaded ? null : <Button type="button" disabled={reading === 'loading'} onClick={() => void read()}>{reading === 'loading' ? goalText('Reading original response…', '正在读取原答复…') : goalText('Open original response', '打开原答复')}</Button>}
   </>
 }
 
@@ -127,7 +135,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
     if (!alignment || alignment.confirmedAt === null || alignment.confirmedBy?.kind === 'agent') return
     const { revision, confirmedAt, confirmedBy } = alignment
     const id = `confirmation:${revision}`
-    confirmations.set(revision, { id, at: confirmedAt, label: 'Goal confirmed', compact: 'Confirmed', result: `Proposal revision ${revision} confirmed`, kind: 'confirmation',
+    confirmations.set(revision, { id, at: confirmedAt, label: goalText('Goal confirmed', '已确认目标'), compact: goalText('Confirmed', '已确认'), result: goalText(`Proposal revision ${revision} confirmed`, `已确认提案第 ${revision} 版`), kind: 'confirmation',
       ...participantIdentity(confirmedBy), ...(source ? { original: { kind: 'coordination', key: source.key }, reference: source.operationId }
         : { original: { kind: 'confirmation', revision, at: confirmedAt } }) })
   }
@@ -140,7 +148,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
     const author = participantIdentity(request.requestedBy)
     if (!author) continue
     requests.push({ id: key, at: request.requestedAt, label: goalPatrolRequestLabel(request),
-      result: 'Original request recorded', ...author, reference: request.operationId, original })
+      result: goalText('Original request recorded', '已记录原请求'), ...author, reference: request.operationId, original })
   }
   addConfirmation(demand.alignment)
   return [...confirmations.values(), ...requests]
@@ -161,29 +169,29 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
     const worker = attempt.workerAgentSessionId + ' · ' + workerHost
     const directed = attempt.linkedAt !== undefined && attempt.sourceMessageId &&
       (attempt.ownerAgentSessionId !== attempt.workerAgentSessionId || attempt.hostId !== workerHost)
-    const row: Row = { id: attempt.operationId, title: nodeId ? nodes.get(nodeId)! : 'Delegated work',
+    const row: Row = { id: attempt.operationId, title: nodeId ? nodes.get(nodeId)! : goalText('Delegated work', '已委派的任务'),
       original: { kind: 'delegation', operationId: attempt.operationId },
       assignee: { agentSessionId: attempt.workerAgentSessionId, hostId: workerHost,
         ...(attempt.linkedAt === undefined ? { role: 'Target' as const } : {}) },
-      events: [{ id: 'prepare', at: attempt.preparedAt, label: 'Delegation prepared', compact: 'Prepared', result: 'Preparation recorded',
+      events: [{ id: 'prepare', at: attempt.preparedAt, label: goalText('Delegation prepared', '委派已准备好'), compact: goalText('Prepared', '已准备'), result: goalText('Preparation recorded', '已记录准备情况'),
         ...(attempt.requestText && { request: attempt.requestText }), actor: owner, reference: attempt.operationId }] }
     if (nodeId) {
       row.number = (counts.get(nodeId) ?? 0) + 1
       counts.set(nodeId, row.number)
       row.target = { nodeId, attemptId: attempt.operationId }
     }
-    if (attempt.linkedAt !== undefined) row.events.push({ id: 'link', at: attempt.linkedAt, label: 'Original dispatch linked', compact: 'Linked',
+    if (attempt.linkedAt !== undefined) row.events.push({ id: 'link', at: attempt.linkedAt, label: goalText('Original dispatch linked', '已关联原派发记录'), compact: goalText('Linked', '已关联'),
       ...(directed && { route: { from: owner, to: worker } }),
-      result: 'Original dispatch association verified', ...(attempt.requestText && { request: attempt.requestText }), reference: attempt.sourceMessageId })
-    if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', compact: 'Report', kind: 'report',
+      result: goalText('Original dispatch association verified', '已核验原派发关系'), ...(attempt.requestText && { request: attempt.requestText }), reference: attempt.sourceMessageId })
+    if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: goalText('Report recorded', '已记录报告'), compact: goalText('Report', '报告'), kind: 'report',
       ...(directed && attempt.report.replyMessageId && attempt.report.authorAgentSessionId === attempt.workerAgentSessionId &&
         { route: { from: worker, to: owner } }),
-      result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + workerHost,
+      result: goalText('Worker report saved', '已保存执行人的报告'), actor: attempt.report.authorAgentSessionId + ' · ' + workerHost,
       report: { author: { agentSessionId: attempt.report.authorAgentSessionId, hostId: workerHost }, checks: attempt.report.grounding.checks },
       reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary, frames: goalReportFrames(demand.id, attempt, keyframes) })
     if (attempt.collection) {
       const { operationId, collector, collectedAt } = attempt.collection
-      row.events.push({ id: 'collection', at: collectedAt, label: 'Report collected', kind: 'report', result: 'Original report collected',
+      row.events.push({ id: 'collection', at: collectedAt, label: goalText('Report collected', '已收取报告'), kind: 'report', result: goalText('Original report collected', '已收取原报告'),
         ...(participantIdentity(collector) ?? { actor: collector.id }), reference: operationId,
         original: { kind: 'coordination', key: `collection:${attempt.operationId}` } })
     }
@@ -202,8 +210,8 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
     const author = participantIdentity(review.reviewer) ?? { actor: [review.reviewer.id, review.reviewer.hostId].filter(Boolean).join(' · ') }
     if (row?.target?.nodeId === review.nodeId) row.events.push({ id: `review:${review.operationId}`, at: review.reviewedAt,
       kind: review.verdict === 'pass' ? 'pass' : 'changes',
-      label: review.verdict === 'pass' ? 'Review passed' : 'Changes requested',
-      compact: review.verdict === 'pass' ? 'Passed' : 'Changes', result: review.check.result || (review.verdict === 'pass' ? 'Passed' : 'Changes requested'),
+      label: review.verdict === 'pass' ? goalText('Review passed', '审核通过') : goalText('Changes requested', '已要求修改'),
+      compact: review.verdict === 'pass' ? goalText('Passed', '通过') : goalText('Changes', '待修改'), result: review.check.result || (review.verdict === 'pass' ? goalText('Passed', '通过') : goalText('Changes requested', '已要求修改')),
       ...author, reference: review.operationId,
       note: review.note, reviewOperationId: review.operationId })
   }
@@ -220,7 +228,7 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
     const author = participantIdentity(revision.author)
     if (!author) continue
     const key = `plan:${revision.operationId}`, change = revision.change
-    const event: TimelineEvent = { id: key, at: revision.revisedAt, result: `Plan revision ${revision.revision} saved`,
+    const event: TimelineEvent = { id: key, at: revision.revisedAt, result: goalText(`Plan revision ${revision.revision} saved`, `已保存第 ${revision.revision} 版计划`),
       ...goalPlanRevisionPresentation(revision), ...author, reference: revision.operationId, original: { kind: 'coordination', key } }
     const title = change && nodes.get(change.nodeId)
     if (!change || !title) {
@@ -241,30 +249,35 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
     const rejected = start.stage === 'rejected'
     const at = start.stage === 'requested' ? start.request.requestedAt : rejected ? start.requestedAt : start.request?.requestedAt ?? start.preparedAt
     const author = participantIdentity(start.request?.requestedBy)
-    const events: TimelineEvent[] = [{ id: 'request', at, label: rejected ? 'Request refused' : author ? 'Task requested' : 'Request saved',
+    const events: TimelineEvent[] = [{ id: 'request', at, label: rejected ? goalText('Request refused', '请求已被拒绝') : author ? goalText('Task requested', '已请求执行任务') : goalText('Request saved', '请求已保存'),
       kind: rejected ? 'changes' : 'receipt',
-      result: rejected ? 'Original request rejected' : 'Original request retained', ...author, reference: start.operationId }]
+      result: rejected ? goalText('Original request rejected', '原请求已被拒绝') : goalText('Original request retained', '已保留原请求'), ...author, reference: start.operationId }]
     const receipt = start.receipt
     if (receipt) events.push({ id: 'receipt', at: receipt.kind === 'core-input' ? receipt.observedAt : receipt.createdAt,
-      label: 'Original input recorded', result: receipt.kind === 'core-input'
-        ? receipt.outcome === 'terminal-confirmed' ? 'Terminal input confirmed' : 'Input admitted' : 'Core prompt saved',
+      label: goalText('Original input recorded', '已记录原输入'), result: receipt.kind === 'core-input'
+        ? receipt.outcome === 'terminal-confirmed' ? goalText('Terminal input confirmed', '已确认终端输入') : goalText('Input admitted', '已接收输入') : goalText('Core prompt saved', 'Core 已保存输入'),
       reference: receipt.kind === 'core-input' ? receipt.inputKey.submissionId : receipt.itemId })
     if (receipt?.kind === 'core-input') for (const approval of approvals.get(start.operationId) ?? []) {
       const { attribution } = approval, key = attribution.inputKey
       if (key.agentSessionId !== receipt.inputKey.agentSessionId || key.expectedRun.runId !== receipt.inputKey.expectedRun.runId ||
           key.submissionId !== receipt.inputKey.submissionId || key.attemptId !== undefined) continue
-      events.push({ id: `approval:${approval.operationId}`, at: attribution.at, label: 'Linked permission response',
+      events.push({ id: `approval:${approval.operationId}`, at: attribution.at, label: goalText('Linked permission response', '已关联权限答复'),
         result: approvalDecision[approval.decision], ...participantIdentity(attribution.actor),
-        note: 'Explicitly linked to this Start. Provider causality is unknown.', reference: approval.operationId, approval })
+        note: goalText('Explicitly linked to this Start. Provider causality is unknown.', '已明确关联本次任务。尚不确定服务商的操作是否由该任务触发。'), reference: approval.operationId, approval })
     }
-    rows.set(`start:${start.operationId}`, { id: `start:${start.operationId}`, title: 'One-time task',
+    rows.set(`start:${start.operationId}`, { id: `start:${start.operationId}`, title: goalText('One-time task', '一次性任务'),
       original: { kind: 'start', operationId: start.operationId }, events })
   }
   const order = new Map([...nodes.keys()].map((id, index) => [id, index]))
   const sorted = [...rows.values()].sort((a, b) =>
     (order.get(a.target?.nodeId ?? '') ?? order.size) - (order.get(b.target?.nodeId ?? '') ?? order.size) ||
     (a.target?.attemptId ? 1 : 0) - (b.target?.attemptId ? 1 : 0))
-  return goalEvents.length ? [{ id: 'goal-participation', title: 'Goal participation', events: goalEvents }, ...sorted] : sorted
+  return goalEvents.length ? [{ id: 'goal-participation', title: goalText('Goal participation', '目标参与记录'), events: goalEvents }, ...sorted] : sorted
+}
+
+function timelineRoleLabel(role: TimelineAssignee['role']) {
+  return role === 'Target' ? goalText('Target', '接收人') : role === 'Assigned' ? goalText('Assigned', '已指派')
+    : role === 'Claimed' ? goalText('Claimed', '已认领') : undefined
 }
 
 function TimelineAssigneeName({ assignee, namedOnly }: { assignee: TimelineAssignee; namedOnly?: boolean }) {
@@ -274,22 +287,23 @@ function TimelineAssigneeName({ assignee, namedOnly }: { assignee: TimelineAssig
   // identity and the complete display name remain available on the same row.
   const label = name?.split(' · ', 1)[0] || name || agentSessionId
   if (namedOnly && label === agentSessionId) return null
-  const identity = [role, name, agentSessionId, hostId].filter(Boolean).join(' · ')
+  const roleLabel = timelineRoleLabel(role)
+  const identity = [roleLabel, name, agentSessionId, hostId].filter(Boolean).join(' · ')
   return <span className="goal-execution-time__assignee" title={identity}>
-    {role && role + ' '}{label}
+    {roleLabel && roleLabel + ' '}{label}
   </span>
 }
 
 function shortPlanState(item: GoalPlanNodeView, full: string) {
   if (item.wholeGoal) return full
-  if (item.state === 'waiting') return 'Waiting'
-  if (item.state === 'ready') return 'Ready'
-  if (item.state === 'changes') return 'Needs changes'
+  if (item.state === 'waiting') return goalText('Waiting', '等待中')
+  if (item.state === 'ready') return goalText('Ready', '可执行')
+  if (item.state === 'changes') return goalText('Needs changes', '待修改')
   if (item.state === 'unknown') {
-    if (item.unknown.length > 1) return `${item.unknown.length} unknowns`
-    if (item.unknown[0] === 'completion-proof') return 'Proof unavailable'
-    if (item.unknown[0] === 'dispatch-link') return 'Unconfirmed'
-    if (item.unknown[0] === 'predecessors') return 'Evidence changed'
+    if (item.unknown.length > 1) return goalText(`${item.unknown.length} unknowns`, `${item.unknown.length} 项未确认`)
+    if (item.unknown[0] === 'completion-proof') return goalText('Proof unavailable', '无法读取凭证')
+    if (item.unknown[0] === 'dispatch-link') return goalText('Unconfirmed', '未确认')
+    if (item.unknown[0] === 'predecessors') return goalText('Evidence changed', '证据已变更')
   }
   return full
 }
@@ -298,7 +312,7 @@ function MessageRoute({ event }: { event: TimelineEvent }) {
   const route = event.route
   if (!route) return null
   return <span className="goal-time-route">
-    <bdi>{route.from}</bdi><FocusRelationKey kind="communication" /><span className="goals-visually-hidden"> to </span><bdi>{route.to}</bdi>
+    <bdi>{route.from}</bdi><FocusRelationKey kind="communication" /><span className="goals-visually-hidden">{goalText(' to ', ' 至 ')}</span><bdi>{route.to}</bdi>
   </span>
 }
 
@@ -321,14 +335,14 @@ function TimelineEventReading({ row, event }: { row: Row; event: TimelineEvent }
     <span className="goal-time-reading__byline">
       {event.actor && (event.participant ? <Participant size={13} aria-hidden="true" /> : <Agent size={13} aria-hidden="true" />)}
       {report && <TimelineAssigneeName assignee={report.author} namedOnly />}
-      {event.route ? <MessageRoute event={event} /> : <bdi>{event.actor || unknownActor}</bdi>}
-      {row.number && <span>Attempt {row.number}</span>}
+      {event.route ? <MessageRoute event={event} /> : <bdi>{event.actor || goalText('Unknown author', '发起人未知')}</bdi>}
+      {row.number && <span>{goalText('Attempt', '尝试')} {row.number}</span>}
     </span>
     <span className="goal-time-reading__facts">
       <span dir="auto">{timelineExcerpt(event.result)}</span>
-      {checks?.length ? <span>{counts.met}/{checks.length} reported met
-        {counts.gap > 0 && ` · ${counts.gap} ${counts.gap === 1 ? 'gap' : 'gaps'}`}
-        {counts.unknown > 0 && ` · ${counts.unknown} unknown`}</span> : null}
+      {checks?.length ? <span>{counts.met}/{checks.length} {goalText('reported met', '项报告达标')}
+        {counts.gap > 0 && ` · ${counts.gap} ${goalText(counts.gap === 1 ? 'gap' : 'gaps', '项有差距')}`}
+        {counts.unknown > 0 && ` · ${counts.unknown} ${goalText('unknown', '项未确认')}`}</span> : null}
       {approval && <span>{approvalDelivery[approval.delivery]}</span>}
     </span>
   </span>
@@ -340,8 +354,8 @@ function TimelineEventButton({ row, event, open, detailsId, style, caption, besi
 }) {
   const recap = style && event.kind === 'report' && event.note ? timelineExcerpt(event.note) : undefined
   const frames = caption && event.frames?.length ? event.frames : undefined
-  const description = [recap, ...(frames ? ['Report images', ...frames.map(frame => frame.label)] : []),
-    event.route && `${event.route.from} to ${event.route.to}`].filter(Boolean).join(' · ')
+  const description = [recap, ...(frames ? [goalText('Report images', '报告图片'), ...frames.map(frame => frame.label)] : []),
+    event.route && `${event.route.from} ${goalText('to', '至')} ${event.route.to}`].filter(Boolean).join(' · ')
   const routeFits = event.route && caption && caption.width >= (frames ? Math.min(frames.length, 3) * 42 + 92 : 86)
   const detail = useMemo(() => <TimelineEventReading row={row} event={event} />, [row, event])
   const preview = useWorkbenchNameTooltip(row.title, detail, open || !!frames,
@@ -376,7 +390,7 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
   const [open, setOpen] = useState(false)
   const { events, position, event } = point
   const first = events[0]!.at, last = events.at(-1)!.at
-  const count = `${events.length} ${event.kind === 'planned' ? 'planned dates' : 'events'}`
+  const count = goalText(`${events.length} ${event.kind === 'planned' ? 'planned dates' : 'events'}`, `${events.length} ${event.kind === 'planned' ? '个计划日期' : '个事件'}`)
   const label = `${count} · ${eventTime.format(first)}${last === first ? '' : ' – ' + eventTime.format(last)}`
   return <Menu.Root open={open} onOpenChange={setOpen}>
     <Menu.Trigger ref={trigger} className="goal-execution-time__point goal-execution-time__group" type="button"
@@ -392,7 +406,7 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
         }}>
         <Menu.Label className="goal-time-menu-heading">
           <strong>{row.title}</strong>
-          <span>{row.assignee && <TimelineAssigneeName assignee={row.assignee} />}{row.number && <span>Attempt {row.number}</span>}
+          <span>{row.assignee && <TimelineAssigneeName assignee={row.assignee} />}{row.number && <span>{goalText('Attempt', '尝试')} {row.number}</span>}
             <span>{count}</span></span>
         </Menu.Label>
         {events.map(item => <Menu.Item className="tab-context-menu__item" key={item.id} textValue={item.label}
@@ -426,12 +440,12 @@ function formatTimelineSpan(ms: number): string {
   const days = Math.floor(ms / 86_400_000)
   if (days >= 1) {
     const hours = Math.floor((ms % 86_400_000) / 3_600_000)
-    return hours ? `${days}d ${hours}h` : `${days}d`
+    return hours ? goalText(`${days}d ${hours}h`, `${days} 天 ${hours} 小时`) : goalText(`${days}d`, `${days} 天`)
   }
   const hours = Math.floor(ms / 3_600_000)
   if (hours >= 1) {
     const minutes = Math.floor((ms % 3_600_000) / 60_000)
-    return minutes ? `${hours}h ${minutes}m` : `${hours}h`
+    return minutes ? goalText(`${hours}h ${minutes}m`, `${hours} 小时 ${minutes} 分钟`) : goalText(`${hours}h`, `${hours} 小时`)
   }
   return formatDuration(ms)
 }
@@ -443,11 +457,11 @@ function timelineTracks(recorded: Row[], wholeGoal: GoalPlanNodeView | undefined
     target: { nodeId: wholeGoal.node.id, wholeGoal: true }, events: [] }] : [...recorded]
   const hasPlanned = plannedStartAt != null || targetAt != null
   if (hasPlanned) {
-    const schedule: Row = { id: 'goal-schedule', title: 'Goal schedule', events: [] }
+    const schedule: Row = { id: 'goal-schedule', title: goalText('Goal schedule', '目标日程'), events: [] }
     if (plannedStartAt != null && targetAt != null && plannedStartAt <= targetAt) schedule.planned = { from: plannedStartAt, to: targetAt }
     else {
-      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', kind: 'planned', at: plannedStartAt, label: 'Planned start', result: 'Saved planned start' })
-      if (targetAt != null) schedule.events.push({ id: 'planned-finish', kind: 'planned', at: targetAt, label: 'Target date', result: 'Saved target date' })
+      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', kind: 'planned', at: plannedStartAt, label: goalText('Planned start', '计划开始时间'), result: goalText('Saved planned start', '已保存计划开始时间') })
+      if (targetAt != null) schedule.events.push({ id: 'planned-finish', kind: 'planned', at: targetAt, label: goalText('Target date', '目标日期'), result: goalText('Saved target date', '已保存目标日期') })
     }
     rows.unshift(schedule)
   }
@@ -755,13 +769,13 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
             onEscapeKeyDown={event => {
               if (openEvent) { event.preventDefault(); closeEvent() }
             }}>
-            <ModalTitle className="goals-visually-hidden">Execution timeline for {demand.title}</ModalTitle>
+            <ModalTitle className="goals-visually-hidden">{goalText('Execution timeline for', '执行时间线 ·')} {demand.title}</ModalTitle>
           </ModalContent>
         </ModalPortal>
         : null}
       {createPortal(<section ref={timeline} tabIndex={-1}
         className={variant ? `goal-execution-time goal-execution-time--${variant}` : 'goal-execution-time'}
-        aria-label="Execution timeline" data-goal-execution-time data-goal-time-row={emptyRow?.id}
+        aria-label={goalText('Execution timeline', '执行时间线')} data-goal-execution-time data-goal-time-row={emptyRow?.id}
         data-goal-time-row-key={emptyRow ? timelineRowKey(emptyRow) : undefined}>
         {body}
         {eventDetail}
@@ -770,25 +784,25 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   }
 
   function toolbar(zoomable: boolean) {
-    return <div className="goal-execution-time__tools" role="group" aria-label="Timeline view">
+    return <div className="goal-execution-time__tools" role="group" aria-label={goalText('Timeline view', '时间线视图')}>
       {zoomable ? <>
-        <TimelineScaleControl value={compression} onChange={changeCompression} />
-        <TimelineKeyframeSettings />
-        <IconButton type="button" aria-label="Zoom out timeline" title="Zoom out" disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
-        <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={fitTimeline}>Fit</Button>
-        <IconButton type="button" aria-label="Zoom in timeline" title="Zoom in" disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>
+        <TimelineScaleControl value={compression} onChange={changeCompression} language={navigator.language} />
+        <TimelineKeyframeSettings language={navigator.language} />
+        <IconButton type="button" aria-label={goalText('Zoom out timeline', '缩小时间线')} title={goalText('Zoom out', '缩小')} disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
+        <Button type="button" aria-label={goalText('Fit timeline to window', '让时间线适应窗口')} title={goalText('Fit timeline to window', '让时间线适应窗口')} onClick={fitTimeline}>{goalText('Fit', '适应窗口')}</Button>
+        <IconButton type="button" aria-label={goalText('Zoom in timeline', '放大时间线')} title={goalText('Zoom in', '放大')} disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>
       </> : null}
       {fullscreen
-        ? <IconButton ref={exitButton} type="button" aria-label="Exit full screen" title="Exit full screen (Esc)" onClick={() => changeFullscreen(false)}><Collapse size={14} /></IconButton>
-        : <IconButton ref={fullscreenButton} type="button" aria-label="Open timeline full screen" title="Full screen" onClick={() => changeFullscreen(true)}><Expand size={14} /></IconButton>}
+        ? <IconButton ref={exitButton} type="button" aria-label={goalText('Exit full screen', '退出全屏')} title={goalText('Exit full screen (Esc)', '退出全屏（Esc）')} onClick={() => changeFullscreen(false)}><Collapse size={14} /></IconButton>
+        : <IconButton ref={fullscreenButton} type="button" aria-label={goalText('Open timeline full screen', '全屏查看时间线')} title={goalText('Full screen', '全屏')} onClick={() => changeFullscreen(true)}><Expand size={14} /></IconButton>}
     </div>
   }
 
   function timelineHeading(span = 0) {
     return <div className="goal-execution-time__title">
-      <h3>Execution timeline</h3>
+      <h3>{goalText('Execution timeline', '执行时间线')}</h3>
       {fullscreen ? <span className="goal-execution-time__goal" title={demand.title}>{demand.title}</span> : null}
-      {span > 0 ? <span className="goal-execution-time__window" data-goal-time-span>{formatTimelineSpan(span)} span</span> : null}
+      {span > 0 ? <span className="goal-execution-time__window" data-goal-time-span>{formatTimelineSpan(span)} {goalText('span', '时间跨度')}</span> : null}
     </div>
   }
 
@@ -847,18 +861,18 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     }}>
       <div className="goal-execution-time__detail-heading"><div><h4 ref={detail} id={detailsId + '-title'} tabIndex={-1}>{reading.label}</h4>
           <span>{row.title}</span></div>
-        <Button type="button" onClick={closeEvent}>Close</Button></div>
-      <dl><div><dt>Time</dt><dd><time dateTime={new Date(reading.at).toISOString()}>{eventTime.format(reading.at)}</time></dd></div>
-        <div><dt>Author</dt><dd>{reading.actor || unknownActor}</dd></div>
-        {reading.route && <div><dt>Route</dt><dd><MessageRoute event={reading} /></dd></div>}
-        <div><dt>Result</dt><dd>{reading.result}</dd></div>
-        {reading.reference ? <div><dt>Reference</dt><dd><code>{reading.reference}</code></dd></div> : null}</dl>
+        <Button type="button" onClick={closeEvent}>{goalText('Close', '关闭')}</Button></div>
+      <dl><div><dt>{goalText('Time', '时间')}</dt><dd><time dateTime={new Date(reading.at).toISOString()}>{eventTime.format(reading.at)}</time></dd></div>
+        <div><dt>{goalText('Author', '发起人')}</dt><dd>{reading.actor || goalText('Unknown author', '发起人未知')}</dd></div>
+        {reading.route && <div><dt>{goalText('Route', '传递路径')}</dt><dd><MessageRoute event={reading} /></dd></div>}
+        <div><dt>{goalText('Result', '结果')}</dt><dd>{reading.result}</dd></div>
+        {reading.reference ? <div><dt>{goalText('Reference', '引用')}</dt><dd><code>{reading.reference}</code></dd></div> : null}</dl>
       {reading.note ? <p>{reading.note}</p> : null}
-      {!currentEvent || sourceUnavailable ? <p className="goals-service" role="status">The original event source is unavailable.</p> : null}
+      {!currentEvent || sourceUnavailable ? <p className="goals-service" role="status">{goalText('The original event source is unavailable.', '暂时无法读取原事件来源。')}</p> : null}
       {currentEvent?.approval ? <OriginalApproval key={currentEvent.approval.operationId} approval={currentEvent.approval} />
         : currentEvent && (target || original) ? <Button type="button" onClick={openOriginal}>
-        {reading.original?.kind === 'confirmation' ? 'Open original proposal' : reading.original ? 'Open original record'
-          : event.reviewOperationId ? 'Open original review' : target?.attemptId ? 'Open original attempt' : target ? 'Open Ticket' : 'Open original record'}
+        {reading.original?.kind === 'confirmation' ? goalText('Open original proposal', '打开原提案') : reading.original ? goalText('Open original record', '打开原记录')
+          : event.reviewOperationId ? goalText('Open original review', '打开原审核') : target?.attemptId ? goalText('Open original attempt', '打开原尝试记录') : target ? goalText('Open Ticket', '打开工单') : goalText('Open original record', '打开原记录')}
       </Button> : null}
     </section>
   })()
@@ -870,10 +884,10 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       {fullscreen ? <header className="goal-execution-time__header">
         {timelineHeading()}
         {toolbar(false)}
-      </header> : <h3>Execution timeline</h3>}
+      </header> : <h3>{goalText('Execution timeline', '执行时间线')}</h3>}
       <div className="goal-execution-time__empty-summary">
-        <span>No times recorded</span>
-        <button type="button" data-goal-time-open aria-label={`Read ${onlyRow.title}`} aria-pressed={active} onClick={event => readTarget({ target, trigger: event.currentTarget })}>View task</button>
+        <span>{goalText('No times recorded', '暂无时间记录')}</span>
+        <button type="button" data-goal-time-open aria-label={goalText(`Read ${onlyRow.title}`, `查看${onlyRow.title}`)} aria-pressed={active} onClick={event => readTarget({ target, trigger: event.currentTarget })}>{goalText('View task', '查看任务')}</button>
       </div>
     </>, 'empty', onlyRow)
   }
@@ -881,7 +895,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     return present(<>
       <header className="goal-execution-time__header">
         {timelineHeading()}
-        {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
+        {hasParticipant ? <span className="goal-execution-time__participation-key">{goalText('User or device', '用户或设备')}</span> : null}
         {toolbar(false)}
       </header>
       {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
@@ -902,33 +916,33 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     <header className="goal-execution-time__header">
       {timelineHeading(hasTimes ? span : 0)}
       {hasObserved || hasPlanned || hasParticipant ? <div className="goal-execution-time__legend">
-        {hasObserved ? <span className="goal-execution-time__key goal-execution-time__key--live">Observed</span> : null}
-        {hasPlanned ? <span className="goal-execution-time__key goal-execution-time__key--planned">Planned</span> : null}
-        {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
+        {hasObserved ? <span className="goal-execution-time__key goal-execution-time__key--live">{goalText('Observed', '实际')}</span> : null}
+        {hasPlanned ? <span className="goal-execution-time__key goal-execution-time__key--planned">{goalText('Planned', '计划')}</span> : null}
+        {hasParticipant ? <span className="goal-execution-time__participation-key">{goalText('User or device', '用户或设备')}</span> : null}
       </div> : null}
       {fullscreen || hasTimes ? toolbar(zoomable) : null}
     </header>
     {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
-    <div ref={scroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label="Timeline tracks">
+    <div ref={scroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label={goalText('Timeline tracks', '时间线轨道')}>
       <div className="goal-execution-time__rows" data-timed={hasTimes || undefined} style={{ '--goal-time-zoom': scale } as CSSProperties}>
       {hasTimes ? <TimelineGrid window={window} ticks={ticks} className="goal-execution-time__grid" /> : null}
       <div className="goal-execution-time__row goal-execution-time__axis">
-        <span className="goal-execution-time__axis-label">Task &amp; executor
-          <small>{progress && <span data-goal-time-progress>{progress.done}/{progress.total} done</span>}
-            {eventCount > 0 && <span>{eventCount} {eventCount === 1 ? 'event' : 'events'}</span>}</small>
+        <span className="goal-execution-time__axis-label">{goalText('Task & executor', '任务与执行人')}
+          <small>{progress && <span data-goal-time-progress>{goalText(`${progress.done}/${progress.total} done`, `已完成 ${progress.done}/${progress.total}`)}</span>}
+            {eventCount > 0 && <span>{eventCount} {goalText(eventCount === 1 ? 'event' : 'events', '个事件')}</span>}</small>
         </span>
         {hasTimes ? <TimelineRuler window={window} ticks={ticks} className="goal-execution-time__ticks" tickClassName="goal-execution-time__tick"
-          title={zoom ? 'Scroll horizontally or use Shift+scroll to browse time' : undefined}
+          title={zoom ? goalText('Scroll horizontally or use Shift+scroll to browse time', '横向滚动或按住 Shift 滚动以浏览时间线') : undefined}
           viewport={scroller} readTime={seconds.format} scaleRef={observePlot}
           describe={tick => eventTime.format(tick.instant)} label={tick => tickFormat.format(tick.instant)}>
           <GoalOverview rows={rows} offset={offset} />
         </TimelineRuler>
-          : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}
+          : <span className="goal-execution-time__unrecorded">{goalText('No schedule or execution times', '暂无日程或执行时间')}</span>}
       </div>
       {groups.map(group => {
         const first = group[0]!
         if (group.length === 1) return renderTrack(first)
-        const label = `${group.length} earlier attempts`
+        const label = goalText(`${group.length} earlier attempts`, `之前的 ${group.length} 次尝试`)
         return <details className="goal-execution-time__history" key={`history:${timelineRowKey(first)}`}>
           <summary className="goal-execution-time__row" aria-label={`${first.title} · ${label}`} title={first.title}>
             <span className="goal-execution-time__task"><Disclosure size={12} aria-hidden="true" />{label}</span>
@@ -945,20 +959,20 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
     const item = target && byId.get(target.nodeId)
     const previous = Boolean(target?.attemptId && item?.delegation && item.delegation.operationId !== target.attemptId)
-    const state = row.ticket ? 'Ticket' : previous ? 'Previous attempt' : item ? goalPlanStateLabel(item) : undefined
-    const compactState = previous ? 'Earlier' : item && state && !row.ticket ? shortPlanState(item, state) : state
-    const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
+    const state = row.ticket ? goalText('Ticket', '工单') : previous ? goalText('Previous attempt', '之前的尝试') : item ? goalPlanStateLabel(item) : undefined
+    const compactState = previous ? goalText('Earlier', '之前') : item && state && !row.ticket ? shortPlanState(item, state) : state
+    const attempt = row.number && (previous || row.number > 1) ? goalText(`Attempt ${row.number}`, `第 ${row.number} 次尝试`) : undefined
     const duration = activity && formatDuration(activity.to - activity.from)
     const interval = activity ?? row.planned
     const clipText = interval && (activity?.request || timelineExcerpt(demand.title))
-    const activityDetails = activity && `Observed activity · ${duration} · ${eventTime.format(activity.from)} – ${eventTime.format(activity.to)} · ${clipText}`
+    const activityDetails = activity && `${goalText('Observed activity', '实际活动')} · ${duration} · ${eventTime.format(activity.from)} – ${eventTime.format(activity.to)} · ${clipText}`
     const points = timelinePoints(ordered.get(row) ?? row.events, offset, measuredWidth)
     const last = points.at(-1)?.events.at(-1)
     const clipStart = interval ? offset(interval.from) : 0
     const clipWidth = interval ? offset(interval.to) - clipStart : 0
     const captions = milestoneCaptions(points, measuredWidth, activity && clipStart)
     const inset = activity && last ? Math.max(0, 13 - (clipStart - offset(last.at)) * measuredWidth / 100) : 0
-    const clipTitle = activityDetails ?? (row.planned && `Planned · ${formatTimelineSpan(row.planned.to - row.planned.from)} · ${eventTime.format(row.planned.from)} – ${eventTime.format(row.planned.to)} · ${demand.title}`)
+    const clipTitle = activityDetails ?? (row.planned && `${goalText('Planned', '计划')} · ${formatTimelineSpan(row.planned.to - row.planned.from)} · ${eventTime.format(row.planned.from)} – ${eventTime.format(row.planned.to)} · ${demand.title}`)
     // Short spans can borrow blank space without extending their true end.
     // Only a schedule has no preceding receipts to obscure on the left.
     const short = clipText && clipWidth * measuredWidth / 100 < 86
@@ -977,7 +991,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     // current Ticket's executor, even when its original Session is gone.
     const assignee: TimelineAssignee | undefined = row.assignee ?? (item?.node.executor && !row.ticket
       ? { ...item.node.executor, role: item.claimed ? 'Claimed' : 'Assigned' } : undefined)
-    const secondary = row.ticket || !target ? last?.actor : item?.claimable ? 'Open to claim' : undefined
+    const secondary = row.ticket || !target ? last?.actor : item?.claimable ? goalText('Open to claim', '可认领') : undefined
     const marker = <>
       {item && !previous ? <GoalPlanMark item={item} />
         : <span className="goal-execution-time__symbol" aria-hidden="true">{previous || row.planned || row.id === 'goal-schedule' ? <History size={14} />
@@ -991,13 +1005,13 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
           {state ? <span className="goal-execution-time__state" title={state}>{compactState}</span> : null}
           {attempt && <span className="goal-execution-time__attempt" title={attempt}>#{row.number}</span>}
         </small>
-        {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}
+        {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{goalText(`${duration} observed`, `实际 ${duration}`)}</small> : null}
       </span>
     </>
     const ticks = points.flatMap(point => point.events.length > 1 ? point.events.filter(event => event.at !== point.event.at) : [])
     const first = points[0]?.events[0]
     const spanWidth = first && first.kind !== 'planned' && last ? offset(last.at) - offset(first.at) : 0
-    const title = [`Read ${row.title}`, state, attempt, assignee && [assignee.role, assignee.agentSessionId, assignee.hostId].filter(Boolean).join(' · '), activityDetails].filter(Boolean).join(' · ')
+    const title = [goalText(`Read ${row.title}`, `查看${row.title}`), state, attempt, assignee && [timelineRoleLabel(assignee.role), assignee.agentSessionId, assignee.hostId].filter(Boolean).join(' · '), activityDetails].filter(Boolean).join(' · ')
     function selectRow(trigger: HTMLButtonElement) {
       if (target) readTarget({ target, trigger })
     }
@@ -1029,7 +1043,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
             {caption && eventButton(row, event, style, caption, true)}
           </span>
         })}
-      </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">No attempt recorded</span>}
+      </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">{goalText('No attempt recorded', '暂无尝试记录')}</span>}
     </div>
   }
 }

@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { demandExecutionKey } from '@agentmux/demand/responsibility'
@@ -16,9 +17,19 @@ import { GoalContinuationAgent } from './GoalContinuationControl'
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 
 export const GOAL_RESPONSIBILITY_LABELS: Record<GoalResponsibilityPhase, string> = {
-  executing: 'Executing', 'idle-grace': 'Awaiting report', stalled: 'Execution stalled', 'needs-input': 'Needs a response', blocked: 'Blocked',
-  'waiting-external': 'Waiting on external conditions', 'report-review': 'Report awaiting collection', 'result-review': 'Results need verification',
-  rework: 'Changes requested', 'handed-off': 'Handed off', ended: 'Original Run ended · Continue original work', unknown: 'Observation unconfirmed', closed: 'Closed'
+  get executing() { return goalText('Executing', '执行中') },
+  get 'idle-grace'() { return goalText('Awaiting report', '等待报告') },
+  get stalled() { return goalText('Execution stalled', '执行停滞') },
+  get 'needs-input'() { return goalText('Needs a response', '待回复') },
+  get blocked() { return goalText('Blocked', '已受阻') },
+  get 'waiting-external'() { return goalText('Waiting on external conditions', '等待外部条件') },
+  get 'report-review'() { return goalText('Report awaiting collection', '报告待收取') },
+  get 'result-review'() { return goalText('Results need verification', '成果待核验') },
+  get rework() { return goalText('Changes requested', '已要求修改') },
+  get 'handed-off'() { return goalText('Handed off', '已交接') },
+  get ended() { return goalText('Original Run ended · Continue original work', '原执行已结束，请恢复原任务') },
+  get unknown() { return goalText('Observation unconfirmed', '状态未确认') },
+  get closed() { return goalText('Closed', '已关闭') }
 }
 
 export type GoalResponsibilityAlert = { label: string; kind: 'unknown' | 'attention' }
@@ -29,12 +40,12 @@ export function goalResponsibilityAlert(current: DemandRecord): GoalResponsibili
   const attention = rows.filter(row => row.alert !== null)
   const retained = Boolean(current.delegationReadCut && current.delegationReadCut.goalUpdatedAt < current.updatedAt)
   const hasExecutionRecords = Boolean(current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite'))
-  if (current.delegationObservationIssue || retained || (!observed && hasExecutionRecords)) return { label: 'Observation unconfirmed', kind: 'unknown' }
-  if (attention.length) return { label: `${attention.length} ${attention.length === 1 ? 'execution needs' : 'executions need'} attention`, kind: attention.every(row => row.phase === 'unknown') ? 'unknown' : 'attention' }
+  if (current.delegationObservationIssue || retained || (!observed && hasExecutionRecords)) return { label: goalText('Observation unconfirmed', '状态未确认'), kind: 'unknown' }
+  if (attention.length) return { label: goalText(`${attention.length} ${attention.length === 1 ? 'execution needs' : 'executions need'} attention`, `${attention.length} 项执行需要处理`), kind: attention.every(row => row.phase === 'unknown') ? 'unknown' : 'attention' }
   if (observed && ['unknown', 'missing', 'ended', 'blocked'].includes(observed.supervisor.state)) {
-    if (observed.supervisor.state === 'unknown') return { label: 'Supervisor unconfirmed', kind: 'unknown' }
+    if (observed.supervisor.state === 'unknown') return { label: goalText('Supervisor unconfirmed', '负责人未确认'), kind: 'unknown' }
     return {
-      label: observed.supervisor.state === 'missing' ? 'Supervisor unassigned' : observed.supervisor.state === 'ended' ? 'Supervisor Run ended' : 'Supervisor needs attention',
+      label: observed.supervisor.state === 'missing' ? goalText('Supervisor unassigned', '未指定负责人') : observed.supervisor.state === 'ended' ? goalText('Supervisor Run ended', '负责人已退出') : goalText('Supervisor needs attention', '负责人需要协助'),
       kind: 'attention'
     }
   }
@@ -58,7 +69,7 @@ export function GoalResponsibilitySummary({ demand, compact = false, active = tr
     }
     catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
   }
-  const identity = (id: DemandAgentReference, hostId?: string) => typeof id !== 'string' ? <strong title={demandAgentReferenceLabel(id)}>{compactReferenceId(id.execution.agentSessionId)} @ {compactReferenceId(id.execution.runtimeId)}</strong> : <button type="button" className="goal-responsibility__agent" onClick={event => { event.stopPropagation(); void openAgent(id, hostId) }} title={`Session ${id}${hostId ? ' · Host ' + hostId : ''}`}>
+  const identity = (id: DemandAgentReference, hostId?: string) => typeof id !== 'string' ? <strong title={demandAgentReferenceLabel(id)}>{compactReferenceId(id.execution.agentSessionId)} @ {compactReferenceId(id.execution.runtimeId)}</strong> : <button type="button" className="goal-responsibility__agent" onClick={event => { event.stopPropagation(); void openAgent(id, hostId) }} title={goalText(`Session ${id}${hostId ? ' · Host ' + hostId : ''}`, `会话 ${id}${hostId ? ' · 主机 ' + hostId : ''}`)}>
     <GoalContinuationAgent agentSessionId={id} {...(hostId === undefined ? {} : { hostId })} active={active} size={14} />
   </button>
   const attention = rows.filter(row => row.alert !== null)
@@ -69,47 +80,47 @@ export function GoalResponsibilitySummary({ demand, compact = false, active = tr
   // or a retained issue still needs this block.
   const patrolPresent = !embedded && Boolean(current.patrols?.some(item => item.purpose === undefined))
   if (!observed && !hasExecutionRecords && !patrolPresent && !retained && !issue && !current.delegationObservationIssue) return null
-  const body = <div className={`goal-responsibility${compact ? ' goal-responsibility--compact' : ''}`} aria-label="Execution responsibility" data-goal-responsibility={current.id}>
-    {!compact && !embedded ? <strong className="goal-responsibility__heading">Execution responsibility</strong> : null}
-    {observed && !embedded ? <div className="goal-responsibility__manager"><span>Supervisor</span>{observed.supervisor.agentReference ? identity(observed.supervisor.agentReference) : observed.supervisor.agentSessionId ? identity(observed.supervisor.agentSessionId, observed.supervisor.hostId) : <span>Unassigned</span>}
-      {observed.supervisor.state === 'ended' ? <span className="goal-responsibility__notice">Supervisor Run ended · Restore original Session</span>
-        : observed.supervisor.state === 'blocked' ? <span className="goal-responsibility__notice">Supervisor needs attention</span>
-        : observed.supervisor.state === 'unknown' ? <span className="goal-responsibility__notice">Supervisor observation unconfirmed</span>
-        : observed.supervisor.state === 'missing' ? <span className="goal-responsibility__notice">Supervisor unassigned</span> : null}
+  const body = <div className={`goal-responsibility${compact ? ' goal-responsibility--compact' : ''}`} aria-label={goalText('Execution responsibility', '执行分工')} data-goal-responsibility={current.id}>
+    {!compact && !embedded ? <strong className="goal-responsibility__heading">{goalText('Execution responsibility', '执行分工')}</strong> : null}
+    {observed && !embedded ? <div className="goal-responsibility__manager"><span>{goalText('Supervisor', '负责人')}</span>{observed.supervisor.agentReference ? identity(observed.supervisor.agentReference) : observed.supervisor.agentSessionId ? identity(observed.supervisor.agentSessionId, observed.supervisor.hostId) : <span>{goalText('Unassigned', '未指定')}</span>}
+      {observed.supervisor.state === 'ended' ? <span className="goal-responsibility__notice">{goalText('Supervisor Run ended · Restore original Session', '负责人已退出，请恢复原会话')}</span>
+        : observed.supervisor.state === 'blocked' ? <span className="goal-responsibility__notice">{goalText('Supervisor needs attention', '负责人需要协助')}</span>
+        : observed.supervisor.state === 'unknown' ? <span className="goal-responsibility__notice">{goalText('Supervisor observation unconfirmed', '负责人状态未确认')}</span>
+        : observed.supervisor.state === 'missing' ? <span className="goal-responsibility__notice">{goalText('Supervisor unassigned', '未指定负责人')}</span> : null}
     </div> : null}
-    {!observed && (!compact || current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite')) ? <span className="goal-responsibility__pending">{current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite') ? 'Reading original execution responsibility…' : 'No confirmed execution binding'}</span> : null}
+    {!observed && (!compact || current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite')) ? <span className="goal-responsibility__pending">{current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite') ? goalText('Reading original execution responsibility…', '正在读取原执行分工…') : goalText('No confirmed execution binding', '未确认执行关系')}</span> : null}
     {visible.map(row => <div className="goal-responsibility__execution" key={demandExecutionKey(row.execution)}>
-      <div className="goal-responsibility__line"><span className="goal-responsibility__label">Execution</span>{identity('target' in row.execution ? row.execution.target : row.execution.agentSessionId, 'target' in row.execution ? undefined : row.execution.hostId)}
+      <div className="goal-responsibility__line"><span className="goal-responsibility__label">{goalText('Execution', '执行人')}</span>{identity('target' in row.execution ? row.execution.target : row.execution.agentSessionId, 'target' in row.execution ? undefined : row.execution.hostId)}
         <span className={`goal-responsibility__phase${row.alert ? ' goal-responsibility__phase--attention' : ''}`}>{GOAL_RESPONSIBILITY_LABELS[row.phase]}</span>
-        {row.binding !== 'confirmed' ? <span className="goal-responsibility__binding">{row.binding === 'ambiguous' ? 'Multiple execution sources' : 'Original input unconfirmed'}</span> : null}
+        {row.binding !== 'confirmed' ? <span className="goal-responsibility__binding">{row.binding === 'ambiguous' ? goalText('Multiple execution sources', '有多个执行来源') : goalText('Original input unconfirmed', '原输入未确认')}</span> : null}
       </div>
-      <div className="goal-responsibility__next"><span>Next</span>{row.nextOwner.agentReference ? identity(row.nextOwner.agentReference) : row.nextOwner.agentSessionId ? identity(row.nextOwner.agentSessionId,
+      <div className="goal-responsibility__next"><span>{goalText('Next', '下一步')}</span>{row.nextOwner.agentReference ? identity(row.nextOwner.agentReference) : row.nextOwner.agentSessionId ? identity(row.nextOwner.agentSessionId,
         row.nextOwner.kind === 'manager' && row.nextOwner.agentSessionId === observed?.supervisor.agentSessionId ? observed.supervisor.hostId
-          : row.nextOwner.kind === 'worker' && !('target' in row.execution) && row.nextOwner.agentSessionId === row.execution.agentSessionId ? row.execution.hostId : undefined) : <span>{row.nextOwner.kind === 'human' ? 'Human review' : row.nextOwner.kind === 'external' ? 'External conditions' : 'Owner unconfirmed'}</span>}
+          : row.nextOwner.kind === 'worker' && !('target' in row.execution) && row.nextOwner.agentSessionId === row.execution.agentSessionId ? row.execution.hostId : undefined) : <span>{row.nextOwner.kind === 'human' ? goalText('Human review', '人工审核') : row.nextOwner.kind === 'external' ? goalText('External conditions', '外部条件') : goalText('Owner unconfirmed', '负责人未确认')}</span>}
         <span className="goal-responsibility__next-action">{row.nextOwner.action}</span>
       </div>
       {!compact || row.alert ? <p className="goal-responsibility__reason" role={row.alert ? 'status' : undefined}>{row.reason}</p> : null}
-      {!compact ? <details className="goal-responsibility__source"><summary>Responsibility and source</summary>
-        <dl><dt>Original execution</dt><dd>{row.execution.kind} · {row.execution.operationId}</dd><dt>Host / Run</dt><dd>{'target' in row.execution ? demandAgentReferenceLabel(row.execution.target) : row.execution.hostId} / {row.execution.runId}</dd>
-          <dt>State since</dt><dd>{row.stateSince ? new Date(row.stateSince).toLocaleString() : 'Unknown'}</dd><dt>Source</dt><dd>{row.observation?.source ?? 'Original observation unavailable'}</dd></dl>
+      {!compact ? <details className="goal-responsibility__source"><summary>{goalText('Responsibility and source', '分工与来源')}</summary>
+        <dl><dt>{goalText('Original execution', '原执行记录')}</dt><dd>{row.execution.kind} · {row.execution.operationId}</dd><dt>{goalText('Host / Run', '主机 / 运行记录')}</dt><dd>{'target' in row.execution ? demandAgentReferenceLabel(row.execution.target) : row.execution.hostId} / {row.execution.runId}</dd>
+          <dt>{goalText('State since', '状态起始时间')}</dt><dd>{row.stateSince ? new Date(row.stateSince).toLocaleString() : goalText('Unknown', '未知')}</dd><dt>{goalText('Source', '来源')}</dt><dd>{row.observation?.source ?? goalText('Original observation unavailable', '暂时无法读取原状态')}</dd></dl>
         {row.progress ? <p>{row.progress.summary}{row.progress.evidence.map(source => <span className="goal-responsibility__evidence" key={source}>{source}</span>)}</p> : null}
       </details> : null}
     </div>)}
-    {compact && rows.length > visible.length ? <span className="goal-responsibility__pending">{rows.length - visible.length} more original executions · Read details</span> : null}
-    {compact && hiddenAttention > 0 ? <span className="goal-responsibility__notice" role="status">{hiddenAttention} more need attention · Read details</span> : null}
-    {observed && !observed.executions.length && !compact ? <span className="goal-responsibility__pending">{hasExecutionRecords ? 'Execution binding unconfirmed' : 'No execution recorded'}</span> : null}
+    {compact && rows.length > visible.length ? <span className="goal-responsibility__pending">{rows.length - visible.length} {goalText('more original executions · Read details', '条其他执行记录 · 查看详情')}</span> : null}
+    {compact && hiddenAttention > 0 ? <span className="goal-responsibility__notice" role="status">{hiddenAttention} {goalText('more need attention · Read details', '项也需处理 · 查看详情')}</span> : null}
+    {observed && !observed.executions.length && !compact ? <span className="goal-responsibility__pending">{hasExecutionRecords ? goalText('Execution binding unconfirmed', '执行关系未确认') : goalText('No execution recorded', '暂无执行记录')}</span> : null}
     {!embedded ? <GoalPatrolControl demand={current} compact={compact} primary={primary} /> : null}
-    {retained || issue || !embedded && current.delegationObservationIssue ? <p className="goal-responsibility__reason" role="status">{issue ?? (!embedded ? current.delegationObservationIssue : undefined) ?? 'Refreshing responsibility; last confirmed facts remain visible.'}</p> : null}
+    {retained || issue || !embedded && current.delegationObservationIssue ? <p className="goal-responsibility__reason" role="status">{issue ?? (!embedded ? current.delegationObservationIssue : undefined) ?? goalText('Refreshing responsibility; last confirmed facts remain visible.', '正在刷新执行分工，仍显示最近确认的信息。')}</p> : null}
   </div>
   if (!compact) return body
-  const summary = current.delegationObservationIssue || retained || !observed && hasExecutionRecords ? 'Observation unconfirmed'
-    : attention.length ? `${attention.length} ${attention.length === 1 ? 'execution needs' : 'executions need'} attention`
+  const summary = current.delegationObservationIssue || retained || !observed && hasExecutionRecords ? goalText('Observation unconfirmed', '状态未确认')
+    : attention.length ? goalText(`${attention.length} ${attention.length === 1 ? 'execution needs' : 'executions need'} attention`, `${attention.length} 项执行需要处理`)
       : observed && ['unknown', 'missing', 'ended', 'blocked'].includes(observed.supervisor.state)
-        ? observed.supervisor.state === 'unknown' ? 'Supervisor unconfirmed' : observed.supervisor.state === 'missing' ? 'Supervisor unassigned' : observed.supervisor.state === 'ended' ? 'Supervisor Run ended' : 'Supervisor needs attention'
-        : rows.length ? `${rows.length} ${rows.length === 1 ? 'execution' : 'executions'}` : 'Inspection and recovery'
+        ? observed.supervisor.state === 'unknown' ? goalText('Supervisor unconfirmed', '负责人未确认') : observed.supervisor.state === 'missing' ? goalText('Supervisor unassigned', '未指定负责人') : observed.supervisor.state === 'ended' ? goalText('Supervisor Run ended', '负责人已退出') : goalText('Supervisor needs attention', '负责人需要协助')
+        : rows.length ? goalText(`${rows.length} ${rows.length === 1 ? 'execution' : 'executions'}`, `${rows.length} 条执行记录`) : goalText('Inspection and recovery', '巡查与恢复')
   return <details className="goal-responsibility-preview" data-goal-responsibility-preview={current.id} onClick={event => event.stopPropagation()}
     onKeyDown={event => { if (event.key === 'Escape' && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() } }}>
-    <summary><span className="goal-responsibility-preview__state" data-attention={attention.length > 0 || Boolean(current.delegationObservationIssue) || observed?.supervisor.state === 'unknown' || undefined}>{summary}</span><span className="goal-responsibility-preview__more"><span className="goals-visually-hidden">Details & recovery</span><DisclosureIcon size={12} aria-hidden="true" /></span></summary>
+    <summary><span className="goal-responsibility-preview__state" data-attention={attention.length > 0 || Boolean(current.delegationObservationIssue) || observed?.supervisor.state === 'unknown' || undefined}>{summary}</span><span className="goal-responsibility-preview__more"><span className="goals-visually-hidden">{goalText('Details & recovery', '详情与恢复')}</span><DisclosureIcon size={12} aria-hidden="true" /></span></summary>
     {body}
   </details>
 }
@@ -118,9 +129,9 @@ export function GoalResponsibilitySummary({ demand, compact = false, active = tr
 export function GoalExecutionResponsibility({ row }: { row: GoalResponsibilityRow | undefined }) {
   if (!row) return null
   return <div className="goal-work__responsibility" data-goal-execution-responsibility={`${row.execution.kind}:${row.execution.operationId}`}>
-    <p><strong>{GOAL_RESPONSIBILITY_LABELS[row.phase]}</strong>{row.binding !== 'confirmed' ? <span> · {row.binding === 'ambiguous' ? 'Multiple execution sources' : 'Original input unconfirmed'}</span> : null}</p>
-    <details><summary>Responsibility and source</summary>{row.reason ? <p>{row.reason}</p> : null}<p>{row.nextOwner.action}</p><dl><dt>Next owner</dt><dd>{row.nextOwner.agentReference ? demandAgentReferenceLabel(row.nextOwner.agentReference) : row.nextOwner.agentSessionId ?? row.nextOwner.kind}</dd>
-      <dt>Original operation</dt><dd>{row.execution.kind} · {row.execution.operationId}</dd><dt>Host / Run</dt><dd>{'target' in row.execution ? demandAgentReferenceLabel(row.execution.target) : row.execution.hostId} / {row.execution.runId}</dd>
-      <dt>State since</dt><dd>{row.stateSince ? new Date(row.stateSince).toLocaleString() : 'Unknown'}</dd><dt>Source</dt><dd>{row.observation?.source ?? 'Unknown'}</dd></dl>{row.progress ? <p>{row.progress.summary}{row.progress.evidence.map(source => <span key={source}>{source}</span>)}</p> : null}</details>
+    <p><strong>{GOAL_RESPONSIBILITY_LABELS[row.phase]}</strong>{row.binding !== 'confirmed' ? <span> · {row.binding === 'ambiguous' ? goalText('Multiple execution sources', '有多个执行来源') : goalText('Original input unconfirmed', '原输入未确认')}</span> : null}</p>
+    <details><summary>{goalText('Responsibility and source', '分工与来源')}</summary>{row.reason ? <p>{row.reason}</p> : null}<p>{row.nextOwner.action}</p><dl><dt>{goalText('Next owner', '下一位处理人')}</dt><dd>{row.nextOwner.agentReference ? demandAgentReferenceLabel(row.nextOwner.agentReference) : row.nextOwner.agentSessionId ?? row.nextOwner.kind}</dd>
+      <dt>{goalText('Original operation', '原操作')}</dt><dd>{row.execution.kind} · {row.execution.operationId}</dd><dt>{goalText('Host / Run', '主机 / 运行记录')}</dt><dd>{'target' in row.execution ? demandAgentReferenceLabel(row.execution.target) : row.execution.hostId} / {row.execution.runId}</dd>
+      <dt>{goalText('State since', '状态起始时间')}</dt><dd>{row.stateSince ? new Date(row.stateSince).toLocaleString() : goalText('Unknown', '未知')}</dd><dt>{goalText('Source', '来源')}</dt><dd>{row.observation?.source ?? goalText('Unknown', '未知')}</dd></dl>{row.progress ? <p>{row.progress.summary}{row.progress.evidence.map(source => <span key={source}>{source}</span>)}</p> : null}</details>
   </div>
 }

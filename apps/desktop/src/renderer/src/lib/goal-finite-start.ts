@@ -1,3 +1,4 @@
+import { goalText } from './goal-text'
 import { parseGoalAgentReference, parseGoalQualifiedAccess, parseGoalInspectionAccess, type GoalInspectionAccess } from '@agentmux/core/goal-agent-reference'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, type AgentMuxControlRequest } from '@agentmux/core/control'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
@@ -77,7 +78,7 @@ export function goalFiniteStartInspection(goalId: string, operationId: string, a
 }
 
 export function goalFiniteStartSubmission(intent: GoalFiniteStartInput, access?: GoalInspectionAccess, resumeOriginal = false): Extract<AgentMuxControlRequest, { operation: 'demand.start' }> {
-  if (intent.phase === 'selecting-access') throw new Error('Choose the task connections before preparing its Start request.')
+  if (intent.phase === 'selecting-access') throw new Error(goalText('Choose the task connections before preparing its Start request.', '请先选择任务连接，再准备启动请求。'))
   const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: intent.operationId, operation: 'demand.start', demandId: intent.goalId, ...optionalInputEpoch(intent.inputEpoch) } as const
   if (intent.agentReference) return { ...base, agentReference: intent.agentReference, access: parseGoalQualifiedAccess(access ?? goalFiniteStartAccess(intent)),
     ...(resumeOriginal ? { resumeOriginal: true } : { expectedUpdatedAt: intent.expectedUpdatedAt }) }

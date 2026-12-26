@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import type { Ref } from 'react'
 import { goalConclusion } from '@agentmux/demand/goals'
 import type { DemandProjection } from '../lib/global-demand-board'
@@ -24,9 +25,9 @@ export function GoalWorkArea({ demand, sectionRef, onRevealResults, active = tru
   const showOriginalInput = hasWork && originalInput
   const discloseNewTask = !originalInput && (hasWork || hasPlan || !!current.closeoutHandoff) && !current.dispatches?.some(item => item.execution === 'finite' && item.stage === 'confirmed')
   const next = goalConclusion(current).closed && !originalInput ? undefined : discloseNewTask
-    ? <details><summary>Start a one-time task</summary>{finite}</details> : finite
-  return <section ref={sectionRef} tabIndex={-1} data-goal-reading-section="execution" className="goal-work-area" data-goal-work-area={current.id} data-goal-work-context={hasWork ? 'recorded' : 'fresh'} aria-label="Execution records">
-    <div className="goals-section-heading"><h2>Execution records</h2></div>
+    ? <details><summary>{goalText('Start a one-time task', '发起一次性任务')}</summary>{finite}</details> : finite
+  return <section ref={sectionRef} tabIndex={-1} data-goal-reading-section="execution" className="goal-work-area" data-goal-work-area={current.id} data-goal-work-context={hasWork ? 'recorded' : 'fresh'} aria-label={goalText('Execution records', '执行记录')}>
+    <div className="goals-section-heading"><h2>{goalText('Execution records', '执行记录')}</h2></div>
     <GoalDelegationWork demand={current} active={active} embedded focus={fact.source} primary={primary && !finitePrimary}
       beforeRecords={showOriginalInput ? finite : undefined} afterRecords={showOriginalInput ? undefined : next} onRevealResults={onRevealResults} />
   </section>

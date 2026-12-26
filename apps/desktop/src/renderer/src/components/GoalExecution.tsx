@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { GoalContinuationControl } from './GoalContinuationControl'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -23,7 +24,11 @@ import '../styles/goal-team.css'
 
 const ThemeActionChooseAssigneeIcon = semanticIconComponent('action.choose-assignee')
 const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
-const roleNames = { supervisor: 'Supervisor', assignees: 'Assignee', related: 'Related' }
+const roleNames = {
+  get supervisor() { return goalText('Supervisor', '负责人') },
+  get assignees() { return goalText('Assignee', '执行人') },
+  get related() { return goalText('Related', '关联会话') }
+}
 
 
 /** The full Agent directory and topology mount only in their explicit editors. */
@@ -47,19 +52,19 @@ export function GoalExecution({ demand, onUpdate, onChooseSupervisor }: { demand
   const creationDrafts = useAppStore(useShallow(state => (['assignees', 'related'] as const).filter(role => state.goalAgentCreationDrafts[goalCreationDraftKey(demand.id, role)] !== undefined)))
   async function recommend(id: string) {
     setIssue(null)
-    try { if (!await onUpdate({ assigneeSessionIds: [...new Set([...demand.assigneeSessionIds ?? [], id])], supervisorSessionId: id }, demand.updatedAt)) setIssue('Supervisor is not saved. The original selection and Agent remain available.') }
+    try { if (!await onUpdate({ assigneeSessionIds: [...new Set([...demand.assigneeSessionIds ?? [], id])], supervisorSessionId: id }, demand.updatedAt)) setIssue(goalText('Supervisor is not saved. The original selection and Agent remain available.', '未能保存负责人，原选择和原 Agent 仍可用。')) }
     catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
   }
-  return <section className="goal-collaboration goal-team" aria-label="Goal collaboration">
-    <header className="goal-team__heading"><h2>Team</h2><details className="goal-team__edit"><summary>Edit relationships</summary><div className="goal-team__editors">
-      {!onChooseSupervisor ? <Button type="button" onClick={() => chooseRole('supervisor')} aria-label="Choose Goal Supervisor">Supervisor</Button> : null}
-      <Button type="button" onClick={() => setRole('assignees')} aria-label="Choose Goal assignees"><ThemeActionChooseAssigneeIcon size={12} />Assignees</Button>
-      <Button type="button" onClick={() => setRole('related')} aria-label="Choose related Goal sessions">Related</Button>
+  return <section className="goal-collaboration goal-team" aria-label={goalText('Goal collaboration', '目标协作')}>
+    <header className="goal-team__heading"><h2>{goalText('Team', '团队')}</h2><details className="goal-team__edit"><summary>{goalText('Edit relationships', '编辑关系')}</summary><div className="goal-team__editors">
+      {!onChooseSupervisor ? <Button type="button" onClick={() => chooseRole('supervisor')} aria-label={goalText('Choose Goal Supervisor', '选择目标负责人')}>{goalText('Supervisor', '负责人')}</Button> : null}
+      <Button type="button" onClick={() => setRole('assignees')} aria-label={goalText('Choose Goal assignees', '选择目标执行人')}><ThemeActionChooseAssigneeIcon size={12} />{goalText('Assignees', '执行人')}</Button>
+      <Button type="button" onClick={() => setRole('related')} aria-label={goalText('Choose related Goal sessions', '选择目标关联会话')}>{goalText('Related', '关联会话')}</Button>
     </div></details></header>
     <div className="goal-team__actors">{team.groups.map(group => {
       const unresolved = group.identities.length === 0
       const roles = group.unconfirmedRoles.map(role => <span key={role} data-goal-team-role={role} data-role-host="unconfirmed">{roleNames[role]}</span>)
-      const review = group.unconfirmedRoles.length ? <Button type="button" onClick={() => chooseRole(group.unconfirmedRoles[0]!)}>Review relationship</Button> : null
+      const review = group.unconfirmedRoles.length ? <Button type="button" onClick={() => chooseRole(group.unconfirmedRoles[0]!)}>{goalText('Review relationship', '核对关系')}</Button> : null
       return <div className="goal-team__group" key={group.id} data-goal-team-reference={group.id}>
         {group.actors.map(actor => <GoalTeamActorCard key={actor.key} actor={actor} onRecommend={recommend} />)}
         {group.identities.filter(identity => !group.actors.some(actor => actor.key === JSON.stringify([identity.subject.hostId, identity.subject.agentSessionId]))).map(identity => {
@@ -68,25 +73,25 @@ export function GoalExecution({ demand, onUpdate, onChooseSupervisor }: { demand
         })}
         {unresolved ? <div className="goal-team__unresolved" data-goal-team-unconfirmed={group.id}>
           <ThemeObjectAgentIcon size={14} aria-hidden="true" />
-          <div><strong>{group.reference ? compactReferenceId(group.reference.execution.agentSessionId) : group.legacySessionId ? `Session ${compactReferenceId(group.legacySessionId)}` : 'Agent reference'}</strong>
-            <div className="goal-team__relationship">{roles}<span>{group.reference ? 'Current execution not observed' : 'Host is not confirmed'}</span></div>
+          <div><strong>{group.reference ? compactReferenceId(group.reference.execution.agentSessionId) : group.legacySessionId ? goalText(`Session ${compactReferenceId(group.legacySessionId)}`, `会话 ${compactReferenceId(group.legacySessionId)}`) : goalText('Agent reference', 'Agent 引用')}</strong>
+            <div className="goal-team__relationship">{roles}<span>{group.reference ? goalText('Current execution not observed', '当前执行情况未确认') : goalText('Host is not confirmed', '主机未确认')}</span></div>
             <div className="goal-team__reference-actions">{review}
-              <details className="goal-team__identity-details"><summary>Original reference</summary>
-                {group.reference ? <><p>Runtime {compactReferenceId(group.reference.execution.runtimeId)} · Space {compactReferenceId(group.reference.source.spaceId)}</p><code>{JSON.stringify(group.reference)}</code></> : <code>{group.legacySessionId}</code>}
+              <details className="goal-team__identity-details"><summary>{goalText('Original reference', '原始引用')}</summary>
+                {group.reference ? <><p>{goalText('Runtime', '运行环境')} {compactReferenceId(group.reference.execution.runtimeId)} {goalText('· Space', '· 空间')} {compactReferenceId(group.reference.source.spaceId)}</p><code>{JSON.stringify(group.reference)}</code></> : <code>{group.legacySessionId}</code>}
               </details>
             </div>
           </div>
         </div> : review ? <div className="goal-team__unqualified-roles">
-          <div className="goal-team__relationship">{roles}<span>{group.reference ? 'Current execution not observed' : 'Host not confirmed'}</span></div>{review}
+          <div className="goal-team__relationship">{roles}<span>{group.reference ? goalText('Current execution not observed', '当前执行情况未确认') : goalText('Host not confirmed', '主机未确认')}</span></div>{review}
         </div> : null}
       </div>
     })}</div>
-    {!team.groups.length ? <p className="goals-caption">No Agents assigned yet. Use Edit relationships to choose them.</p> : null}
-    {!demand.supervisorSessionId && demand.creationOrigin?.supervisorDefaultPending ? <p className="goals-condition">The original requester is not yet confirmed. You can choose a Supervisor explicitly.</p> : null}
-    {creationDrafts.map(role => <p key={role} className="goals-service" role="status">Original Agent creation retained.<Button type="button" onClick={() => setRole(role)}>Check creation and relationship</Button></p>)}
+    {!team.groups.length ? <p className="goals-caption">{goalText('No Agents assigned yet. Use Edit relationships to choose them.', '还没有分配 Agent。点击“编辑关系”即可选择。')}</p> : null}
+    {!demand.supervisorSessionId && demand.creationOrigin?.supervisorDefaultPending ? <p className="goals-condition">{goalText('The original requester is not yet confirmed. You can choose a Supervisor explicitly.', '尚未确认原发起人。你可以直接选择负责人。')}</p> : null}
+    {creationDrafts.map(role => <p key={role} className="goals-service" role="status">{goalText('Original Agent creation retained.', '已保留原 Agent 创建请求。')}<Button type="button" onClick={() => setRole(role)}>{goalText('Check creation and relationship', '核对创建情况和关系')}</Button></p>)}
     {issue ? <p className="goals-service" role="status">{issue}</p> : null}
     {!onChooseSupervisor ? <GoalContinuationControl demand={demand} active={active} onChooseSupervisor={() => setRole('supervisor')} /> : null}
-    {demand.sessionIds.length ? <details className="goals-topology" onToggle={event => { if (event.target === event.currentTarget) setArrangementOpen(event.currentTarget.open) }}><summary>Arrangement</summary>{arrangementOpen ? <GoalArrangement sessionIds={team.groups.filter(group => group.roles.includes('related')).flatMap(group => group.actors.map(actor => actor.session.id))} /> : null}</details> : null}
+    {demand.sessionIds.length ? <details className="goals-topology" onToggle={event => { if (event.target === event.currentTarget) setArrangementOpen(event.currentTarget.open) }}><summary>{goalText('Arrangement', '会话布局')}</summary>{arrangementOpen ? <GoalArrangement sessionIds={team.groups.filter(group => group.roles.includes('related')).flatMap(group => group.actors.map(actor => actor.session.id))} /> : null}</details> : null}
     {role ? <GoalAgentPicker key={`${demand.id}:${role}`} demand={demand} role={role} onSave={onUpdate} onClose={() => setRole(null)} /> : null}
   </section>
 }
@@ -105,7 +110,7 @@ const GoalTeamActorCard = memo(function GoalTeamActorCard({ actor, onRecommend }
     <div className="goal-team__roles">{actor.roles.length ? actor.roles.map(role => <span key={role} data-goal-team-role={role}>{roleNames[role]}</span>) : goalTeamSourceLabels(actor.identity).map(label => <span key={label}>{label}</span>)}</div>
     <FocusContextCardBody context={context} selected={false} onSelect={open} />
     <p className="goal-team__context">{context.workspaceName} · {session.control.hostId}</p>
-    {actor.recommended ? <Button type="button" className="goal-team__recommend" aria-label={`Assign ${context.name} as Supervisor`} onClick={() => void onRecommend(session.control.agentSessionId)}>Assign as Supervisor</Button> : null}
+    {actor.recommended ? <Button type="button" className="goal-team__recommend" aria-label={goalText(`Assign ${context.name} as Supervisor`, `将 ${context.name} 设为负责人`)} onClick={() => void onRecommend(session.control.agentSessionId)}>{goalText('Assign as Supervisor', '设为负责人')}</Button> : null}
   </div>
 })
 function GoalArrangement({ sessionIds }: { sessionIds: string[] }) {
