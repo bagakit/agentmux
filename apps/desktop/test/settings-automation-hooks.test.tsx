@@ -6,6 +6,7 @@ import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentm
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { topicContentSpaceId } from '@agentmux/host/topic-categories'
 import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -16,9 +17,9 @@ import { moteConfig, moteTopics, scratchWorkspace } from './fixtures/mote-workfa
 const dom = composerDOM()
 const rule = { subscriptionId: 'first', source: { adapterId: 'fixture', accountId: 'user-a', channelId: 'room-a' }, enabled: false }
 const page = { hooks: [rule], next: null }
-async function open(count = 1, archived = false) {
+async function open(count = 1, archived = false, topics = moteTopics) {
   useAppStore.setState({ config: moteConfig, refreshScratchTopics: vi.fn(), scratchTopicSnapshots: {
-    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: moteTopics.slice(0, count).map(topic =>
+    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: topics.slice(0, count).map(topic =>
       archived ? { ...topic, moteArchive: { state: 'archived' as const, version: 'v1' } } : topic),
       revision: 1, error: null, reading: false }
   } })
@@ -26,11 +27,17 @@ async function open(count = 1, archived = false) {
 }
 const pane = () => dom.container.querySelector('[data-settings-pane="automation-hooks"]')!
 async function select(index: number) {
-  const el = pane().querySelector('select')!
-  await act(async () => { el.selectedIndex = index; el.dispatchEvent(new Event('change', { bubbles: true })) })
+  if (!pane().querySelector('[aria-label="Local Motes"]')) await click('Change Mote')
+  const item = pane().querySelectorAll<HTMLButtonElement>('[aria-label="Local Motes"] button')[index - 1]!
+  await act(async () => item.click())
 }
 async function click(text: string) {
   const button = [...pane().querySelectorAll('button')].find(node => node.textContent === text)!
+  await act(async () => button.click())
+}
+async function expandSource(index: number) {
+  const source = pane().querySelectorAll('.hook-source:not([hidden])')[index]!
+  const button = source.querySelector<HTMLButtonElement>('[aria-label^="View rules for"]')!
   await act(async () => button.click())
 }
 const toggle = () => pane().querySelector<HTMLInputElement>('[role=switch]')!
@@ -119,6 +126,8 @@ it('keeps automation delegation separate from Calendar recording and never broad
   const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source, next], next: null })
     .mockResolvedValueOnce(delegated).mockResolvedValueOnce({ hooks: [delegated], next: null })
   await open()
+  await expandSource(0)
+  await expandSource(1)
   const { target } = call.mock.calls[0]![1]
   expect(pane().textContent).toContain('Event execution unavailable')
   expect(pane().textContent).toContain('Calendar records')
@@ -531,6 +540,7 @@ it('keeps enabled same-Home IDs usable while history is offline without exposing
   const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source, previous], next: null })
     .mockRejectedValueOnce(new Error('Offline'))
   await open()
+  await expandSource(0)
   await action('Set up Group messages')
   await field('Hook Thread', 'agent')
   await click('From hooks')
@@ -589,6 +599,7 @@ it.each([0, 49])('previews saved routes without reading, writing or revisiting %
   const grants = vi.spyOn(api.userContext, 'call')
   const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [configured, ...unrelated], next: null })
   await open()
+  if (count) await expandSource(0)
   expect(preview()).toContain('Dedicated Thread')
   expect(preview()).toContain('240 characters')
   expect(preview()).toContain('5 shared messages before and 5 after')
@@ -1094,6 +1105,8 @@ it('keeps old and limited subscriptions usable without offering unauthorized pri
   const low = { ...privateSource, context: live }
   const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [old, low], next: null })
   await open()
+  await expandSource(0)
+  await expandSource(1)
   const [legacy, limited] = pane().querySelectorAll('.hook-source')
   expect(legacy?.querySelector('[aria-label="Set up My commands"]')).toBeNull()
   expect(legacy?.textContent).toContain('Not supported by this source')
@@ -1130,11 +1143,11 @@ it.each([
   }
   if (event === 'document-mention') expect(pane().textContent).toContain('Document activity details only')
   for (const value of ['0.5', '1441', '']) {
-    await field('Follow-up window (minutes)', value)
+    await field('Observation window (minutes)', value)
     await click('Enable hook')
     expect(call).toHaveBeenCalledOnce()
   }
-  await field('Follow-up window (minutes)', '0')
+  await field('Observation window (minutes)', '0')
   await click('Enable hook')
   expect(call.mock.calls[1]).toEqual(['automation.hook', {
     target: call.mock.calls[0]![1].target, subscriptionId: source.subscriptionId, enabled: true,
@@ -1142,7 +1155,7 @@ it.each([
       triage: { ...options, followUpMs: 0 }, debounceMs: 1000, maxWaitMs: 10000 }
   }])
   expect(pane().textContent).toContain('Write unconfirmed')
-  expect(pane().querySelector<HTMLInputElement>('[aria-label="Follow-up window (minutes)"]')?.value).toBe('0')
+  expect(pane().querySelector<HTMLInputElement>('[aria-label="Observation window (minutes)"]')?.value).toBe('0')
 })
 
 it('uses the original receipt to renew or stop a follow-up and rechecks activity after the write', async () => {
@@ -1163,10 +1176,10 @@ it('uses the original receipt to renew or stop a follow-up and rechecks activity
   await click('View activity')
   expect(pane().querySelector('.hook-activity')?.textContent).toContain('My commands · Run completed')
   expect(pane().textContent).toContain('Following receipt #19')
-  await action('Renew follow-up for receipt 25')
+  await action('Renew observation for receipt 25')
   expect(pane().textContent).toContain(new Date(until).toLocaleString())
-  await action('Stop follow-up for receipt 25')
-  expect(pane().querySelector('[aria-label="Stop follow-up for receipt 25"]')).toBeNull()
+  await action('Stop observing for receipt 25')
+  expect(pane().querySelector('[aria-label="Stop observing for receipt 25"]')).toBeNull()
   expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toEqual(['renew','stop'].map(action =>
     ['automation.hook', { target: call.mock.calls[0]![1].target, subscriptionId: source.subscriptionId,
       enabled: true, followUp: { receiptId: 25, action } }]))
@@ -1249,10 +1262,10 @@ it('separates direct message discovery, enforces a positive window and requires 
   expect(pane().querySelector('[aria-label="Command 1"]')).toBeNull()
   await field('Discovery prompt', policy.prompt)
   await field('Excluded sender IDs', 'sender-2')
-  await field('Follow-up window (minutes)', '0')
+  await field('Observation window (minutes)', '0')
   await click('Enable account discovery')
   expect(call).toHaveBeenCalledTimes(3)
-  await field('Follow-up window (minutes)', '1')
+  await field('Observation window (minutes)', '1')
   const consent = pane().querySelector('[aria-label="Account discovery"] .hook-edit-context')!.textContent
   expect(consent).toContain('Temporary only')
   expect(consent).toContain('Private Main · 1 min')
@@ -1370,10 +1383,10 @@ it('does not end ongoing follow-ups when a discovery draft is reverted to the sa
   await open()
   await click('Set up discovery')
   expect(pane().textContent).toContain('3 active chats')
-  expect(pane().textContent).toContain('ends these follow-ups')
+  expect(pane().textContent).toContain('ends observation of these chats. Private plans are unchanged.')
   await field('Discovery collection', 'snapshot')
   await field('Discovery collection', policy.mode)
-  await field('Follow-up window (minutes)', '30.0')
+  await field('Observation window (minutes)', '30.0')
   await click('Save discovery changes')
   expect(call).toHaveBeenCalledTimes(2)
   await field('Template 1', 'This is an actual change')
@@ -1477,6 +1490,7 @@ it('shows a personal name first, distinguishes duplicates and keeps the exact su
     hooks: [named, duplicate('alpha'), duplicate('beta'), unnamed], next: null
   }).mockResolvedValueOnce({ events: [], next: null, buckets: [] })
   await open()
+  await expandSource(0)
   const headings = [...pane().querySelectorAll('.hook-source h3')].map(node => node.textContent)
   expect(headings[0]).toBe(named.displayName)
   expect(headings[1]).toContain('Studio · alpha')
@@ -1508,4 +1522,94 @@ it('opens active follow-ups for the selected Mote without changing an event rule
     ['automation.hooks', { target }], ['automation.matters', { target, filter: 'active' }]
   ])
   expect(directory).not.toHaveBeenCalled()
+})
+
+it('finds an exact Mote locally, keeps names distinguishable and returns focus without changing any permissions', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValue(page)
+  await open(3, false, moteTopics.map((topic, index) => ({
+    ...topic, title: index === 0 ? 'Launch' : 'Studio', summary: index === 1 ? 'Release notes' : 'Editorial review'
+  })))
+  expect(pane().querySelector('.mote-destination select')).toBeNull()
+  const list = () => pane().querySelector('[aria-label="Local Motes"]')!
+  const rows = () => [...list().querySelectorAll('button')]
+  expect(rows()).toHaveLength(3)
+  expect(rows()[1]!.textContent).toContain('Release notes')
+  expect(rows()[1]!.textContent).toContain('analyst')
+  expect(rows()[2]!.textContent).toContain('quiet')
+  await field('Find a Mote', 'missing')
+  expect(pane().textContent).toContain('No matching Motes')
+  await field('Find a Mote', 'QUIET')
+  expect(rows()).toHaveLength(1)
+  expect(call).not.toHaveBeenCalled()
+  await select(1)
+  expect(call).toHaveBeenCalledOnce()
+  expect(call.mock.calls[0]![1].target.spaceId).toBe(topicContentSpaceId(scratchWorkspace, moteTopics[2]!))
+  expect(pane().querySelector('.mote-destination')?.textContent).toContain('Rules for Studio')
+  const change = document.activeElement
+  expect(change?.textContent).toBe('Change Mote')
+  await click('Change Mote')
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Find a Mote')
+  expect(rows().map(row => row.getAttribute('aria-current'))).toEqual([null, null, 'true'])
+  await field('Find a Mote', 'release')
+  expect(rows()).toHaveLength(1)
+  const escape = () => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+  await escape()
+  expect(rows()).toHaveLength(3)
+  await escape()
+  expect(list()).toBeNull()
+  expect(document.activeElement).toBe(change)
+  expect(call).toHaveBeenCalledOnce()
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('scans sources before opening a rule, filters the loaded page locally and keeps one draft with its source', async () => {
+  const named = { ...configured, displayName: 'Release' }
+  const next = { ...source, displayName: 'Planning', subscriptionId: 'other', source: { ...source.source, channelId: 'other-chat' } }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [named, next], next: null })
+  await open()
+  const rows = () => [...pane().querySelectorAll('.hook-source:not([hidden])')]
+  expect(rows()).toHaveLength(2)
+  expect(rows()[0]!.textContent).toContain('Group messages')
+  expect(rows()[0]!.textContent).toContain('Dedicated Thread')
+  expect(rows()[0]!.querySelector('.hook-rule')).toBeNull()
+  await field('Find a subscription', 'OTHER-chat')
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]!.textContent).toContain('Planning')
+  await expandSource(0)
+  await action('Set up Group messages')
+  await field('Hook prompt', 'Draft for Planning')
+  await field('Find a subscription', 'reLeaSe')
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]!.textContent).toContain('Release')
+  expect(rows()[0]!.querySelector('.hook-rule')).toBeNull()
+  await field('Find a subscription', '')
+  expect(rows()[1]!.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Draft for Planning')
+  expect(call).toHaveBeenCalledOnce()
+})
+
+it('keeps a saving source open and only submits the draft once after hiding and reopening its rules', async () => {
+  const updated = { ...saved, rules: [{ ...saved.rules[0]!, prompt: 'Keep the plan private', revision: 2 }] }
+  const other = { ...source, subscriptionId: 'second', source: { ...source.source, channelId: 'room-b' } }
+  const pending = Promise.withResolvers<AutomationHook>()
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [saved, other], next: null })
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ hooks: [updated, other], next: null })
+  await open()
+  await expandSource(0)
+  await action('Edit Group messages')
+  await field('Hook prompt', updated.rules[0]!.prompt)
+  await click('Hide rules')
+  await expandSource(0)
+  expect(pane().querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(updated.rules[0]!.prompt)
+  const save = [...pane().querySelectorAll('button')].find(button => button.textContent === 'Save changes')!
+  await act(async () => { save.click(); save.click() })
+  expect(pane().querySelector<HTMLButtonElement>('[aria-label^="Hide rules for"]')!.disabled).toBe(true)
+  expect(call.mock.calls[1]).toEqual(['automation.hook', { target: call.mock.calls[0]![1].target,
+    subscriptionId: saved.subscriptionId, enabled: true, rule: { ...group, revision: 1, prompt: updated.rules[0]!.prompt } }])
+  await act(async () => pending.resolve(updated))
+  expect(pane().querySelector<HTMLButtonElement>('[aria-label^="Hide rules for"]')!.disabled).toBe(false)
+  expect(pane().querySelector('textarea')).toBeNull()
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hook', 'automation.hooks'])
 })

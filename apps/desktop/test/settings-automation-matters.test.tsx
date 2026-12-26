@@ -40,8 +40,9 @@ async function click(text: string) {
   await act(async () => button(text)!.click())
 }
 async function selectHome(index: number) {
-  const select = pane().querySelector('select')!
-  await act(async () => { select.selectedIndex = index; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  if (!pane().querySelector('[aria-label="Local Motes"]')) await click('Change Mote')
+  const item = pane().querySelectorAll<HTMLButtonElement>('[aria-label="Local Motes"] button')[index - 1]!
+  await act(async () => item.click())
 }
 function field(name: string, index = 0) {
   if (name === 'filter') return pane().querySelector<HTMLSelectElement>('[aria-label="Show follow-ups"]')!
@@ -238,4 +239,26 @@ it('wakes an empty overdue view once, even when its refresh repeats an expired d
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(call).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
+})
+
+it('opens a private board and its exact source rules without transferring the plan or changing access', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page({ ...row, status: 'completed' }))
+    .mockResolvedValueOnce({ hooks: [], next: null })
+  await open(2)
+  expect(pane().querySelector('.mote-destination select')).toBeNull()
+  expect(call).not.toHaveBeenCalled()
+  await selectHome(2)
+  const { target } = call.mock.calls[0]![1]
+  expect(pane().querySelector('.mote-destination')?.textContent).toContain('Follow-ups for Analyst')
+  const origin = pane().querySelector('details.matter-origin')!
+  expect(origin.querySelector('summary')!.textContent).toContain('Run completed')
+  expect(origin.querySelector('summary')!.textContent).toContain('Design studio')
+  await act(async () => origin.querySelector('summary')!.click())
+  await click('View source rules')
+  expect(call.mock.calls).toEqual([
+    ['automation.matters', { target, filter: 'active' }],
+    ['automation.hooks', { target, subscriptionId: row.subscriptionId }]
+  ])
+  expect(grants).not.toHaveBeenCalled()
 })
