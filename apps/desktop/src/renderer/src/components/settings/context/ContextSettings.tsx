@@ -25,7 +25,8 @@ import { ContextSyncStatus } from '../../ContextSyncStatus'
 import { RevokeConfirmation, useRevokePanel } from './RevokeConfirmation'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import { sourceCapabilities, validChannelId } from './HumanConnectorCatalog'
-import { LocalMotePane, type Home } from './LocalMotePane'
+import { LocalMotePane, type Home, type HomeSelection } from './LocalMotePane'
+import { SubscriptionHomes } from './SubscriptionHomes'
 import { useSourceNames } from './useSourceNames'
 import { useDeliveryPage } from './useDeliveryPage'
 import { useContextRead } from './useContextRead'
@@ -454,6 +455,7 @@ export function MoteSourcesPane({ active, config, view, onNavigate, navigationRe
     })
   }, [selection.sources, selection.checked, selection.linked, selection.seen, batches, drafts])
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
+    {...(view === 'subscriptions' && { renderHomes: (choices: HomeSelection) => <SubscriptionHomes {...choices} /> })}
     intro={view === 'access' && <>
       <AgentPageAccess defaults={config.humanContext?.agentPage} />
       <BrowserPermissions active={active} browser={config.browser} onProfiles={() => onNavigate('browser-profiles')} />

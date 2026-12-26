@@ -1,0 +1,38 @@
+.subscription-homes h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
+.subscription-homes svg { flex: none; }
+.subscription-homes .ui-search-field { flex: 1 1 12rem; max-width: 20rem; min-width: 0; }
+.subscription-homes__choices {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  max-height: 13rem;
+  overflow: auto;
+}
+.subscription-homes__choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 2.5rem;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.subscription-homes__choices button:hover { background: var(--surface-2); }
+.subscription-homes__choices button[aria-current] {
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+  border-color: color-mix(in srgb, var(--green) 60%, var(--line-soft));
+  font-weight: 550;
+}
+.subscription-homes__choices button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.subscription-homes__choices svg { color: var(--green); }
+.subscription-homes__choices small { margin-inline-start: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
+.subscription-homes__choices code { display: block; color: var(--text-2); }
