@@ -704,6 +704,13 @@ it('preserves reference links resolved elsewhere in the original index', async (
   const opening = route + ' 和 [北区][north'
   await rejects(opening, opening + '\nside]\n\n[north side]: refs/north.md')
 
+  for (const prefix of ['[', '![']) {
+    const mixed = route + ' 和 ' + prefix + '北区'
+    await rejects(mixed, mixed + '\n说明](refs/north.md)')
+    await rejects(path, prefix + '北区\r\n' + path + '\r\n说明](refs/north.md)')
+  }
+  await rejects(path, '[北区](\n' + path + '\n)')
+
   const previousLine = route + ' [注] 和 `[north]`'
   const suffix = '\r[北区][north]\r\r' + definition
   f.data.set(index, previousLine + suffix)
