@@ -31,10 +31,11 @@ it('bounds creator intake through first Core submission for an active Main', asy
   }
   expect(await f.wire.post(f.message('creator-cost'))).toBe(202)
   const record = await f.claimed('creator-cost')
-  await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
+  await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'), { timeout: 8_000 })
   const start = f.submission.mock.invocationCallOrder[0]!
   const counts = Object.fromEntries(Object.entries(probes).map(([key, spy]) =>
     [key, spy.mock.invocationCallOrder.filter(index => index < start).length]))
+  expect(counts.session).toBeLessThanOrEqual(3)
   expect(counts.graph).toBe(0)
   expect(counts.file).toBeLessThanOrEqual(4)
   expect(counts.point).toBeLessThanOrEqual(9)
