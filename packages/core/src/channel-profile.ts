@@ -5,7 +5,11 @@ import type { ConnectionActor } from './connections-contract.js'
 
 /** Display observations only. Neither a personal identity credential nor an input grant. */
 export type ChannelActorProfile = { name?: string; avatarUrl?: string; observedAt: number }
-export type ChannelProfileReason = 'not-observed' | 'adapter-unavailable' | 'credential-unavailable' | 'source-unconfirmed' | 'storage-unconfirmed' | 'not-visible' | 'unsupported-actor'
+const profileReasons = [
+  'not-observed', 'adapter-unavailable', 'credential-unavailable', 'source-unconfirmed', 'storage-unconfirmed',
+  'not-visible', 'unsupported-actor', 'access-denied', 'identity-mismatch', 'rate-limited', 'timed-out'
+] as const
+export type ChannelProfileReason = typeof profileReasons[number]
 export type ChannelActorProfileObservation = {
   actor: ConnectionActor
   state: 'observed' | 'unknown' | 'unavailable'
@@ -14,6 +18,15 @@ export type ChannelActorProfileObservation = {
   checkedAt: number
   freshness: 'current' | 'stale' | 'unknown'
   reason?: ChannelProfileReason
+}
+
+// Suppress only repeated background lookups. A manual check always reaches the owner.
+// Permissions may change outside this connection. Never cache a denial indefinitely,
+// including when an observation timestamp is ahead of the local clock.
+export function deferAutomaticProfileLookup(observation: Pick<ChannelActorProfileObservation, 'reason' | 'checkedAt'>, now = Date.now()): boolean {
+  const { reason, checkedAt } = observation
+  const delay = reason === 'access-denied' ? 5 * 60_000 : reason === 'rate-limited' ? 60_000 : reason === 'timed-out' ? 15_000 : 0
+  return now >= checkedAt && now - checkedAt < delay
 }
 
 /** Full issuer namespace, independent of Connection aliases, display names and grants. */
@@ -32,8 +45,7 @@ export function parseChannelActorProfileObservation(value: unknown): ChannelActo
     return text
   }
   if (!['observed', 'unknown', 'unavailable'].includes(String(p.state)) || !['current', 'stale', 'unknown'].includes(String(p.freshness))) fail()
-  const reasons: readonly ChannelProfileReason[] = ['not-observed', 'adapter-unavailable', 'credential-unavailable', 'source-unconfirmed', 'storage-unconfirmed', 'not-visible', 'unsupported-actor']
-  if (p.reason !== undefined && !reasons.includes(p.reason as ChannelProfileReason)) fail()
+  if (p.reason !== undefined && !profileReasons.includes(p.reason as ChannelProfileReason)) fail()
   let profile: ChannelActorProfile | null = null
   if (p.profile !== null) {
     const f = rpcRecord(p.profile, ['name', 'avatarUrl', 'observedAt'], 'INVALID_CHANNEL_PROFILE')

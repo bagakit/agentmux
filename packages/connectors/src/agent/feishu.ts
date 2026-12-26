@@ -34,7 +34,7 @@ export function createFeishuConnectionAdapter(assertions?: FeishuAssertionSource
     setClientRetention: read => { feishuRetention = read },
     releaseConnection: connectionId => feishuAdapter?.releaseConnection(connectionId),
     close: () => { feishuClosed = true; feishuRetention = () => false; feishuAdapter?.close() },
-    channelProfiles: createFeishuChannelProfiles(async (config, credential, call, signal) => (await feishu()).withClient(config, credential, call, signal)),
+    channelProfiles: createFeishuChannelProfiles(async (...args) => (await feishu()).withClient(...args)),
     profile: {
       get: async (...input) => (await feishu()).profile.get(...input)
     },

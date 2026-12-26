@@ -1,6 +1,6 @@
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { useEffect, useMemo, useState } from 'react'
-import { sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataInput, type ChannelMetadataEntry, type ChannelMetadataResult, type ChannelMetadataSubject, type ConnectionApplication, type RoomBinding } from '@agentmux/core/connections'
+import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataInput, type ChannelMetadataEntry, type ChannelMetadataResult, type ChannelMetadataSubject, type ConnectionApplication, type RoomBinding } from '@agentmux/core/connections'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
@@ -68,7 +68,7 @@ export function useConnectorProfileGroups(groups: readonly ConnectorProfileGroup
         if (!matches(result)) { finish(); return }
         const observation = result.entry.observation
         const missing = !observation.profile?.name || readMissing === 'profile' && !observation.profile?.avatarUrl
-        if (nativeOnMiss && missing) {
+        if (nativeOnMiss && missing && !deferAutomaticProfileLookup(observation)) {
           finish(observation, true)
           result = await refreshConnectorProfile({ connectionId: connection.connectionId, expectedConnectionRevision: result.connectionRevision, subject }, hostingTarget)
         }

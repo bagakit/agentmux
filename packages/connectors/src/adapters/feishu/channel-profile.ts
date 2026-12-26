@@ -1,12 +1,21 @@
 import type { Client } from '@larksuiteoapi/node-sdk'
-import { channelActorKey, parseChannelActorProfileObservation, type ChannelActorProfileObservation, type ConnectionConfig } from '@agentmux/core/connections'
+import { channelActorKey, sameConnectionApplication, parseChannelActorProfileObservation, type ChannelActorProfileObservation, type ConnectionConfig } from '@agentmux/core/connections'
 import type { ChannelProfileAdapter, ChannelActorProfileRead } from '../../channel-profile-adapter.js'
 import { AgentMuxError } from '@agentmux/core'
 import { parseChannelConversationProfileObservation, parseChannelMetadataEntry, type ChannelMetadataSubject, type ChannelConversationProfileObservation, type ChannelMetadataEntry } from '@agentmux/core/connections'
 import type { ChannelStoragePort } from '../../channel-storage.js'
 import type { RoomProfileObservation } from '../../room-discovery-adapter.js'
 
-type WithClient = <T>(config: ConnectionConfig, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal) => Promise<T>
+// This exact SDK request can fail either as a transport rejection or as a normal
+// platform response. Never classify a token exchange or carry raw errors past HTTP.
+export type ContactLookup = { path: string; failure?: 'access-denied' | 'rate-limited' | 'timed-out' | undefined }
+export function contactFailure(error: unknown): ContactLookup['failure'] {
+  const e = error as { code?: unknown; response?: { status?: unknown; data?: { code?: unknown } } } | null
+  if (e?.response?.status === 400 && e.response.data?.code === 41050) return 'access-denied'
+  if (e?.response?.status === 429) return 'rate-limited'
+  if (e?.code === 'ETIMEDOUT' || e?.code === 'ECONNABORTED') return 'timed-out'
+}
+type WithClient = <T>(config: ConnectionConfig, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal, contact?: ContactLookup) => Promise<T>
 // Display freshness belongs to this native adapter. A stale value remains readable.
 const PROFILE_FRESH_MS = 5 * 60_000
 const actorKey = (input: ChannelActorProfileRead) => 'actor-profile:' + channelActorKey(input.actor)
@@ -64,16 +73,20 @@ export function createFeishuChannelProfiles(withClient: WithClient): ChannelProf
       const storageKey = actorKey(input), original = input.storage.get(storageKey), cached = readActor(input)
       const failure = (reason: NonNullable<ChannelActorProfileObservation['reason']>): ChannelActorProfileObservation => ({ ...cached, state: 'unavailable', checkedAt: Date.now(), freshness: cached.profile ? 'stale' : 'unknown', reason })
       let observation: ChannelActorProfileObservation
-      const idType = input.actor.idType
+      const idType = input.actor.idType, userId = encodeURIComponent(input.actor.userId)
+      const contact: ContactLookup = { path: '/contact/v3/users/' + userId }
       if (!['open_id', 'user_id', 'union_id'].includes(idType)) observation = failure('unsupported-actor')
-      else if (input.actor.application.domain !== input.config.application.domain || input.actor.application.appId !== input.config.application.appId) observation = failure('source-unconfirmed')
+      else if (!sameConnectionApplication(input.actor.application, input.config.application)) observation = failure('source-unconfirmed')
       else try {
-        const response = await withClient(input.config, credential, client => client.contact.user.get({ path: { user_id: encodeURIComponent(input.actor.userId) }, params: { user_id_type: idType as 'open_id' | 'user_id' | 'union_id' } }), signal)
+        const response = await withClient(input.config, credential, client => client.contact.user.get({ path: { user_id: userId }, params: { user_id_type: idType as 'open_id' | 'user_id' | 'union_id' } }), signal, contact)
         signal.throwIfAborted()
-        if (response.code !== 0 || !response.data?.user) observation = failure('not-visible')
+        if (response.code === 41050) observation = failure('access-denied')
+        else if (response.code !== 0 || !response.data?.user) observation = failure('source-unconfirmed')
         else {
           const user = response.data.user
-          if (user[idType as 'open_id' | 'user_id' | 'union_id'] !== input.actor.userId) observation = failure('source-unconfirmed')
+          const returnedId = user[idType as 'open_id' | 'user_id' | 'union_id']
+          if (!returnedId) observation = failure('source-unconfirmed')
+          else if (returnedId !== input.actor.userId) observation = failure('identity-mismatch')
           else if (!user.name && !user.avatar?.avatar_240) observation = failure('not-visible')
           else {
             const now = Date.now(), avatarUrl = user.avatar?.avatar_240
@@ -84,7 +97,7 @@ export function createFeishuChannelProfiles(withClient: WithClient): ChannelProf
             } })
           }
         }
-      } catch { observation = failure('source-unconfirmed') }
+      } catch { observation = failure(contact.failure ?? 'source-unconfirmed') }
       if (signal.aborted) return observation
       try { input.storage.put({ key: storageKey, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: observation } }); return observation }
       catch {

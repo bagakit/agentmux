@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataEntry, type ChannelMetadataResult, type ConnectionRecord } from '@agentmux/core/connections'
+import { deferAutomaticProfileLookup, sameConnectionApplication, channelMetadataSubjectKey, type ChannelMetadataEntry, type ChannelMetadataResult, type ConnectionRecord } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ConnectorEntityIdentity, ConnectorIdentityField } from '../ConnectorEntityIdentity'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -10,6 +10,10 @@ import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 const LoadingIcon = semanticIconComponent('status.loading'), RefreshIcon = semanticIconComponent('action.refresh')
 const reasons = {
   'source-unconfirmed': 'Platform lookup unconfirmed',
+  'access-denied': 'Outside this bot’s directory access',
+  'rate-limited': 'Platform busy · try again later',
+  'timed-out': 'Lookup timed out',
+  'identity-mismatch': 'Returned ID did not match',
   'not-visible': 'No profile returned for this bot',
   'adapter-unavailable': 'Profile lookup unavailable',
   'credential-unavailable': 'Bot credential unavailable',
@@ -69,7 +73,8 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
       setEntries(previous => cursor ? [...previous, ...result.entries] : result.entries)
       setNext(result.next)
       const pending = result.entries.filter(entry => missing(entry) && !attempted.current.has(keyOf(entry)) &&
-        (entry.observation.reason === 'source-unconfirmed' || entry.observation.reason === 'not-observed'))
+        !deferAutomaticProfileLookup(entry.observation) &&
+        ['not-observed', 'source-unconfirmed', 'access-denied', 'rate-limited', 'timed-out'].includes(entry.observation.reason ?? ''))
       if (enabled && pending.length) await update(pending, 'refresh', request)
     } catch (error) { if (request === generation.current) setIssue(presentError(error)) }
     finally { if (request === generation.current) setBusy('') }
@@ -83,6 +88,7 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
   }, [scope, kind, active, open, connections])
 
   const unresolved = entries.filter(missing)
+  const denied = entries.some(entry => entry.observation.reason === 'access-denied')
   return <details className="channel-metadata" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>People & group profiles</summary>
     {open ? <div className="channel-metadata__body">
@@ -93,12 +99,6 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
         </div>
         <button className="small-button" disabled={!!busy} onClick={() => void read()}><RefreshIcon size={13} />Reload saved</button>
       </div>
-      {busy ? <p className="channel-metadata__status" role="status"><LoadingIcon size={13} animation="spin" />{busy}</p>
-        : unresolved.length ? <div className="channel-metadata__retry">
-          <span>Only IDs are available for some {kind === 'actor' ? 'people' : 'groups'}. Check this bot’s access if retries fail.</span>
-          <button className="small-button" onClick={() => void update(unresolved, 'refresh')}>Retry missing ({unresolved.length})</button>
-        </div> : null}
-      {issue ? <p className="channel-metadata__issue" role="status">{issue}</p> : null}
       {entries.length ? <ul aria-busy={!!busy}>{entries.map(entry => {
         const { profile, reason, freshness } = entry.observation
         const subject = entry.subject, person = subject.kind === 'actor'
@@ -114,11 +114,18 @@ export function ChannelMetadataPanel({ connection, active, connections = api.con
               secondary={<ConnectorIdentityField identityKey={identity} label={person ? subject.actor.idType : 'Group ID'} value={id} compact />} />
           </div>
           <div className="channel-metadata__actions" role="group" aria-label={profile?.name ?? id}>
-            <button className="small-button" disabled={!!busy} onClick={() => void update([entry], 'refresh')}>Refresh</button>
+            <button className="small-button" disabled={!!busy} onClick={() => void update([entry], 'refresh')}>{reason === 'access-denied' ? 'Recheck' : 'Refresh'}</button>
             {profile && entry.cacheRevision ? <button className="small-button" disabled={!!busy} onClick={() => void update([entry], 'clear')}>Clear saved profile</button> : null}
           </div>
         </li>
       })}</ul> : !busy && !issue ? <p>No saved {kind === 'actor' ? 'people' : 'group'} profiles yet.</p> : null}
+      {busy ? <p className="channel-metadata__status" role="status"><LoadingIcon size={13} animation="spin" />{busy}</p>
+        : denied || unresolved.length ? <div className="channel-metadata__retry">
+          <span>{denied ? 'Check the bot’s directory access on the platform, then recheck affected people.'
+            : `Only IDs are available for some ${kind === 'actor' ? 'people' : 'groups'}.`}</span>
+          {unresolved.length > 0 && !(unresolved.length === 1 && unresolved[0]?.observation.reason === 'access-denied') && <button className="small-button" onClick={() => void update(unresolved, 'refresh')}>Retry missing ({unresolved.length})</button>}
+        </div> : null}
+      {issue ? <p className="channel-metadata__issue" role="status">{issue}</p> : null}
       {next ? <button className="small-button" disabled={!!busy} onClick={() => void read(next)}>Read more profiles</button> : null}
       {entries.length ? <p>Refresh checks the platform. Clearing a profile keeps messages, identities and connections.</p> : null}
     </div> : null}

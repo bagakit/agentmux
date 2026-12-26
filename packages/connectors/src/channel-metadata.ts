@@ -4,7 +4,7 @@ import { parseChannelMetadataParams, parseChannelMetadataResult, type ChannelMet
 import type { ConnectionHost, SecretPort } from './connection-host.js'
 
 /** Typed metadata management over adapter-owned keys. It cannot enumerate or clear retained effect resources. */
-export function createChannelMetadata(connections: Pick<ConnectionHost, 'readConfiguration' | 'registeredAdapter' | 'channelStorage' | 'onChannelMetadataChanged'>, secrets: SecretPort, signal: AbortSignal, changed: (change: ChannelMetadataChange) => void): ChannelMetadataPort {
+export function createChannelMetadata(connections: Pick<ConnectionHost, 'readConfiguration' | 'registeredAdapter' | 'channelStorage' | 'onChannelMetadataChanged' | 'refreshChannelActor'>, secrets: SecretPort, signal: AbortSignal, changed: (change: ChannelMetadataChange) => void): ChannelMetadataPort {
   function target(input: { connectionId: string; expectedConnectionRevision?: number; subject?: ChannelMetadataSubject }) {
     const current = connections.readConfiguration(input.connectionId)
     if (!current || signal.aborted) throw new AgentMuxError('The original Channel metadata owner is unavailable. Existing input remains available.', 'CHANNEL_METADATA_UNAVAILABLE')
@@ -62,13 +62,14 @@ export function createChannelMetadata(connections: Pick<ConnectionHost, 'readCon
       if (!credential) throw new AgentMuxError('The original Channel credential is unavailable. Confirmed local metadata and input remain available.', 'CHANNEL_METADATA_CREDENTIAL_UNAVAILABLE')
       await context?.assertCurrent?.(); target(input)
       const requestSignal = context?.signal ? AbortSignal.any([signal, context.signal]) : signal
-      if (input.subject.kind === 'actor') await adapter.refreshActor({ actor: input.subject.actor, config: current.config, storage }, credential, requestSignal)
-      else {
+      if (input.subject.kind === 'actor') {
+        await connections.refreshChannelActor(current, input.subject.actor, { credential, signal: requestSignal })
+      } else {
         if (!adapter.refreshConversation) throw new AgentMuxError('The exact Channel cannot refresh conversation metadata.', 'CHANNEL_METADATA_UNAVAILABLE')
         await adapter.refreshConversation({ config: current.config, externalConversationId: input.subject.externalConversationId, storage }, credential, requestSignal)
       }
       await context?.assertCurrent?.(); target(input)
-      notify(input)
+      if (input.subject.kind === 'conversation') notify(input)
       return parseChannelMetadataResult('connection.metadata.refresh', read(input), input)
     },
     clear: async (value, context) => {

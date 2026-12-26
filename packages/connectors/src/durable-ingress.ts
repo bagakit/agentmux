@@ -800,7 +800,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
       if (current.state !== 'received') return { record: current, own: false as const }
       const issue = this.options.inputRoute?.(current)?.unavailable
       if (issue) return { record: this.write({ ...current, code: issue.code }), own: false as const }
-      const channelProfile = this.options.connections.readChannelActor(current.connectionId, current.actor)
+      const observed = this.options.connections.readChannelActor(current.connectionId, current.actor)
+      // Directory diagnostics belong to local metadata. Keep frozen inputs readable
+      // by existing execution Hosts with the original, closed reason vocabulary.
+      const channelProfile = observed.reason === 'access-denied' ? { ...observed, reason: 'not-visible' as const }
+        : observed.reason === 'identity-mismatch' || observed.reason === 'rate-limited' || observed.reason === 'timed-out'
+          ? { ...observed, reason: 'source-unconfirmed' as const } : observed
       const target = this.newInputTarget(current, original.binding)
       const frozen = { hostId: original.binding.executionHostId, agentSessionId: original.binding.agentSessionId, expectedRun: expectedRun!, operationId: mintObjectId(), messageId: mintObjectId(), createdAt: Date.now(), author: original.author, channelProfile, ...(channelQuote ? { channelQuote, ...(contextSource ? { contextSource } : {}), ...(contextObservation ? { contextObservation } : {}) } : {}), admissionIntent: { ...target, expectedRun } }
       if (frozen.author.grantSource === 'application') {

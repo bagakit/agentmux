@@ -23,7 +23,7 @@
 .channel-metadata .connector-identity-field { display: flex; align-items: center; gap: var(--sp-2); }
 .channel-metadata .connector-identity-field__value { color: var(--text-3); font-family: var(--font-mono); }
 .channel-metadata .content-copy[data-copy-state=idle] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.channel-metadata__actions { flex: none; flex-direction: column; align-items: end; gap: 0; }
+.channel-metadata__actions { flex: none; align-self: start; flex-direction: column; align-items: end; gap: 0; }
 .channel-metadata .channel-metadata__actions .small-button:first-child { color: var(--green-text); }
 .channel-metadata .channel-metadata__actions .small-button + .small-button { color: var(--text-3); }
 .channel-metadata__actions .small-button + .small-button:is(:hover, :focus-visible) { color: var(--red-text); }

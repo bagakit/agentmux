@@ -1,4 +1,4 @@
-import { connectionApplicationScope, sameConnectionApplication } from '@agentmux/core/connections'
+import { channelActorKey, deferAutomaticProfileLookup, connectionApplicationScope, sameConnectionApplication } from '@agentmux/core/connections'
 import { ConnectionLinkPreview } from './link-preview.js'
 import { ApplicationAccessHost } from './application-access.js'
 import { parseConnectionDeletionParams, parseConnectionDeletionResult, type ConnectionDeleteInput, type ConnectionDeleteOperation } from '@agentmux/core/connections'
@@ -18,7 +18,7 @@ import { createChannelMetadata } from './channel-metadata.js'
 import { credentialLookupFailure } from './credential-observation.js'
 import { parseConnectionReceiverParams, parseConnectionReceiverResult, type ConnectionReceiverPort, type ConnectionReceiverRecoverInput,
   type ConnectionReceiverRecoveryOperation, type ConnectionReceiverCallContext } from '@agentmux/core/connections'
-import { AgentMuxError, mintObjectId } from '@agentmux/core'
+import { AgentMuxError, mintObjectId, observeRead } from '@agentmux/core'
 import type { ConnectionTokenEnrollment, ConnectionTokenEnrollmentContext } from '@agentmux/core/connections'
 import { ConnectionSecrets } from './connection-secrets.js'
 import { parseConnectionConfig, parseConnectionObservation, parseConnectionParams, parseConnectionRecord, parseConnectionResult, parseConnectionServiceParams, parseConnectionServiceResult, parseConnectionServiceState, type ConnectionConfig, type ConnectionConfigureInput, type ConnectionInspectInput, type ConnectionInspectResult, type ConnectionObservation, type ConnectionOperation, type ConnectionPort, type ConnectionRecord, type ConnectionServiceState, type ConnectionServicePort, type ConnectionServiceConfigure, type ConnectionServiceOperation, type ConnectionServiceSelector } from '@agentmux/core/connections'
@@ -561,30 +561,57 @@ export class ConnectionHost implements ConnectionPort {
     } catch { return missing('storage-unconfirmed') }
   }
   /** Called after durable ACK, independently of the original input and platform response. */
-  observeChannelActor(config: ConnectionConfig, actor: ConnectionActor): Promise<ChannelActorProfileObservation> {
-    const identity = JSON.stringify([config.adapterId, connectionApplicationScope(config.application), config.application.appId, actor.idType, actor.userId])
-    const pending = this.channelProfileReads.get(identity)
-    if (pending) return pending
-    const read = async (): Promise<ChannelActorProfileObservation> => {
-      const cached = this.readChannelActor(config.connectionId, actor)
-      if (this.closed || cached.state === 'observed' && cached.freshness === 'current') return cached
-      const unavailable = (reason: ChannelProfileReason): ChannelActorProfileObservation => ({ ...cached, state: 'unavailable', freshness: cached.profile ? 'stale' : 'unknown', checkedAt: Date.now(), reason })
-      try {
-        const current = this.readConfiguration(config.connectionId)?.config
-        if (!current?.enabled || current.adapterId !== config.adapterId || !sameConnectionApplication(current.application, actor.application)) return cached
-        const adapter = this.adapters.get(current.adapterId)?.channelProfiles
-        if (!adapter) return cached
-        let credential: string | null
-        try { credential = await this.options.secrets.resolve(current.credentialRef) } catch { return unavailable('credential-unavailable') }
-        if (!credential || this.channelProfileAbort.signal.aborted) return unavailable('credential-unavailable')
-        const observation = await adapter.refreshActor({ actor, config: current, storage: this.channelStorage(current) }, credential, this.channelProfileAbort.signal)
-        this.publishMetadata({ connectionId: config.connectionId, application: current.application, subject: { kind: 'actor', actor } })
-        return observation
-      } catch (error) { return unavailable(error instanceof AgentMuxError && error.code === 'CHANNEL_STORAGE_UNAVAILABLE' ? 'storage-unconfirmed' : 'source-unconfirmed') }
+  async observeChannelActor(config: ConnectionConfig, actor: ConnectionActor): Promise<ChannelActorProfileObservation> {
+    const cached = this.readChannelActor(config.connectionId, actor)
+    if (this.closed || cached.freshness === 'current' || deferAutomaticProfileLookup(cached)) return cached
+    try {
+      const current = this.readConfiguration(config.connectionId)
+      if (!current?.config.enabled || current.config.adapterId !== config.adapterId ||
+          !sameConnectionApplication(current.config.application, actor.application)) return cached
+      return await this.refreshChannelActor(current, actor)
+    } catch (error) {
+      const code = error instanceof AgentMuxError && error.code
+      const reason = code === 'CHANNEL_METADATA_CREDENTIAL_UNAVAILABLE' ? 'credential-unavailable'
+        : code === 'CHANNEL_STORAGE_UNAVAILABLE' ? 'storage-unconfirmed' : 'source-unconfirmed'
+      return { ...cached, state: 'unavailable', freshness: cached.profile ? 'stale' : 'unknown', checkedAt: Date.now(), reason }
     }
-    const work = read().finally(() => { this.channelProfileReads.delete(identity) })
-    this.channelProfileReads.set(identity, work)
-    return work
+  }
+
+  /** Share the native lookup, never the caller's authorization, cancellation or RPC response. */
+  refreshChannelActor(current: ConnectionRecord, actor: ConnectionActor, manual?: { credential: string; signal: AbortSignal }): Promise<ChannelActorProfileObservation> {
+    const signal = manual?.signal
+    signal?.throwIfAborted()
+    const { config, revision } = current, { connectionId, adapterId, application } = config
+    const key = JSON.stringify([connectionId, revision, adapterId, config.credentialRef, channelActorKey(actor)])
+    const pending = this.channelProfileReads.get(key)
+    if (pending) return observeRead(pending, signal)
+    const owner = this.channelProfileAbort.signal
+    const assertCurrent = () => {
+      owner.throwIfAborted()
+      const live = this.readConfiguration(connectionId)
+      if (live?.revision !== revision || live.config.adapterId !== adapterId || live.config.credentialRef !== config.credentialRef ||
+          !sameConnectionApplication(live.config.application, actor.application))
+        throw new AgentMuxError('The original connection changed during the profile lookup.', 'CONNECTION_REVISION_CONFLICT')
+    }
+    const read = async () => {
+      const adapter = this.adapters.get(adapterId)?.channelProfiles
+      if (!adapter) return this.readChannelActor(connectionId, actor)
+      let credential: string | null
+      try { credential = manual?.credential ?? await this.options.secrets.resolve(config.credentialRef) } catch { credential = null }
+      if (!credential) throw new AgentMuxError('The original Channel credential is unavailable. Confirmed local metadata and input remain available.', 'CHANNEL_METADATA_CREDENTIAL_UNAVAILABLE')
+      assertCurrent()
+      const storage = this.channelStorage(config)
+      // The adapter still owns its cache revision. Fence a late write across reconfiguration.
+      const observation = await adapter.refreshActor({ actor, config, storage: { ...storage,
+        put: input => { assertCurrent(); return storage.put(input) }
+      } }, credential, owner)
+      assertCurrent()
+      this.publishMetadata({ connectionId, application, subject: { kind: 'actor', actor } })
+      return observation
+    }
+    const work = read().finally(() => { this.channelProfileReads.delete(key) })
+    this.channelProfileReads.set(key, work)
+    return observeRead(work, signal)
   }
   enrollmentAdapters(): ConnectionAdapter[] { return [...this.adapters.values()].filter(a => a.enrollment) }
   registeredAdapter(adapterId: string): ConnectionAdapter | undefined { return this.adapters.get(adapterId) }

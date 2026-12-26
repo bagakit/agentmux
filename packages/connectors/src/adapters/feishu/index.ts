@@ -17,7 +17,7 @@ import { createFeishuEnrollment } from './enrollment.js'
 import { createFeishuRooms } from './rooms.js'
 import { createFeishuRoomDiscovery } from './room-discovery.js'
 import { createFeishuHistory } from './history.js'
-import { createFeishuChannelProfiles } from './channel-profile.js'
+import { createFeishuChannelProfiles, contactFailure, type ContactLookup } from './channel-profile.js'
 import { createFeishuApi, type FeishuApiScope, type FeishuApiHttpResponse } from './api.js'
 
 export type FeishuAdapterOptions = { http?: HttpInstance; assertions?: FeishuAssertionSource }
@@ -29,7 +29,7 @@ type ReceiverState = { config: ConnectionConfig; signal: AbortSignal; closed: bo
 type Intake = { stage: ConnectionObservation['intake'] }
 const newIntake = (): Intake => ({ stage: { state: 'unknown', reason: 'not-started' } })
 type Witness = { receiver: ReceiverState; raw: string; intake: Intake }
-type RequestScope = { signal?: AbortSignal; endRead?(reason: Error): void }
+type RequestScope = { signal?: AbortSignal; contact?: ContactLookup; endRead?(reason: Error): void }
 const owners = new Map<string, ReceiverState>()
 const applicationKey = (config: Pick<ConnectionConfig, 'application'>) => JSON.stringify([config.application.domain, config.application.appId])
 const sameConfig = (left: ConnectionConfig, right: ConnectionConfig) => JSON.stringify(parseConnectionConfig(left)) === JSON.stringify(parseConnectionConfig(right))
@@ -61,7 +61,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       ? this.withReadClient(config, credential, read, signal)
       : this.withClient(config, credential, read))
   })
-  readonly channelProfiles = createFeishuChannelProfiles((config, credential, call, signal) => this.withClient(config, credential, call, signal))
+  readonly channelProfiles = createFeishuChannelProfiles((...args) => this.withClient(...args))
   readonly profile = createFeishuProfile((config, credential, call, signal) => this.withClient(config, credential, call, signal))
   readonly setup = createFeishuSetup()
   readonly enrollment = createFeishuEnrollment()
@@ -166,7 +166,8 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
           }
         }
         return result
-      } catch {
+      } catch (error) {
+        if (scope?.contact && input.url?.endsWith(scope.contact.path)) scope.contact.failure = contactFailure(error)
         if (scope?.endRead && scope.signal?.aborted) throw scope.signal.reason
         return feishuFailure('FEISHU_SDK_REQUEST_FAILED')
       } finally { if (timer) clearTimeout(timer) }
@@ -193,8 +194,8 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
     } catch { return feishuFailure('FEISHU_CLIENT_UNAVAILABLE') }
   }
   /** Outbound leaves reuse the official authenticated Client; raw SDK errors never escape this call. */
-  async withClient<T>(config: FeishuClientScope, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    try { return await this.requests.run(signal ? { signal } : {}, () => call(this.client(config, credential))) }
+  async withClient<T>(config: FeishuClientScope, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal, contact?: ContactLookup): Promise<T> {
+    try { return await this.requests.run({ ...(signal ? { signal } : {}), ...(contact ? { contact } : {}) }, () => call(this.client(config, credential))) }
     catch { return feishuFailure('FEISHU_SDK_REQUEST_FAILED') }
   }
   /** Only declared weak reads borrow this scope. Each actual HTTP exchange gets its own window. */
