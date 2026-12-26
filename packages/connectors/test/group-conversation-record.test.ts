@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { appendFile } from 'node:fs/promises'
 import * as core from '@agentmux/core'
+import { readRetiredCapturedRecord } from '../../core/dist/captured-history-contract.js'
 import { DurableIngressHost } from '../src/durable-ingress.js'
 import { cleanup, groupConversationFixture as fixture } from './helpers/group-conversation-fixture.js'
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -100,6 +101,56 @@ it('backs off failed enrichment independently of the settled original, then repa
   expect((await f.captured())[0]!.item.externalInput?.state).toBe('claimed')
   expect(submit).not.toHaveBeenCalled(); expect(wake).not.toHaveBeenCalled()
   expect(f.nativeSend).toHaveBeenCalledOnce()
+})
+
+it('recovers an exact lost group receipt after retirement without changing history, even across a deletion race', async () => {
+  const f = await fixture(), ingress = f.services.ingress!, agentSessionId = 'original-agent'
+  const capture = f.client.recordExternalConversationMessage.bind(f.client)
+  const recording = vi.spyOn(f.client, 'recordExternalConversationMessage').mockImplementationOnce(capture)
+    .mockImplementationOnce(async input => {
+      await capture(input)
+      throw new core.AgentMuxError('Lost final response after commit', 'EXTERNAL_RECORD_AUTHORITY_UNAVAILABLE')
+    })
+  const { ingressId } = (await ingress.receive({ connectionId: f.config.connectionId, ...f.wire.encode(f.message()) }, () => {})).ingress
+  const original = await ingress.dispatch(ingressId)
+  expect(original.ingress).toMatchObject({ state: 'refused', group: { recorded: { ingressId }, recording: { state: 'unavailable' } } })
+  recording.mockRestore()
+  const input = { agentSessionId, ingressId }, authority = await ingress.recordAuthority(input), message = authority.message!
+  const before = await f.captured()
+  expect(before).toHaveLength(1)
+  expect(before[0]!.item.externalInput).toEqual(message.inputMetadata)
+  const session = (await f.store.readMetadata(agentSessionId))!
+  const reservation = { kind: 'stop' as const, reservationId: 'retire-group', ownerId: 'group-owner', ownerPid: process.pid,
+    agentSessionId, expectedRun: session.run, operationId: 'retire-group-operation', expiresAt: Date.now() + 60_000,
+    stopOperation: { daemonInstance: 'group-runtime', operationKey: 'stop-group', runId: session.run.runId } }
+  await f.store.reserveLifecycle(reservation)
+  await f.store.commitLifecycle(reservation, null)
+  const retired = (await f.store.readRetiredAgentSession(agentSessionId))!
+  const write = vi.spyOn(f.store, 'applyTimelineMutation'), submit = vi.spyOn(f.client, 'submitAgentMessage')
+  const lookup = vi.spyOn(ingress, 'recordAuthority')
+  for (const change of [{ body: 'Another body' }, { author: { ...message.author, bindingRevision: 2 } },
+    { inputMetadata: { ingressId, state: 'claimed' as const } }, { inputMetadata: undefined }]) {
+    lookup.mockResolvedValueOnce({ ...authority, message: { ...message, ...change } })
+    await expect(capture(input)).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+  }
+  const result = await ingress.dispatch(ingressId)
+  expect(result.ingress!.group!.recorded).toMatchObject({ ingressId, revision: before[0]!.revision })
+  expect(result.ingress!.group!.recording).toBeUndefined()
+  expect(await f.captured()).toEqual(before)
+  expect(await f.store.readMetadata(agentSessionId)).toBeNull()
+  expect(write).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+
+  // The original was still readable at the captured cut. Deletion wins before the receipt returns.
+  const read = f.store[readRetiredCapturedRecord].bind(f.store)
+  vi.spyOn(f.store, readRetiredCapturedRecord).mockImplementationOnce(async (...args) => {
+    const page = await read(...args)
+    await f.store.deleteRecord(retired, 'delete-retired-group')
+    return page
+  })
+  await expect(capture(input)).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' })
+  await expect(capture(input)).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' })
 })
 
 it('real Main receiver and Hosted Core record ordinary group messages once without an input grant or live Run', async () => {

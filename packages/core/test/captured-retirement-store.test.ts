@@ -1,3 +1,4 @@
+import { readRetiredCapturedRecord } from '../src/captured-history-contract.js'
 import{afterEach,expect,it,vi}from'vitest'
 import{appendFile,mkdtemp,realpath,rm}from'node:fs/promises'
 import{writeCapturedLegacyFixture}from'./helpers/captured-history-fixture.js'
@@ -38,6 +39,25 @@ async function owner(kind:'file'|'memory'='file',legacy=true){
  }
  return{root,path,session,before,store,item,write,all,cut}
 }
+it.each(['file', 'memory'] as const)('%s reads only the final committed head of a retired original', async kind => {
+  const f = await owner(kind, false)
+  const { agentSessionId, hostId, run } = f.session
+  await f.write('original')
+  const last = await f.write('last')
+  const read = (host = hostId, key = 'a') => f.store[readRetiredCapturedRecord](agentSessionId, host, key)
+  expect(await read()).toBeUndefined()
+  const reservation = { kind: 'stop' as const, reservationId: 'retire-read', ownerId: 'original-owner', ownerPid: process.pid,
+    agentSessionId, expectedRun: run, operationId: 'retire-original', expiresAt: Date.now() + 60_000,
+    stopOperation: { daemonInstance: 'original-runtime', operationKey: 'stop-original', runId: run.runId } }
+  await f.store.reserveLifecycle(reservation)
+  await f.store.commitLifecycle(reservation, null)
+  const ordinaryRead = vi.spyOn(f.store, 'readCapturedHistory')
+  expect(await read('another-host')).toBeUndefined()
+  expect(await read(hostId, 'missing')).toBeUndefined()
+  expect(await read()).toMatchObject({ item: { id: 'a', content: 'last' }, revision: last.position.revision })
+  expect(ordinaryRead).not.toHaveBeenCalled()
+})
+
 it.each(['file','memory']as const)('%s protects every pre-G body including the first superseded head and retires only eligible exact heads',async kind=>{
  const f=await owner(kind),original=await f.all();expect(f.cut()).toBeUndefined()
  await f.store.readCapturedHistory(f.session.agentSessionId);await f.store.loadTimeline(f.session.agentSessionId);expect(f.cut()).toBeUndefined()
