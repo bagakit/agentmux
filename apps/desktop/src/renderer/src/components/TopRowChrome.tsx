@@ -160,7 +160,7 @@ export function TopBreadcrumb() {
     return <div className="breadcrumbs"><strong>Survey</strong></div>
   }
   if (mainSurface === 'board') {
-    return <div className="breadcrumbs"><strong>Goals</strong></div>
+    return <div className="breadcrumbs"><strong>{navigator.language.startsWith('zh') ? '目标' : 'Goals'}</strong></div>
   }
   // workbench 顶行不画项目名（已在左侧 Projects 列表高亮，画了就是重复）。
   // 只在有 branch（sidebar 未展示的 within-project 上下文）或非 local host 时
