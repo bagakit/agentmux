@@ -1044,6 +1044,9 @@ export class AgentPromptSubmissionCoordinator {
         await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
         const correlation = carrier?.kind === 'native' ? carrier.plan.clientCorrelation : createNativeInputCorrelation(inputKey)
         const freshPlan = { ...prepared.plan, ...(correlation ? { clientCorrelation: correlation } : {}) }
+        // Reopening an older send cannot add permission to cross a pending interaction.
+        // Losing a previously required capability still fails the exact-plan check.
+        if (carrier?.kind === 'native' && !carrier.plan.interactionQueue) delete freshPlan.interactionQueue
         if (carrier?.kind === 'native' && !isDeepStrictEqual(carrier.plan, freshPlan)) throw new AgentMuxError(
           'The original native carrier preparation changed. Keep its original gate and plan.', 'AGENT_PROMPT_SOURCE_CHANGED')
         const frozenPlan = carrier?.kind === 'native' ? carrier.plan : freshPlan
