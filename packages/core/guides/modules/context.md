@@ -131,6 +131,15 @@ above, omitting `anchor`, `expectedVersion` and `newer`. If a previous Host
 explicitly rejects the new option, retry the initial anchor without
 `newer`. A retired version cannot silently jump to a different message.
 
+To recheck a loaded chat, add `"checkpoint":true` to a recent sent-order
+read with bodies and no range, topic or reference group. Keep the same
+source, anchor, version and display options. Pass the returned opaque
+`checkpoint` on the next check. The optional `changed` interval includes
+both endpoints in Unix milliseconds and all ties. A null value confirms
+no relevant changes. If `changed` is absent, recheck the entire loaded
+window, including after a Host restart. Older Hosts may reject the option.
+Repeat that read without it. A checkpoint grants no additional access.
+
 For a local conversation excerpt, pass `{"source":SOURCE,"recent":true,
 "bodies":true,"order":"sent","rich":"structured","referencesOf":SEQUENCE}` to
 history. Use the original current sequence. This one read returns that
@@ -274,6 +283,10 @@ For read-only layout on a personal structured page add `presentation:true` to th
 history request, or use item with `{source,sequence,rich:"structured",presentation:true}`.
 Read presentation from the individual event on a page or next to event on an item.
 Use `presentation:"expanded"` to read structured forward entries and emoji glyphs.
+To also request verified mention IDs and locally cached people on the personal
+page, use `presentation:"identified"`. With an older Host that explicitly rejects
+this option, retry `"expanded"` first. An unresolved name remains text. These
+display details never authorize a contact lookup or an action.
 Saved excerpts remain available. A forward can have up to three levels and
 50 entries in total. Each reply index names an earlier entry in its own group.
 Missing attachments and incomplete references grant no additional access.
