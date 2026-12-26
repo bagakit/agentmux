@@ -8,8 +8,8 @@ import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import type { ContextPageRunner, ContextQuotaAdmission } from './context/store.js'
 
-import { canTriage, changeObservation, installTriage, selectMatter, textRequired, type Matter } from './automation-triage.js'
-import { ReactionWatch, reactionSchema } from './automation-reactions.js'
+import { canTriage, changeObservation, eventRule, installTriage, selectMatter, textRequired, type Matter } from './automation-triage.js'
+import { ReactionWatch, reactionSchema, type ReactionDecision } from './automation-reactions.js'
 
 export const liveIntervalMs = 15000
 type Settings = AutomationHookParamsMap['automation.hook']
@@ -116,6 +116,11 @@ export class AutomationRules {
 
   get reactions() { return new ReactionWatch(this.db) }
 
+  reactionChanges(sub:ContextSubscription, issueChanged:boolean, matched=false) {
+    if (matched) this.notifications.grant('activity',sub)
+    if (issueChanged) this.notifications.grant('hook',sub)
+  }
+
   enabledEvents(subscription:string) {
     return this.rows(subscription).filter(row=>decodeRule(row.body).enabled).map(row=>row.event)
   }
@@ -126,6 +131,11 @@ export class AutomationRules {
   }
 
   followUp(sub:ContextSubscription, request:NonNullable<Settings['followUp']>, agent:boolean) {
+    if (request.action==='renew') {
+      const batch = this.db.prepare("SELECT coalesce(following,id) AS root FROM hook_batches WHERE id=? AND event='reaction'")
+        .get(request.receiptId)
+      if (batch && !this.reactions.covers(sub.subscriptionId,Number(batch.root))) denied()
+    }
     changeObservation(this.db,sub,request.receiptId,request.action,agent,this.retention(sub),
       (schedule,revision) => this.rule({schedule,revision,subscription:sub.subscriptionId}))
   }
@@ -209,6 +219,7 @@ export class AutomationRules {
     for (const row of this.rows(subscription)) if (this.cancel(row.id)) cancelled = true
     this.db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(subscription)
     this.db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(subscription)
+    this.db.prepare('DELETE FROM hook_reaction_watch WHERE subscription=?').run(subscription)
     this.db.prepare('DELETE FROM hook_rules WHERE subscription=?').run(subscription)
     return cancelled
   }
@@ -393,13 +404,8 @@ export class AutomationRules {
           const kind = event.automationEvent
           if (!kind || kind==='reaction' || event.edited || event.deleted || (kind==='command') !== (event.senderId===selfSenderId) ||
               event.at > now || (event.updatedAt ?? event.at) > event.at) continue
-          let row = rules.find(r => event.at >= r.start && r.event === kind)
-          if (!row && kind==='mention') {
-            if (Number(past.get(id,event.at)?.end ?? 0)>event.at) continue
-            row = rules.find(r => r.event==='group' && event.at >= r.start)
-          }
-          if (!row && kind==='broadcast')
-            row = rules.find(r => r.event==='group' && !r.rule.triage && event.at >= r.start)
+          let row = eventRule(kind,type=>rules.find(r=>event.at>=r.start && r.event===type),
+            ()=>Number(past.get(id,event.at)?.end ?? 0)>event.at)
           let matter: Matter|undefined
           // A reply in an already watched native topic may lack another mention.
           // Look only at enabled rules on this exact grant, never all prior hits.
@@ -408,6 +414,7 @@ export class AutomationRules {
               const {triage,revision} = candidate.rule
               if (!triage?.followUpMs || candidate.start > event.at || !canTriage(sub,retention,candidate.event)) continue
               const continuation = selectMatter(db,candidate.id,revision,triage,event,now,true)
+              if (continuation && candidate.event==='reaction' && !this.reactions.covers(id,continuation.following!)) continue
               if (continuation && (!matter || continuation.following! > matter.following!)) {
                 row=candidate
                 matter=continuation
@@ -422,6 +429,11 @@ export class AutomationRules {
           }
           const signal = read.get(key,event.id)
           if (!signal || seen.get(id,signal.seq!,key,event.id,id)) continue
+          // A previously promoted reply cannot revert to a new continuation on overlap.
+          // Keep independent non-reaction rules eligible on this same message.
+          if (row.event==='reaction' && db.prepare(`SELECT 1 FROM hook_hits WHERE subscription=? AND seq=?
+            UNION ALL SELECT 1 FROM hook_reaction_withdrawn WHERE subscription=? AND seq=? LIMIT 1`)
+            .get(id,signal.seq!,id,signal.seq!)) continue
           const saved:ContextSignal = JSON.parse(String(signal.data))
           if (saved.deleted || saved.edited || saved.at !== event.at || saved.senderId !== event.senderId ||
               saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
@@ -458,28 +470,37 @@ export class AutomationRules {
   }
 
   applyReaction(sub:ContextSubscription,scope:string,ruleId:string,event:ContextSignal,seq:number,
-    inputEpoch?:string,selfSenderId=sub.source.accountId) {
+    inputEpoch?:string,selfSenderId=sub.source.accountId):ReactionDecision|undefined {
     const watch=this.reactions
     const row=this.rows(sub.subscriptionId).find(item=>item.id===ruleId && item.event==='reaction')
     if (!row || event.automationEvent!=='reaction' || event.senderId!==selfSenderId || event.edited || event.deleted ||
-        !event.parentId || event.at < row.start || event.at > Date.now()) return
+        !event.parentId || !event.automationKey || event.at > Date.now()) return
     const rule=decodeRule(row.body)
-    if (!rule.enabled || !rule.triage || !canTriage(sub,this.retention(sub),row.event) || !watch.eligible(sub,ruleId,event,seq)) return
-    const matter=selectMatter(this.db,ruleId,rule.revision,rule.triage,event,Date.now(),false)
-    if (!matter) return
-    const batch=this.match(row,scope,seq,Date.now(),inputEpoch,matter)
+    if (!rule.enabled || !rule.triage || !canTriage(sub,this.retention(sub),row.event)) return
+    const sample={at:event.at,key:event.automationKey,sequence:seq,revision:rule.revision}
+    if (event.at < row.start) return {...sample,reason:'before-start'}
+    const original=watch.original(sub,ruleId,event,seq)
+    if (!original) return {...sample,reason:'original-unavailable'}
+    if ('reason' in original) return {...sample,...original}
+    const matter=selectMatter(this.db,ruleId,rule.revision,rule.triage,original,Date.now(),false,
+      root=>watch.covers(sub.subscriptionId,root))
+    if (!matter) return {...sample,reason:'unlisted-key'}
+    // A reply already in the open batch becomes a trigger here.
+    const batch=this.match(row,scope,seq,Date.now(),inputEpoch,matter,true)
+    this.db.prepare('DELETE FROM hook_reply_hits WHERE batch=? AND seq=?').run(batch,seq)
     watch.record(sub,ruleId,event,seq,batch)
-    return batch
+    return {...sample,reason:'matched',receiptId:batch}
   }
 
-  private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string,matter?:Matter) {
+  private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string,matter?:Matter,reaction=false) {
     const db = this.db, rule = decodeRule(row.body)
     const open = db.prepare(`SELECT b.id,r.at,i.inputEpoch${matter ? ',b.following' : ''} FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)
       WHERE b.rule=? AND b.status='pending'${matter ? ' AND b.matter=? AND b.shortcut=?' : ''}`)
       .get(row.id,...(matter ? [matter.key,matter.shortcut] : []))
     let batch:number
     const sameWindow = !matter || !matter.until && (!matter.following || (open?.following ?? open?.id)===matter.following)
-    if (open && sameWindow && (open.inputEpoch ?? undefined) === inputEpoch) {
+    const previousGrant = reaction && open && !this.reactions.covers(row.subscription,Number(open.following ?? open.id))
+    if (open && sameWindow && !previousGrant && (open.inputEpoch ?? undefined) === inputEpoch) {
       batch = Number(open.id)
       if (row.event==='reaction' && db.prepare('SELECT 1 FROM hook_hits WHERE batch=? AND seq=?').get(batch,seq)) return batch
       db.prepare('UPDATE hook_batches SET size=size+1,due=? WHERE id=?')
@@ -600,6 +621,7 @@ export class AutomationRules {
       WHERE b.id=? AND b.rule=? AND b.revision=? AND b.matter!=''`).get(batch.subscription,batch.id,batch.schedule,batch.revision)
     if (!row || row.status==='cancelled' || row.following && (!row.observingUntil || row.rootStatus==='cancelled' || row.rootStatus==='failed') ||
         row.retention!=='full' && textRequired(rule.event)) return denied()
+    if (batch.event==='reaction' && row.following && !this.reactions.covers(batch.subscription,Number(row.following))) denied()
     if (!row.triggered) {
       if (!row.following) return denied()
       if (row.rootStatus!=='accepted' && row.rootStatus!=='completed')
@@ -677,7 +699,9 @@ export class AutomationRules {
         AND json_extract(r.body,'$.revision')=b.revision AND b.status NOT IN ('cancelled','failed')`)
       .get(row.following ?? id,row.rule!,row.revision!)?.observingUntil
     return { event:row.event as Rule['event'], revision:Number(row.revision), count:Number(row.size),
-      ...(Number(observingUntil)>Date.now() && {observingUntil:Number(observingUntil)}),
+      ...(Number(observingUntil)>Date.now() && (row.event!=='reaction' ||
+        this.reactions.covers(String(this.db.prepare('SELECT subscription FROM context_ready WHERE id=?').get(id)?.subscription),
+          Number(row.following ?? id))) && {observingUntil:Number(observingUntil)}),
       ...(row.following != null && {following:Number(row.following)}),
       status:row.status as AutomationHookExecution['status'],
       ...(destination ? {destination} : {}),

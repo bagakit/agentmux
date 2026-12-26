@@ -1,7 +1,8 @@
+import { HookCheck } from './HookCheck'
 import { useState } from 'react'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
-import type { AutomationHook } from '@agentmux/core'
+import type { AutomationHook, AutomationHookParamsMap } from '@agentmux/core'
 import { hookEvents, isDocumentEvent, requiresTriage, triageLimit, type HookRule } from '../../../lib/mote-automation'
 import { messageTextLimit } from './hook-reading'
 import { TriageSummary } from './HookTriage'
@@ -68,7 +69,9 @@ function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: bo
   </>
 }
 
-export function HookPreview({ hook, archived }: { hook: AutomationHook; archived: boolean }) {
+export function HookPreview({ hook, archived, target }: {
+  hook: AutomationHook; archived: boolean; target: AutomationHookParamsMap['automation.hooks']['target']
+}) {
   const events = hook.eventTypes ?? (hook.rules?.some(item => item.event === 'document') ? ['document'] as const : hookEvents)
   const [selected, setEvent] = useState<Event>('group')
   const choices = events.map(value => ({ value, label: examples[value] }))
@@ -78,6 +81,7 @@ export function HookPreview({ hook, archived }: { hook: AutomationHook; archived
     <strong>When another person edits the document</strong>
     <p>Checks see the last editor and time only. Several changes can appear as one edit.</p>
     <Outcome hook={hook} archived={archived} event={event} />
+    <HookCheck hook={hook} target={target} event={event} />
   </section>
   return <section className="context-detail hook-preview" aria-label="Preview the next message">
     <div>
@@ -90,5 +94,8 @@ export function HookPreview({ hook, archived }: { hook: AutomationHook; archived
           {choices.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
         </NativeSelect>}
     <div role="status" aria-atomic="true"><Outcome hook={hook} archived={archived} event={event} /></div>
+    {event === 'reaction' && hook.rules?.some(rule => rule.event === event)
+      ? <p>Use Check rule under My reactions to verify a key and review the latest reaction.</p>
+      : <HookCheck hook={hook} target={target} event={event} />}
   </section>
 }

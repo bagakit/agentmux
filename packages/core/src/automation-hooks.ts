@@ -55,6 +55,20 @@ export type AutomationHookReceipt = {
 export type AutomationHookBucket = { from: number; count: number; firstAt: number; lastAt: number }
 type HitAddress = Home & { receiptId:number }
 export type AutomationHit = { sequence:number; state:'current'|'unavailable'; preview?:string; issue?:string; truncated?:boolean }
+const previewOutcomes = ['match','unsupported','no-rule','paused','not-receiving','insufficient-access',
+  'collection-required','unlisted-key','excluded','unconfirmed'] as const
+const reactionReasons = ['before-start','unlisted-key','original-unavailable','withdrawn','previously-handled','duplicate','matched'] as const
+/** A hypothetical native event and the last confirmed observation are independent.
+ * Neither is an instruction to collect a page, create work or post a reply. */
+export type AutomationHookSample = { event:AutomationHookEvent; key?:string; senderId?:string }
+export type AutomationHookPreview = {
+  outcome:typeof previewOutcomes[number]
+  ruleEvent?:AutomationHookEvent
+  latest?:{
+    reason:typeof reactionReasons[number]; key:string; at:number; sequence:number; revision:number
+    receiptId?:number; execution?:AutomationHookExecution
+  }
+}
 type IntakeAddress = { adapterId:string; accountId:string; event:'command'|'direct' }
 export type AutomationIntakePolicy = {
   enabled:boolean; revision:number; mode:'continuous'|'snapshot'|'temporary'
@@ -66,7 +80,7 @@ export type AutomationHookParamsMap = {
   'automation.intake': Home & IntakeAddress & {policy?:AutomationIntakePolicy}
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
-  'automation.hooks': Home & { after?: string; subscriptionId?: string }
+  'automation.hooks': Home & { after?: string; subscriptionId?: string; preview?:AutomationHookSample }
   'automation.hook': Home & {
     subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
     /** A local user can require a new live rule to match the reviewed subscription limits at commit. */
@@ -83,7 +97,7 @@ export type AutomationHookResultMap = {
   }
   'automation.hits': { receiptId:number; source:ContextSource; items:AutomationHit[]; next:number|null }
   'automation.hit': { receiptId:number; source:ContextSource; hit:AutomationHit; event?:ContextSignal; neighbors?:AutomationHit[] }
-  'automation.hooks': { hooks: AutomationHook[]; next: string | null }
+  'automation.hooks': { hooks: AutomationHook[]; next: string | null; preview?:AutomationHookPreview }
   'automation.hook': AutomationHook
   'automation.history': { events: AutomationHookReceipt[]; next: number | null; buckets: AutomationHookBucket[] }
 }
@@ -118,7 +132,7 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     'automation.intake':['target','adapterId','accountId','event','policy'],
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
-    'automation.hooks': ['target', 'after', 'subscriptionId'],
+    'automation.hooks': ['target', 'after', 'subscriptionId', 'preview'],
     'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation', 'expectedContext', 'followUp'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit', 'subscriptionId']
   }
@@ -162,6 +176,18 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
       id(p.subscriptionId, request)
     }
     if ('after' in p) id(p.after, request)
+    if ('preview' in p) {
+      if (!('subscriptionId' in p)) invalid(request)
+      const sample=rpcRecord(p.preview,['event','key','senderId'])
+      if (!contextEvents.some(event=>event===sample.event)) invalid(request)
+      if (sample.event==='command' || sample.event==='reaction') {
+        if (!validAutomationKey(sample.event,id(sample.key,request))) invalid(request)
+      } else if ('key' in sample) invalid(request)
+      if ('senderId' in sample) {
+        if (sample.event!=='direct') invalid(request)
+        id(sample.senderId,request)
+      }
+    }
   } else {
     const from = integer(p.from, request), to = integer(p.to, request)
     if (from >= to) invalid(request)
@@ -411,9 +437,32 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     return result as AutomationHookResultMap[M]
   }
   if (method !== 'automation.hooks') invalid(response)
-  const page = rpcRecord(value, ['hooks', 'next'], response)
+  const sample = (input as AutomationHookParamsMap['automation.hooks']).preview
+  const page = rpcRecord(value, ['hooks', 'next',...(sample ? ['preview'] : [])], response)
   if (!Array.isArray(page.hooks) || page.hooks.length > 50) invalid(response)
   const hooks = page.hooks.map(hook)
+  if (sample && hooks.length) {
+    if (hooks.length!==1 || !hooks[0]!.context) invalid(response)
+    const result=rpcRecord(page.preview,['outcome','ruleEvent','latest'],response)
+    if (!previewOutcomes.some(outcome=>outcome===result.outcome)) invalid(response)
+    const selected=hooks[0]!.rules?.find(row=>row.enabled && row.event===result.ruleEvent)
+    if (result.outcome==='match' && !selected || 'ruleEvent' in result && (!selected ||
+        selected.event!==sample.event && !(selected.event==='group' &&
+          (sample.event==='mention' || sample.event==='broadcast' && !selected.triage)))) invalid(response)
+    if ('latest' in result) {
+      const last=rpcRecord(result.latest,['reason','key','at','sequence','revision','receiptId','execution'],response)
+      if (sample.event!=='reaction' || selected?.event!=='reaction' || last.revision!==selected.revision ||
+          !reactionReasons.some(reason=>reason===last.reason) || !validAutomationKey('reaction',id(last.key,response))) invalid(response)
+      integer(last.at,response)
+      integer(last.sequence,response,1)
+      if (last.reason==='matched' || last.reason==='duplicate') {
+        integer(last.receiptId,response,1)
+        execution(last.execution)
+        if ((last.execution as AutomationHookExecution).event!=='reaction' ||
+            (last.execution as AutomationHookExecution).revision!==last.revision) invalid(response)
+      } else if ('receiptId' in last || 'execution' in last) invalid(response)
+    }
+  } else if ('preview' in page) invalid(response)
   if ('subscriptionId' in input && (page.next !== null || hooks.some(h => h.subscriptionId !== input.subscriptionId))) invalid(response)
   if (new Set(hooks.map(item => item.subscriptionId)).size !== hooks.length ||
       ('after' in input && hooks.some(item => item.subscriptionId === input.after)) ||

@@ -3,6 +3,7 @@ import { parseAutomationHookParams, type AutomationHook, type AutomationHookEven
 import type { createMoteContext } from './context/mote/index.js'
 import { denied, type ContextStore } from './context/store.js'
 
+import { previewRule } from './automation-triage.js'
 import type { HookRunner } from './automation-hook-runner.js'
 
 export type HookOccurrence = Pick<AutomationHookReceipt, 'scheduleId' | 'submissionId'>
@@ -131,9 +132,32 @@ export class AutomationHooks implements AutomationHookPort {
         if (result.context?.receiving !== false && params.rule && params.enabled) this.runner?.wake()
         return this.describe(result) as AutomationHookResultMap[M]
       }
+      if (params.preview && caller.agent) denied()
       const page = this.context.exists ? this.context.list(params.target, mote, params.after,params.subscriptionId,!!caller.agent) : { subscriptions: [], next: null }
       const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
-      return { hooks: hooks.map(hook => this.describe(hook)), next: page.next } as AutomationHookResultMap[M]
+      const items = hooks.map(hook => this.describe(hook))
+      if (params.preview && items[0]) {
+        const rules = this.context.hooks.rules
+        const watch = params.preview.event==='reaction' && rules?.reactions.state(items[0].subscriptionId)
+        const collecting = !!watch || !!(params.preview.event==='reaction' && rules?.reactions.collecting(items[0].subscriptionId))
+        const self = items[0].executable ? params.preview.senderId && this.runner?.senderId(items[0].source) : undefined
+        const preview = previewRule(items[0],params.preview,collecting,self)
+        if (preview.ruleEvent==='reaction' && !watch && preview.outcome==='match') preview.outcome='unconfirmed'
+        if (preview.ruleEvent==='reaction' && watch && rules) {
+          const latest = rules.reactions.latest(items[0].subscriptionId,watch)
+          if (latest) {
+            const execution = latest.receiptId && rules.execution(latest.receiptId)
+            if (execution && execution.revision===watch.revision) preview.latest={...latest,execution}
+            else if (!latest.receiptId) preview.latest=latest
+            else {
+              const {receiptId:_,...observed}=latest
+              preview.latest={...observed,reason:'previously-handled'}
+            }
+          }
+        }
+        return { hooks:items, next:page.next, preview } as AutomationHookResultMap[M]
+      }
+      return { hooks: items, next: page.next } as AutomationHookResultMap[M]
     },confirmFollowUp)
   }
 

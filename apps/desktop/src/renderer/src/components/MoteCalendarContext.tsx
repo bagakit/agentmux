@@ -8,15 +8,16 @@ import { ContextSyncStatus } from './ContextSyncStatus'
 import { SettingsNavigation } from './SettingsNavigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContextDeliverySwitch } from './settings/context/ContextDeliverySwitch'
-import { ReadingScope } from './settings/context/GrantControls'
+import { GrantAction, grantSubject, ReadingScope } from './settings/context/GrantControls'
 import { useDeliveryPage, type DeliveryChange } from './settings/context/useDeliveryPage'
 import '../styles/mote-calendar-context.css'
 
 const ContextIcon = semanticIconComponent('object.human-context')
 const Close = semanticIconComponent('action.close')
 
-function Subscription({ item, archived, change, refresh }: {
+function Subscription({ item, archived, change, refresh, openHooks }: {
   refresh(): void
+  openHooks: ((subscriptionId: string) => void) | null
   item: ContextSubscription; archived: boolean; change: DeliveryChange | undefined
 }) {
   const { source, reviewed, pending, issue, more } = item
@@ -26,6 +27,8 @@ function Subscription({ item, archived, change, refresh }: {
         <h3>{source.channelId}</h3>
         <p>{source.adapterId} · {source.accountId}</p>
       </div>
+      {openHooks && !item.scope?.range && <GrantAction subject={grantSubject(source, undefined, true)}
+        onClick={() => openHooks(item.subscriptionId)}>Hooks &amp; activity</GrantAction>}
       <ContextDeliverySwitch refresh={refresh} subscription={item} disabled={archived && item.receiving === false} change={change} />
     </div>
     <ReadingScope item={item} />
@@ -39,6 +42,10 @@ function Subscriptions({ target, archived, close }: { target: MotePreferencesTar
   const [after, move] = useState<string | null>(null)
   const { displayPage: page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) },
     { progress: true })
+  const openHooks = settings && ((subscriptionId: string) => {
+    close()
+    settings.open('automation-hooks', undefined, JSON.stringify({ target, subscriptionId }))
+  })
   return <>
     <div className="mote-context__body">
       <ContextSyncStatus />
@@ -46,7 +53,8 @@ function Subscriptions({ target, archived, close }: { target: MotePreferencesTar
       {error && <p role="alert">{page ? 'Showing the last view. Refresh to check subscriptions.' : 'Subscriptions unavailable.'} {error}</p>}
       {!page ? !error && <p role="status">Checking subscriptions…</p> :
         !page.subscriptions.length ? !error && <p role="status">{after ? 'No more conversations.' : 'No conversations shared with this Mote.'}</p> :
-        <ul>{page.subscriptions.map(item => <Subscription refresh={reload} key={item.subscriptionId} item={item} change={change(item)} archived={archived} />)}</ul>}
+        <ul>{page.subscriptions.map(item => <Subscription refresh={reload} key={item.subscriptionId} item={item}
+          change={change(item)} archived={archived} openHooks={openHooks} />)}</ul>}
     </div>
     <footer>
       <Button onClick={reload}>Refresh</Button>

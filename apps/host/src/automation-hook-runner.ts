@@ -125,6 +125,10 @@ export class HookRunner {
     return !!agent.runId && !!this.destination?.threads.ownsInput?.(schedule,at,thread,agent.agentSessionId,agent.runId)
   }
 
+  senderId(source:ContextSubscription['source']) {
+    return this.owner.automationChannel(source.adapterId).selfSenderId?.(source.accountId) ?? source.accountId
+  }
+
   start(destination:HookDestination) {
     this.destination = destination
     this.wake()
@@ -281,7 +285,7 @@ export class HookRunner {
       }
       const scope=scopeKey(sub.target,mote)
       const admission=rules.page(sub,scope,cursor,page.cursor,page.more,events,inputEpoch,
-        adapter.selfSenderId?.(sub.source.accountId) ?? sub.source.accountId,
+        this.senderId(sub.source),
         page.automationWarning ? 'Some native events could not be checked. Review access for this source.' : undefined)
       if (!page.more && admission.advance && automationEvents.includes('reaction'))
         await collectReactions(adapter,rules,sub,scope,async()=>{

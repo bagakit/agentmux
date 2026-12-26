@@ -1,0 +1,22 @@
+.hook-edit-context[data-reaction] { background: none; border: 0; padding: 0; }
+.hook-edit-context[data-reaction] > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.hook-edit-context[data-reaction] p { min-width: 0; margin: 0; }
+.hook-reaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  min-width: 0;
+  gap: var(--sp-3);
+}
+.hook-reaction + .hook-reaction { border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); }
+.hook-reaction > label { flex: 1 1 12rem; min-width: 0; }
+.hook-reaction > .hook-reaction-choices { min-width: 0; max-width: 100%; }
+.hook-reaction .context-actions { gap: var(--sp-2); }
+.hook-reaction-template { display: grid; min-width: 0; flex: 1 0 100%; gap: var(--sp-2); }
+.hook-reaction .hook-reaction-intent { margin: 0; overflow-wrap: anywhere; }
+.hook-reaction-intent code { font-weight: 600; }
+.hook-reaction textarea { flex: 1 1 16rem; min-width: 0; min-height: 3.5rem; resize: vertical; }
+.hook-reaction-scope, .hook-reaction-options p { font-size: var(--fs-meta); }
+.hook-reaction-options > div { display: grid; min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); }
+.hook-reaction-options p { margin: 0; }
+.hook-reaction-options p + :is(label, .hook-timing) { margin-top: var(--sp-2); }

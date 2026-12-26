@@ -2,8 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap, ContextSubscription } from '@agentmux/core'
 import { forGrant, readContext } from '../../../lib/context-observation'
+import { sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
 import { hookLabels, hookStatus } from '../../../lib/mote-automation'
+import { HookMatches } from '../../HookMatches'
 import { GrantTarget } from '../context/ContextConversation'
 
 // A completed run can still have an active observation or open commitments.
@@ -14,8 +16,9 @@ type Controls = { saving: boolean; onFollowUp(change: FollowUp): Promise<boolean
 type Grant = Partial<Controls> & Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string; displayName?: string | undefined; children?: ReactNode }
 type PageRequest = { before?: number }
 
-function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: AutomationHookReceipt }) {
+function Receipt({ target, source, event, saving, onFollowUp }: Pick<Grant, 'target' | 'source'> & Partial<Controls> & { event: AutomationHookReceipt }) {
   const { execution } = event
+  const [expanded, setExpanded] = useState(false)
   return <li>
     <div className="context-line">
       <strong>{execution ? hookLabels[execution.event] + ' · ' + activityStatus[execution.status] : 'Calendar record'}</strong>
@@ -36,8 +39,9 @@ function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: Aut
       <p>Stopping observation does not change any private plan or commitment.</p>
     </div>}
     {execution?.issue && <p role="alert">{execution.issue}</p>}
-    <details>
+    <details onToggle={change => setExpanded(change.currentTarget.open)}>
       <summary>Receipt #{event.id}</summary>
+      {expanded && execution && <HookMatches target={target} source={source} receiptId={event.id} />}
       <p>Subscription <code>{event.subscriptionId}</code></p>
       <p>Schedule <code>{event.scheduleId}</code></p>
       <p>Submission <code>{event.submissionId}</code></p>
@@ -48,7 +52,7 @@ function Receipt({ event, saving, onFollowUp }: Partial<Controls> & { event: Aut
 }
 
 export function HookActivity(grant: Grant) {
-  return <ActivityPages key={JSON.stringify([grant.target, grant.subscriptionId])} {...grant} />
+  return <ActivityPages key={JSON.stringify([grant.target, grant.subscriptionId, sourceKey(grant.source)])} {...grant} />
 }
 
 function ActivityPages({ target, subscriptionId, source, name, displayName, saving, onFollowUp, children }: Grant) {
@@ -67,7 +71,10 @@ function ActivityPages({ target, subscriptionId, source, name, displayName, savi
         const page = await api.automation.call('automation.history', {
           target, subscriptionId, from: 0, to: Number.MAX_SAFE_INTEGER, limit: 5, ...request
         })
-        if (current()) { show({ request, page }); setState('ready') }
+        if (!current()) return
+        if (page.events.some(event => event.subscriptionId !== subscriptionId)) return setState('failed')
+        show({ request, page })
+        setState('ready')
       } catch { if (current()) setState('failed') }
     })
   }, [home, subscriptionId, request])
@@ -100,7 +107,7 @@ function ActivityPages({ target, subscriptionId, source, name, displayName, savi
         {changingPage ? request.before === undefined ? 'Latest receipts unavailable.' : 'Older receipts unavailable.' : 'Activity unconfirmed.'}
         {page && ' Showing the last confirmed page.'} Refresh activity to check again.
       </p>}
-      {page && (page.events.length ? <ul>{page.events.map(event => <Receipt key={event.id} event={event}
+      {page && (page.events.length ? <ul>{page.events.map(event => <Receipt key={event.id} event={event} target={target} source={source}
         saving={saving || state !== 'ready'} {...(onFollowUp && { onFollowUp: followUp })} />)}</ul>
         : <p>{confirmed.request.before !== undefined ? 'No older receipts.' : 'No activity recorded for this subscription.'}</p>)}
       <div className="context-actions">

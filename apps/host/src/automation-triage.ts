@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError, type AutomationHookRule, type ContextSignal, type ContextSubscription } from '@agentmux/core'
+import { AgentMuxError, type AutomationHookRule, type AutomationHook, type AutomationHookSample, type AutomationHookPreview, type ContextSignal, type ContextSubscription } from '@agentmux/core'
 
 type Triage = NonNullable<AutomationHookRule['triage']>
 type Event = AutomationHookRule['event']
@@ -26,11 +26,54 @@ export function installTriage(db:DatabaseSync) {
   `)
 }
 
+// Only the adapter can establish that the incoming signal is native. Preview
+// starts at that boundary with a hypothetical event and never supplies evidence.
+export function eventRule<T extends {rule:AutomationHookRule}>(event:Event,
+  find:(type:Event)=>T|undefined, mentionReserved?:()=>boolean) {
+  const exact=find(event)
+  if (exact) return exact
+  if (event==='mention' && !mentionReserved?.()) return find('group')
+  if (event==='broadcast') {
+    const group=find('group')
+    if (!group?.rule.triage) return group
+  }
+}
+
+function matchTriage(triage:Triage, event:AutomationHookSample) {
+  if (event.senderId && triage.excludedSenderIds?.includes(event.senderId)) return 'excluded'
+  if (event.event!=='command' && event.event!=='reaction') return -1
+  const index=triage.shortcuts?.findIndex(item=>item.key===event.key) ?? -1
+  return index<0 ? 'unlisted-key' : index
+}
+
+export function previewRule(hook:AutomationHook, sample:AutomationHookSample, collecting:boolean,self?:string):AutomationHookPreview {
+  const {context,rules}=hook
+  if (!context) return {outcome:'unconfirmed'}
+  if (!context.receiving || context.archive) return {outcome:'not-receiving'}
+  if (!hook.executable || !(hook.eventTypes ?? ['group','mention','direct']).includes(sample.event))
+    return {outcome:'unsupported'}
+  const selected=eventRule(sample.event,event=>{
+    const rule=rules?.find(candidate=>candidate.enabled && candidate.event===event)
+    return rule && {rule}
+  })
+  if (!selected) return {outcome:rules?.some(rule=>rule.event===sample.event) ? 'paused' : 'no-rule'}
+  const {event:ruleEvent,triage,issue}=selected.rule
+  if (sample.senderId && sample.senderId===self) return {ruleEvent,outcome:'excluded'}
+  if (triage) {
+    if (!canTriage({scope:{read:context.read}},context.retention,ruleEvent))
+      return {ruleEvent,outcome:'insufficient-access'}
+    if (ruleEvent==='reaction' && !collecting) return {ruleEvent,outcome:'collection-required'}
+    const key=matchTriage(triage,sample)
+    if (typeof key!=='number') return {ruleEvent,outcome:key}
+  }
+  return {ruleEvent,outcome:issue ? 'unconfirmed' : 'match'}
+}
+
 export function textRequired(event: Event) {
   return event !== 'document' && event !== 'document-mention'
 }
 
-export function canTriage(sub: ContextSubscription, retention: string, event: Event) {
+export function canTriage(sub: Pick<ContextSubscription,'scope'>, retention: string, event: Event) {
   return !sub.scope?.range && (!textRequired(event) || (sub.scope?.read ?? 'full') === 'full' && retention === 'full')
 }
 
@@ -55,14 +98,15 @@ function matterKey(db:DatabaseSync, rule:string, revision:number, event:ContextS
 }
 
 export function selectMatter(db:DatabaseSync, id:string, revision:number, triage:Triage,
-  event:ContextSignal, now:number, continuationOnly:boolean): Matter|undefined {
-  if (triage.excludedSenderIds?.includes(event.senderId)) return
+  event:ContextSignal, now:number, continuationOnly:boolean, current?:(root:number)=>boolean): Matter|undefined {
+  if (!event.automationEvent) return
+  const shortcut = matchTriage(triage,{event:event.automationEvent,senderId:event.senderId,
+    ...(event.automationKey && {key:event.automationKey})})
+  if (typeof shortcut!=='number') return
   if (event.automationEvent==='document-mention' && !event.threadId) return
   const comment = event.automationEvent==='document-mention' ? {commentId:event.threadId!} : {}
   const key = matterKey(db,id,revision,event)
   const keyed = event.automationEvent === 'command' || event.automationEvent === 'reaction'
-  const shortcut = keyed ? triage.shortcuts?.findIndex(item => item.key === event.automationKey) ?? -1 : -1
-  if (keyed && shortcut < 0) return
   if (triage.followUpMs) {
     const root = db.prepare(`SELECT id,shortcut,observedAt,observingUntil,status FROM hook_batches
       WHERE rule=? AND revision=? AND matter=? AND observingUntil IS NOT NULL
@@ -70,7 +114,7 @@ export function selectMatter(db:DatabaseSync, id:string, revision:number, triage
       .get(id,revision,key,...(keyed ? [shortcut] : []))
     if (root && root.status !== 'cancelled' && root.status !== 'failed' &&
         event.at >= Number(root.observedAt) && now < Number(root.observingUntil) &&
-        (!keyed || root.shortcut === shortcut))
+        (!keyed || root.shortcut === shortcut) && (!current || current(Number(root.id))))
       return {...comment,key,shortcut:Number(root.shortcut),since:Number(root.observedAt),following:Number(root.id)}
   }
   if (continuationOnly) return

@@ -1,3 +1,4 @@
+import { HookCheck } from './HookCheck'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -6,7 +7,7 @@ import type { AutomationHook, AutomationHookParamsMap, AutomationConversationCho
 import { hookLabels, hookTiming, isDocumentEvent, requiresTriage, threadLabels, triageLimit, type HookRule } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 import type { useSettingsSave } from '../SettingsSaveBar'
-import { HookTriage, readTriage, triageDraft, TriageSummary } from './HookTriage'
+import { HookTriage, ObservationWindow, ReactionIntent, readTriage, triageDraft, TriageSummary } from './HookTriage'
 import { HookDestinationPicker } from './HookDestinationPicker'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
@@ -37,6 +38,7 @@ type Draft = { revision: number; place: Place; id: string; access: RuleInput['ac
 
 export type HookDrafts = Map<string, Draft>
 
+const reactionPrompt = renderAmuxProtocol('schedule-input', 'reaction-private')
 const chatAccess = { hits: 'Matched messages', around: 'Matches and nearby messages' }
 const documentAccess = { hits: 'Matched edits', around: 'Matches and nearby observations' }
 
@@ -55,12 +57,13 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
   const [draft, edit] = useState(() => drafts.get(draftKey))
   const section = useRef<HTMLElement>(null)
   const promptField = useRef<HTMLTextAreaElement>(null)
+  const reactionKey = useRef<HTMLInputElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const requestedFocus = useRef(false)
   useLayoutEffect(() => {
     if (!requestedFocus.current) return
     requestedFocus.current = false
-    if (draft) promptField.current?.focus()
+    if (draft) (reactionKey.current ?? promptField.current)?.focus()
     else editButton.current?.focus()
   }, [draft])
   function setDraft(value: Draft | undefined) {
@@ -71,6 +74,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
   const { source, displayName, subscriptionId, context } = hook
   const receiving = context?.receiving
   const title = hookLabels[event]
+  const reaction = event === 'reaction'
   const fallback = !rule?.enabled && executable && groupFallback(hook, event)
   const fixed = requiresTriage(event)
   const limit = triageLimit(hook, event)
@@ -82,7 +86,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
     requestedFocus.current = true
     setDraft({
       revision, place: fixed ? 'triage' : place(rule), triage: triageDraft(event, rule?.triage), id: address(rule?.destination), access: rule?.access,
-      prompt: rule?.prompt ?? (event === 'reaction' ? renderAmuxProtocol('schedule-input', 'reaction-private') : ''),
+      prompt: rule?.prompt ?? (reaction ? reactionPrompt : ''),
       quiet: String((rule ?? hookTiming(event)).debounceMs / 1000),
       limit: String((rule ?? hookTiming(event)).maxWaitMs / 1000)
     })
@@ -94,7 +98,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
   const triaging = draft?.place === 'triage'
   const result = triaging ? readTriage(event, draft.triage) : undefined
   const triage = result && 'value' in result ? result.value : undefined
-  const issue = result && 'issue' in result ? result.issue : undefined
+  const validation = result && 'issue' in result ? result : undefined
   const unchanged = rule && draft && draft.prompt === rule.prompt && draft.place === place(rule) && draft.id === address(rule.destination) && draft.access === rule.access &&
     debounceMs === rule.debounceMs && maxWaitMs === rule.maxWaitMs &&
     JSON.stringify(draft.triage) === JSON.stringify(triageDraft(event, rule.triage))
@@ -106,6 +110,20 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
       setDraft(undefined)
     }
   }
+  function updateTriage(triage: Draft['triage']) {
+    if (draft) setDraft({ ...draft, triage })
+  }
+  const prompt = draft && <label>Prompt<Textarea ref={promptField} rows={reaction ? 4 : 3} aria-label="Hook prompt" maxLength={8192} placeholder={isDocumentEvent(event) ? 'What should this Mote do when the document changes?' : 'What should this Mote do when messages arrive?'}
+    value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
+  const timing = draft && <>
+    <div className="hook-timing">
+      <label>Quiet time (s)<TextInput aria-label="Quiet time (s)" inputMode="decimal" value={draft.quiet}
+        onChange={e => setDraft({ ...draft, quiet: e.target.value })} /></label>
+      <label>Max wait (s)<TextInput aria-label="Max wait (s)" inputMode="decimal" value={draft.limit}
+        onChange={e => setDraft({ ...draft, limit: e.target.value })} /></label>
+    </div>
+    <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.{triaging && ' These delays group incoming messages before review. They do not extend the observation window.'}</p>
+  </>
   const accessLabels = isDocumentEvent(event) ? documentAccess : chatAccess
   const identity = <>
     <HumanConnectorIcon adapterId={source.adapterId} />{displayName && <><bdi>{displayName}</bdi> · </>}
@@ -116,8 +134,10 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
       <div>
         <strong>{title}</strong>
         {rule && <p>{state} · {ruleDestination(rule)} · v{revision} · {rule.triage ? <TriageSummary triage={rule.triage} /> : rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
+        {event === 'reaction' && rule?.enabled && !draft && rule.triage?.shortcuts?.length === 1 &&
+          <ReactionIntent target={{sourceName: displayName || source.channelId, moteName}} shortcut={rule.triage.shortcuts[0]!} saved />}
         {fallback && <p>Uses the Group messages rule unless you enable a separate rule here.</p>}
-        {!rule && fixed && !fallback && <p>{event === 'command' ? 'Mention yourself, then use ! or a named command such as !swarm.'
+        {!rule && fixed && !fallback && !(reaction && draft) && <p>{event === 'command' ? 'Mention yourself, then use ! or a named command such as !swarm.'
           : event === 'reaction' ? 'Turn a reaction you add to a saved message into a private note or to-do. Requires continuous collection.'
           : event === 'broadcast' ? 'A group message that mentions everyone.' : 'A comment that mentions you. The comment text stays private.'}</p>}
         {blocked && <p>{blocked}</p>}
@@ -133,18 +153,18 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
     </div>
     {writeState === 'saved' && !draft && rule && <p role="status">{title} saved for {moteName} · <code>{source.channelId}</code></p>}
     {rule?.issue && <p role="alert">{rule.issue}</p>}
+    {active && event === 'reaction' && rule && !draft && <HookCheck hook={hook} target={target} event={event} />}
     {draft && <fieldset disabled={saving}>
-      <div className="hook-edit-context" data-hook-edit-context aria-label="Current hook target">
+      <div className="hook-edit-context" data-reaction={reaction || undefined} data-hook-edit-context aria-label="Current hook target">
         <div>
-          <strong>Editing for {moteName}</strong>
+          <strong>Editing for <bdi>{moteName}</bdi></strong>
           <p>{identity}</p>
         </div>
         <p className="hook-edit-context__ids">
           Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
         </p>
       </div>
-      <label>Prompt<Textarea ref={promptField} rows={event === 'reaction' ? 4 : 3} aria-label="Hook prompt" maxLength={8192} placeholder={isDocumentEvent(event) ? 'What should this Mote do when the document changes?' : 'What should this Mote do when messages arrive?'}
-        value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
+      {!reaction && prompt}
       {!fixed && <label>Run in<NativeSelect aria-label="Hook Thread" value={draft.place}
         onChange={e => setDraft({ ...draft, place: e.target.value as Place, id: '', access: undefined })}>
         {(['reuse','shared','thread','mote','agent','per-occurrence'] as const).map(value =>
@@ -152,9 +172,10 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
         {(hook.triageSupported || triaging) && <option value="triage" disabled={!!limit}>{places.triage}</option>}
       </NativeSelect></label>}
       {limit && !blocked && (hook.triageSupported || triaging) && <p>{limit}</p>}
-      {triaging && <HookTriage event={event} source={source} draft={draft.triage} update={triage => setDraft({ ...draft, triage })} />}
-      {issue && (event !== 'reaction' || draft.triage.shortcuts.some(item => item.key || item.prompt) || !draft.triage.minutes) &&
-        <p role="alert">{issue}</p>}
+      {triaging && <HookTriage event={event} draft={draft.triage} update={updateTriage}
+        {...(reaction && {reaction:{ source, sourceName: displayName || source.channelId, moteName, firstKey: reactionKey }})} />}
+      {validation && (!validation.incomplete || draft.triage.shortcuts.some(item => item.key || item.prompt)) &&
+        <p role={validation.incomplete ? 'status' : 'alert'}>{validation.issue}</p>}
       {active && (draft.place === 'thread' || draft.place === 'agent') && <HookDestinationPicker
         key={draftKey + draft.place} kind={draft.place} target={target} hooks={hooks}
         value={draft.id} onChange={id => setDraft({ ...draft, id })} />}
@@ -173,13 +194,18 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
         {draft.access && <p>{draft.access === 'around' ? 'Includes a limited number of nearby shared records. ' : ''}This subscription’s reading limits apply.</p>}
       </>}
       {(draft.access || rule?.access) && <p>Changing access leaves previously read records in the Thread.</p>}
-      <div className="hook-timing">
-        <label>Quiet time (s)<TextInput aria-label="Quiet time (s)" inputMode="decimal" value={draft.quiet}
-          onChange={e => setDraft({ ...draft, quiet: e.target.value })} /></label>
-        <label>Max wait (s)<TextInput aria-label="Max wait (s)" inputMode="decimal" value={draft.limit}
-          onChange={e => setDraft({ ...draft, limit: e.target.value })} /></label>
-      </div>
-      <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.{triaging && ' These delays group incoming messages before review. They do not extend the observation window.'}</p>
+      {reaction ? <details className="hook-reaction-options">
+        <summary>
+          {draft.prompt !== reactionPrompt ? 'Custom prompt' : 'Prompt'} and timing · {Number(draft.triage.minutes) === 0 && draft.triage.minutes
+            ? 'Single review' : 'Observation window'}
+        </summary>
+        <div>
+          {prompt}
+          <p>Each matching reaction adds its template to this prompt.</p>
+          <ObservationWindow draft={draft.triage} update={updateTriage} />
+          {timing}
+        </div>
+      </details> : timing}
       {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
       {!draft.prompt.trim() && <p role="status">Enter a prompt to save this rule.</p>}

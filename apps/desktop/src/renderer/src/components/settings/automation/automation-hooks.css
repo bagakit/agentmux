@@ -88,3 +88,16 @@
 .hook-subscriptions .hook-source-filter { margin-top: var(--sp-3); max-width: 30rem; }
 .hook-source-summary { color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .hook-source-summary strong { font-weight: 500; }
+
+.hook-check { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); min-width: 0; overflow-wrap: anywhere; }
+.hook-check__controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-2); }
+.hook-check__controls label { display: grid; min-width: 0; gap: var(--sp-1); max-width: 100%; }
+.hook-check p { margin: 0; }
+.hook-check__latest { display: grid; min-width: 0; border-inline-start: 2px solid var(--focus-line); justify-items: start; gap: var(--sp-1); padding: var(--sp-3); background: var(--surface-1); border-radius: var(--radius); }
+.hook-check__latest blockquote { margin: var(--sp-2) 0; white-space: pre-wrap; max-width: 100%; max-height: 12rem; overflow: auto; }
+
+/* Match the adjacent Settings input at both control densities. */
+.settings-page .hook-check__controls > label + button, .settings-page .hook-reaction-choices > button { min-block-size: 32px; }
+@media (max-width: 560px), (pointer: coarse) {
+  .settings-page .hook-check__controls > label + button, .settings-page .hook-reaction-choices > button { min-block-size: 44px; }
+}

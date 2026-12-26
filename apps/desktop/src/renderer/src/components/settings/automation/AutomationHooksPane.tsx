@@ -165,7 +165,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             })}
             {!!unsupported.length && <p className="context-home">Not supported by this source · {unsupported.map(event => hookLabels[event]).join(', ')}</p>}
           </section>}
-          <HookPreview hook={hook} archived={home.archived} />
+          <HookPreview target={home.target} hook={hook} archived={home.archived} />
           <details className="hook-controls">
             <summary>Calendar {enabled ? 'on' : 'off'} · Main management {delegated ? 'on' : 'off'}</summary>
             <GrantTarget name={home.name} source={source} displayName={displayName} />

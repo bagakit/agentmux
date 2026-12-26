@@ -25,6 +25,10 @@ export const personalSchema = `
     generation TEXT NOT NULL, cursor TEXT, PRIMARY KEY(source,topic)) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS personal_checks (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS personal_check_periods (
+    source TEXT PRIMARY KEY REFERENCES personal_checks(source) ON DELETE CASCADE,
+    generation INTEGER NOT NULL, period INTEGER NOT NULL, since INTEGER
+  ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
   CREATE INDEX IF NOT EXISTS by_check_channel ON personal_checks(${channelKey});
   ${progressSchema}
@@ -180,6 +184,12 @@ export class PersonalSources {
       const initialCursor = prepareWrite?.()
       if (input.initialHistory && !initialCursor) sourceConflict()
       if (input.expectedRevision || input.expectedPolicy) this.row(source, input)
+      // An interrupted backfill invalidates its cursor, not continuous collection.
+      // Older stores use the original generation until a policy actually changes.
+      const previous = db.prepare(`SELECT p.generation,coalesce(t.period,p.generation) AS period,t.since
+        FROM personal_sources p JOIN personal_checks c USING(source)
+        LEFT JOIN personal_check_periods t ON t.source=p.source AND t.generation=p.generation
+        WHERE p.source=? AND p.enabled=1 AND p.retention='full' AND p.requires_confirmation=0`).get(key)
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,
           generation=generation+1,issue=NULL,more=0 WHERE source=? AND range_start=? AND range_end=? AND replay_cursor IS NOT NULL`)
@@ -202,6 +212,14 @@ export class PersonalSources {
             ),0))`).run(key,key,now)
           : db.prepare('DELETE FROM personal_checks WHERE source=?').run(key)
         if (changed.changes) db.prepare('UPDATE personal_sources SET generation=generation+1 WHERE source=?').run(key)
+      }
+      if (enabled && retention === 'full') {
+        const generation = db.prepare(`SELECT generation FROM personal_sources JOIN personal_checks USING(source)
+          WHERE source=?`).get(key)?.generation
+        if (generation && previous?.generation !== generation) {
+          db.prepare('INSERT OR REPLACE INTO personal_check_periods VALUES (?,?,?,?)')
+            .run(key,generation,previous?.period ?? generation,previous ? previous.since! : Date.now())
+        }
       }
       return this.info(source)
     })
