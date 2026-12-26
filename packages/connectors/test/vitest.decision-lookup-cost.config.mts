@@ -20,7 +20,7 @@ export default defineConfig({ ...isolation, cacheDir: resolve(root, '.cache/deci
         changed++
         return query.replace(anchor, mutation === 'oldest-event' ? 'ORDER BY rowid ASC' : mutation === 'event-source' ? '' : "AND (source_key || '')='unified'")
       })
-      if (changed !== (mutation === 'failure-scan' ? 1 : 2)) throw Error('Decision lookup mutation requires every original target query')
+      if (changed !== 1) throw Error('Decision lookup mutation requires every original target query')
     }
     const marker = process.env.PUBLICATION_DECISION_LOOKUP_LOADED
     if (marker) {

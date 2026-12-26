@@ -105,6 +105,16 @@ function nativeMediaPage(kind: 'image' | 'file', bytes: Array<Buffer | null>, cu
   return page
 }
 
+function retainUnqualifiedContributor(store: PublicationStore, original: PublicationOperation) {
+  const prior = { kind: 'legacy-representation', projectionId: original.projectionId,
+    record: { ...original.reference, source: { kind: 'captured', recordId: 'missing-contribution' } },
+    operations: [], text: '' }
+  store.database.prepare(`INSERT INTO connector_publication_decision
+    (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+    VALUES (?,?,'unified','legacy-contribution','current','content-accounted',?)`)
+    .run(boundary.bindingId, boundary.revision, JSON.stringify(prior))
+}
+
 for (const kind of ['image', 'file'] as const) {
   it(`${kind} successive exact part recovery keeps one operation per distinct original`, () => {
     const { store, bytes, qualify, retained, upload } = fixture(kind, 24 * 1024)
@@ -344,13 +354,7 @@ for (const kind of ['image', 'file'] as const) {
     const original = store.next(boundary)!
     // A previous writer retained another contribution without a qualified
     // original. Reading this attachment cannot repair that missing proof.
-    const prior = { kind: 'legacy-representation', projectionId: original.projectionId,
-      record: { ...original.reference, source: { kind: 'captured', recordId: 'missing-contribution' } },
-      operations: [], text: '' }
-    store.database.prepare(`INSERT INTO connector_publication_decision
-      (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
-      VALUES (?,?,'unified','legacy-contribution','current','content-accounted',?)`)
-      .run(boundary.bindingId, boundary.revision, JSON.stringify(prior))
+    retainUnqualifiedContributor(store, original)
     expect(qualify(store, original)).toBe('cancelled')
     const cancelled = store.list(boundary)
     expect(cancelled.map(o => [o.state, o.reason, o.attempt])).toEqual([
@@ -411,6 +415,77 @@ for (const kind of ['image', 'file'] as const) {
     expect(Buffer.from(bytesOf(restored)).equals(bytes)).toBe(true)
     expect(owner.inspect(original.operationId)).toEqual(cancelled[0])
     expect(retry()).toBe(false)
+    expect(retained(owner).copies).toBe(2)
+  })
+
+  it(`${kind} keeps a cancelled resource on its exact gap across late reply metadata`, () => {
+    const { store, open, bytes, qualify, retained, wal, upload } = fixture(kind, 128 * 1024)
+    const reply: AgentSessionHistoryItem = {
+      id: 'reply', kind: 'assistant-message', messagePhase: 'final', turnId: 'turn', contentParts: [
+        { kind: 'resource', resourceType: kind, reference: 'original', contentEligibility: 'public' },
+        { kind: 'text', text: 'caption', contentEligibility: 'public' },
+      ],
+    }
+    const page = publicationPage(boundary, { ...native, cursor: 'reply' }, [reply])
+    const unit = page.units[0]!, part = { record: unit.records[0]!.reference!, selector: unit.event.content[0]!.selector }
+    page.resolvedText.set(publicationPartKey(part), resource(kind, bytes))
+    store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, { ...page, replyMetadata: true })
+    const original = store.next(boundary)!
+    retainUnqualifiedContributor(store, original)
+    expect(qualify(store, original)).toBe('cancelled')
+    const cancelled = store.list(boundary), gaps = store.recoverableGaps(boundary)
+    store.database.close()
+    const owner = open(), before = retained(owner)
+    const recover = () => owner.recoverPart(boundary, gaps[0]!.gap, unit, page.resolvedText, allow, 4096, undefined, undefined, true)
+    // The same attachment and missing contribution survive a later usage snapshot.
+    const writes: number[] = []
+    let repeatedRecoveryWriteBytes = 0
+    for (const outputTokens of [11, 22]) {
+      const usage = publicationPage(boundary, { ...native, cursor: 'usage-' + outputTokens }, [{
+        id: 'usage', kind: 'activity', turnId: 'turn', contentParts: [], metrics: { scope: 'turn', usage: { outputTokens } },
+      }])
+      owner.commitPage(boundary, owner.checkpoint(boundary, 'local'), usage.page, allow, { ...usage, replyMetadata: true })
+      const start = wal()
+      if (outputTokens === 22) {
+        const refresh = publicationPage(boundary, { ...native, cursor: 'deferred' }, [reply])
+        refresh.resolvedText.set(publicationPartKey(part), { kind: 'resource-deferred' })
+        owner.commitPage(boundary, owner.checkpoint(boundary, 'local'), refresh.page, allow, { ...refresh, replyMetadata: true })
+        expect(owner.next(boundary), 'a deferred refresh must keep the original qualification gap').toBeNull()
+      }
+      const reads = vi.spyOn(owner.database, 'prepare')
+      const progressed = recover(), statements = reads.mock.calls.map(([sql]) => sql)
+      reads.mockRestore()
+      expect(progressed, 'late reply metadata cannot requeue a still unqualified attachment').toBe(false)
+      const plans = statements.filter(sql => /^SELECT\b/iu.test(sql))
+        .flatMap(sql => owner.database.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => String(row.detail)))
+      const seek = plans.find(detail => /SEARCH .*connector_publication_gap_part.*<expr>=\?/u.test(detail))
+      expect(seek, 'the recovery probe must seek this part within the original binding').toBeDefined()
+      if (outputTokens === 11) console.info({ kind, seek })
+      writes.push(wal() - start)
+      expect(writes.at(-1)).toBeLessThan(bytes.length)
+      const replay = wal()
+      expect(recover()).toBe(false)
+      repeatedRecoveryWriteBytes += wal() - replay
+      expect(repeatedRecoveryWriteBytes).toBe(0)
+      expect(owner.recoverableGaps(boundary)).toEqual(gaps)
+      expect(owner.list(boundary)).toEqual(cancelled)
+      expect(retained(owner)).toEqual(before)
+    }
+    console.info({ kind, resourceBytes: bytes.length, writes, repeatedRecoveryWriteBytes, retained: before })
+    owner.database.prepare("DELETE FROM connector_publication_decision WHERE record_id='legacy-contribution'").run()
+    expect(recover()).toBe(true)
+    const restored = owner.next(boundary)!
+    expect(restored.sourceRevision).not.toBe(original.sourceRevision)
+    expect(qualify(owner, restored)).toBe('qualified')
+    expect(Buffer.from(bytesOf(restored)).equals(bytes)).toBe(true)
+    owner.claimResourceUpload(restored.operationId, allow)
+    owner.settleResourceUpload(restored.operationId, 1, upload)
+    owner.claimNext(boundary, restored.operationId, allow, adapter)
+    owner.settle(restored.operationId, 1, { state: 'confirmed', mapping: { messageId: 'delivered' } })
+    expect(owner.next(boundary)?.payload).toMatchObject({ kind: 'speech', replyMetadata: { metrics: { usage: { outputTokens: 22 } } } })
+    expect(recover()).toBe(false)
+    expect(owner.inspect(original.operationId)).toEqual(cancelled[0])
+    expect(owner.recoverableGaps(boundary)).toEqual([])
     expect(retained(owner).copies).toBe(2)
   })
 
@@ -627,13 +702,20 @@ it('shares only the exact first cancelled image and expands every original byte 
     store.database.exec(`UPDATE connector_publication_decision SET decision_json=json_remove(decision_json,'$.purpose','$.contentEligibility')
       WHERE json_extract(decision_json,'$.kind')='representation'`)
     expect(qualify(store, pending)).toBe('cancelled')
+    expect(store.inspect(pending.operationId)).toEqual({ ...pending, state: 'cancelled', reason: 'version-unavailable' })
     return pending.operationId
   }
   const head = cancel(), second = cancel(), third = cancel()
   const saved = (s: PublicationStore, id: string) => String(s.database.prepare(
     'SELECT operation_json FROM connector_publication_operation WHERE operation_id=?').get(id)!.operation_json)
+  const sharedBytes = Number(retained(store).bytes)
+  expect(sharedBytes).toBeLessThan(bytes.toString('base64').length + 24 * 1024)
+  expect([second, third].map(id => JSON.parse(saved(store, id)).cancelledImageV1)).toEqual([head, head])
+  const originals = [head, second, third].map(id => JSON.stringify(store.inspect(id)))
+  expect(store.rewriteCancelledImage(second, 'inline')).toBe(true)
+  expect(store.rewriteCancelledImage(third, 'inline')).toBe(true)
+  expect([head, second, third].map(id => saved(store, id))).toEqual(originals)
   const before = Number(retained(store).bytes)
-  const originals = [head, second, third].map(id => saved(store, id))
   expect(store.rewriteCancelledImage(head, 'shared-v1')).toBe(false)
   const changeRevision = store.database.prepare(
     'UPDATE connector_publication_operation SET binding_revision=? WHERE operation_id=?')
@@ -672,4 +754,34 @@ it('shares only the exact first cancelled image and expands every original byte 
   reopened.database.prepare('INSERT INTO connector_publication_attempt(operation_id,attempt) VALUES(?,1)').run(third)
   expect(reopened.rewriteCancelledImage(third, 'shared-v1')).toBe(false)
   console.info({ before, after, imageBytes: bytes.length })
+})
+
+
+it('keeps receipts and independent speech available when a cancelled original image is damaged', () => {
+  const { store, commit, bytes, qualify } = fixture('image')
+  const originals = []
+  for (let i = 0; i < 2; i++) {
+    commit(store, bytes)
+    const pending = store.next(boundary)!
+    store.database.exec(`UPDATE connector_publication_decision SET decision_json=json_remove(decision_json,'$.purpose','$.contentEligibility')
+      WHERE json_extract(decision_json,'$.kind')='representation'`)
+    expect(qualify(store, pending)).toBe('cancelled')
+    originals.push({ ...pending, state: 'cancelled' as const, reason: 'version-unavailable' as const })
+  }
+  const receipts = originals.map(operation => publicDelivery(operation))
+  store.database.prepare(`UPDATE connector_publication_operation SET operation_json=json_set(operation_json,'$.payload.image.dataBase64',?)
+    WHERE operation_id=?`).run(randomBytes(bytes.length).toString('base64'), originals[0]!.operationId)
+  expect(() => store.inspect(originals[1]!.operationId)).toThrow(/original cancelled image/)
+  expect(store.deliveries(boundary)).toEqual(receipts)
+  expect(store.inspectDelivery(originals[1]!.operationId)).toEqual(receipts[1])
+  const next = publicationPage(boundary, { ...native, cursor: 'independent' }, [
+    { id: 'reply', kind: 'assistant-message', messagePhase: 'final', contentParts: [
+      { kind: 'resource', resourceType: 'image', reference: 'original-ref', contentEligibility: 'public' }] },
+    { id: 'independent', kind: 'assistant-message', messagePhase: 'final', contentParts: [
+      { kind: 'text', text: 'Independent speech', contentEligibility: 'public' }] },
+  ])
+  store.commitPage(boundary, store.checkpoint(boundary, 'local'), next.page, allow, next)
+  expect(store.next(boundary)?.payload).toMatchObject({ kind: 'speech', text: 'Independent speech' })
+  expect(store.checkpoint(boundary, 'local')).toEqual(next.page.checkpoint)
+  expect(() => store.inspect(originals[1]!.operationId)).toThrow(/original cancelled image/)
 })

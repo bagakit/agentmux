@@ -1,6 +1,7 @@
 {
   "checks": {
     "publication-window-budget": "packages/connectors/test/publication-worker-consumer.test.ts",
+    "publication-decision-growth": "packages/connectors/test/publication-decision-growth.test.ts",
     "publication-media-storage": "packages/connectors/test/publication-media-storage.test.ts",
     "publication-media-recovery": "packages/connectors/test/publication-reopened-media.test.ts",
     "publication-resource-access": "packages/connectors/test/native-content-eligibility-consumer.test.ts",
@@ -47,6 +48,7 @@
   "coverage": {
     "performance": [
       "publication-window-budget",
+      "publication-decision-growth",
       "publication-media-storage",
       "publication-resource-access",
       "binding-read-cost",
@@ -79,6 +81,7 @@
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
     "disk": [
+      "publication-decision-growth",
       "publication-media-storage",
       "publication-media-recovery",
       "recorded-image-publication-consumer"
@@ -87,7 +90,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e942f5f42ea6f10485dead54f6c4b1ea18f8c42d8ef8bc9074b19c37feaf31c6",
+  "revision": "5dec1aa399707a0ae80586df62fa5a035ea36cbf1d08ab9b7f15f8561fc51836",
   "benchmarks": {
     "independent-identity-sources": {
       "config": "packages/connectors/test/vitest.connection-api.config.mts",
