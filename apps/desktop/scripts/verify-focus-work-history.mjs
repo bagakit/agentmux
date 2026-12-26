@@ -59,11 +59,11 @@ async function run(label, executable, args, env = {}) {
   catch (error) { code = error.code; signal = error.signal; output = (error.stdout ?? '') + (error.stderr ?? '') }
   await writeFile(join(out, label + '.log'), output); return { code, signal, log: label + '.log' }
 }
-const expectedCount = 10
+const expectedCount = 13
 const code = await readFile(join(root, timeline), 'utf8')
 const changes = {
-  'drop-closed-working': { path: timeline, sourceSHA256: before[timeline], from: 'const workItems = retainedHere?.items ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)', to: 'const workItems = context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS' },
-  'current-state-only': { path: timeline, sourceSHA256: before[timeline], from: 'projectAgentWorkHistory(workItems,', to: "projectAgentWorkHistory(context?.state === 'working' ? workItems : EMPTY_FOCUS_WORK_ITEMS," }
+  'drop-closed-working': { path: timeline, sourceSHA256: before[timeline], from: 'const workItems = retainedItems ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)', to: 'const workItems = context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS' },
+  'current-state-only': { path: timeline, sourceSHA256: before[timeline], from: 'projectFocusWorkHistory(workItems,', to: 'projectFocusWorkHistory(working ? workItems : EMPTY_FOCUS_WORK_ITEMS,' }
 }
 for (const change of Object.values(changes)) assert.equal(code.split(change.from).length, 2, 'One exact loaded semantic expression')
 const mutationMap = join(out, 'mutations.json'); await writeFile(mutationMap, JSON.stringify(changes, null, 2) + '\n')
@@ -100,9 +100,11 @@ try {
   }
   const globalPath = 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', global = await readFile(join(root, globalPath), 'utf8')
   assert.match(global, /<RecentFocusTimeline\b/); receipt.callers.RecentFocusTimeline = [globalPath]
-  for (const symbol of ['projectAgentWorkHistory', 'createFocusWorkSelector', 'clipFocusWorkInterval', 'focusTimelineTrackKey']) {
+  for (const symbol of ['projectFocusWorkHistory', 'createFocusWorkSelector', 'clipFocusWorkInterval', 'focusTimelineTrackKey']) {
     assert.match(code, new RegExp('\\b' + symbol + '\\(')); receipt.callers[symbol] = [timeline]
   }
+  assert.match(await readFile(join(root, product[1]), 'utf8'), /\bprojectAgentWorkHistory\(/)
+  receipt.callers.projectAgentWorkHistory = [product[1]]
   assert.match(await readFile(join(root, 'apps/desktop/src/renderer/src/styles/index.css'), 'utf8'), /focus\.css/); receipt.callers.workingHistoryCSS = ['apps/desktop/src/renderer/src/styles/index.css', timeline]
   receipt.sourceAfter = await bindings(); assert.deepEqual(receipt.sourceAfter, before); receipt.sourcePassed = true; receipt.passed = true
 } catch (error) { receipt.failure = { name: error.name, message: error.message, stack: error.stack }; process.exitCode = 1 }

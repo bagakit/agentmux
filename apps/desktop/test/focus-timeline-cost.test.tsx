@@ -602,6 +602,17 @@ it('projects focus visits and their overview without rebuilding parked work and 
     })
   })
   expect(renders.TrackSurface).toBe(3 * hours.length)
+
+  // Slide the left edge inside the oldest visit. The keyboard target
+  // stays mounted, but the ruler guide reads from the new clipped start.
+  const oldest = now - 25 * 60_000
+  const first = buttons.find(node => Number(node.dataset.focusedAt) === oldest)!
+  for (const start of [oldest + 1, oldest + 59_999]) {
+    await act(async () => useAppStore.setState({ focusTimelineWindow: { hours: 0.5, anchor: start + 22.5 * 60_000 } }))
+    expect(first.isConnected).toBe(true)
+    expect(Number(first.dataset.timelineStart)).toBe(start)
+    expect(first.style.left).toBe('0%')
+  }
 })
 
 it('moves live positions with an offset anchor without redrawing parked tracks', async () => {
