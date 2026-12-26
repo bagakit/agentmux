@@ -267,10 +267,12 @@ async function fixture({ host = true, worker = false, sameSource = false } = {})
   })
   return f
 }
-async function install(f: Scope, intent = 'full') {
+type Maintenance = (owner: { hostProcessId: number; storePath: string; runtimeId: string; ownerInstanceId: string;
+  originalSource: string; candidateSource: string }) => Promise<void>
+async function install(f: Scope, intent = 'full', maintainStoppedHost?: Maintenance) {
   const { installApplication } = await import('../scripts/package-macos.mjs')
   // Deliberately omit quit and launch overrides: this is the default production IO.
-  return await installApplication(f.candidate, { intent, homeDirectory: f.home }).then(
+  return await installApplication(f.candidate, { intent, homeDirectory: f.home, maintainStoppedHost }).then(
     result => ({ error: null, native: result.native, result }), (error: unknown) => ({
       error: error instanceof Error ? error.message : String(error),
       ownership: (error as { transaction?: { ui?: { ownership?: unknown } } }).transaction?.ui?.ownership,
@@ -433,6 +435,78 @@ it('the default full installer completes GUI quit while only its fenced semantic
   expect(outcome.error, 'Normal GUI quit must complete while its exact fenced semantic Host remains alive').toBe('OWNED_CUTOVER_BOUNDARY')
   expect(f.events.filter(event => event !== 'public-owner')).toEqual(['normal-gui-quit', 'semantic-host-shutdown', 'cutover'])
   expect(f.signals).toEqual([[211, 'SIGTERM']]); expect(f.cutover).toBe(true)
+})
+
+it('awaits opted-in maintenance only between the original Host exit and full cutover', async () => {
+  const f = await fixture()
+  f.completeActivation = true
+  const result = await install(f, 'full', async owner => {
+    expect(owner).toEqual({ hostProcessId: 211, storePath: f.store, runtimeId: 'original-runtime',
+      ownerInstanceId: 'original-owner', originalSource: 'a'.repeat(40), candidateSource: 'b'.repeat(40) })
+    expect([f.gui, f.host, f.cutover]).toEqual([null, null, false])
+    await new Promise(resolve => setTimeout(resolve, 15))
+    f.events.push('maintenance-complete')
+  })
+  expect(result.error).toBeNull()
+  expect(f.events.filter(event => event !== 'public-owner')).toEqual([
+    'normal-gui-quit', 'semantic-host-shutdown', 'maintenance-complete', 'cutover', 'candidate-launched'
+  ])
+})
+
+it.each(['authority', 'authority and error', 'login profile'])(
+  'does not reactivate a changed %s after maintenance', async change => {
+    const f = await fixture()
+    f.completeActivation = true
+    const file = join(dirname(f.store), 'agent-creation-identity.json')
+    const result = await install(f, 'full', async () => {
+      if (change === 'login profile') { f.loginProfile = join(f.home, 'other'); return }
+      renameSync(file, file + '.held')
+      renameSync(file + '.original', file + '.original.held')
+      if (change === 'authority and error') throw new Error('Unconfirmed exchange')
+    })
+    expect(result.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'recheck-maintenance-owner' } } })
+    if (change === 'authority and error') expect(result.error).toContain('Unconfirmed exchange')
+    expect([f.gui, f.host, f.cutover]).toEqual([null, null, false])
+    expect(f.events).not.toContain('candidate-launched')
+  })
+
+it('leaves the original directory in place when maintenance cannot confirm the exchange', async () => {
+  const f = await fixture()
+  const result = await install(f, 'full', async () => { throw new Error('Exchange unconfirmed') })
+  expect(result.transaction).toMatchObject({ ui: { failure: { stage: 'maintain-stopped-host', reason: 'Exchange unconfirmed' } } })
+  expect(f.cutover).toBe(false)
+})
+
+it('skips maintenance if a replacement Host is already serving after shutdown', async () => {
+  const f = await fixture(), host = f.host!
+  f.afterHostStop = () => { f.host = { ...host, pid: 411, ppid: 1 } }
+  const maintain = vi.fn(async () => {})
+  const result = await install(f, 'full', maintain)
+  expect(maintain).not.toHaveBeenCalled()
+  expect(result.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'recheck-maintenance-owner' } } })
+  expect(f.host?.pid).toBe(411)
+  expect(f.cutover).toBe(false)
+})
+
+it.each(['GUI', 'Host'])('retains a %s that starts during maintenance without relaunching or replacing it', async target => {
+  const f = await fixture(), gui = f.gui!, host = f.host!
+  f.completeActivation = true
+  const result = await install(f, 'full', async () => {
+    if (target === 'GUI') f.gui = { ...gui, pid: 401 }
+    else f.host = { ...host, pid: 411, ppid: 1 }
+  })
+  expect(result.transaction).toMatchObject({ ui: { status: 'unknown', failure: { stage: 'recheck-maintenance-owner' } } })
+  expect(f.events).not.toContain('candidate-launched')
+  expect(f.signals).toEqual([[211, 'SIGTERM']])
+  expect(f.cutover).toBe(false)
+})
+
+it.each(['ui-only', 'no-host'])('skips stopped Host maintenance with %s', async mode => {
+  const f = await fixture({ host: mode !== 'no-host' })
+  const maintain = vi.fn(async () => {})
+  const result = await install(f, mode === 'ui-only' ? mode : 'full', maintain)
+  expect(result.error).toBe('OWNED_CUTOVER_BOUNDARY')
+  expect(maintain).not.toHaveBeenCalled()
 })
 
 it('keeps the original GUI and Core when the quit request was accepted but the save did not finish', async () => {
