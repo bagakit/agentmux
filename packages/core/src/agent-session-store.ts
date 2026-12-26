@@ -4638,6 +4638,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           continue
         }
         const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence'
+          : table === 'captured_record_heads' ? 'epoch,record_id'
           : table === 'captured_order_roots' ? 'epoch,through_sequence'
           : table === 'captured_order_cuts' ? 'epoch,baseline'
           : table === 'prompt_message_locations' ? 'message_id,run_id,record_id' : 'rowid'

@@ -77,22 +77,26 @@ export class CapturedOrderTree {
   }
 
   private insertDraft(root: Ref, { member, replace }: CapturedOrderInsertion): Ref {
+    // Crossing lanes can also turn left on a normal forward append. Mirror the
+    // existing rotation only if we precede every visited key in our own lane.
+    let prepend = !replace
     const insertAt = (ref: Ref): Ref => {
       if (ref === null) return { member, left: null, right: null, height: 1 }
       const node = this.node(ref)
       const order = compareKeys(member, node.member)
+      const sameLane = member.lane === node.member.lane
+      if (sameLane && order >= 0) prepend = false
       if (order === 0) {
         if (member.record_id !== node.member.record_id) throw new Error('Duplicate original captured sort key.')
         return member.recorded_at === node.member.recorded_at ? ref : { ...node, member }
       }
-      // The full lane/position/first_sequence key already selected this
-      // branch. An input can share the old leaf just like any other append.
-      const appendRight = !replace && order > 0
-      if (appendRight && node.height === 1 && node.left === null && node.right === null)
-        return { member, left: ref, right: null, height: 2 }
+      const append = !replace && order > 0
+      if ((append || prepend && sameLane) && node.height === 1 && node.left === null && node.right === null)
+        return order > 0 ? { member, left: ref, right: null, height: 2 } : { member, left: null, right: ref, height: 2 }
       const left = order < 0 ? insertAt(node.left) : node.left
       const right = order > 0 ? insertAt(node.right) : node.right
-      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right, appendRight)
+      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right,
+        append ? 'right' : prepend && sameLane ? 'left' : undefined)
     }
     const remaining = replace ? this.remove(root, replace) : root
     if (replace && remaining === root) throw new Error('The original captured sort key to replace is unavailable.')
@@ -189,14 +193,19 @@ export class CapturedOrderTree {
     return this.draft(left.member, left.left, this.draft(member, left.right, right))
   }
 
-  private balance(member: CapturedOrderMember, left: Ref, right: Ref, appendRight = false): Draft {
+  private balance(member: CapturedOrderMember, left: Ref, right: Ref, insertion?: 'left' | 'right'): Draft {
     const leftHeight = this.height(left)
     const rightHeight = this.height(right)
     const difference = leftHeight - rightHeight
-    if (appendRight && difference === -1 && right !== null && typeof right !== 'number' &&
+    if (insertion === 'right' && difference === -1 && right !== null && typeof right !== 'number' &&
         typeof right.right !== 'number' && right.right?.height === leftHeight) {
       const newLeft = { member, left, right: right.left, height: rightHeight }
       return { member: right.member, left: newLeft, right: right.right, height: rightHeight + 1 }
+    }
+    if (insertion === 'left' && difference === 1 && left !== null && typeof left !== 'number' &&
+        typeof left.left !== 'number' && left.left?.height === rightHeight) {
+      const newRight = { member, left: left.right, right, height: leftHeight }
+      return { member: left.member, left: left.left, right: newRight, height: leftHeight + 1 }
     }
     if (difference > 1) {
       let child = this.node(left!)
