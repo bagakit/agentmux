@@ -249,7 +249,9 @@ it('keeps one check in flight after double click and preserves an uncertain oper
   const primary = () => dom.container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff] .primary-button')!
   await act(async () => { primary().click(); primary().click() })
   expect(primary().disabled).toBe(true)
-  expect(request).toHaveBeenCalledExactlyOnceWith(goal.id, 'closeout')
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls[0]?.slice(0, 2)).toEqual([goal.id, 'closeout'])
+  expect(request.mock.calls[0]?.[2]?.newRequest).not.toBe(true)
   await act(async () => fail(new Error('Observation timed out')))
   expect(fresh).toHaveBeenCalledWith(goal.id)
   expect(primary().disabled).toBe(false)

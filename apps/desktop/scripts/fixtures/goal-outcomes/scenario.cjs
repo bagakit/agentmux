@@ -3,7 +3,8 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
   await until(() => document.querySelector('[data-goal-detail-id^="read-outcome"]'))
   const scenes = [
     [1240, 'dark', 'handoff', true], [410, 'light', 'handoff', false],
-    [1060, 'light', 'review', false], [410, 'dark', 'review', true], [410, 'dark', 'accepted', true], [960, 'light', 'busy', false]
+    [1060, 'light', 'review', false], [410, 'dark', 'review', true], [410, 'dark', 'accepted', true], [960, 'light', 'busy', false],
+    [410, 'dark', 'renew', true]
   ]
   for (const [width, theme, mode, chinese] of scenes) {
     win.setContentSize(width, 820)
@@ -46,6 +47,11 @@ module.exports = async ({ win, read, settle, until, frame, result, press }) => {
       assert.ok(interfaceText.names.includes('编辑目标说明'))
       assert.ok(interfaceText.visible.includes('执行计划与时间线'))
       assert.ok(interfaceText.visible.includes('历史记录'))
+      if (mode === 'renew') {
+        assert.equal(measurements.button, '发起新交接')
+        assert.ok(interfaceText.visible.includes('旧请求已保留'))
+        assert.ok(!interfaceText.visible.includes('核对并继续交接'))
+      }
       if (mode === 'handoff') {
         for (const label of ['核对并继续交接', '查看完整说明', '发起目标讨论', '持续推进设置', '团队与关系', '属性']) assert.ok(interfaceText.visible.includes(label), label)
       }

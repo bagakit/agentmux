@@ -19,6 +19,7 @@ function scene(mode: string, theme: 'light' | 'dark', chinese: boolean) {
   const summary = chinese ? '让新成员能按步骤迁移项目、核对结果，并在需要时回退。' : 'Help new team members migrate, check their data and roll back safely.'
   const previous = chinese ? '已交付初稿和试跑记录。旧版笔记见 docs/previous/migration-notes.md。' : 'First draft and trial log delivered. Earlier notes at docs/previous/migration-notes.md.'
   const now = Date.now()
+  const renew = mode === 'renew'
   const accepted = mode === 'accepted'
   const reporting = accepted || mode === 'review'
   const goal: DemandRecord = { id: 'read-outcome-' + mode + theme, title, source: 'session', priority: 'normal', projectName: 'Atlas', projectId: 'atlas',
@@ -27,13 +28,13 @@ function scene(mode: string, theme: 'light' | 'dark', chinese: boolean) {
     activities: [{ id: 'previous', kind: 'closure', message: previous, actorId: owner.id, createdAt: now },
       { id: 'confirmed', kind: 'goal-confirmed', message: summary, actorId: null, createdAt: now }],
     alignment: { summary, criteria: [{ id: 'guide', text: summary }], openQuestions: [], revision: 2, confirmedAt: now },
-    status: accepted ? 'done' : reporting ? 'in_review' : 'in_progress',
+    status: accepted || renew ? 'done' : reporting ? 'in_review' : 'in_progress',
     responsibility: { scope: 'scope', observedAt: now, supervisor: { agentSessionId: owner.id, runId: owner.control.run.runId, hostId: 'local', state: 'ended', reason: 'The original run ended.' }, executions: [] },
     closureBasis: 'basis',
     ...(reporting ? { grounding: { alignmentRevision: 2, submissionId: 'current-report', acceptedAt: accepted ? now : null,
       summary: chinese ? '迁移与回退演练通过，指南已更新。' : 'Migration and rollback passed. The revised guide is ready.',
       checks: [{ criterionId: 'guide', outcome: 'met', note: 'Reproduced on the sample project.', evidence: ['https://example.invalid/migration-guide'] }] } }
-      : { closeoutHandoff: { operationId: 'verify', basis: 'basis', hostId: 'local', agentSessionId: verifier.id, delivery: mode === 'busy' ? 'confirmed' : 'unconfirmed' } }) }
+      : renew ? {} : { closeoutHandoff: { operationId: 'verify', basis: 'basis', hostId: 'local', agentSessionId: verifier.id, delivery: mode === 'busy' ? 'confirmed' : 'unconfirmed' } }) }
   Object.defineProperty(navigator, 'language', { configurable: true, value: chinese ? 'zh-CN' : 'en-US' })
   Object.assign(api.goals, { execute: async ({ operation }: { operation: string }) => {
     if (operation !== 'demand.show') throw new Error('Read-only preview')
@@ -45,7 +46,9 @@ function scene(mode: string, theme: 'light' | 'dark', chinese: boolean) {
   flushSync(() => useAppStore.setState({ config: { ...original.config!, appearance: { ...original.config!.appearance, appAppearance: theme } },
     mainSurface: 'board', demands: { [goal.id]: goal }, selectedDemandId: goal.id, sessions: [owner, verifier],
     agentNames: { [owner.id]: owner.label, [verifier.id]: verifier.label },
-    goalDiscussionRequests: reporting ? {} : { [goalDiscussionRequestKey(goal.id, 'grounding')]: { goalId: goal.id, mode: 'grounding', requestId: 'separate-check' } } }))
+    goalDiscussionRequests: renew ? { [goalDiscussionRequestKey(goal.id, 'closeout')]: {
+      goalId: goal.id, mode: 'closeout', requestId: 'earlier-request', expectedCloseoutBasis: 'earlier-scope'
+    } } : reporting ? {} : { [goalDiscussionRequestKey(goal.id, 'grounding')]: { goalId: goal.id, mode: 'grounding', requestId: 'separate-check' } } }))
   updateThemeSelection({ appAppearance: theme })
   document.querySelector('.goals-detail')?.scrollTo(0, 0)
 }
