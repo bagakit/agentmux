@@ -2595,6 +2595,11 @@ export class AgentMuxRpcService {
           throw new AgentMuxError('Native API identities require this authenticated original Session.', 'CONTROL_PERMISSION_DENIED')
         }
         await original.assertCurrent()
+        if (method === 'connection.api.meeting') {
+          if (!api.meeting) throw new AgentMuxError('Meeting access is unavailable on this Host.', 'CONTROL_UNAVAILABLE')
+          const result = await api.meeting(parseConnectionApiParams(method, input), original)
+          return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+        }
         const result = method === 'connection.api.identities' ? await api.identities(parseConnectionApiParams(method, input), original)
           : method === 'connection.api.request' ? await api.request(parseConnectionApiParams(method, input), original)
           : method === 'connection.api.image' ? await api.image(parseConnectionApiParams(method, input), original)

@@ -293,6 +293,7 @@ export async function createConnectionServices(options: { directory: string | un
       ...(options.publication && options.bindings && options.ingress ? { sharedReply: { call: async (method, input, context) => (await ensure()).connections.sharedReply!.call(method, input, context) } } : {}),
       linkPreview: async (input, context) => (await ensure()).connections.linkPreview(input, context),
       ...(options.bindings ? { api: {
+        meeting: async (input, context) => (await apiServices()).meeting(input, context),
         identities: async (input, context) => (await apiServices()).identities(input, context),
         request: async (input, context) => (await apiServices()).request(input, context),
         inspect: async (input, context) => (await apiServices()).inspect(input, context),

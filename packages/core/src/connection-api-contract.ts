@@ -62,21 +62,39 @@ export type ConnectionApiIdentities = {
   mainUnconfirmed?: true
 }
 export interface ConnectionApiPort {
+  meeting?(input: MeetingInput, context: ConnectionApiCallContext): Promise<MeetingResult>
   identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<ConnectionApiIdentities>
   request(input: ConnectionApiRequestInput, context: ConnectionApiCallContext): Promise<ConnectionApiOperation>
   inspect(input: { operationId: string }, context: ConnectionApiCallContext): Promise<{ operation: ConnectionApiOperation | null }>
   image(input: ConnectionApiImageInput, context: ConnectionApiCallContext): Promise<ConnectionApiImageResult>
 }
 export type ConnectionApiParamsMap = {
+  'connection.api.meeting': MeetingInput
   'connection.api.identities': { agentSessionId: string }
   'connection.api.request': ConnectionApiRequestInput
   'connection.api.inspect': { operationId: string }
   'connection.api.image': ConnectionApiImageInput
 }
 export type ConnectionApiResultMap = {
+  'connection.api.meeting': MeetingResult
   'connection.api.identities': ConnectionApiIdentities
   'connection.api.request': ConnectionApiOperation
   'connection.api.inspect': { operation: ConnectionApiOperation | null }
   'connection.api.image': ConnectionApiImageResult
 }
 export type ConnectionApiRpcMethod = keyof ConnectionApiParamsMap
+
+export type MeetingInput = { identity: ConnectionApiSelector } & (
+  | { action: 'join'; number: string; operationId: string }
+  | { action: 'accept'; operationId: string }
+  | { action: 'events'; joinOperationId: string; cursor?: string }
+  | { action: 'leave'; joinOperationId: string; operationId: string }
+)
+export type MeetingEvent = { kind:'caption' | 'chat'; text:string; author?:string; id?:string }
+export type MeetingPage = { entries: MeetingEvent[]; more:boolean; cursor?:string; ended?:true; partial?:true }
+export type MeetingResult = Pick<MeetingInput,'identity'|'action'> & { operationId?:string; joinOperationId?:string } & (
+  | { status:'accepted'; meetingId:string }
+  | { status:'left'|'no-invite'|'unknown' }
+  | { status:'refused'; code:number }
+  | { status:'page'; page:MeetingPage }
+)

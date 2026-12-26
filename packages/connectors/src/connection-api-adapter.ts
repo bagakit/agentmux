@@ -2,6 +2,7 @@ import type { ConnectionApiDescription, ConnectionApiImageBody, ConnectionApiIma
 
 /** Private original Host boundary. Authentication material never becomes a public DTO. */
 export interface ConnectionApiAdapter {
+  readonly meetings?: import('./meeting.js').MeetingAdapter
   readonly description: ConnectionApiDescription
   /** Pure native path/format eligibility check before resolving credentials. */
   validate(request: ConnectionApiRequest): void

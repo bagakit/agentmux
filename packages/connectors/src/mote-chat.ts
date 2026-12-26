@@ -142,6 +142,12 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       })
     })
   }
+  meetingOwner(identity: import('@agentmux/core/connections').ConnectionApiIdentity): ConnectionActor | null {
+    const configuration = identity.moteSpaceId && this.store.configuration(identity.moteSpaceId)
+    if (!configuration || configuration.mainBotRevision !== identity.bindingRevision ||
+        configuration.values.connection?.connectionId !== identity.connectionId || !configuration.values.enabled) return null
+    return moteMainAccount(configuration)
+  }
   private originalOperation(id: string, intent: string): MoteChatOperation | null {
     const o = this.store.operation(id)
     if (o && o.intent !== intent) fail('MOTE_CHAT_OPERATION_CONFLICT', 'This operation already belongs to another original Mote chat intent or actor. Inspect it without replacing its identity.')

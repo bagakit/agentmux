@@ -1,13 +1,18 @@
 import { AgentMuxError } from '@agentmux/core'
+import { createHash } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { connectionApiRequestDigest, parseConnectionApiIdentity, parseConnectionApiOperation, parseConnectionApiParams,
   type ConnectionApiCallContext, type ConnectionApiIdentity, type ConnectionApiIdentities, type ConnectionApiImageInput, type ConnectionApiImageResult, type ConnectionApiJson, type ConnectionApiOperation, type ConnectionApiPort, type ConnectionApiRequestInput, type ConnectionApiSelector,
   type ConnectionRecord, type RoomBinding, type RoomBindingListInput, sameConnectionApplication } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import { ConnectionApiRedaction } from './connection-api-redaction.js'
+import type { MeetingInput, MeetingResult, ConnectionActor } from '@agentmux/core/connections'
+import { isDeepStrictEqual } from 'node:util'
 
 type IdentityBindings = {
-  main?: Pick<import('./mote-chat.js').MoteChatHost, 'mainCandidates' | 'withMainBot'> | undefined
+  main?: Pick<import('./mote-chat.js').MoteChatHost, 'mainCandidates' | 'withMainBot'> & {
+    meetingOwner?(identity:ConnectionApiIdentity): ConnectionActor | null
+  } | undefined
   sources: ((input: RoomBindingListInput & { agentSessionId: string }) => string[])[]
   /** Original group/Mote owner resolves current policy; displayed pause is never an authority detector. */
   current(bindingId: string): RoomBinding | null
@@ -128,7 +133,11 @@ export class ConnectionApiHost implements ConnectionApiPort {
   }
   private read(operationId: string): Stored | null {
     const row = this.storage(() => this.connections.database.prepare('SELECT actor_json,request_digest,result_json FROM connection_api_operation WHERE operation_id=?').get(operationId))
-    return row ? { actor: String(row.actor_json), digest: String(row.request_digest), operation: parseConnectionApiOperation(JSON.parse(String(row.result_json))) } : null
+    if (!row) return null
+    const operation = parseConnectionApiOperation(JSON.parse(String(row.result_json)))
+    if (operation.operationId !== operationId || operation.request.digest !== row.request_digest)
+      return fail('CONNECTION_API_RECEIPT_UNAVAILABLE','The saved receipt does not match this operation. Keep the original operation ID and verify its record.')
+    return { actor: String(row.actor_json), digest: String(row.request_digest), operation }
   }
   private original(stored: Stored, actor: string, digest?: string): ConnectionApiOperation {
     if (stored.actor !== actor) fail('CONTROL_PERMISSION_DENIED', 'Only the original actor can inspect this native API operation.')
@@ -175,8 +184,81 @@ export class ConnectionApiHost implements ConnectionApiPort {
     const { maxBytes: _maxBytes, ...source } = input
     return { ...source, image }
   }
+  async meeting(value:MeetingInput, context:ConnectionApiCallContext):Promise<MeetingResult> {
+    const input = parseConnectionApiParams('connection.api.meeting', value)
+    const { identity, action } = input
+    this.actor(context)
+    const check = async () => {
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      return this.withIdentity(identity,context,read=>read())
+    }
+    const exact = await check()
+    const adapter = this.connections.apiAdapter(exact.adapterId)
+    const meetings = adapter?.meetings
+    if (!adapter || !meetings) return fail('MEETING_UNAVAILABLE','This bot has no meeting adapter.')
+    const base = {identity,action,...('operationId' in input && {operationId:input.operationId}),
+      ...('joinOperationId' in input && {joinOperationId:input.joinOperationId})}
+    if (input.action === 'join' || input.action === 'accept') {
+      const { operationId } = input
+      let request, guard: (()=>void) | undefined, expected:{number:string; meetingId?:string}
+      if (input.action === 'accept') {
+        if ((await this.inspect({operationId},context)).operation)
+          return fail('CONNECTION_API_OPERATION_CONFLICT','Inspect the existing operation. Do not accept another invitation with this ID.')
+        const owner = () => this.bindings.main?.meetingOwner?.(exact)
+        const paired = owner()
+        if (!paired || !sameConnectionApplication(paired.application,exact.application)) return fail('CONTROL_PERMISSION_DENIED','Verify the paired private Main account before accepting a meeting invitation.')
+        const invite = await this.connections.meetingInvitations.wait(identity.connectionId, paired, context.signal)
+        await check()
+        if (!invite) return {...base,status:'no-invite'}
+        guard = () => { if (!isDeepStrictEqual(owner(),paired)) fail('CONTROL_PERMISSION_DENIED','The meeting inviter no longer matches the paired account.') }
+        expected = invite
+        request = meetings.join(invite.number,invite)
+      } else {
+        expected = {number:input.number}
+        request = meetings.join(input.number)
+      }
+      const operation = await this.submit({identity,operationId,request},context,{
+        ...(guard && {guard}), valid: receipt => meetings.joined(receipt,expected).status !== 'unknown'
+      })
+      return {...base,...meetings.joined(operation,expected)}
+    }
+    // Never accept a caller-supplied meeting ID as authority to read or leave.
+    const {operation} = await this.inspect({operationId:input.joinOperationId},context)
+    if (!operation || Object.entries(identity).some(([k,v])=>operation.identity[k as keyof ConnectionApiSelector] !== v))
+      return fail('CONTROL_PERMISSION_DENIED','Use the original meeting join receipt for this exact bot.')
+    const joined = meetings.joined(operation)
+    if (joined.status !== 'accepted') return fail('MEETING_UNCONFIRMED','The original join has no confirmed meeting ID. Inspect its receipt.')
+    if (input.action === 'leave') {
+      const result = await this.submit({identity,operationId:input.operationId,request:meetings.leave(joined.meetingId)},context,
+        {parent:input.joinOperationId})
+      return {...base,...meetings.left(result)}
+    }
+    // Ephemeral observation. Do not journal a second copy of meeting content.
+    const request = meetings.events(joined.meetingId,input.cursor)
+    adapter.validate(request)
+    const config = this.connections.readConfiguration(identity.connectionId)?.config
+    const credential = await this.connections.resolveCredential(identity.connectionId).catch(()=>null)
+    if (!config || !credential) return fail('CONNECTION_API_CREDENTIAL_UNAVAILABLE','Could not confirm the bot credential for this read.')
+    const redactor = new ConnectionApiRedaction()
+    redactor.protect(credential)
+    await check()
+    const result = await adapter.request(config,credential,request,{protect:v=>redactor.protect(v)}).catch(()=>null)
+    await check()
+    if (!result) return {...base,status:'unknown'}
+    const safe = redactor.sanitize(result.body as unknown as ConnectionApiJson)
+    return {...base,...meetings.page({status:result.status,body:safe.value as unknown as typeof result.body,redacted:safe.redacted},joined.meetingId)}
+  }
   async request(value: ConnectionApiRequestInput, context: ConnectionApiCallContext): Promise<ConnectionApiOperation> {
-    const input = parseConnectionApiParams('connection.api.request', value), actor = this.actor(context), digest = connectionApiRequestDigest(input)
+    return this.submit(value,context)
+  }
+  private async submit(value:ConnectionApiRequestInput, context:ConnectionApiCallContext, intent?: {
+    guard?:()=>void; parent?:string; valid?:(receipt:ConnectionApiOperation)=>boolean
+  }):Promise<ConnectionApiOperation> {
+    const input = parseConnectionApiParams('connection.api.request', value), actor = this.actor(context)
+    const native = connectionApiRequestDigest(input)
+    // A repeat visit may have the same native target. Never relabel an earlier exit.
+    const digest = intent?.parent ? createHash('sha256').update(JSON.stringify([intent.parent,native])).digest('hex') : native
     await context.assertCurrent?.()
     const saved = this.read(input.operationId)
     if (saved) return this.original(saved, actor, digest)
@@ -197,6 +279,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
         if (existing) { const duplicate = this.original(existing, actor, digest); this.connections.database.exec('COMMIT'); return { duplicate } }
         // The final exact owner read and durable claim share one linearization point, including other DB writers.
         const current = read(), config = this.connections.readConfiguration(current.connectionId)!.config
+        intent?.guard?.()
         // Only safe target metadata and the full intent digest are durable. Private bodies/resources stay with the caller.
         const metadata = redaction.sanitize({ identity: current, request: { method: input.request.method, path: input.request.path, digest } } as unknown as ConnectionApiJson).value as unknown as Pick<ConnectionApiOperation, 'identity' | 'request'>
         const original = parseConnectionApiOperation({ operationId: input.operationId, ...metadata, state: 'unknown' })
@@ -216,6 +299,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
       if (checked.state !== 'responded') throw new Error('Unexpected original response state')
       const safe = redaction.sanitize(checked.response.body as unknown as ConnectionApiJson)
       outcome = parseConnectionApiOperation({ ...original, state: 'responded', response: { status: checked.response.status, body: safe.value, redacted: safe.redacted } })
+      if (intent?.valid && !intent.valid(outcome)) outcome = { ...original, state:'unknown', code:'CONNECTION_API_OUTCOME_UNKNOWN' }
     } catch {
       outcome = { ...original, state: 'unknown', code: 'CONNECTION_API_OUTCOME_UNKNOWN' }
     }

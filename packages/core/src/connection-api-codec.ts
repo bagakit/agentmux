@@ -8,7 +8,7 @@ import type { ConnectionApiDescription, ConnectionApiIdentity, ConnectionApiImag
 
 /** Public wire limits, independent of a platform's potentially smaller native limits. */
 export const CONNECTION_API_LIMITS = Object.freeze({ bodyBytes: 256 * 1024, totalFileBytes: 4 * 1024 * 1024, files: 8, responseBytes: 1024 * 1024, jsonDepth: 32 })
-export const CONNECTION_API_RPC_METHODS = { 'connection.api.identities': 'long', 'connection.api.request': 'long', 'connection.api.inspect': 'long', 'connection.api.image': 'long' } as const
+export const CONNECTION_API_RPC_METHODS = { 'connection.api.meeting': 'long', 'connection.api.identities': 'long', 'connection.api.request': 'long', 'connection.api.inspect': 'long', 'connection.api.image': 'long' } as const
 export const isConnectionApiMethod = (value: unknown): value is ConnectionApiRpcMethod => typeof value === 'string' && Object.hasOwn(CONNECTION_API_RPC_METHODS, value)
 const fail = (): never => { throw new AgentMuxError('Native API data is malformed or does not identify the original request.', 'INVALID_CONNECTION_API_DATA') }
 const object = (value: unknown, fields?: readonly string[]) => rpcRecord(value, fields, 'INVALID_CONNECTION_API_DATA')
@@ -149,6 +149,7 @@ export function parseConnectionApiOperation(value: unknown): ConnectionApiOperat
   return { ...base, state: 'responded', response: { status: response.status as number, body, redacted: response.redacted as boolean } }
 }
 export function parseConnectionApiParams<M extends ConnectionApiRpcMethod>(method: M, value: unknown): ConnectionApiParamsMap[M] {
+  if (method === 'connection.api.meeting') return meetingInput(value) as ConnectionApiParamsMap[M]
   if (method === 'connection.api.identities') return { agentSessionId: id(object(value, ['agentSessionId']).agentSessionId) } as ConnectionApiParamsMap[M]
   if (method === 'connection.api.inspect') return { operationId: id(object(value, ['operationId']).operationId) } as ConnectionApiParamsMap[M]
   if (method === 'connection.api.image') {
@@ -188,6 +189,7 @@ function parseConnectionApiImageResult(value: unknown, expected: ConnectionApiIm
   return { ...original, image: { ...checked, revision } }
 }
 export function parseConnectionApiResult<M extends ConnectionApiRpcMethod>(method: M, value: unknown, input: ConnectionApiParamsMap[M]): ConnectionApiResultMap[M] {
+  if (method === 'connection.api.meeting') return meetingResult(value, input as ConnectionApiParamsMap['connection.api.meeting']) as ConnectionApiResultMap[M]
   if (method === 'connection.api.image') return parseConnectionApiImageResult(value, input as ConnectionApiImageInput) as ConnectionApiResultMap[M]
   if (method === 'connection.api.identities') {
     const p = object(value, ['identities', 'mainUnconfirmed', 'bindingsUnconfirmed']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
@@ -205,4 +207,52 @@ export function parseConnectionApiResult<M extends ConnectionApiRpcMethod>(metho
         parsed.request.method !== expected.request.method || parsed.request.digest !== connectionApiRequestDigest(expected)) fail()
   }
   return (method === 'connection.api.inspect' ? { operation: parsed } : parsed) as ConnectionApiResultMap[M]
+}
+
+function meetingInput(value: unknown): ConnectionApiParamsMap['connection.api.meeting'] {
+  const {action} = object(value)
+  const keys = ['identity','action']
+  const p = object(value,[...keys, ...(
+    action === 'join' ? ['number','operationId'] : action === 'accept' ? ['operationId']
+      : action === 'events' ? ['joinOperationId','cursor'] : ['operationId','joinOperationId'])])
+  const identity = parseConnectionApiSelector(p.identity)
+  if (!identity.moteSpaceId) return fail()
+  if (action === 'join') {
+    const number = text(p.number,128)
+    if (/\s/.test(number)) return fail()
+    return { action, identity, operationId:id(p.operationId), number }
+  }
+  if (action === 'accept') return { action, identity, operationId:id(p.operationId) }
+  const joinOperationId = id(p.joinOperationId)
+  if (action === 'events') return { action, identity, joinOperationId, ...(p.cursor !== undefined && {cursor:text(p.cursor,4096)}) }
+  if (action !== 'leave' || joinOperationId === p.operationId) return fail()
+  return { action, identity, joinOperationId, operationId:id(p.operationId) }
+}
+
+function meetingResult(value: unknown, input: ConnectionApiParamsMap['connection.api.meeting']): ConnectionApiResultMap['connection.api.meeting'] {
+  const { action } = input
+  const { status } = object(value)
+  const p = object(value,['identity','action','status','operationId','joinOperationId',
+    ...(status === 'accepted' ? ['meetingId'] : status === 'page' ? ['page'] : status === 'refused' ? ['code'] : [])])
+  const identity = parseConnectionApiSelector(p.identity)
+  if (p.action !== action || JSON.stringify(identity) !== JSON.stringify(parseConnectionApiSelector(input.identity)) ||
+      p.operationId !== ('operationId' in input ? input.operationId : undefined) ||
+      p.joinOperationId !== ('joinOperationId' in input ? input.joinOperationId : undefined)) return fail()
+  const base = {action,identity,...('operationId' in input && {operationId:input.operationId}),
+    ...('joinOperationId' in input && {joinOperationId:input.joinOperationId})}
+  if (status === 'unknown' || status === 'left' && action === 'leave' || status === 'no-invite' && action === 'accept') return {...base,status}
+  if (status === 'accepted' && (action === 'join' || action === 'accept')) return {...base,status,meetingId:id(p.meetingId)}
+  if (status === 'refused' && Number.isSafeInteger(p.code) && p.code !== 0) return {...base,status,code:p.code as number}
+  if (status !== 'page' || action !== 'events') return fail()
+  const page = object(p.page,['entries','more','ended','cursor','partial'])
+  if (typeof page.more !== 'boolean' || page.more && !page.cursor || page.ended !== undefined && page.ended !== true ||
+      page.partial !== undefined && page.partial !== true) return fail()
+  const entries = array(page.entries,1024).map((item): import('./connection-api-contract.js').MeetingEvent => {
+    const e = object(item,['kind','text','author','id'])
+    if (e.kind !== 'caption' && e.kind !== 'chat' || typeof e.text !== 'string' || !e.text || e.text.length > 65536) return fail()
+    return {kind:e.kind,text:e.text,...(e.author !== undefined && {author:text(e.author)}),...(e.id !== undefined && {id:text(e.id)})}
+  })
+  if (bytes(JSON.stringify(entries)) > CONNECTION_API_LIMITS.responseBytes) return fail()
+  return {...base,status,page:{entries,more:page.more,...(page.cursor !== undefined && {cursor:text(page.cursor,4096)}),
+    ...(page.ended && {ended:true as const}),...(page.partial && {partial:true as const})}}
 }

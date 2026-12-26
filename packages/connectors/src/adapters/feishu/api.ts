@@ -4,6 +4,7 @@ import { parseConnectionApiRequest, type ConnectionApiDescription, type Connecti
 import type { ConnectionApiAdapter } from '../../connection-api-adapter.js'
 import { readConnectionApiResponse } from '../../connection-api-response.js'
 import { readFeishuMessageImage } from './image-resource.js'
+import { meetings } from './meeting.js'
 
 export type FeishuApiScope = { url: string; data: string | FormData | undefined; protect(value: string): void }
 export type FeishuApiHttpResponse = { status: number | undefined; contentType: string | null; contentLength: string | null; body: Readable }
@@ -30,6 +31,7 @@ export function createFeishuApi(call: (config: ConnectionConfig, credential: str
   request: ConnectionApiRequest, signal?: AbortSignal) => Promise<FeishuApiHttpResponse>): ConnectionApiAdapter {
   return {
     description: FEISHU_API_DESCRIPTION,
+    meetings,
     validate(value) { validateFeishuApiRequest(value) },
     readMessageImage(config, credential, conversationId, input, context) {
       return readFeishuMessageImage((request, signal) =>

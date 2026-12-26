@@ -1,5 +1,6 @@
 import { channelActorKey, deferAutomaticProfileLookup, connectionApplicationScope, sameConnectionApplication } from '@agentmux/core/connections'
 import { ConnectionLinkPreview } from './link-preview.js'
+import { MeetingInvitations } from './meeting.js'
 import { ApplicationAccessHost } from './application-access.js'
 import { parseConnectionDeletionParams, parseConnectionDeletionResult, type ConnectionDeleteInput, type ConnectionDeleteOperation } from '@agentmux/core/connections'
 import { ConnectionSetupHost } from './connection-setup.js'
@@ -69,6 +70,7 @@ function unavailable(reason: 'credential-missing' | 'credential-format-unsupport
 }
 /** Optional original Host owner. Configuration and its operation receipt commit in one SQLite transaction. */
 export class ConnectionHost implements ConnectionPort {
+  readonly meetingInvitations = new MeetingInvitations()
   private linkPreviewOwner?: ConnectionLinkPreview
   readonly linkPreview: import('@agentmux/core/connections').LinkPreviewPort = (input, context) =>
     (this.linkPreviewOwner ??= new ConnectionLinkPreview(this)).call(input, context)

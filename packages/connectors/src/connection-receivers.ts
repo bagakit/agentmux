@@ -25,6 +25,7 @@ export interface ConnectionIngressTransport {
     observeStages?(stages: ConnectionReceiverStages): void
     storage(): ChannelStoragePort
     metadataChanged?(subject: ChannelMetadataSubject): void
+    invited?(invitation: import('./meeting.js').MeetingInvitation): void
     questionForm?(input: import('./durable-ingress.js').ConnectionQuestionFormInput): import('./durable-ingress.js').ConnectionQuestionForm | null
     receive(input: ConnectionTransportEvent, acknowledge: () => void | Promise<void>): ReturnType<DurableIngressHost['receive']>
   }): Promise<ConnectionIngressReceiver>
@@ -190,6 +191,9 @@ export class ConnectionReceivers {
           observed = true; lane.startup = stages
         },
         storage: () => this.connections.channelStorage(lane.record.config),
+        invited: invitation => {
+          if (this.current(lane) && ref === lane.ref) this.connections.meetingInvitations.receive(lane.record.config.connectionId, invitation)
+        },
         questionForm: input => this.current(lane) ? this.ingress.questionForm(input) : null,
         metadataChanged: subject => {
           setImmediate(() => {

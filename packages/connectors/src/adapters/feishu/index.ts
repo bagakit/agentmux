@@ -1,5 +1,6 @@
 import { assertionDescriptor, feishuAuth, isIdentityDescriptor, type FeishuAssertionSource } from './assertion.js'
 import { createFeishuSetup } from './setup.js'
+import { meetingInvite } from './meeting.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Readable } from 'node:stream'
 import { Client, WSClient, EventDispatcher, AppType, LoggerLevel, defaultHttpInstance, DefaultCache, type HttpInstance, type HttpRequestOptions, type Logger } from '@larksuiteoapi/node-sdk'
@@ -320,6 +321,11 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
         // Sender and chat scope are original platform protocol facts, never inferred from message text.
         if (payload.event.sender.sender_type !== 'user' || !['group', 'p2p'].includes(payload.event.message.chat_type)) return
         await accept(witness)
+      }, 'vc.bot.meeting_invited_v1': async () => {
+        const witness = this.callback.getStore()
+        if (!witness || !this.witnesses.has(witness) || witness.receiver !== receiver) feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')
+        const invitation = meetingInvite(witness.raw, config.application, receiver.botOpenId)
+        if (invitation) input.invited?.(invitation)
       }, 'im.chat.updated_v1': async () => {
         const witness = this.callback.getStore()
         if (!witness || !this.witnesses.has(witness) || witness.receiver !== receiver) feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')
