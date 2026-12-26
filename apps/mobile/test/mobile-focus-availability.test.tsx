@@ -13,7 +13,7 @@ import { openPrimary } from './mobile-root-navigation'
 
 type Row = NonNullable<AgentMuxSpaceCatalog['agentPresentation']>[number]
 const row = (name = '原目录 Agent'): Row => ({ agentSessionId: 'peer', name, project: '原项目', providerId: 'claude',
-  state: 'done', group: 'results', recap: null, projectGroup: { key: 'original-project', projectId: 'project-original', hostId: 'host-original', name: '原项目', spaceId: null } })
+  state: 'done', group: 'results', detail: '', recap: null, projectGroup: { key: 'original-project', projectId: 'project-original', hostId: 'host-original', name: '原项目', spaceId: null } })
 const catalog = (rows?: Row[]): AgentMuxSpaceCatalog => ({ spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [],
   ...(rows === undefined ? {} : { agentPresentation: rows }) })
 const unavailable = { code: 'ORIGINAL_PRESENTATION_UNAVAILABLE', message: 'Original presentation did not arrive.', recovery: 'Reread the original source.' }
@@ -153,6 +153,48 @@ it('retries the same original source locally and recovers confirmed Focus rows w
   expect(publish).toHaveBeenLastCalledWith(f.client, [row('恢复的原 Agent')], null)
   expect(focus(view.element).querySelector('.mobile-focus-read-status')).toBeNull()
   expect(f.submit).not.toHaveBeenCalled(); expect(f.ensure).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('opens connection details from offline Focus and resumes on the same surface (retained = %s)', async retained => {
+  const f = source(), platform = createBrowserPlatform()
+  const connect = vi.fn(async () => {})
+  f.client.connect = connect
+  f.setRead(() => ({ catalog: catalog(retained ? [row()] : []) }))
+  const app = (online: boolean) => <MobileApp platform={platform} client={online || retained ? f.client : null}
+    connection={online ? { state: 'connected', message: '已连接 Mac' } : { state: 'disconnected', message: '连接中断，正在自动重连。', paired: true }} />
+  const view = await mount(app(true))
+  await openPrimary(view.element, 'Focus')
+  await settled(() => expect(focus(view.element).textContent).toContain(retained ? '原目录 Agent' : '暂无会话'))
+  await view.render(app(false))
+  const panel = focus(view.element)
+  expect(panel.textContent).toContain(retained ? '原目录 Agent' : '恢复后自动更新目录')
+  expect(panel.querySelector('[aria-label="重新读取 Focus"], [aria-label="刷新空间目录"]')).toBeNull()
+  f.rpc.mockClear()
+  const details = button(panel, '连接详情')
+  await click(details)
+  await settled(() => expect(document.querySelector('.mobile-connection-state')?.textContent).toContain('正在自动重连'))
+  await click(button(document.body, '关闭面板'))
+  await settled(() => expect(document.activeElement === details).toBe(true))
+  const notice = panel.querySelector<HTMLButtonElement>('.mobile-directory-notice')!
+  await click(notice)
+  const dialog = document.querySelector<HTMLElement>('.mobile-directory-issues')!
+  expect(dialog.textContent).toContain('连接恢复后会自动更新目录')
+  await click(button(dialog, '连接详情'))
+  await settled(() => expect(document.querySelector('.mobile-connection-state')?.textContent).toContain('正在自动重连'))
+  expect(document.querySelector('.mobile-directory-issues')).toBeNull()
+  await click(button(document.body, '关闭面板'))
+  await settled(() => expect(document.activeElement === notice).toBe(true))
+  expect(f.rpc).not.toHaveBeenCalled()
+  expect(connect).not.toHaveBeenCalled()
+  f.setRead(() => ({ catalog: catalog([row('恢复后的目录')]) }))
+  await view.render(app(true))
+  await settled(() => expect(focus(view.element).textContent).toContain('恢复后的目录'))
+  expect(focus(view.element).textContent).not.toContain('连接详情')
+  f.setRead(() => ({ catalog: catalog([row('手动刷新后的目录')]) }))
+  await click(button(focus(view.element), '刷新空间目录'))
+  await settled(() => expect(focus(view.element).textContent).toContain('手动刷新后的目录'))
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
 })
 
 it('does not borrow the previous client list before a replacement connection can read', async () => {
@@ -446,7 +488,8 @@ it('retains the same remote title button and exact route through hiding, disconn
   await act(async () => f.light([{ ...activeTitle(), hostId: 'foreign' }]))
   expect(f.preview).toHaveBeenCalledOnce()
   expect(opens(view.element)[0]).toBe(original)
-  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'successor-runtime' })
+  const owner = f.client.runtimeOwnerIdentity()!
+  f.client.runtimeOwnerIdentity = () => ({ ...owner, runtimeId: 'successor-runtime' })
   await view.render(render(true, false))
   expect(original.isConnected).toBe(false)
   expect(focus(view.element).textContent).not.toContain('远端首批名称')
@@ -495,7 +538,8 @@ it('drops titles and ignores late details when the same client changes Runtime',
   await view.render(f.render('focus'))
   expect(opens(view.element)[0]?.textContent).toContain('原端标题')
   const original = f.calls[1]!.signal
-  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'changed-runtime' })
+  const owner = f.client.runtimeOwnerIdentity()!
+  f.client.runtimeOwnerIdentity = () => ({ ...owner, runtimeId: 'changed-runtime' })
   await view.render(f.render('space'))
   expect(original.aborted).toBe(true)
   await act(async () => f.full([activeTitle('原端迟到')]))
@@ -646,7 +690,8 @@ it.each(['space', 'focus'] as const)('uses the latest shell directory over a ret
   expect(focus(view.element).querySelector('.mobile-needs-you')).toBeNull()
   await act(async () => f.full([{ ...activeTitle('新待办'), state: 'error', stateMark: 'error' }]))
   expect(view.element.querySelector('output')?.textContent).toContain('新待办')
-  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'next-runtime' })
+  const owner = f.client.runtimeOwnerIdentity()!
+  f.client.runtimeOwnerIdentity = () => ({ ...owner, runtimeId: 'next-runtime' })
   await view.render(<Shell page="focus" />)
   expect(view.element.querySelector('output')?.textContent).toBe('[[],[],true]')
   expect(focus(view.element).textContent).not.toContain('新待办')
