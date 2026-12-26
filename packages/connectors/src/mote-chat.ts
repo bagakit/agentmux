@@ -768,12 +768,16 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const source = await main.readCurrentMoteMain(configuration.target)
       if (source.status !== 'ready' || !source.identity || !source.roleRevision || !source.current)
         return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main binding is awaiting confirmation. Its incoming message is retained.')
-      // This exact Session read can discover an unheated client's original owner.
-      // Freeze only after the same route has supplied its Runtime fence and re-read.
-      let session = await this.options.session!(source.current.hostId, source.current.sessionId)
-      const executionRuntimeId = this.options.executionRuntimeId?.(source.current.hostId)
-      if (this.options.executionRuntimeId && !executionRuntimeId) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The exact Main execution Runtime is unconfirmed. This original message is retained; reconnect its original Host. Main itself remains available.')
-      if (executionRuntimeId) session = await this.options.session!(source.current.hostId, source.current.sessionId, executionRuntimeId)
+      // A cold endpoint can learn its original Runtime only through an exact Session read.
+      // Never use that unfenced observation to grant admission.
+      const { hostId, sessionId } = source.current
+      let executionRuntimeId = this.options.executionRuntimeId?.(hostId)
+      if (this.options.executionRuntimeId && !executionRuntimeId) {
+        await this.options.session!(hostId, sessionId)
+        executionRuntimeId = this.options.executionRuntimeId(hostId)
+        if (!executionRuntimeId) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The exact Main execution Runtime is unconfirmed. This original message is retained; reconnect its original Host. Main itself remains available.')
+      }
+      const session = await this.options.session!(hostId, sessionId, executionRuntimeId)
       if (!session || session.agentSessionId !== source.current.sessionId || session.hostId !== 'local' && session.hostId !== source.current.hostId)
         return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main Session is unavailable. This message and Main reference are retained.')
       if (executionRuntimeId !== this.options.executionRuntimeId?.(source.current.hostId)) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main execution owner changed during this read. Its message and Agent are retained.')
