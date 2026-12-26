@@ -321,7 +321,16 @@ export function GoalAlignment({ demand, renderReportTools, findings, onRevealAtt
     {currentReport ? report : alignment ? <section className={`goals-alignment goal-review${compactAgreement ? ' goal-review--compact' : ''}`} aria-label={goalText('Goal definition', '目标定义')} data-goal-id={demand.id} data-goal-alignment-revision={alignment.revision} data-goal-confirmation-state={alignment.confirmedAt ? 'confirmed' : 'unconfirmed'}>
       {clarification}
       <details className="goal-review__disclosure" open={!compactAgreement}>
-      <summary className="goals-section-heading"><h2 ref={heading}><ThemeObjectGoalIcon key={cue.key} size={14} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />{goalText('Goal definition', '目标定义')}</h2><span className="goals-caption" title={agentConfirmer ? goalText(`Confirmed by Agent ${agentConfirmer.id} on ${agentConfirmer.hostId}`, `已由 ${agentConfirmer.hostId} 上的 Agent ${agentConfirmer.id} 确认`) : undefined}>{alignment.confirmedAt ? goalText(`${agentConfirmer ? 'Confirmed by Agent' : 'Goal confirmed'} · ${alignment.criteria.length} success criteria`, `${agentConfirmer ? 'Agent 已确认' : '目标已确认'} · ${alignment.criteria.length} 项验收标准`) : confirmIssue ? alignment.openQuestions.length ? goalText('Questions to clarify', '待澄清的问题') : goalText('Define success criteria', '请明确验收标准') : demand.responsibility?.supervisor.state === 'available' ? goalText('Ready for Supervisor confirmation', '等待负责人确认') : goalText('Ready for confirmation', '等待确认')}</span></summary>
+      <summary className="goals-section-heading">
+        <h2 ref={heading}><ThemeObjectGoalIcon key={cue.key} size={14} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />{goalText('Goal definition', '目标定义')}</h2>
+        <span className="goals-caption" title={agentConfirmer ? goalText(`Confirmed by Agent ${agentConfirmer.id} on ${agentConfirmer.hostId}`, `已由 ${agentConfirmer.hostId} 上的 Agent ${agentConfirmer.id} 确认`) : undefined}>
+          {alignment.confirmedAt ? goalText(
+            `${agentConfirmer ? 'Confirmed by Agent' : 'Goal confirmed'} · ${alignment.criteria.length} success ${alignment.criteria.length === 1 ? 'criterion' : 'criteria'}`,
+            `${agentConfirmer ? 'Agent 已确认' : '目标已确认'} · ${alignment.criteria.length} 项验收标准`
+          ) : confirmIssue ? alignment.openQuestions.length ? goalText('Questions to clarify', '待澄清的问题') : goalText('Define success criteria', '请明确验收标准')
+            : demand.responsibility?.supervisor.state === 'available' ? goalText('Ready for Supervisor confirmation', '等待负责人确认') : goalText('Ready for confirmation', '等待确认')}
+        </span>
+      </summary>
       <div className="goal-review__body">
       <p className="goals-proposal" data-goal-summary>{alignment.summary}</p>
       {alignment.criteria.length ? grounding ? <div className="goals-result-checks">{alignment.criteria.map(criterion => <GoalResultCheck key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={stale ? undefined : checks.get(criterion.id)} stale={stale} currentCriterion />)}</div>
