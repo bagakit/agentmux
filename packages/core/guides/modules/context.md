@@ -121,8 +121,15 @@ For one saved topic, add `topicId` to sent order and keep it across pages.
 It matches a native thread ID, or the direct parent when no thread ID is
 recorded, or a root with that message ID. To read the messages surrounding
 an exact current version, start sent order with its local sequence as `anchor`,
-without a topic, range or cursor. Omit `anchor` on continuation. A retired
-version cannot silently jump to a different message.
+without a topic, range or cursor. Add `"newer":true` for two-way reading.
+For newer messages, keep the same source, order, anchor and any
+`expectedVersion`. Pass the returned `newer` object unchanged in place of
+`true` until it is null. Each page lists its closest newer messages in
+descending sent order. Prepend them to the first page and keep the first
+page’s older cursor. For older messages, use `after` and `beforeAt` as
+above, omitting `anchor`, `expectedVersion` and `newer`. If a previous Host
+explicitly rejects the new option, retry the initial anchor without
+`newer`. A retired version cannot silently jump to a different message.
 
 For a local conversation excerpt, pass `{"source":SOURCE,"recent":true,
 "bodies":true,"order":"sent","rich":"structured","referencesOf":SEQUENCE}` to
@@ -266,12 +273,17 @@ option and preserve the other inputs.
 For read-only layout on a personal structured page add `presentation:true` to the same
 history request, or use item with `{source,sequence,rich:"structured",presentation:true}`.
 Read presentation from the individual event on a page or next to event on an item.
+Use `presentation:"expanded"` to read structured forward entries and emoji glyphs.
+Saved excerpts remain available. A forward can have up to three levels and
+50 entries in total. Each reply index names an earlier entry in its own group.
+Missing attachments and incomplete references grant no additional access.
 Card headers cover the first headerSize parts. Action appearances refer to existing
 parts by zero-based index. A forward has saved entries, an optional total and a
 possible truncation marker. Chat and contact shares have a title and optional description.
 A manual full-text collect can fill missing details for saved originals. There is no
 automatic fetch during reading. Preserve the original when any hint is missing. On explicit
-rejection by an older Host, retry without presentation, retaining any reactions request.
+rejection by an older Host, retry with `true` before omitting presentation.
+Keep the original cursors and any reactions request.
 
 Local history never needs a network request. To fetch attachment bytes from
 the original account, call resource with the source, sequence and resourceId
