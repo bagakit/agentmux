@@ -91,8 +91,17 @@ export class PersonalChecks {
       if (!observed.continuous || !observed.enabled) continue
       const stop = new AbortController()
       this.active.set(key, { account: accountKey(source), stop, startedAt: Date.now(), retention: observed.retention })
-      this.store.changes.publish({ kind: 'collection', source })
+      // The status is queryable immediately. Only announce ongoing work if
+      // it stays active, so quick checks need just the completion notice.
+      const progress = setTimeout(() => {
+        if (!this.closed && !stop.signal.aborted) this.store.changes.publish({ kind: 'collection', source })
+      }, 500)
+      progress.unref()
+      const clear = () => clearTimeout(progress)
+      stop.signal.addEventListener('abort',clear,{once:true})
       void this.check(observed, stop.signal).catch(() => this.retry()).finally(() => {
+        stop.signal.removeEventListener('abort',clear)
+        clear()
         this.active.delete(key)
         if (!this.closed) this.store.changes.publish({ kind: 'collection', source })
         // A slow sibling must not hold a ready continuation or the next due source.
