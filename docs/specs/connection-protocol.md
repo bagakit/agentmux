@@ -98,7 +98,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | 本机入库序号倒序 | `recent:true` | `after` 传回 `next`，查更小序号 |
 | 原发送时间、序号倒序 | `recent:true` 与 `order:"sent"` | 同时传 `after` 为 `next`、`beforeAt` 为末项的 `at`，避免漏掉同毫秒消息 |
 
-发送时间倒序可用 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。续读去掉 `anchor`，用上表双字段游标查更早消息。
+发送时间倒序可用 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。向旧续读去掉 `anchor`，用上表双字段游标查更早消息。
+
+按发送时间定位时可传 `newer:true` 请求双向续读。回执另带 `newer`，值为首项的 `{at,sequence}` 或表示已到末尾的 `null`。沿时间向新续读时保留原来源、`anchor` 及已指定的 `expectedVersion`，将返回的二字段对象作为 `newer`，不带旧方向的游标。每页取紧邻的较新记录，保持原来的降序返回。这一方向的回执 `next:null` 不影响原来的向旧位置。未协商时不返回 `newer`。
 
 本人点读图文引用时，向 `context.history` 传 `{source,recent:true,bodies:true,order:"sent",rich:"structured",referencesOf:sequence}`。支持这项查询的 Host 也允许点读时选 `"detailed"` 或 `"styled"`，回执只使用对应版本的字段。该请求独立于范围、话题、定位、页数和游标。回执按发送时间倒序包含指定当前版本、能找到的直接父消息和可确认的根消息，去重后最多三条，`next:null`。仅按同一来源的明确关系取件，未找到父消息或话题编号不对应消息时不补邻条。原版本失效要求刷新。正文可能受页预算限制，媒体只返回原引用，图片字节另由 `context.resource` 读取。
 
@@ -106,9 +108,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ### 本人消息展示
 
-`context.history` 的本人最近全文请求（`recent:true, bodies:true, rich:"structured"`）与 `context.item` 的 `rich:"structured"` 请求可独立传入 `presentation:true`。分页逐项返回 `events[].presentation`，单条在 `event` 同级返回 `presentation`。未请求、正文被截断、仅元数据、已删除和文档记录均不携带该字段。旧 Host 明确拒绝时先只去掉此字段，保留回应请求、原序号和查询位置。
+`context.history` 的本人最近全文请求（`recent:true, bodies:true, rich:"structured"`）与 `context.item` 的 `rich:"structured"` 请求可独立传入 `presentation:true`。分页逐项返回 `events[].presentation`，单条在 `event` 同级返回 `presentation`。未请求、正文被截断、仅元数据、已删除和文档记录均不携带该字段。要读取转发子项的结构和已确认的行内表情图形，传 `presentation:"expanded"`。旧 Host 明确拒绝该形式时先改传 `true`，再拒绝才去掉此字段，保留回应请求、原序号和查询位置。权限、传输和结果校验失败不触发协商回退。
 
-[展示模型](../../packages/core/src/context/message-presentation.ts)的 `card` 用 `headerSize` 标明头部连续片段数量，色调可选。操作外观只引用本条已有的操作片段，索引从零开始。`forward` 可有标题、最多 50 个带可选作者和时间的文本条目、已知总数及缺失标志。`chat` 与 `contact` 给出标题和可选描述。单条最多 32 KiB，每页最多 128 KiB，均按 UTF-8 编码计，超量的辅助展示不影响原文。日程可复用只读卡片与正文片段传达标题、带时区的时间、地点和人数。旧读取方仍可只消费正文片段。普通引用与话题的区分由接入层解释已存关系，展示分组不改变原始标识、采集游标或话题查询参数。授权查看页面像素不扩大这些接口的权限。
+[展示模型](../../packages/core/src/context/message-presentation.ts)的 `card` 用 `headerSize` 标明头部连续片段数量，色调可选。操作外观只引用本条已有的操作片段，索引从零开始。`forward` 可有标题、最多 50 个带可选作者和时间的文本条目、已知总数及缺失标志。增强转发条目保留原 `text`，可另有 `parts`、`card`、`forward` 和 `truncated`。同组 `replyTo` 是此前条目的零起点索引，`null` 表示引用对象未确认。最多三层，合计最多 50 条，不包含资源句柄。表情片段的 `style.glyph` 只影响展示，复制和搜索保留原文。`chat` 与 `contact` 给出标题和可选描述。单条最多 32 KiB，每页最多 128 KiB，均按 UTF-8 编码计，超量的辅助展示不影响原文。日程可复用只读卡片与正文片段传达标题、带时区的时间、地点和人数。旧读取方仍可只消费正文片段。普通引用与话题的区分由接入层解释已存关系，展示分组不改变原始标识、采集游标或话题查询参数。授权查看页面像素不扩大这些接口的权限。
 
 ### 本人消息回应
 
