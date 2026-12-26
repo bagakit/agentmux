@@ -398,6 +398,38 @@ it('rechecks the saved Feishu card labels before downloading a topic image from 
   expect(url(4).searchParams.get('type')).toBe('image')
 })
 
+it('rechecks later topics only from a verified batch of the same user, chat and original messages', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const saved = (id: string) => ({ id, at:historySecond * 1000, senderId:reply.sender.id })
+  const rows = [reply, { ...reply, thread_id:undefined, root_id:'om_ordinary' },
+    { ...reply, deleted:true }, { ...reply, thread_id:undefined }, { ...reply, sender:undefined },
+    { ...reply, sender:{id:'ou_other'} }, { ...reply, create_time:'3' }, { ...reply, chat_id:'oc_other' }]
+    .map((row, index) => ({...row, message_id:'om_' + index}))
+  const inputs = [...rows.map(row => saved(row.message_id)), saved('om_missing')]
+  const read = (check = current) => channel.recheckTopics!(feishu, inputs, check, new AbortController().signal)
+  feishuAck({ open_id:feishu.accountId })
+  feishuAck({ items:rows })
+  await expect(read()).resolves.toEqual([{id:'om_0', threadId:topic.threadId}])
+  expect(url(1).pathname).toBe('/open-apis/im/v1/messages/mget')
+  expect(url(1).searchParams.getAll('message_ids')).toEqual(inputs.map(item => item.id))
+  feishuAck({ open_id:'ou_other' })
+  await expect(read()).rejects.toMatchObject({code:'FEISHU_CONTEXT_ACCOUNT_MISMATCH'})
+  feishuAck({ open_id:feishu.accountId })
+  await expect(read(async () => { throw Error('withdrawn') })).rejects.toThrow('withdrawn')
+  expect(transport).toHaveBeenCalledTimes(4)
+})
+
+it('rechecks later topics without discarding a verified original read delay', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const read = () => channel.recheckTopics!(feishu,
+    [{id:reply.message_id, at:historySecond * 1000, senderId:reply.sender.id}], current, new AbortController().signal)
+  for (const header of ['3600','-1','Infinity','20000000000000000']) {
+    feishuAck({open_id:feishu.accountId})
+    transport.mockResolvedValueOnce(new Response(null, {status:429,headers:{'Retry-After':header}}))
+    await expect(read()).rejects.toMatchObject({ retryAt:header === '3600' ? Date.now() + 3600_000 : undefined })
+  }
+})
+
 it('imports a confirmed topic one user page at a time with no chat window, automation or fan-out', async () => {
   const channel = createFeishuContextChannel(directory)
   const source = { ...feishu }, saved = { ...topic }

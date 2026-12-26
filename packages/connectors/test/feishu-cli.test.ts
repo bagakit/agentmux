@@ -395,6 +395,19 @@ it('cancels a running CLI and keeps missing CLI discovery local to this connecto
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('rechecks later topics with one authenticated CLI batch and rejects a profile swap', async () => {
+  const saved = [{ id:row.message_id, at, senderId:row.sender.id }]
+  const item = { ...row, thread_id:'omt_later' }
+  const read = () => channel.recheckTopics!(source, saved, current, new AbortController().signal)
+  page([item])
+  await expect(read()).resolves.toEqual([{ id:row.message_id, threadId:'omt_later' }])
+  expect(requests().map(call => call.args[2])).toEqual([info, messages + '/mget'])
+  expect(requests().at(-1)?.params).toMatchObject({message_ids:[row.message_id], user_id_type:'open_id'})
+  configure({ change:true, reply:{ ok:true, identity:'user', data:{ items:[item] } } })
+  await expect(read()).rejects.toMatchObject({ code:'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('reads topics only through the original CLI user and pins every raw GET to the verified chat and thread', async () => {
   const anchor = { id: row.message_id, threadId: 'om_native' }
   page([{ ...row, thread_id: anchor.threadId }], 'next-page')

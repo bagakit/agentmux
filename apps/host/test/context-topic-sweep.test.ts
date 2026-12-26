@@ -138,7 +138,8 @@ it.each(['stop','permission','close'])('rejects late background results on %s ev
 
 it.each(['unsupported','metadata','on-demand','quota'])('never performs background topic requests for %s', async reason => {
   const f = fixture(reason === 'unsupported')
-  f.collect.mockResolvedValueOnce(page('one',false,event('anchor','thread')))
+  f.channel.recheckTopics = vi.fn(async () => [])
+  f.collect.mockResolvedValueOnce(page('one',false,event('anchor','thread'),event('plain')))
   await f.owner.call('context.source',{...settings,continuous:reason !== 'on-demand',
     retention:reason === 'metadata' ? 'metadata' : 'full'},user)
   if (reason === 'on-demand' || reason === 'quota') await f.owner.call('context.collect',{source},user)
@@ -148,6 +149,131 @@ it.each(['unsupported','metadata','on-demand','quota'])('never performs backgrou
   }
   await vi.advanceTimersByTimeAsync(120_000)
   expect(f.collectTopic).not.toHaveBeenCalled()
+  expect(f.channel.recheckTopics).not.toHaveBeenCalled()
+})
+
+it('rechecks later topics from a private original, retaining sequence, body and regular progress across reopening', async () => {
+  const f = fixture()
+  const original = event('root',undefined,Date.now())
+  const probe = vi.fn<NonNullable<UserContextChannel['recheckTopics']>>(async () => [])
+  f.channel.recheckTopics = probe
+  f.collect.mockResolvedValueOnce(page('saved',false,original,event('other','existing'),
+    {...event('gone'),deleted:true,text:''}))
+  await f.owner.call('context.source',settings,user)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(probe.mock.calls.map(call => call[1])).toEqual([[{id:'root', senderId:'writer', at:original.at}]])
+  expect(f.collectTopic.mock.calls.map(call => call[1].id)).toEqual(['other'])
+  f.close()
+  const restored = f.open()
+  probe.mockResolvedValueOnce([{id:'root',threadId:'new'}])
+  f.collectTopic.mockResolvedValueOnce(page('more',true,event('reply','new')))
+    .mockResolvedValueOnce(page('final',false,event('tail','new')))
+  await vi.advanceTimersByTimeAsync(4 * 60_000)
+  expect(probe).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(13 * 60_000)
+  expect(probe).toHaveBeenCalledTimes(2)
+  expect(f.collectTopic.mock.calls.slice(1).map(call => [call[1].threadId,call[2]])).toEqual([['new',null],['new','more']])
+  const { events } = await restored.owner.call('context.history',{source,recent:true,bodies:true},user)
+  expect(events.find(row=>row.id==='root')).toMatchObject({ ...original, sequence:1, threadId:'new' })
+  expect(await restored.ids()).toEqual(expect.arrayContaining(['reply','tail']))
+  expect(f.collect.mock.calls.slice(1).map(call => call[1])).toEqual(
+    f.collect.mock.calls.slice(1).map((_,index) => 'saved' + 'x'.repeat(index)))
+})
+
+it.each(['stop','restore','deleted','timeout'])('discards a late topic discovery after %s', async reason => {
+  const f = fixture()
+  const original = event('saved', undefined, Date.now())
+  f.collect.mockResolvedValueOnce(page('saved',false,original))
+  let finish!: () => void
+  f.channel.recheckTopics = vi.fn(async () => {
+    await new Promise<void>(resolve => { finish = resolve })
+    return [{id:'saved',threadId:'late'}]
+  })
+  await f.owner.call('context.source',settings,user)
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(f.channel.recheckTopics).toHaveBeenCalledOnce()
+  if (reason === 'stop') await f.owner.call('context.source',{...settings,continuous:false},user)
+  else if (reason === 'restore') {
+    const sibling = f.open()
+    await sibling.owner.call('context.source',{...settings,retention:'metadata'},user)
+    await sibling.owner.call('context.source',settings,user)
+    sibling.close()
+  } else if (reason === 'deleted') {
+    f.collect.mockResolvedValueOnce(page('delete',false,{...original,deleted:true,text:''}))
+    await f.owner.call('context.collect',{source},user)
+  } else await vi.advanceTimersByTimeAsync(35_000)
+  finish()
+  await vi.advanceTimersByTimeAsync(2500)
+  expect(f.collectTopic).not.toHaveBeenCalled()
+  const { events } = await f.owner.call('context.history',{source,recent:true,bodies:true},user)
+  expect(events[0]?.threadId).toBeUndefined()
+  if (reason === 'deleted') expect(events[0]?.deleted).toBe(true)
+})
+
+it('rechecks later topics with a bounded recent window and a persistent, rate-limited archive walk', async () => {
+  const f = fixture()
+  const origin = Date.now()
+  const other = {...source, accountId:'sibling'}
+  for (const chat of [other,source]) {
+    f.store.sources.configure({...settings,source:chat,continuous:chat === source})
+    const access = f.store.sources.access(chat)
+    let cursor: string | null = null
+    for (let i=0; i<12; i++) {
+      const rows = Array.from({length:50},(_,j) =>
+        event(chat.accountId + '-' + (i * 50 + j),undefined,i ? 1000 : origin - j))
+      f.store.append(access,cursor,page(String(i),false,...rows))
+      cursor = String(i)
+    }
+  }
+  const probe = vi.fn<NonNullable<UserContextChannel['recheckTopics']>>(async () => [])
+  f.channel.recheckTopics = probe
+  probe.mockRejectedValueOnce(Object.assign(Error('limited'), {retryAt: origin + hour}))
+  await vi.advanceTimersByTimeAsync(12_000)
+  const ids = (i:number) => probe.mock.calls[i]?.[1].map(item=>item.id)
+  const near = Array.from({length:10},(_,i) => 'person-' + i)
+  const older = (end:number) => Array.from({length:10},(_,i) => 'person-' + (end - i))
+  expect(ids(0)).toEqual([...near,...older(599)])
+  f.close()
+  const restored = f.open()
+  vi.setSystemTime(origin + hour / 2)
+  const parse = JSON.parse
+  let decoded = 0
+  vi.spyOn(JSON,'parse').mockImplementation((value:string) => {
+    if (value.includes('person-') || value.includes('sibling-')) decoded++
+    return parse(value)
+  })
+  await vi.advanceTimersByTimeAsync(65_000)
+  expect(probe).toHaveBeenCalledOnce()
+  expect(decoded).toBe(0)
+  vi.setSystemTime(origin + hour)
+  await vi.advanceTimersByTimeAsync(65_000)
+  expect(decoded).toBe(20)
+  expect(ids(1)).toEqual(ids(0))
+  restored.close()
+  f.open()
+  vi.setSystemTime(origin + 2 * hour)
+  await vi.advanceTimersByTimeAsync(65_000)
+  expect(ids(2)).toEqual([...near,...older(589)])
+  expect(decoded).toBe(40)
+  expect(probe).toHaveBeenCalledTimes(3)
+})
+
+it('rechecks later topics only for private rows and rolls back evidence outside the requested set', async () => {
+  const f = fixture()
+  const target = {spaceId:'space',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'motes',workspacePath:'/homes'}}
+  const grant = {subscriptionId:'shared',source,target,userId:'local'} as const
+  f.store.grant(grant,'identity')
+  const sub = f.store.get(grant.subscriptionId).subscription
+  f.store.append(sub,null,page('live',false,event('shared')))
+  f.collect.mockResolvedValueOnce(page('saved',false,event('private'),event('shared'),event('second')))
+  f.channel.recheckTopics = vi.fn(async () => [{id:'private',threadId:'ok'},{id:'shared',threadId:'foreign'}])
+  await f.owner.call('context.source',settings,user)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(vi.mocked(f.channel.recheckTopics).mock.calls[0]?.[1].map(item=>item.id)).toEqual(['second','private'])
+  expect(f.collectTopic).not.toHaveBeenCalled()
+  const {events} = await f.owner.call('context.history',{source,recent:true,bodies:true},user)
+  expect(events.map(row=>row.id).sort()).toEqual(['private','second','shared'])
+  expect(events.every(row=>!row.threadId)).toBe(true)
 })
 
 it('bounds discovery by local sequence, ignores unrelated archives and performs no replay writes at rest', () => {
