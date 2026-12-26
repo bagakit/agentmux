@@ -340,10 +340,18 @@ app.whenReady().then(async () => {
           await click('dialog input[value="bloom"]')
           await wait(templateReady('bloom'), 'Second template ready')
           assert.ok(await run('document.querySelector("dialog img").src!=='+JSON.stringify('data:image/png;base64,'+bytes.toString('base64'))), 'Temporary template changes the displayed PNG')
-          await key('Escape',27)
-          await wait('document.querySelector("dialog").innerText.includes("Aurora") && document.querySelector("dialog").innerText.includes("Keep editing")', 'Protect annotations on other templates')
-          await key('Escape',27)
-          await wait('!document.querySelector("dialog").innerText.includes("Keep editing")','Escape keeps annotations')
+          // The native dialog may stop accepting cancellation after a previous
+          // Escape. Its DOM can remain mounted even when it is no longer open.
+          const previewOpen = 'document.querySelector("dialog")?.matches(":modal")'
+          for (let attempt = 0; attempt < 3; attempt++) {
+            await key('Escape',27)
+            await wait(`!${previewOpen} || document.activeElement?.textContent === "Keep editing"`, 'Discard confirmation focuses Keep editing')
+            assert.ok(await run(`${previewOpen} && document.querySelector("dialog [role=alert]")?.innerText.includes("Aurora")`), 'Protect annotations on other templates')
+            if (!attempt) await capture('preview-discard')
+            await key('Escape',27)
+            await wait(`!${previewOpen} || document.activeElement === document.querySelector("dialog input:checked")`, 'Return to chosen template')
+            assert.ok(await run(`${previewOpen} && !document.querySelector("dialog").innerText.includes("Keep editing")`), 'Repeated Escape preserves the open preview and annotations')
+          }
           await click('dialog input[value="aurora"]')
           await wait(templateReady('aurora'), 'First template ready again')
           await capture('preview-restored')
