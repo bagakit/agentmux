@@ -237,7 +237,7 @@ describe('target-local durable Session ownership', () => {
     expect(reopened!.futurePromptIntents!['intent-3']).toEqual(original.futurePromptIntents!['intent-3'])
   })
 
-  it('rejects a changed pending input between the paired Session read and SDK save', async () => {
+  it.each(['intent', 'metadata', 'both'])('retries only unchanged input when %s changes between paired read and SDK save', async change => {
     const { path, store } = await fixture(), original = session('target', 4)
     await store.compareAndSwap(null, original)
     const sdk = await client(store), other = new AgentMuxFileAgentSessionStore(path)
@@ -246,16 +246,18 @@ describe('target-local durable Session ownership', () => {
       const snapshot = await read(id, intentId)
       expect(snapshot.session?.futurePromptIntents).toBeUndefined()
       expect(snapshot.intent).toEqual(original.futurePromptIntents![intentId])
-      await other.compareAndSwapMetadata(snapshot.session, snapshot.session, undefined,
+      const next = change === 'intent' ? snapshot.session : { ...snapshot.session!, updatedAt: snapshot.session!.updatedAt + 1 }
+      await other.compareAndSwapMetadata(snapshot.session, next, undefined, change === 'metadata' ? undefined :
         { intentId, expected: snapshot.intent, next: { ...snapshot.intent!, active: false } })
       return snapshot
     })
     try {
-      await expect(sdk.saveAgentFuturePromptIntent({ agentSessionId: 'target', expectedRun: original.run,
-        intentId: 'intent-0', operationId: 'operation-0', prompt: original.futurePromptIntents!['intent-0']!.prompt, active: true }))
-        .rejects.toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
+      const save = sdk.saveAgentFuturePromptIntent({ agentSessionId: 'target', expectedRun: original.run,
+        intentId: 'intent-0', operationId: 'operation-0', prompt: original.futurePromptIntents!['intent-0']!.prompt, active: true })
+      if (change === 'metadata') await expect(save).resolves.toBeUndefined()
+      else await expect(save).rejects.toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
       expect(paired).toHaveBeenCalledOnce()
-      expect(await other.readFuturePromptIntent('target', 'intent-0')).toMatchObject({ active: false })
+      expect(await other.readFuturePromptIntent('target', 'intent-0')).toMatchObject({ active: change === 'metadata' })
     } finally { paired.mockRestore(); await sdk.dispose() }
   })
 

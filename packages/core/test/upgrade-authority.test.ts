@@ -105,7 +105,7 @@ it('does not retry a busy failure closing the original reader', async () => {
 
 it('checks a Store without a runtime address in one read', async () => {
   const f = await fixture(), empty = await f.inspect()
-  const db = await sessionDatabase.openSessionDatabase(f.location.storePath, () => {})
+  const db = await sessionDatabase.openSessionDatabase(f.location.storePath, () => { throw new Error('Unexpected legacy import') })
   db.close()
   const release = vi.spyOn(DatabaseSync.prototype, 'close')
   expect(await f.inspect()).toEqual(empty)
