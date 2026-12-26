@@ -136,6 +136,43 @@ it.each([false, true])('finishes the new native opening behind a focused origina
   } finally { wait.release() }
 })
 
+it('continues the same explicit refresh behind a focused native message when captured records arrive first', async () => {
+  const f = await fixture(), wait = gate(), agentSessionId = f.session.agentSessionId
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'captured-original', agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+    title: 'Captured', content: 'Captured original.', createdAt: 2, updatedAt: 2 } })
+  await f.render()
+  await until(() => f.view().reading?.historyPage?.items.length === 1 && !f.view().inspect().inFlight &&
+    f.view().inspect().watch.bound && !f.view().inspect().dirty)
+  const displayed = f.view().snapshot!
+  const action = f.host.querySelector<HTMLButtonElement>('[data-native-record-id] .conversation-actions-trigger')!
+  await act(async () => action.focus())
+  const opening = pauseNativeOpening(f.client, wait.promise)
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
+  try {
+    await act(async () => { void f.view().refresh() })
+    await until(() => opening.mock.calls.length > 0 && f.view().held)
+    const first = f.view().inspect().pending!
+    expect(first.window.id).not.toBe(displayed.window.id)
+    expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
+    const cursor = first.coverage.find(source => source.source.kind === 'native')?.gaps
+      .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+    expect(cursor).toBeTruthy()
+    await until(() => reads.mock.calls.some(([request]) => request.cursor === cursor))
+    expect(f.view().snapshot).toBe(displayed)
+    expect(document.activeElement).toBe(action)
+    wait.release()
+    await until(() => !f.view().inspect().inFlight)
+    await act(async () => action.blur())
+    await until(() => !f.view().held && !f.view().inspect().dirty && !f.view().inspect().inFlight)
+    expect(f.view().snapshot!.window.id).toBe(first.window.id)
+    expect(f.view().snapshot!.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+    expect(reads.mock.calls.filter(([request]) => request.cursor === cursor)).toHaveLength(1)
+    expect(f.host.textContent).toContain('Original first accepted body.')
+    expect(f.host.textContent).toContain('Captured original.')
+  } finally { wait.release() }
+})
+
 it('keeps the accepted body while an empty first frame on a replacement connection is still opening', async () => {
   const f = await fixture(true), wait = gate()
   await f.render()
