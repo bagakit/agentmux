@@ -59,6 +59,15 @@ it('keeps readiness, original preparation and Core receipt observations separate
   expect(parseMoteChatResult(method, value, input).incoming).toBeNull()
 })
 
+it('validates recovery separately and refuses identifiers or a backlog verdict on a failed scan', () => {
+  const value = diagnosis()
+  const read = (recovery: unknown) => parseMoteChatResult(method, { ...value, connection: { ...value.connection, recovery } }, input)
+  const gap = { scan: 'unavailable', dispatchFailed: true }
+  expect(read(gap).connection).toMatchObject({ intake: stage, recovery: gap })
+  for (const invalid of [{ ...gap, ingressId: 'private' }, { ...gap, pending: false }, { ...gap, dispatchFailed: 1 }, { scan: 'ready' }])
+    expect(() => read(invalid)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+})
+
 it('accepts legacy connections and only the redacted receiver lifecycle', () => {
   const value = diagnosis()
   const connection = { ...value.connection!, transport: { state: 'unknown', reason: 'not-started' } }

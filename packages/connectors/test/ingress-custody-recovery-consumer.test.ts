@@ -211,7 +211,7 @@ it('backs off unavailable receipt reads without starving the next page or blocki
   vi.spyOn(f.client, 'inspectAgentInput').mockRejectedValueOnce(new Error('Temporary observation gap'))
   expect((await f.ingress.dispatch(ingress.ingressId)).observation).toBe('unavailable')
   const page = f.ingress.received(ingress.connectionId, undefined, 1)
-  expect(page).toEqual({ ingressIds: [], nextAfterIngressId: ingress.ingressId })
+  expect(page).toEqual({ ingressIds: [], deferred: true, nextAfterIngressId: ingress.ingressId })
   expect(f.ingress.received(ingress.connectionId, page.nextAfterIngressId!, 1).ingressIds).toEqual([next.ingress.ingressId])
   const read = await f.ingress.inspect({ ingressId: ingress.ingressId })
   expect(read.inputReceipt?.ref).toEqual(original.inputReceipt!.ref)

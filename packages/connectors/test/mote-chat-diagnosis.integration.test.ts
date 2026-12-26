@@ -52,6 +52,7 @@ it('shows a recovering receiver schedule without declaring a failure or restarti
   const status = vi.spyOn(socket, 'getConnectionStatus').mockReturnValue({ ...connected, state: 'reconnecting', nextConnectTime: nextAttemptAt })
   const report = await f.cli('diagnose', { target: f.target })
   expect(report.connection.receiver).toEqual({ state: 'recovering', nextAttemptAt })
+  expect(report.connection.recovery).toEqual({ scan: 'observed', pending: false, dispatchFailed: false })
   expect(report.connection.transport.state).toBe('unknown')
   expect(report.issues).toEqual([])
   status.mockRestore()
