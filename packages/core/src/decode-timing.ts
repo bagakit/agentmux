@@ -62,6 +62,15 @@ export function reportDecodeTiming(key: string, generationMs: number, engineMs?:
       } else db.prepare(`DELETE FROM ${table} WHERE key IN (SELECT key FROM ${table} WHERE seen <= ? LIMIT 256)`).run(now - window)
       db.prepare(`DELETE FROM ${table} WHERE key = ? AND (seen <= ? OR seen > ?)`).run(digest, now - window, now)
     }
+    // Healthy backends can outlive an upgrade. While both writers are active,
+    // carry their generation-only observations forward in this transaction.
+    // Include ties on the newest timestamp. Never refresh or replace evidence.
+    if (!pressure) db.prepare(`INSERT INTO response (key, seen, ms)
+      SELECT key, seen, ms FROM timing
+      WHERE seen >= COALESCE((SELECT max(seen) FROM response WHERE seen <= ?), 0)
+        AND seen > ? AND seen <= ? AND key != ?
+      ORDER BY seen DESC LIMIT 64
+      ON CONFLICT(key) DO NOTHING`).run(now, now - OUTPUT_WINDOW_MS, now, digest)
     db.prepare(`INSERT INTO timing VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET ms = NULL WHERE timing.ms != excluded.ms`)
       .run(digest, now, generationMs)
