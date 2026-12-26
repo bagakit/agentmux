@@ -116,6 +116,16 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "静态关系标记。", trigger: "显示已确认的直接派生。" }
     }
   },
+  "agent-derivation": {
+    shapes: [
+      ["path", { d: "M2 14V8a6 6 0 0 1 6-6h6a5 5 0 0 1 4.9 4H15a2 2 0 0 0-1.7-1H8a3 3 0 0 0-3 3v5.3A2 2 0 0 0 6 15v3.9A5 5 0 0 1 2 14Z", fill: "currentColor", stroke: "none" }],
+      ["path", { ...INSET_AGENT_FACE, transform: "translate(8.5 8.5)" }]
+    ],
+    design: {
+      rest: "前景是当前 Agent 的双眼方脸，左上露出原 Agent 的轮廓。",
+      motion: { kind: "still", animation: "none", description: "静态标识派生来源。", trigger: "会话记录确认当前 Agent 从原 Agent 接手或分叉。" }
+    }
+  },
   "mote-heartbeat": {
     shapes: [
       ["path", {"d":"M19.2 17.25A9 9 0 1 1 17.25 4.8L15.3 7.45A5.73 5.73 0 1 0 16.55 15.3Z", "fill":"currentColor", "stroke":"none"}],
