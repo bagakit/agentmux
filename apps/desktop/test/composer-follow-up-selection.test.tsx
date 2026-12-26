@@ -12,6 +12,14 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 const dom = composerDOM()
 const prompt = 'Compare these settings'
 const status = () => document.querySelector('.composer-follow-ups [role=status], .composer-mailbox .composer-notice, .composer-feedback')
+const unavailable = () => dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__info')
+async function expandUnavailable() {
+  expect(unavailable()?.getAttribute('aria-label')).toBe('追问暂时无法读取')
+  expect(unavailable()?.getAttribute('aria-expanded')).toBe('false')
+  expect(status()).toBeNull()
+  await dom.click('.composer-follow-ups__info')
+  expect(status()?.textContent).toContain('重新读取')
+}
 const choice = () => dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__choice')
 
 it('does not mistake a suggestion substring for an already selected sentence', () => {
@@ -166,7 +174,7 @@ it('reopens a closed observation on request and never replays an interrupted cli
   expect(watches).toHaveLength(baseline)
   vi.mocked(api.conversation.observeConversation).mockRejectedValueOnce(new Error('Still offline'))
   await dom.click('.composer-follow-ups__status button')
-  expect(status()?.textContent).toContain('重新读取')
+  await expandUnavailable()
   expect(read).toHaveBeenCalledTimes(2)
   await dom.click('.composer-follow-ups__status button')
   expect(watches).toHaveLength(baseline + 1)
@@ -197,7 +205,7 @@ it('reopens a lost native source even if the outer watch stays alive and honors 
       return { ...handle, coverage: handle.coverage.map(value => ({ ...value, current: 'unavailable' as const })) }
     })
     await dom.click('.composer-follow-ups__status button')
-    if (!resumed) expect(status()?.textContent).toContain('重新读取')
+    if (!resumed) await expandUnavailable()
   }
   expect(watches).toHaveLength(baseline + 2)
   expect(choice()?.textContent).toBe(prompt)
@@ -323,12 +331,77 @@ it('recovers a settled reply once on opening, then ignores late notifications an
   expect(send).not.toHaveBeenCalled()
 })
 
+it('keeps repeated background interruptions compact and lets the reader leave details without stopping recovery', async () => {
+  const { read, send, interrupt, invalidate } = await open()
+  await act(async () => { interrupt(); interrupt() })
+  const icon = unavailable()!
+  await expandUnavailable()
+  const retry = status()!.querySelector('button')!
+  retry.focus()
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  await act(async () => { retry.dispatchEvent(escape) })
+  expect(escape.defaultPrevented).toBe(true)
+  expect(document.activeElement).toBe(icon)
+  expect(status()).toBeNull()
+  await expandUnavailable()
+  await act(async () => dom.container.querySelector<HTMLElement>('[contenteditable=true]')!.focus())
+  expect(status()).toBeNull()
+  expect(unavailable()).toBe(icon)
+  expect(read).toHaveBeenCalledTimes(1)
+  await act(async () => invalidate())
+  expect(unavailable()).toBeNull()
+  expect(choice()?.textContent).toBe(prompt)
+  expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['read', 'reconnect'])('keeps a failed %s retry compact when no suggestion was chosen', async mode => {
+  const { available, watches, invalidate, read, send } = await open()
+  if (mode === 'reconnect') await act(async () => watches[0]!.abort())
+  else {
+    read.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => invalidate())
+  }
+  await expandUnavailable()
+  read.mockRejectedValueOnce(new Error('still offline'))
+  await dom.click('.composer-follow-ups__retry')
+  await expandUnavailable()
+  const { followUpReply: _, ...empty } = available
+  read.mockResolvedValueOnce({ ...empty, availability: 'empty' })
+  await dom.click('.composer-follow-ups__retry')
+  expect(unavailable()).toBeNull()
+  expect(status()).toBeNull()
+  expect(choice()).toBeNull()
+  expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('dismisses an active retry without reopening on late failure or losing the next update', async () => {
+  const { read, send, invalidate } = await open()
+  read.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => invalidate())
+  const late = deferredPage()
+  read.mockReturnValueOnce(late.promise)
+  await expandUnavailable()
+  await dom.click('.composer-follow-ups__retry')
+  await expandUnavailable()
+  await dom.click('[aria-label="关闭追问提示"]')
+  await act(async () => late.reject(new Error('late')))
+  expect(unavailable()).toBeNull()
+  expect(status()).toBeNull()
+  await act(async () => invalidate())
+  expect(choice()?.textContent).toBe(prompt)
+  expect(send).not.toHaveBeenCalled()
+})
+
 it.each(['focus', 'notification', 'button'] as const)('bounds settled recovery until %s and never inserts on recovery', async trigger => {
   const { watches, read, send, invalidate, available } = await open(2)
   expect(read).toHaveBeenCalledTimes(2)
-  expect(status()?.textContent).toContain('重新读取')
-  expect(status()?.textContent).not.toContain('private source')
+  expect(unavailable()?.getAttribute('aria-expanded')).toBe('false')
+  expect(status()).toBeNull()
   if (trigger === 'button') {
+    await expandUnavailable()
+    expect(status()?.textContent).not.toContain('private source')
     const { followUpReply: _, ...empty } = available
     read.mockResolvedValueOnce({ ...empty, availability: 'empty' })
     await dom.click('.composer-follow-ups__status button')
@@ -343,6 +416,7 @@ it.each(['focus', 'notification', 'button'] as const)('bounds settled recovery u
   expect(read).toHaveBeenCalledTimes(3)
   expect(watches).toHaveLength(1)
   expect(watches[0]?.signal.aborted).toBe(true)
+  expect(unavailable()).toBeNull()
   expect(status()).toBeNull()
   expect(dom.draft()).toBeUndefined()
   expect(send).not.toHaveBeenCalled()
@@ -366,6 +440,7 @@ it.each(['late success', 'late failure'] as const)('dismisses settled recovery d
   const late = deferredPage()
   read.mockReturnValueOnce(late.promise)
   await act(async () => invalidate())
+  await expandUnavailable()
   expect(dom.container.querySelector('[aria-label="关闭追问提示"] [data-semantic-icon="action.close"]')).not.toBeNull()
   await dom.click('[aria-label="关闭追问提示"]')
   expect(watches[0]?.signal.aborted).toBe(true)

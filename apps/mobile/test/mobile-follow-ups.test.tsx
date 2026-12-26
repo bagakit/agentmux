@@ -26,6 +26,21 @@ function original() {
   return { f, session, surface, read, reply }
 }
 
+it('reveals recovery actions on tap without putting a temporary outage over the conversation', async () => {
+  const { f, surface, read, reply } = original()
+  read.mockRejectedValue(new Error('temporary failure'))
+  const { element } = await mount(surface())
+  const icon = await waitForElement(element, 'button[aria-label="追问暂时无法读取"]')
+  expect(element.querySelector('.composer-follow-ups__status')).toBeNull()
+  await click(icon)
+  const retry = await waitForElement(element, '.composer-follow-ups__retry')
+  read.mockResolvedValue(reply)
+  await click(retry)
+  expect((await waitForElement(element, '.composer-follow-ups__choice')).textContent).toContain('核对这次变更')
+  expect(element.contains(icon)).toBe(false)
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
 it('appends original follow-ups in tap order to the latest draft once, with no automatic send', async () => {
   const { f, surface, read, reply, session } = original()
   const { element } = await mount(surface())

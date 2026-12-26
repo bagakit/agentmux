@@ -93,7 +93,10 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
     }
   })
   if (mode === 'suggestions') expect(dom.container.querySelector('.composer-follow-ups__choice')?.textContent).toBe('Check the original reply')
-  else if (mode === 'failed') expect(dom.container.querySelector('.composer-follow-ups__status')?.textContent).toContain('重新读取')
+  else if (mode === 'failed') {
+    expect(dom.container.querySelector('.composer-follow-ups__status')).toBeNull()
+    expect(dom.container.querySelector('button[aria-label="追问暂时无法读取"]')?.getAttribute('aria-expanded')).toBe('false')
+  }
   else expect(dom.container.querySelector('.composer-follow-ups__anchor')).toBeNull()
   expect(document.activeElement).toBe(editor)
   expect(dom.draft()).toBe('Keep my draft')
