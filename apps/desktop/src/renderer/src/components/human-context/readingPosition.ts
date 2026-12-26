@@ -49,7 +49,8 @@ type Jump = 'Latest' | 'New messages'
 
 /** A day divider can move independently of its message, and edits can be
  * inserted on either side. Pin the message itself, never the list height. */
-export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Message[], scope?: string, saved?: Anchor, landing?: Anchor) {
+export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Message[], scope?: string, saved?: Anchor, landing?: Anchor,
+  collapsed?: ReadonlyMap<string, string>) {
   const log = useRef<HTMLDivElement>(null)
   const entries = useRef<HTMLDivElement>(null)
   const window = useMessageWindow(log,rows)
@@ -96,6 +97,8 @@ export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Me
       previousLanding.current = landing
       if (landing) anchor.current = landing
     }
+    const lead = anchor.current && collapsed?.get(anchor.current.id)
+    if (lead && anchor.current) anchor.current = { ...anchor.current, id: lead }
     const view = log.current
     const list = entries.current
     if (!view || !list || !rows.length) return
@@ -145,7 +148,7 @@ export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Me
     observer.observe(view)
     observer.observe(list.parentElement!)
     return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame) }
-  }, [rows, scope, mode, landing, virtual])
+  }, [rows, scope, mode, landing, virtual, collapsed])
 
   return { log, entries, anchor, scroll, latest, jump, window }
 }

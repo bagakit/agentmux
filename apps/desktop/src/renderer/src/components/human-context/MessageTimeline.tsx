@@ -5,13 +5,14 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { hasPendingCollection, sourceKey } from '../../lib/context-source'
-import { HumanMessage, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
+import { HumanMessage, ThreadLink, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
 import { type Message, autoImages, readMessages, timeLabel, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
 import { ArchiveBrowser, type ArchiveSearch, type Location } from './ArchiveBrowser'
 import { ThreadHistory } from './ThreadHistory'
+import { chatWindow } from './messageThreads'
 import { useSavedTopic } from './savedTopic'
 import './MessageTimeline.css'
 
@@ -190,7 +191,14 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
     if (expired) onExpired?.()
   }, [expired, onExpired])
   const search = useMessageSearch(rows, saved)
-  const { query, hooks, term, filtering, inResults, messages, landing } = search
+  const { query, hooks, term, filtering, inResults, landing } = search
+  // Searches and explicit locations must still display the exact reply.
+  const pinned = search.reveal?.id ?? anchor?.id
+  const chat = useMemo(() => inResults ? undefined : chatWindow(rows, byMessage, pinned),
+    [inResults, pinned, rows, byMessage])
+  const messages = chat?.messages ?? search.messages
+  const gallery = useMemo(() => chat?.summaries.size
+    ? messages.filter(row => !chat.summaries.has(row)) : messages, [chat, messages])
   function highlightHit(event: Message, card: React.ReactNode) {
     return hitTerm && event.sequence === anchor?.sequence
       ? <MatchTerm.Provider value={filtering ? term : hitTerm}>{card}</MatchTerm.Provider> : card
@@ -205,7 +213,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const folded = allMissing && !expanded && !active && !anchor
 
   const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
-  const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing)
+  const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing, chat?.collapsed)
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
   const scan = useEarlierPages(page, hidden ? { scope: '', count: 0, limit: 0 } : savedTopic.pageRows
     ? { scope: 'thread:' + selected, count: savedTopic.pageRows.length, limit: threadPageLimit }
@@ -278,10 +286,23 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   }, [hidden, expired, refreshing, page.checking, page.items, page.next, page.busy, page.error, selected, active,
     indexed, checked, topicAfter, paged, messages, scan.running, savedTopic.referenceTarget])
 
+  const returnTo = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    if (selected) returnTo.current = chat?.collapsed.get(selected) ?? selected
+  }, [selected, chat])
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
     else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
-  }, [selected])
+    else if (trigger.current) {
+      // Paging can replace the summary that opened this thread with its root.
+      const row = Array.from(stream.entries.current?.children ?? []).find(node =>
+        node.getAttribute('data-message-id') === returnTo.current)
+      const button = row?.querySelector<HTMLButtonElement>('.hi-open-thread')
+      const target = button ?? stream.log.current
+      target?.focus({ preventScroll: true })
+    }
+    if (!selected) trigger.current = null
+  }, [selected, stream.entries, stream.log])
 
   if (expired) return onExpired ? null : <p className="hi-info" role="alert">This saved message changed or is unavailable. Open the original link again.</p>
   const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
@@ -299,7 +320,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
 
   const previews = !hidden && !refreshing && !anchor && autoImages(item)
   return <ReadingVisible.Provider value={!hidden && !refreshing}>
-    <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active} data-refreshing={refreshing || undefined}>
+    <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={gallery}><div className="hi-timeline" data-thread={!!active} data-refreshing={refreshing || undefined}>
     <div className="hi-stream" onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
@@ -336,20 +357,28 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
             toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
           <MatchTerm.Provider value={term}><div ref={stream.entries} style={stream.window.style}>{!folded && stream.window.map((event, index, layout) => {
             const thread = byMessage.get(event.id)
+            const summary = chat?.summaries.has(event)
+            const topic = thread && {
+              thread, selected: active === thread, open(button: HTMLButtonElement) {
+                scan.stop()
+                trigger.current = button
+                select(event.id)
+              }
+            }
             const prior = messages[index - 1]
-            const focused = selected ?? landing?.id
+            const focused = selected ? chat?.collapsed.get(selected) ?? selected : landing?.id
             return <div key={event.sequence} {...layout} data-selected={focused ? event.id === focused : event.sequence === anchor?.sequence} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              {highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
+              {summary && topic
+                ? <ThreadLink {...topic} summary event={event} account={self} parent={savedTopic.parent(event)} />
+                : highlightHit(event, <HumanMessage canReadEdits={item.enabled && item.retention === 'full'} findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
                   search.open(event.id, button, stream.log.current)
                 } : undefined}
                 continuation={event.sequence !== anchor?.sequence && !term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
-                topic={thread && {
-                  thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
-                }} />)}
+                topic={topic} />)}
             </div>
           })}</div></MatchTerm.Provider>
         </div>

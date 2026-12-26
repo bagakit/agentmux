@@ -39,7 +39,7 @@ export function messageLabel(event: Message) {
 }
 
 export function editedMessage(event: Message) {
-  return !event.deleted && (event.edited || event.updatedAt !== undefined && event.updatedAt > event.at)
+  return !event.deleted && (event.edited || event.updatedAtUs !== undefined || event.updatedAt !== undefined && event.updatedAt > event.at)
 }
 
 export const ReadingVisible = createContext(true)
@@ -210,13 +210,15 @@ function quotePreview(parent: Message) {
     ? quotedText(parent.parts, 200) : messageLabel(parent).slice(0, 200)
 }
 
-function ThreadLink({ thread, event, account, parent, selected, open }: OpenThread & {
+export function ThreadLink({ thread, event, account, parent, selected, open, summary }: OpenThread & {
+  summary?: boolean
   event: Message; account: string | undefined; parent: Message | undefined
 }) {
   const title = 'View thread · ' + threadCount(thread) + ' loaded'
   if (event.parentId) return <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title} onOpen={open}>
+    {summary && <>{threadCount(thread)} · </>}
     {parent ? <><bdi>{senderLabel(parent, account)}</bdi>{(!selected || parent !== thread.root) && <> · {quotePreview(parent)}</>}</>
-      : 'Reply · Parent not loaded'}
+      : summary ? 'View thread' : 'Reply · Parent not loaded'}
   </ConversationQuote>
 
   const lead = (thread.root ?? thread.rows[0]) === event

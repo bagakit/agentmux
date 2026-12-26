@@ -105,3 +105,34 @@ export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Me
   }
   return { rows, byId, byMessage }
 }
+
+// Keep the complete graph for local search, reference reads and the thread
+// pane. Only the chat window collapses replies. A direct quote on its own
+// is not evidence that a conversation has a separate thread.
+export function chatWindow(rows: Message[], byMessage: Map<string, MessageThread>, pinned?: string) {
+  const leads = new Map<MessageThread, Message>()
+  const summaries = new Set<Message>()
+  const collapsed = new Map<string, string>()
+  for (const row of rows) {
+    const thread = byMessage.get(row.id)
+    if (!thread) continue
+    if (thread.root === row || !thread.root && row.threadId && !row.parentId && !leads.has(thread))
+      leads.set(thread, row)
+  }
+  const messages = rows.filter(row => {
+    const thread = byMessage.get(row.id)
+    if (!thread || !row.threadId || row.id === pinned) return true
+    const lead = leads.get(thread)
+    if (lead === row) return true
+    if (lead) {
+      collapsed.set(row.id, lead.id)
+      return false
+    }
+    // A replies-only page retains a real focus/scroll anchor and one entry
+    // into the topic. Never promote the first reply to an invented root.
+    leads.set(thread, row)
+    summaries.add(row)
+    return true
+  })
+  return { messages, summaries, collapsed }
+}

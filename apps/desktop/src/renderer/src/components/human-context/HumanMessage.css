@@ -118,6 +118,7 @@
 .hi-forward-footer [aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 .hi-message .hi-edit-trigger {
+  cursor: pointer; border: none;
   padding: 0; color: var(--hi-muted); font-size: var(--fs-meta); font-weight: 400;
   background: none; text-decoration: underline dotted var(--neutral-2); text-underline-offset: 3px;
 }
@@ -130,6 +131,7 @@
 .hi-edit-bar, .hi-edit-version > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .hi-edit-bar > strong { margin-inline-end: auto; color: var(--text); }
 .hi-edit-bar button {
+  cursor: pointer; border: none;
   display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
   color: inherit; background: none; border-radius: var(--radius-sm);
 }
