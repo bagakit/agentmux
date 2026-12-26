@@ -1,3 +1,4 @@
+import { goalLanguage } from '../lib/goal-text'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { isCurrentGroundingAccepted, type DemandGrounding } from '@agentmux/demand/goals'
@@ -12,7 +13,7 @@ import { canOpenGoalEvidence, GoalEvidence } from './GoalEvidence'
 
 function PreviousReports({ reports }: { reports: DemandGrounding[] }) {
   const [read, setRead] = useState(false)
-  const zh = navigator.language.startsWith('zh')
+  const zh = goalLanguage() === 'zh'
   return <details onToggle={event => { if (event.currentTarget.open) setRead(true) }}>
     <summary>{zh ? '往期验收报告' : 'Previously accepted reports'} ({reports.length})</summary>
     {read && reports.map(report => <details key={report.submissionId}>
@@ -25,7 +26,7 @@ function PreviousReports({ reports }: { reports: DemandGrounding[] }) {
 
 /** Read the responsibility owner even for a Goal without a single dispatch. */
 export function GoalOwner({ goal }: { goal: DemandRecord }) {
-  const zh = navigator.language.startsWith('zh')
+  const zh = goalLanguage() === 'zh'
   const active = useWorkbenchPresentationActive()
   const hosts = goalSupervisorPresentationHosts(goal)
   const owner = goal.supervisorSessionId
@@ -59,7 +60,7 @@ function firstEvidence(report: DemandGrounding) {
 export function GoalOutcome({ goal, embedded, primary, reportAction, onReport, onBrief, onHistory }: {
   goal: DemandRecord; embedded: boolean; primary: boolean; reportAction: string | undefined; onReport(): void; onBrief(): void; onHistory(): void
 }) {
-  const zh = navigator.language.startsWith('zh')
+  const zh = goalLanguage() === 'zh'
   const { grounding, alignment } = goal
   const current = grounding && alignment && grounding.alignmentRevision === alignment.revision
   const accepted = isCurrentGroundingAccepted(alignment, grounding)

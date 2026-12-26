@@ -1,3 +1,4 @@
+import { goalText } from '../lib/goal-text'
 import { useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { mintObjectId } from '@agentmux/identity'
@@ -43,25 +44,25 @@ export function GoalClosure({ goal }: { goal: DemandRecord }) {
     }
     if (current && current.closureBasis !== request.expectedBasis) {
       setAttempt(undefined)
-      setIssue('Goal changed. Review the current goal before saving your decision.')
+      setIssue(goalText('Goal changed. Review the current goal before saving your decision.', '目标已变化，请核对当前目标后再保存决定。'))
       return
     }
-    throw new Error('No receipt was found. You can retry the original closure.')
+    throw new Error(goalText('No receipt was found. You can retry the original closure.', '暂未查到回执，可以重试原结案请求。'))
   }
 
   if (conclusion.closed && !records.length) return null
   return <div className="goals-detail__closure">
-    {closed ? <section aria-label="Goal closure">
-      <h3>Closure decision</h3>
+    {closed ? <section aria-label={goalText('Goal closure', '目标结案')}>
+      <h3>{goalText('Closure decision', '结案决定')}</h3>
       <p>{closed.reason}</p>
-      <p className="goals-caption">Recorded {dateTime.format(closed.recordedAt)}{closed.originalAt === undefined ? '' : ` · Original closure record ${dateTime.format(closed.originalAt)}`}</p>
+      <p className="goals-caption">{goalText('Recorded', '记录于')} {dateTime.format(closed.recordedAt)}{closed.originalAt === undefined ? '' : goalText(` · Original closure record ${dateTime.format(closed.originalAt)}`, ` · 原结案记录 ${dateTime.format(closed.originalAt)}`)}</p>
     </section> : null}
     {previous.length ? <details className="goal-review__disclosure">
-      <summary>Previous closure decisions</summary>
+      <summary>{goalText('Previous closure decisions', '以往的结案决定')}</summary>
       <ul>{previous.map(record => <li key={record.operationId}>{dateTime.format(record.recordedAt)} · {record.reason}</li>)}</ul>
     </details> : null}
     {!conclusion.closed && goal.closureBasis ? <details className="goal-review__disclosure">
-      <summary>Close goal without accepting results</summary>
+      <summary>{goalText('Close goal without accepting results', '仅关闭目标，保留当前验收状态')}</summary>
       <form className="goal-closeout__checks" onSubmit={event => {
         event.preventDefault()
         if (!reason.trim() || !goal.closureBasis) return
@@ -74,19 +75,19 @@ export function GoalClosure({ goal }: { goal: DemandRecord }) {
           setActivityId('')
         })
       }}>
-        <p className="goals-caption">Stops this goal’s scheduled follow-up and keeps its reports, evidence, and acceptance state.</p>
-        <label>Reason for closing<textarea rows={2} required value={reason} disabled={Boolean(attempt) || pending} onChange={event => setReason(event.target.value)} /></label>
-        {activities.length ? <label>Original closure record
+        <p className="goals-caption">{goalText('Stops this goal’s scheduled follow-up and keeps its reports, evidence, and acceptance state.', '停止按计划跟进，保留报告、证据和验收状态。')}</p>
+        <label>{goalText('Reason for closing', '关闭原因')}<textarea rows={2} required value={reason} disabled={Boolean(attempt) || pending} onChange={event => setReason(event.target.value)} /></label>
+        {activities.length ? <label>{goalText('Original closure record', '原结案记录')}
           <select value={activityId} disabled={Boolean(attempt) || pending} onChange={event => setActivityId(event.target.value)}>
-            <option value="">Use today’s decision</option>
+            <option value="">{goalText('Use today’s decision', '使用本次决定')}</option>
             {activities.map(activity => <option key={activity.id} value={activity.id}>{dateTime.format(activity.createdAt)}</option>)}
           </select>
           {activityId ? <span className="goals-caption">{activities.find(activity => activity.id === activityId)?.message}</span> : null}
         </label> : null}
         {issue ? <p role="status">{issue}</p> : null}
         <div className="goals-inline-actions">
-          {attempt ? <Button type="button" disabled={pending} onClick={() => void perform(() => check(attempt))}>Check closure receipt</Button> : null}
-          <Button type="submit" disabled={pending || !reason.trim()}>{pending ? 'Checking…' : attempt ? 'Retry original closure' : 'Save closure decision'}</Button>
+          {attempt ? <Button type="button" disabled={pending} onClick={() => void perform(() => check(attempt))}>{goalText('Check closure receipt', '核对结案回执')}</Button> : null}
+          <Button type="submit" disabled={pending || !reason.trim()}>{pending ? goalText('Checking…', '正在核对…') : attempt ? goalText('Retry original closure', '重试原结案请求') : goalText('Save closure decision', '保存结案决定')}</Button>
         </div>
       </form>
     </details> : null}
