@@ -87,7 +87,7 @@ Read it when earlier context is relevant.
 ## available-context
 
 ~~~text
-Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Reuse each read for all needed fields in this decision and group independent lookups.
+Use the supplied channel header and body directly. Quote: {{quote}}. Sender profile at intake: {{profile}}. The Host checks the reply route. For other actions verify live binding and permissions, never a CLI default. Group independent lookups. In scripts, capture each read once before filtering. Derive all fields and counts from that result. Refresh after any change of account, authorization or state.
 ~~~
 
 ## read-entry
