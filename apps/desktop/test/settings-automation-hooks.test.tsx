@@ -1613,3 +1613,26 @@ it('keeps a saving source open and only submits the draft once after hiding and 
   expect(pane().querySelector('textarea')).toBeNull()
   expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hook', 'automation.hooks'])
 })
+
+it('prepares a private reaction digest using only keys on the selected source and waits for explicit enable', async () => {
+  const read = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ source: source.source, next:null, events:[], reactions:[
+    {messageId:'original', reactions:[{key:'BOOK',label:'Book',emoji:'📖',count:2}]},
+    {messageId:'second', reactions:[{key:'BOOK',label:'Book',emoji:'📖',count:1}]}] })
+  const call = vi.spyOn(api.automation,'call').mockResolvedValueOnce({hooks:[privateSource],next:null})
+    .mockRejectedValueOnce(new Error('Outcome unknown'))
+  await open()
+  await action('Set up My reactions')
+  expect(read).not.toHaveBeenCalled()
+  await click('Choose a recent reaction')
+  expect(read.mock.calls).toEqual([['context.history',{source:source.source,recent:true,order:'sent',limit:20,
+    bodies:true,rich:'structured',reactions:true}]])
+  expect(pane().querySelectorAll('[aria-label="Choose BOOK"]')).toHaveLength(1)
+  await action('Choose BOOK')
+  await click('Digest privately')
+  expect(call).toHaveBeenCalledOnce()
+  await click('Enable hook')
+  expect(call.mock.calls[1]).toMatchObject(['automation.hook', {subscriptionId:source.subscriptionId,enabled:true,rule:{
+    event:'reaction',destination:{kind:'mote'},prompt:expect.stringMatching(/privately/),triage:{
+      followUpMs:0,shortcuts:[{key:'BOOK',prompt:expect.stringMatching(/evidence/)}]}}}])
+  expect(read).toHaveBeenCalledOnce()
+})
