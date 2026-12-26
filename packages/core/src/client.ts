@@ -13925,9 +13925,9 @@ export class AgentMuxClient {
       if (!sameRun(canonical.run, expectedRun)) {
         throw new AgentMuxError('Agent Session changed while semantic state was persisted.', 'STALE_AGENT_SESSION')
       }
-      // A failed CAS invalidates the paired read as well as the metadata.
-      const intentId = typeof futureIntent === 'string' ? futureIntent : futureIntent?.intentId
-      return await this.registry.update(agentSessionId, expectedRun, update, signal, intentId, author)
+      // Only the Session metadata may be refreshed. A later cancellation
+      // cannot become the expected value of this already-frozen save.
+      return await this.registry.update(agentSessionId, expectedRun, update, signal, futureIntent, author)
     }
   }
 

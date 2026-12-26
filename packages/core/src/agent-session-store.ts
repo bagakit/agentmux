@@ -67,6 +67,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { observeSessionDatabaseNow, openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
 } from './agent-session-database.js'
+import { nativeBindingKey, type AgentSessionStoreDocument } from './session-import-bindings.js'
 import { LOCK_ATTEMPTS, sqliteBusy, waitForSessionLock, whileBusy } from './session-lock.js'
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
@@ -761,13 +762,6 @@ function futurePageLimit(limit = 16): number {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 16) throw new AgentMuxError('Future-message read window must be between 1 and 16.', 'INVALID_CONTROL_REQUEST')
   return limit
 }
-function nativeBindingKey(session: AgentMuxStoredAgentSession): string | null {
-  const handle = session.nativeHandle
-  return !handle ? null : handle.kind === 'provider'
-    ? JSON.stringify(['provider', handle.providerId, handle.sessionId])
-    : JSON.stringify(['acp', handle.adapterId, handle.sessionId])
-}
-
 function nextTimelineRevision(current: number): number {
   if (current >= Number.MAX_SAFE_INTEGER) {
     throw new AgentMuxError(
@@ -3321,14 +3315,6 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     } }
   }
 
-}
-
-type AgentSessionStoreDocument = {
-  version: 5
-  sessions: AgentMuxStoredAgentSession[]
-  reservations: AgentMuxLifecycleReservation[]
-  retiredRuns: AgentMuxRunRef[]
-  retiredAgentSessions: AgentMuxRetiredAgentSession[]
 }
 
 export function defaultAgentMuxAgentSessionStorePath(): string {
@@ -6123,7 +6109,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
 
   /** One-time physical import of an original JSON document into a fresh database; never a lifecycle write. */
-  private writeDocument(db: DatabaseSync, document: AgentSessionStoreDocument): void {
+  private writeDocument(db: DatabaseSync, document: AgentSessionStoreDocument): AgentSessionStoreDocument {
     // Lifecycle operations explicitly inspect metadata identities and reconcile their ownership;
     // preserved future bodies never join this catalog or its JSON serialization.
     const nextIds = new Set(document.sessions.map(session => session.agentSessionId))
@@ -6146,6 +6132,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     db.exec('DELETE FROM run_bindings; DELETE FROM native_bindings')
     for (const run of document.retiredRuns) db.prepare('INSERT INTO run_bindings VALUES (?, NULL)').run(run.runId)
     for (const session of document.sessions) this.saveSession(db, session, false, { captureNewInput: false })
+    return document
   }
 
   private timelinePath(agentSessionId: string): string {

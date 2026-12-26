@@ -1,68 +1,78 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
+import type { AgentMuxLifecycleReservation, AgentMuxRetiredAgentSession } from './agent-session-store.js'
+import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from './types.js'
 import { AgentMuxError } from './errors.js'
 
-// The v5 decoder has validated the document. Compare the identities in its
-// original bytes with the candidate rows, independently of the serializer.
-// Only the one-time conversion pays this cost. No history or secrets leave it.
-const session = ['agentSessionId', 'hostId', 'run.runId']
-const native = ['providerId', 'nativeHandle.kind', 'nativeHandle.providerId', 'nativeHandle.adapterId', 'nativeHandle.sessionId']
-const bindings = [
-  ['sessions', 'sessions', [...session, ...native]],
-  ['retiredAgentSessions', 'retired_sessions', [...session, 'observedAt', ...native.map(path => 'history.' + path)]],
-  ['reservations', 'reservations', ['agentSessionId', 'reservationId', 'kind', 'operationId']],
-  ['retiredRuns', 'retired_runs', ['runId']]
-] as const
+export type AgentSessionStoreDocument = {
+  version: 5
+  sessions: AgentMuxStoredAgentSession[]
+  reservations: AgentMuxLifecycleReservation[]
+  retiredRuns: AgentMuxRunRef[]
+  retiredAgentSessions: AgentMuxRetiredAgentSession[]
+}
+
+export function nativeBindingKey(session: AgentMuxStoredAgentSession): string | null {
+  const handle = session.nativeHandle
+  return !handle ? null : handle.kind === 'provider'
+    ? JSON.stringify(['provider', handle.providerId, handle.sessionId])
+    : JSON.stringify(['acp', handle.adapterId, handle.sessionId])
+}
 
 function mismatch(table: string): never {
   throw new AgentMuxError('The candidate Session database did not preserve original bindings in ' + table +
     '. The original document is retained. Review the original store before retrying.', 'INVALID_AGENT_SESSION_STORE')
 }
 
-export function verifySessionImportBindings(db: DatabaseSync, original: Buffer) {
-  const json = original.toString('utf8')
-  for (const [collection, table, fields] of bindings) {
-    // Table names and field paths are constants. Only the original bytes are bound.
-    const differences = fields.map(path =>
-      `json_extract(src.value, '$.${path}') IS NOT json_extract(dst.json, '$.${path}')`)
-    if (table === 'sessions') {
-      // Compare ordered IDs, allowing different JSON spelling of the same string.
-      const runs = (doc: string) => `(SELECT json_group_array(json_extract(value, '$.runId')) FROM json_each(${doc}, '$.retiredRuns'))`
-      differences.push(`${runs('src.value')} IS NOT ${runs('dst.json')}`)
-    }
-    const comparison = db.prepare(`
-      SELECT count(*) AS originals, (SELECT count(*) FROM ${table}) AS imported,
-        count(*) FILTER (WHERE dst.id IS NULL OR ${differences.join(' OR ')}) AS different
-      FROM json_each(?, '$.${collection}') src
-      LEFT JOIN ${table} dst ON dst.id=json_extract(src.value, '$.${fields[0]}')
-    `).get(json)
-    if (!comparison || comparison.originals !== comparison.imported || comparison.different !== 0) mismatch(table)
+// The strict decoder owns normalization. Compare its semantic identities to
+// the same keys used by a subsequent lookup, before publishing the candidate.
+export function verifySessionImportBindings(db: DatabaseSync, original: AgentSessionStoreDocument) {
+  function count(table: string, expected: number) {
+    if (db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n !== expected) mismatch(table)
   }
 
-  // Reading through an index can fail even when every Session row survived.
-  // Retired Runs of a current Session keep that owner; unbound ones stay null.
-  const index = db.prepare(`
-    WITH original AS (SELECT value FROM json_each(:document, '$.sessions')),
-    expected(run_id, session_id) AS (
-      SELECT json_extract(value, '$.run.runId'), json_extract(value, '$.agentSessionId') FROM original
-      UNION ALL SELECT json_extract(r.value, '$.runId'), json_extract(s.value, '$.agentSessionId')
-        FROM original s, json_each(s.value, '$.retiredRuns') r
-      UNION ALL SELECT json_extract(value, '$.runId'), NULL FROM json_each(:document, '$.retiredRuns')
-    )
-    SELECT count(*) AS originals, (SELECT count(*) FROM run_bindings) AS imported,
-      count(*) FILTER (WHERE b.run_id IS NULL OR b.session_id IS NOT e.session_id) AS different
-    FROM expected e LEFT JOIN run_bindings b ON e.run_id=b.run_id
-  `).get({ ':document': json })
-  if (!index || index.originals !== index.imported || index.different !== 0) mismatch('run_bindings')
+  // These records are stored whole, including expectedRun, preparedSession,
+  // expectedRetirement and deletion receipts. Do not maintain a partial field list.
+  function records<T>(table: string, rows: T[], key: (row: T) => string) {
+    count(table, rows.length)
+    const find = db.prepare(`SELECT json FROM ${table} WHERE id=?`)
+    for (const row of rows) {
+      const json = find.get(key(row))?.json
+      if (typeof json !== 'string' || !isDeepStrictEqual(JSON.parse(json), JSON.parse(JSON.stringify(row)))) mismatch(table)
+    }
+  }
+  records('reservations', original.reservations, row => row.agentSessionId)
+  records('retired_sessions', original.retiredAgentSessions, row => row.agentSessionId)
+  records('retired_runs', original.retiredRuns, row => row.runId)
 
-  const handles = db.prepare(`
-    SELECT count(DISTINCT s.id) AS originals, (SELECT count(*) FROM native_bindings) AS imported,
-      count(*) FILTER (WHERE b.session_id IS NULL OR
-        json_extract(b.native_key, '$[0]') IS NOT json_extract(s.json, '$.nativeHandle.kind') OR
-        json_extract(b.native_key, '$[1]') IS NOT coalesce(json_extract(s.json, '$.nativeHandle.providerId'),
-          json_extract(s.json, '$.nativeHandle.adapterId')) OR
-        json_extract(b.native_key, '$[2]') IS NOT json_extract(s.json, '$.nativeHandle.sessionId')) AS different
-    FROM sessions s LEFT JOIN native_bindings b ON b.session_id=s.id
-    WHERE json_extract(s.json, '$.nativeHandle.sessionId') IS NOT NULL
-  `).get()
-  if (!handles || handles.originals !== handles.imported || handles.different !== 0) mismatch('native_bindings')
+  count('sessions', original.sessions.length)
+  const metadata = db.prepare('SELECT json FROM sessions WHERE id=?')
+  const runOwner = db.prepare('SELECT session_id FROM run_bindings WHERE run_id=?')
+  const nativeOwner = db.prepare('SELECT session_id FROM native_bindings WHERE native_key=?')
+  let runs = 0, handles = 0
+  for (const session of original.sessions) {
+    const id = session.agentSessionId
+    const json = metadata.get(id)?.json
+    if (typeof json !== 'string') mismatch('sessions')
+    const row = JSON.parse(json)
+    if (row.agentSessionId !== id || row.hostId !== session.hostId || row.providerId !== session.providerId ||
+        row.executorId !== session.executorId || row.run?.runId !== session.run.runId ||
+        !isDeepStrictEqual(row.retiredRuns, session.retiredRuns) || !isDeepStrictEqual(row.nativeHandle, session.nativeHandle))
+      mismatch('sessions')
+    for (const run of [session.run, ...session.retiredRuns]) {
+      if (runOwner.get(run.runId)?.session_id !== id) mismatch('run_bindings')
+      runs++
+    }
+    const native = nativeBindingKey(session)
+    if (native !== null) {
+      if (nativeOwner.get(native)?.session_id !== id) mismatch('native_bindings')
+      handles++
+    }
+  }
+  for (const run of original.retiredRuns) {
+    if (runOwner.get(run.runId)?.session_id !== null) mismatch('run_bindings')
+    runs++
+  }
+  count('run_bindings', runs)
+  count('native_bindings', handles)
 }

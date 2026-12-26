@@ -1,4 +1,4 @@
-import { verifySessionImportBindings } from './session-import-bindings.js'
+import { verifySessionImportBindings, type AgentSessionStoreDocument } from './session-import-bindings.js'
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
 import type { SessionRuntimeAddress } from './runtime-address.js'
@@ -63,7 +63,7 @@ export async function sessionDatabaseRestoreFile(path: string): Promise<string |
 
 /** Caller holds the original Store flock. Publish an alias without copying the database. */
 export async function migrateSessionDatabaseFile(
-  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => void
+  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => AgentSessionStoreDocument
 ): Promise<void> {
   const canonical = canonicalSessionFile(path)
   if (!canonical) return
@@ -348,7 +348,7 @@ export async function inspectSessionRuntimeAddress(path: string): Promise<Sessio
 
 /** One-time lossless physical cutover, exclusively under the original stable-inode flock. */
 export async function openSessionDatabase(
-  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => void
+  path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => AgentSessionStoreDocument
 ): Promise<DatabaseSync> {
   const { DatabaseSync } = await import('node:sqlite')
   const acknowledged = await marker(path)
@@ -398,8 +398,8 @@ export async function openSessionDatabase(
     db.exec(schema)
     db.prepare('INSERT INTO identity VALUES (?, ?)').run(incarnation, hash)
     if (raw) {
-      importOriginal(db, raw)
-      verifySessionImportBindings(db, raw)
+      const original = importOriginal(db, raw)
+      verifySessionImportBindings(db, original)
     }
     db.exec('COMMIT'); db.close(); db = undefined
     await syncSessionDatabase(candidate)
